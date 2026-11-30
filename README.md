@@ -110,11 +110,12 @@ Codex's (`~/.codex/ccn-app-server-daemon`), while sign-in and sessions are share
 - **Plugins**: the plugins enabled in Claude Code are loaded in place; one that relies on a mechanism
   Codex does not have (such as Claude Code's status line) is disabled, unless `ccn-config.toml` enables
   it.
+- **Language servers**: the servers that the enabled plugins declare (`.lsp.json`, `lspServers`) answer the
+  `LSP` tool (definitions, references, hover, symbols, call hierarchies), and after an edit the model is told
+  the errors and warnings they report; with or without Claude Code's tool set.
 - **Claude Code's tool set** (optional, `[claude] tools = true` in `ccn-config.toml`): `Bash`, `Read`,
   `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`, `TodoWrite`, `AskUserQuestion` and `Agent`
-  replace Codex's tools, as a layer over them, `Skill` lets the model invoke a skill with arguments, and
-  `LSP` asks the language servers that the enabled plugins declare (definitions, references, hover,
-  symbols, call hierarchies). Permission rules (`Read(...)`, `Edit(...)`,
+  replace Codex's tools, as a layer over them, and `Skill` lets the model invoke a skill with arguments. Permission rules (`Read(...)`, `Edit(...)`,
   `WebFetch(domain:...)`), subagent `tools` and hook matchers then match Claude Code one to one.
   As in Claude Code, a `cd` in `Bash` carries over to the next command while it stays inside the
   project, and `Read` shows notebooks cell by cell and PDFs page by page (PDFs need poppler-utils:

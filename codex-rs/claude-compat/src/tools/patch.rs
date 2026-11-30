@@ -104,6 +104,26 @@ pub fn update_file_patch(path: &str, old: &str, new: &str) -> Option<String> {
     Some(patch)
 }
 
+/// The files an `apply_patch` patch adds, updates or moves a file to, as the patch names
+/// them (relative paths are the working directory's), each once, in the patch's order.
+/// Deleted files are left out.
+pub fn patched_paths(patch: &str) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for line in patch.lines() {
+        let path = ["*** Add File: ", "*** Update File: ", "*** Move to: "]
+            .iter()
+            .find_map(|marker| line.strip_prefix(marker))
+            .map(str::trim);
+        if let Some(path) = path
+            && !path.is_empty()
+            && !paths.iter().any(|known| known == path)
+        {
+            paths.push(path.to_string());
+        }
+    }
+    paths
+}
+
 #[cfg(test)]
 #[path = "patch_tests.rs"]
 mod tests;

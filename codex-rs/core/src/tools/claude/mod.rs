@@ -91,11 +91,14 @@ pub(crate) const OFFERED_TOOLS: &[&str] = &[
 
 /// Replaces Codex tools by Claude Code's in a registry that holds Codex's core tools.
 /// `Bash` is registered by `add_shell_tools` itself, which owns the shell options.
+/// `LSP` replaces no Codex tool and needs none of the others, so it is offered beside
+/// Codex's own tools too, whenever a plugin in use declares a language server.
 pub(crate) fn replace_codex_tools(turn_context: &TurnContext, registry: &mut ToolRegistry) {
+    let mut swap = ToolSwap::new(registry);
     if !enabled(turn_context) {
+        lsp::install(&mut swap, turn_context);
         return;
     }
-    let mut swap = ToolSwap::new(registry);
     read::install(&mut swap);
     write::install(&mut swap);
     edit::install(&mut swap);
@@ -192,19 +195,39 @@ pub(crate) async fn record_after_post_tool_use(invocation: &ToolInvocation) {
 }
 
 /// Run after every tool call, once its `PostToolUse` hooks are done: tells the language
-/// server of a file `Write` or `Edit` changed, and adds to the conversation what the servers
-/// have reported since (see `lsp::after_tool_call`).
+/// servers of the files the call changed (`Write` or `Edit` with the Claude tool set on,
+/// Codex's `apply_patch` with it off), and adds to the conversation what the servers have
+/// reported since (see `lsp::after_tool_call`).
 pub(crate) async fn after_tool_call(invocation: &ToolInvocation) {
-    if !enabled(&invocation.turn) {
-        return;
-    }
-    let edited = match &invocation.payload {
-        ToolPayload::Function { arguments } if invocation.tool_name.is_default_namespace() => {
-            written_file_path(&invocation.tool_name.name, arguments)
+    let edited = if !invocation.tool_name.is_default_namespace() {
+        Vec::new()
+    } else if enabled(&invocation.turn) {
+        match &invocation.payload {
+            ToolPayload::Function { arguments } => {
+                written_file_path(&invocation.tool_name.name, arguments)
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
         }
-        _ => None,
+    } else if invocation.tool_name.name == "apply_patch" {
+        match &invocation.payload {
+            ToolPayload::Custom { input } => codex_claude_compat::tools::patch::patched_paths(input),
+            ToolPayload::Function { arguments } => {
+                serde_json::from_str::<serde_json::Value>(arguments)
+                    .ok()
+                    .and_then(|arguments| {
+                        let patch = arguments.get("input").or_else(|| arguments.get("patch"))?;
+                        Some(codex_claude_compat::tools::patch::patched_paths(patch.as_str()?))
+                    })
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    } else {
+        Vec::new()
     };
-    lsp::after_tool_call(invocation, edited.as_deref()).await;
+    lsp::after_tool_call(invocation, &edited).await;
 }
 
 /// The `file_path` of a `Write` or `Edit` call, from its arguments.
