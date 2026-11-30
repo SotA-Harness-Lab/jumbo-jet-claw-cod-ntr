@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: test that the entrypoint is built from the jjcn binary
+
 
 from pathlib import Path
 import sys
@@ -14,6 +19,21 @@ from codex_package.targets import TARGET_SPECS
 
 
 class SourceBinariesForTargetTest(unittest.TestCase):
+    def test_entrypoint_is_built_from_the_jjcn_binary(self) -> None:
+        self.assertEqual(
+            source_binaries_for_target(
+                TARGET_SPECS["x86_64-unknown-linux-gnu"],
+                PACKAGE_VARIANTS["codex"],
+                build_entrypoint=True,
+                build_code_mode_host=True,
+                build_exec_server=True,
+                build_bwrap=False,
+                build_codex_command_runner=False,
+                build_codex_windows_sandbox_setup=False,
+            ),
+            ["jjcn", "codex-code-mode-host", "codex-exec-server"],
+        )
+
     def test_macos_package_with_prebuilt_entrypoint_builds_nothing(self) -> None:
         self.assertEqual(
             source_binaries_for_target(

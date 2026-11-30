@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: build the entrypoint from the jjcn binary
+
 """Supported package targets and default binary discovery."""
 
 import os
@@ -55,7 +60,8 @@ class PackageInputs:
 PACKAGE_VARIANTS: dict[str, PackageVariant] = {
     "codex": PackageVariant(
         name="codex",
-        cargo_bin="codex",
+        # Cargo's binary is `jjcn`; inside the package the entrypoint keeps the name `codex`.
+        cargo_bin="jjcn",
         executable_stem="codex",
     ),
     "codex-app-server": PackageVariant(
