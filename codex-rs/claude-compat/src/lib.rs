@@ -74,6 +74,7 @@ pub use mod_config::HooksModConfig;
 pub use mod_config::MOD_CONFIG_FILE;
 pub use mod_config::ModConfig;
 pub use mod_config::UiModConfig;
+pub use mod_config::VersionModConfig;
 pub use permissions::MAX_LINK_DEPTH;
 pub use permissions::PermissionRule;
 pub use permissions::PermissionRules;

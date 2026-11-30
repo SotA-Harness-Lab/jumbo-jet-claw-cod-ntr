@@ -156,6 +156,16 @@ pub(crate) fn init(configured: Option<&str>) {
     });
 }
 
+/// Selects the language as the fork's settings give it. `CCN_LANGUAGE` comes first, so a test
+/// run reads the same on a machine of any language.
+pub(crate) fn init_from_settings(mod_config: &codex_claude_compat::ModConfig) {
+    let language = std::env::var("CCN_LANGUAGE")
+        .ok()
+        .filter(|tag| !tag.is_empty())
+        .or_else(|| mod_config.ui.language.clone());
+    init(language.as_deref());
+}
+
 fn catalog() -> Option<&'static Catalog> {
     CATALOG.get()?.as_ref()
 }

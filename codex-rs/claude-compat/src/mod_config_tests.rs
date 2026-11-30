@@ -10,6 +10,7 @@ use super::ClaudePluginsModConfig;
 use super::MOD_CONFIG_FILE;
 use super::ModConfig;
 use super::UiModConfig;
+use super::VersionModConfig;
 
 #[test]
 fn parses_every_key() {
@@ -23,6 +24,10 @@ enable = ["claude-hud@claude-hud", "other@m"]
 
 [ui]
 language = "zh-CN"
+
+[version]
+override = "0.170.0"
+upstream = "0.171.0"
 "#,
     )
     .expect("parse");
@@ -38,6 +43,10 @@ language = "zh-CN"
             },
             ui: UiModConfig {
                 language: Some("zh-CN".to_string()),
+            },
+            version: VersionModConfig {
+                override_version: Some("0.170.0".to_string()),
+                upstream: Some("0.171.0".to_string()),
             },
             ..Default::default()
         }
@@ -156,4 +165,27 @@ fn a_hook_s_claude_model_is_mapped_by_name_or_by_part_of_it() {
     assert_eq!(hooks.model_for(Some("gemini-default-x")), None);
     assert_eq!(ModConfig::default().hooks.model_for(Some("haiku")), None);
     assert_eq!(ModConfig::default().hooks.model_for(None), None);
+}
+
+#[test]
+fn the_reported_version_is_the_override_and_else_the_upstream() {
+    let both = ModConfig::parse("[version]\noverride = \" 0.170.0 \"\nupstream = \"0.171.0\"\n")
+        .expect("parse")
+        .version;
+    assert_eq!(
+        both,
+        VersionModConfig {
+            override_version: Some(" 0.170.0 ".to_string()),
+            upstream: Some("0.171.0".to_string()),
+        }
+    );
+    assert_eq!(both.reported(), Some("0.170.0"));
+
+    let upstream_only = ModConfig::parse("[version]\noverride = \"\"\nupstream = \"0.171.0\"\n")
+        .expect("parse")
+        .version;
+    assert_eq!(upstream_only.configured_override(), None);
+    assert_eq!(upstream_only.reported(), Some("0.171.0"));
+
+    assert_eq!(VersionModConfig::default().reported(), None);
 }

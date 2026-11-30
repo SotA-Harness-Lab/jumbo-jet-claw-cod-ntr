@@ -62,7 +62,7 @@ ClawCod NTR 的设置来自三处。Codex 和 Claude Code 的文件都在原处�
 | --- | --- | --- |
 | **Codex** | `~/.codex/config.toml`（profile、`-c`）、`~/.codex/auth.json` | 程序本身：模型和服务商、推理强度、沙箱和审批、TUI、登录、会话和历史、Codex 自己的插件和插件市场、在这里声明的 MCP 服务器。和 Codex 共用。 |
 | **Claude Code** | `~/.claude/` 和项目的 `.claude/`、`CLAUDE.md`、`~/.claude.json`、`.mcp.json` | 你为 Claude Code 准备的东西：说明和规则、skill 和命令、hook、权限规则、`env`、子代理、MCP 服务器、在 Claude Code 里启用的插件、自动记忆。`config.toml` 没设推理强度时，用 `effortLevel` 作默认值。 |
-| **ClawCod NTR** | `~/.codex/ccn-config.toml` | 只有这个 fork 才有的：Claude Code 的工具集（`[claude] tools`）、被判为不兼容但仍要用的插件（`[claude.plugins]`）、在 hook 和子代理里代替 Claude 模型的 Codex 模型（`[hooks.models]`）、界面语言（`[ui]`）。 |
+| **ClawCod NTR** | `~/.codex/ccn-config.toml` | 只有这个 fork 才有的：Claude Code 的工具集（`[claude] tools`）、被判为不兼容但仍要用的插件（`[claude.plugins]`）、在 hook 和子代理里代替 Claude 模型的 Codex 模型（`[hooks.models]`）、界面语言（`[ui]`）、向服务端报告的 Codex 版本号（`[version]`）。 |
 
 fork 自己的环境变量以 `CCN_` 开头。它的后台服务是自己的一份，和 Codex 的分开（`~/.codex/ccn-app-server-daemon`），登录和会话则共用。`ccn-config.toml` 的每个键见 [Claude Code compatibility](../docs/claude-compat.md#the-forks-own-settings-ccn-configtoml)。
 

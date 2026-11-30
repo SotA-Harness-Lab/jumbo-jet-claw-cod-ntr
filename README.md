@@ -81,7 +81,7 @@ are; nothing is copied between them.
 | --- | --- | --- |
 | **Codex** | `~/.codex/config.toml` (profiles, `-c`), `~/.codex/auth.json` | The program itself: model and provider, reasoning effort, sandbox and approvals, the TUI, sign-in, sessions and history, Codex's own plugins and marketplaces, the MCP servers declared there. Shared with Codex. |
 | **Claude Code** | `~/.claude/` and a project's `.claude/`, `CLAUDE.md`, `~/.claude.json`, `.mcp.json` | What you set up for Claude Code: instructions and rules, skills and commands, hooks, permission rules, `env`, subagents, MCP servers, the plugins enabled in Claude Code, auto memory. `effortLevel` is the default reasoning effort when `config.toml` sets none. |
-| **ClawCod NTR** | `~/.codex/ccn-config.toml` | What only this fork has: Claude Code's tool set (`[claude] tools`), plugins to use although found incompatible (`[claude.plugins]`), the Codex models that stand in for Claude models in hooks and subagents (`[hooks.models]`), the interface language (`[ui]`). |
+| **ClawCod NTR** | `~/.codex/ccn-config.toml` | What only this fork has: Claude Code's tool set (`[claude] tools`), plugins to use although found incompatible (`[claude.plugins]`), the Codex models that stand in for Claude models in hooks and subagents (`[hooks.models]`), the interface language (`[ui]`), the Codex version reported to the service (`[version]`). |
 
 Environment variables of the fork start with `CCN_`. Its background server is its own, apart from
 Codex's (`~/.codex/ccn-app-server-daemon`), while sign-in and sessions are shared. Every key of

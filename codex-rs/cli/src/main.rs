@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration; read Claude Code's configuration in place; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration; read Claude Code's configuration in place; renamed the program; settle the version reported to the service at startup
 
 use clap::Args;
 use clap::CommandFactory;
@@ -1120,6 +1120,13 @@ async fn dispatch_cli(
     reject_root_strict_config_for_subcommand(root_strict_config, &subcommand)?;
     if let Some(subcommand) = subcommand.as_ref() {
         profile_v2_for_subcommand(&interactive, subcommand)?;
+    }
+
+    // Before the configuration is loaded: the OpenAI provider's headers carry the version.
+    if reports_client_version(&subcommand)
+        && let Ok(codex_home) = find_codex_home()
+    {
+        codex_tui::reported_version::resolve_at_startup(codex_home.as_path()).await;
     }
 
     let launch_tui = move |interactive, remote, auth_token_env, arg0_paths| async move {
@@ -2403,6 +2410,22 @@ fn reject_root_strict_config_for_subcommand(
             reject_strict_config_for_unsupported_subcommand(strict_config, subcommand_name)
         }
         None => Ok(()),
+    }
+}
+
+/// Whether the command talks to the model service, and so needs the version it reports settled
+/// first (`[version]` of `ccn-config.toml`).
+fn reports_client_version(subcommand: &Option<Subcommand>) -> bool {
+    match subcommand {
+        None
+        | Some(Subcommand::Agents(_))
+        | Some(Subcommand::Exec(_))
+        | Some(Subcommand::Review(_))
+        | Some(Subcommand::Resume(_))
+        | Some(Subcommand::Fork(_))
+        | Some(Subcommand::Debug(_)) => true,
+        Some(Subcommand::AppServer(app_server)) => app_server.subcommand.is_none(),
+        Some(_) => false,
     }
 }
 
