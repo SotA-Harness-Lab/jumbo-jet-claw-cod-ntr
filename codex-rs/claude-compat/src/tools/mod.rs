@@ -15,6 +15,7 @@ pub mod edit;
 pub mod glob;
 pub mod grep;
 pub mod input;
+pub mod lsp;
 pub mod notebook;
 pub mod patch;
 pub mod read;
@@ -50,6 +51,9 @@ pub const WEB_FETCH: &str = "WebFetch";
 pub const ASK_USER_QUESTION: &str = "AskUserQuestion";
 /// Claude Code's tool for invoking a skill.
 pub const SKILL: &str = "Skill";
+
+/// Claude Code's name of its code intelligence tool.
+pub const LSP: &str = "LSP";
 
 /// Wraps a message the way Claude Code reports an input it rejects before running the tool.
 pub fn tool_use_error(message: &str) -> String {

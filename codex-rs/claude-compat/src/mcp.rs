@@ -307,6 +307,12 @@ fn expand_env_with(
     }
 }
 
+/// `text` with `${VAR}` and `${VAR:-default}` expanded as in `.mcp.json`, for the settings of
+/// a plugin's LSP server.
+pub(crate) fn expand_env_text(text: &str, env: &dyn Fn(&str) -> Option<String>) -> String {
+    expand_text(text, env, /*credentials_empty*/ false)
+}
+
 /// Expands `${VAR}` and `${VAR:-default}`; a missing variable without a default stays as
 /// written, as in Claude Code.
 fn expand_text(

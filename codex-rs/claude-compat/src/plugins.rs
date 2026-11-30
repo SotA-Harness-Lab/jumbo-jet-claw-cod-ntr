@@ -245,8 +245,7 @@ fn keep_only_disabled_plugins(settings: &mut Value) {
 /// in Codex it could misbehave or change things wrongly:
 ///
 /// - its manifest or its conventional files declare a component Codex has no counterpart for:
-///   output styles (`outputStyles`, `output-styles/`), LSP servers (`lspServers`, `.lsp.json`)
-///   or channels (`channels`);
+///   output styles (`outputStyles`, `output-styles/`) or channels (`channels`);
 /// - or one of its files configures Claude Code's own interface: a file under `commands/`,
 ///   `agents/`, `skills/`, `hooks/` or `scripts/` (or a path the manifest declares for the first
 ///   four), README files and hidden or `node_modules` directories left out, that names one of
@@ -265,11 +264,6 @@ pub fn incompatibility(root: &Path) -> Option<String> {
     };
     for (present, component) in [
         (output_styles, "output styles"),
-        (
-            root.join(".lsp.json").is_file()
-                || field("lspServers").is_some_and(|declared| declared_present(declared, root)),
-            "LSP servers",
-        ),
         (
             field("channels").is_some_and(|declared| declared_present(declared, root)),
             "channels",

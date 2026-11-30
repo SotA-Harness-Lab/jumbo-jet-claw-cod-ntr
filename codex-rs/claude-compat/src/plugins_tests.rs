@@ -354,8 +354,9 @@ fn interface_components_are_incompatible() {
     };
     assert_eq!(incompatibility(&styles), reason("output styles"));
     assert_eq!(incompatibility(&declared_styles), reason("output styles"));
-    assert_eq!(incompatibility(&lsp), reason("LSP servers"));
-    assert_eq!(incompatibility(&lsp_file), reason("LSP servers"));
+    // Language servers are run for the `LSP` tool, so a plugin may declare them.
+    assert_eq!(incompatibility(&lsp), None);
+    assert_eq!(incompatibility(&lsp_file), None);
     assert_eq!(incompatibility(&channels), reason("channels"));
 }
 
@@ -370,10 +371,10 @@ fn applicable_plugins_disable_incompatible_ones_unless_enabled() {
     write(&commands.join("commands/run.md"), "");
     let hud = tmp.path().join("hud");
     write_claude_hud(&hud);
-    let lsp = tmp.path().join("lsp");
+    let channels = tmp.path().join("channels");
     write(
-        &lsp.join(".claude-plugin/plugin.json"),
-        r#"{"name": "lsp", "lspServers": {"rust": {"command": "rust-analyzer"}}}"#,
+        &channels.join(".claude-plugin/plugin.json"),
+        r#"{"name": "channels", "channels": [{"server": "telegram"}]}"#,
     );
     let no_manifest = tmp.path().join("no-manifest");
     write(&no_manifest.join("hooks/hooks.json"), r#"{"hooks": {}}"#);
@@ -385,7 +386,7 @@ fn applicable_plugins_disable_incompatible_ones_unless_enabled() {
     let plugins = vec![
         plugin("commands@m", &commands),
         plugin("claude-hud@claude-hud", &hud),
-        plugin("lsp@m", &lsp),
+        plugin("channels@m", &channels),
         plugin("no-manifest@m", &no_manifest),
         plugin("gone@m", &tmp.path().join("gone")),
     ];
@@ -409,9 +410,9 @@ fn applicable_plugins_disable_incompatible_ones_unless_enabled() {
                 override_hint("claude-hud@claude-hud")
             ),
             format!(
-                "Claude Code plugin lsp@m disabled: it declares LSP servers, which Codex does not \
+                "Claude Code plugin channels@m disabled: it declares channels, which Codex does not \
                  have. {}",
-                override_hint("lsp@m")
+                override_hint("channels@m")
             ),
             "Claude Code plugin no-manifest@m skipped: Codex needs a readable .claude-plugin/plugin.json"
                 .to_string(),
@@ -441,7 +442,7 @@ fn a_manifest_with_a_byte_order_mark_is_read() {
     let bom = tmp.path().join("bom");
     write(
         &bom.join(".claude-plugin/plugin.json"),
-        "\u{feff}{\"name\": \"bom\", \"lspServers\": {\"rust\": {\"command\": \"ra\"}}}",
+        "\u{feff}{\"name\": \"bom\", \"channels\": [{\"server\": \"telegram\"}]}",
     );
     let plugin = ClaudePlugin {
         id: "bom@m".to_string(),
@@ -454,7 +455,7 @@ fn a_manifest_with_a_byte_order_mark_is_read() {
     assert_eq!((applicable, warnings), (vec![plugin], Vec::<String>::new()));
     assert_eq!(
         incompatibility(&bom),
-        Some("it declares LSP servers, which Codex does not have".to_string())
+        Some("it declares channels, which Codex does not have".to_string())
     );
 }
 
