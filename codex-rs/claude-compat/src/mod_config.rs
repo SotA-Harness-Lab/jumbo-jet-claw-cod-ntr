@@ -25,6 +25,10 @@
 //! file_checkpoints = true            # keep what edits replace, to put files back on a rewind
 //! continue_unfinished = 3            # how often a turn that stopped before its work was done goes on
 //! unfinished_judge = true            # a model reads the last answer to tell whether work was left
+//!
+//! [version]                          # the Codex version reported to the service
+//! override = "0.171.0"               # set by the user: reported as it is, never updated
+//! upstream = "0.171.0"               # kept by the program: the latest official release
 //! ```
 //!
 //! A missing file means the defaults. A file that does not parse is reported as a startup
@@ -53,6 +57,8 @@ pub struct ModConfig {
     pub ui: UiModConfig,
     /// `[harness]`: how the agent itself works.
     pub harness: HarnessModConfig,
+    /// `[version]`: the Codex version reported to the service.
+    pub version: VersionModConfig,
 }
 
 /// `[harness]` of `ccn-config.toml`.
@@ -90,6 +96,41 @@ pub struct HarnessModConfig {
     /// it stopped with work left that it could have done itself. On when left out; nothing
     /// is judged while `continue_unfinished` is `0`.
     pub unfinished_judge: Option<bool>,
+}
+
+/// `[version]` of `ccn-config.toml`: the Codex version this program reports to the service, in
+/// place of its own. A build from source has version `0.0.0`, which the service refuses.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct VersionModConfig {
+    /// `override`: the version the user wants reported. While it is set, it is reported as it
+    /// is and the program does not look for the latest release.
+    #[serde(rename = "override")]
+    pub override_version: Option<String>,
+    /// `upstream`: the latest official Codex release, which the program looks up
+    /// and writes here itself. Reported when `override` is not set.
+    pub upstream: Option<String>,
+}
+
+impl VersionModConfig {
+    /// `override`, when it is set to something.
+    pub fn configured_override(&self) -> Option<&str> {
+        non_empty(self.override_version.as_deref())
+    }
+
+    /// `upstream`, when it is set to something.
+    pub fn recorded_upstream(&self) -> Option<&str> {
+        non_empty(self.upstream.as_deref())
+    }
+
+    /// The version to report: `override`, or else `upstream`. `None` leaves the build's own.
+    pub fn reported(&self) -> Option<&str> {
+        self.configured_override().or(self.recorded_upstream())
+    }
+}
+
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
 }
 
 /// `[hooks]` of `ccn-config.toml`.

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code;
+// added the version reported to the service
 
 use url::Host;
 use url::Url;
@@ -19,6 +20,7 @@ mod network_policy;
 mod openai_endpoints;
 mod openai_headers;
 mod outbound_proxy;
+mod reported_version;
 mod request;
 mod request_builder;
 mod request_draft;
@@ -73,6 +75,8 @@ pub use crate::outbound_proxy::RouteFailureClass;
 pub use crate::outbound_proxy::cache_system_proxy_route_for_test;
 #[cfg(target_os = "macos")]
 pub use crate::outbound_proxy::macos_system_proxy_configuration;
+pub use crate::reported_version::reported_client_version;
+pub use crate::reported_version::set_reported_client_version;
 pub use crate::request::EncodedJsonBody;
 pub use crate::request::PreparedRequestBody;
 pub use crate::request::Request;

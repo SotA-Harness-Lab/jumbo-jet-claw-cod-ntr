@@ -103,6 +103,13 @@ enable = []
 [ui]
 # The TUI's language, a BCP 47 tag ("en", "zh-CN"); the system's language when left out.
 # language = "zh-CN"
+
+[version]
+# The Codex version reported to the service (see "The version reported to the service").
+# Set `override` to have that version reported as it is; the program then looks nothing up.
+# override = "0.171.0"
+# The latest official Codex release. The program writes this key itself.
+# upstream = "0.171.0"
 ```
 
 | Key | Type | Default | Effect |
@@ -111,10 +118,33 @@ enable = []
 | `claude.plugins.enable` | list of strings | `[]` | Claude Code plugins used even when found incompatible |
 | `hooks.models` | table of strings | empty | Claude model name, or part of one, to the Codex model that judges `prompt` and `agent` hooks naming it and runs subagents naming it; `default` for hooks naming none |
 | `ui.language` | string | the system's | The TUI's language: Simplified Chinese (`zh-CN`) or English; a language without a translation is English |
+| `version.override` | string | not set | The Codex version reported to the service, as it is; while set, the latest release is not looked up |
+| `version.upstream` | string | not set | The latest official Codex release, written by the program itself and reported when `version.override` is not set |
 
 The TUI reads `ui.language` once, when it starts; the environment variable `CCN_LANGUAGE`, when set, comes before it
 (the tests that drive the program are run with `CCN_LANGUAGE=en-US`, as `just test` does, since they look for English text). `CCN_CLAUDE_COMPAT=0` overrides the `claude` keys: with it, neither the Claude tool set nor Claude Code's
 plugins are used.
+
+### The version reported to the service
+
+Codex tells the service its version with every request, and the service decides by it which models
+the program may use. A build from source has the version `0.0.0`, which the service refuses for a
+ChatGPT account ("The '<model>' model is not supported when using Codex with a ChatGPT account").
+So the version reported is taken from `[version]`, when the program starts:
+
+- `override`, when set, is reported as it is, and nothing is looked up.
+- Otherwise `upstream` is reported. At every start from a terminal the program looks up the latest
+  official Codex release in the background (the `latest` tag of the npm package `@openai/codex`)
+  and writes it to `upstream`, leaving the rest of the file as it is, so the next start reports it
+  and nobody waits. A start with nobody at it (`ccn exec` in a script, the background server)
+  reports what `upstream` says and looks nothing up.
+- With neither set, the build's own version is reported, and the lookup is made at any start. When
+  the build's version is `0.0.0`, the program asks whether to wait for the lookup: wait, and this
+  start reports the release found; don't, and it goes on as `0.0.0` while the lookup records the
+  release for the next start. A start with nobody to ask waits, for 15 seconds at most.
+
+The version is settled once for each process: a background server already running keeps the one it
+started with until it is restarted. The version the program shows as its own does not change.
 
 ## What is read
 
