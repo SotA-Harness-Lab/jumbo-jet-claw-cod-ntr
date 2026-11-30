@@ -144,7 +144,8 @@ So the version reported is taken from `[version]`, when the program starts:
   release for the next start. A start with nobody to ask waits, for 15 seconds at most.
 
 The version is settled once for each process: a background server already running keeps the one it
-started with until it is restarted. The version the program shows as its own does not change.
+started with until it is restarted. The TUI's header shows the version reported; `ccn --version`
+and the version checks between the CLI and the background server keep the build's own.
 
 ## What is read
 
