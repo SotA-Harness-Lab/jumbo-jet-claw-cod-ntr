@@ -3417,6 +3417,7 @@
     "{name} is recommended for better performance and reliability.": "推荐使用 { $name }，性能与可靠性更好。",
     "{name} plugin installed.": "已安装 { $name } 个插件。",
     "{name} {percentage}%": "{ $name } { $percentage }%",
+    "{own}, reporting {reported}": "{ $own }，上报 { $reported }",
     "{percent}% context left": "剩余上下文 { $percent }%",
     "{percent}% left": "剩余 { $percent }%",
     "{prefix} Please open an issue using the following URL:": "{ $prefix } 请使用以下 URL 打开 issue：",
