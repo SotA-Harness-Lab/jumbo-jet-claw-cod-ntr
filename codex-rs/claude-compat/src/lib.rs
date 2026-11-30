@@ -13,6 +13,7 @@ pub mod file_history;
 mod hook_condition;
 mod instruction_excludes;
 mod instructions;
+pub mod lsp;
 mod markdown;
 mod mcp;
 mod memory;

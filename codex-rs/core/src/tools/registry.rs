@@ -1084,6 +1084,9 @@ impl ToolRegistry {
             .or_cancel_tool(&cancellation_token)
             .await?;
         }
+        crate::tools::claude::after_tool_call(&invocation)
+            .or_cancel_tool(&cancellation_token)
+            .await?;
         if let (Some(error), Some((tool_name, tool_use_id, tool_input))) =
             (claude_tool_failure, claude_failure_target)
         {

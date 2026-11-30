@@ -23,6 +23,7 @@ mod file_state;
 mod files;
 mod glob;
 mod grep;
+mod lsp;
 mod output;
 mod permissions;
 mod read;
@@ -105,6 +106,7 @@ pub(crate) fn replace_codex_tools(turn_context: &TurnContext, registry: &mut Too
     ask_user_question::install(&mut swap);
     agent::install(&mut swap, turn_context);
     skill::install(&mut swap);
+    lsp::install(&mut swap, turn_context);
 }
 
 /// Replaces Codex's standalone search (`web.run`) by `WebSearch`. Extension tools, that
@@ -187,6 +189,22 @@ pub(crate) async fn record_after_post_tool_use(invocation: &ToolInvocation) {
     if let Ok(target) = files::FileTarget::resolve(invocation, &file_path) {
         target.record_written(invocation).await;
     }
+}
+
+/// Run after every tool call, once its `PostToolUse` hooks are done: tells the language
+/// server of a file `Write` or `Edit` changed, and adds to the conversation what the servers
+/// have reported since (see `lsp::after_tool_call`).
+pub(crate) async fn after_tool_call(invocation: &ToolInvocation) {
+    if !enabled(&invocation.turn) {
+        return;
+    }
+    let edited = match &invocation.payload {
+        ToolPayload::Function { arguments } if invocation.tool_name.is_default_namespace() => {
+            written_file_path(&invocation.tool_name.name, arguments)
+        }
+        _ => None,
+    };
+    lsp::after_tool_call(invocation, edited.as_deref()).await;
 }
 
 /// The `file_path` of a `Write` or `Edit` call, from its arguments.
