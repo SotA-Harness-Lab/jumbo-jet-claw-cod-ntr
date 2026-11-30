@@ -5,6 +5,7 @@ use pretty_assertions::assert_eq;
 
 use super::add_file_patch;
 use super::is_patchable_path;
+use super::patched_paths;
 use super::split_lines;
 use super::update_file_patch;
 
@@ -71,4 +72,14 @@ fn paths_with_line_breaks_or_edge_spaces_are_refused() {
     assert!(is_patchable_path("/w/a b.txt"));
     assert!(!is_patchable_path("/w/a\nb"));
     assert!(!is_patchable_path("/w/a "));
+}
+
+#[test]
+fn patched_paths_are_the_files_a_patch_leaves_changed() {
+    let patch = "*** Begin Patch\n*** Add File: src/new.rs\n+fn f() {}\n*** Update File: /abs/old.rs\n*** Move to: src/renamed.rs\n@@\n-a\n+b\n*** Delete File: gone.rs\n*** Update File: src/new.rs\n@@\n-x\n+y\n*** End Patch\n";
+    assert_eq!(
+        patched_paths(patch),
+        vec!["src/new.rs", "/abs/old.rs", "src/renamed.rs"]
+    );
+    assert_eq!(patched_paths("no patch"), Vec::<String>::new());
 }

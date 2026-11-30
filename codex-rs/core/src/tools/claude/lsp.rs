@@ -11,8 +11,13 @@
 //! `Read` rules decide about it. The servers run on this machine, so the tool refuses a file
 //! of a remote environment.
 //!
+//! The tool needs none of the other Claude tools, so it is offered with the Claude tool set
+//! off too, beside Codex's own tools; Claude Code's permission rules are then not read, as
+//! for every tool.
+//!
 //! As in Claude Code, the model is also told what a server reports about a file after an
-//! edit of it: `Write` and `Edit` tell the file's server of the edit, and what the servers
+//! edit of it: `Write` and `Edit` (Codex's `apply_patch` with the Claude tool set off) tell
+//! the file's server of the edit, and what the servers
 //! have reported since is added to the conversation after the next tool call (see
 //! [`after_tool_call`]).
 
@@ -57,7 +62,8 @@ use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 
 /// Offers `LSP` when a plugin in use declares a language server, as Claude Code keeps the
-/// tool inactive until one is installed. It replaces no Codex tool.
+/// tool inactive until one is installed, with the Claude tool set on or off. It replaces no
+/// Codex tool.
 pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
     let servers = declared_servers(turn_context);
     if !servers.is_empty() {
@@ -137,22 +143,26 @@ fn session_servers(
 }
 
 /// Run after every call of a Claude tool, once its `PostToolUse` hooks are done (a hook may
-/// have formatted the file). `edited` is the `file_path` of a `Write` or `Edit` call: the
-/// file's server is told of the edit, in the background, since a server may take long to
+/// have formatted the file). `edited` holds the files the call changed (the `file_path` of
+/// a `Write` or `Edit` call, the files of an `apply_patch` call): each file's server is told
+/// of the edit, in the background, since a server may take long to
 /// start. Then what the servers reported since the last call is added to the conversation in
 /// Claude Code's words. A report usually comes after the edit's own result has gone to the
 /// model, so the model is told of it after its next tool call, as Claude Code tells it with
 /// the next request.
-pub(super) async fn after_tool_call(invocation: &ToolInvocation, edited: Option<&str>) {
+pub(super) async fn after_tool_call(invocation: &ToolInvocation, edited: &[String]) {
     let servers = declared_servers(&invocation.turn);
     if servers.is_empty() {
         return;
     }
     let manager = session_servers(invocation, &servers);
-    if let Some(file_path) = edited
-        && let Ok(target) = FileTarget::resolve(invocation, file_path)
-        && !target.environment.environment().is_remote()
-    {
+    for file_path in edited {
+        let Ok(target) = FileTarget::resolve(invocation, file_path) else {
+            continue;
+        };
+        if target.environment.environment().is_remote() {
+            continue;
+        }
         let path = PathBuf::from(target.native_path());
         let manager = Arc::clone(&manager);
         tokio::spawn(async move { manager.file_edited(&path).await });
