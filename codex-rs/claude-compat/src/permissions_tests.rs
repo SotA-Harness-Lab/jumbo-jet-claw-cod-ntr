@@ -1512,3 +1512,31 @@ fn granted_allow_rules_allow_what_no_deny_or_ask_rule_holds_back() {
     );
     assert_eq!(read(&rules, "/work/project/a.rs"), allow("Read"));
 }
+
+#[test]
+fn agent_type_rules_only_deny() {
+    let rules = local_rules(
+        &["Agent(reviewer)"],
+        &["Agent(planner)"],
+        &["Agent(Explore)"],
+    );
+    let agent = |kind| rules.evaluate_with_arguments("Agent", ToolInput::Content(kind), None);
+    assert_eq!(agent("reviewer"), RuleVerdict::NoMatch);
+    assert_eq!(agent("planner"), RuleVerdict::NoMatch);
+    assert!(matches!(agent("Explore"), RuleVerdict::Deny { .. }));
+}
+
+#[test]
+fn a_rule_for_a_server_reaches_only_that_server_s_registered_tools() {
+    crate::register_mcp_tool_server("mcp__docs__team__search", "docs__team");
+    let rules = local_rules(&[], &[], &["mcp__docs"]);
+    assert_eq!(
+        rules.evaluate("mcp__docs__team__search", ToolInput::Tool),
+        RuleVerdict::NoMatch
+    );
+    let rules = local_rules(&[], &[], &["mcp__docs__team"]);
+    assert!(matches!(
+        rules.evaluate("mcp__docs__team__search", ToolInput::Tool),
+        RuleVerdict::Deny { .. }
+    ));
+}

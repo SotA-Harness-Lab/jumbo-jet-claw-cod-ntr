@@ -99,7 +99,13 @@ async fn post(hook: &HttpHook, input_json: &str) -> Result<String, String> {
         .map_err(|err| format!("invalid HTTP hook URL {}: {err}", hook.url))?;
 
     let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
-    if !proxy_in_use() {
+    // A host `NO_PROXY` exempts is reached directly, so it is checked as without a proxy, as
+    // Claude Code checks it.
+    let bypass = proxy_in_use() && bypasses_proxy(&url, no_proxy().as_deref());
+    if bypass {
+        builder = builder.no_proxy();
+    }
+    if !proxy_in_use() || bypass {
         // The address checked is the one connected to, so that a name cannot resolve to an
         // allowed address here and to a private one for the request.
         let (host, address) = guarded_address(&url).await?;
@@ -164,6 +170,48 @@ fn proxy_in_use() -> bool {
     ]
     .iter()
     .any(|name| std::env::var(name).is_ok_and(|value| !value.trim().is_empty()))
+}
+
+/// `no_proxy`, or else `NO_PROXY`, as Claude Code reads them.
+fn no_proxy() -> Option<String> {
+    ["no_proxy", "NO_PROXY"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+}
+
+/// Whether `no_proxy` exempts `url` from the proxy, by Claude Code's rules: `*` for every
+/// host; entries separated by commas or spaces, each a host and port (`example.com:8080`), a
+/// domain with a leading dot that also covers its subdomains (`.example.com`), or a host or
+/// address that must match exactly; case is ignored.
+pub(crate) fn bypasses_proxy(url: &reqwest::Url, no_proxy: Option<&str>) -> bool {
+    let Some(no_proxy) = no_proxy else {
+        return false;
+    };
+    if no_proxy == "*" {
+        return true;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    let port = url
+        .port()
+        .map(|port| port.to_string())
+        .unwrap_or_else(|| if url.scheme() == "https" { "443" } else { "80" }.to_string());
+    let host_with_port = format!("{host}:{port}");
+    no_proxy
+        .split([',', ' ', '\t', '\n'])
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| {
+            let entry = entry.trim().to_ascii_lowercase();
+            if entry.contains(':') {
+                host_with_port == entry
+            } else if let Some(domain) = entry.strip_prefix('.') {
+                host == domain || host.ends_with(&entry)
+            } else {
+                host == entry
+            }
+        })
 }
 
 /// The host of `url` and one address of it that an `http` hook may reach.

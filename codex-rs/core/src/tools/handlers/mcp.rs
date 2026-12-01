@@ -157,7 +157,9 @@ impl McpHandler {
 
     pub(crate) fn hook_tool_name_for(tool_info: &ToolInfo) -> HookToolName {
         let name = tool_info.canonical_tool_name();
-        HookToolName::new(ensure_mcp_prefix(&join_tool_name(&name)))
+        let hook_name = ensure_mcp_prefix(&join_tool_name(&name));
+        codex_claude_compat::register_mcp_tool_server(&hook_name, tool_info.server_name());
+        HookToolName::new(hook_name)
     }
 }
 

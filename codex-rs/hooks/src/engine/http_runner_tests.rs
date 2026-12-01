@@ -114,3 +114,24 @@ fn a_response_is_a_json_object_or_empty() {
     assert!(validate_body("ok").is_err());
     assert!(validate_body("{not json").is_err());
 }
+
+#[test]
+fn no_proxy_follows_claude_code_s_rules() {
+    use super::bypasses_proxy;
+    let url = |text: &str| reqwest::Url::parse(text).expect("url");
+    let api = url("https://api.example.com/hook");
+    assert!(bypasses_proxy(&api, Some("*")));
+    assert!(bypasses_proxy(&api, Some("localhost, .example.com")));
+    assert!(bypasses_proxy(&api, Some("API.example.com")));
+    assert!(bypasses_proxy(&api, Some("api.example.com:443")));
+    assert!(!bypasses_proxy(&api, Some("api.example.com:8080")));
+    assert!(!bypasses_proxy(
+        &url("https://notexample.com/"),
+        Some(".example.com")
+    ));
+    assert!(bypasses_proxy(
+        &url("http://example.com/"),
+        Some(".example.com")
+    ));
+    assert!(!bypasses_proxy(&api, None));
+}

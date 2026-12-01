@@ -174,7 +174,11 @@ impl WriteHandler {
             "type": kind,
             "filePath": args.file_path,
             "content": args.content,
-            "structuredPatch": [],
+            // A new file has no hunks, as in Claude Code.
+            "structuredPatch": match &original {
+                Some(original) => super::structured_patch::structured_patch(original, &args.content),
+                None => serde_json::json!([]),
+            },
             "originalFile": original,
         });
         Ok(boxed_tool_output(ClaudeToolOutput::new(

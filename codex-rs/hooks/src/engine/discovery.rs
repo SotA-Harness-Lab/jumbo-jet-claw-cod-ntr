@@ -1131,6 +1131,32 @@ fn append_matcher_groups(
                     let command = source.env.iter().fold(command, |command, (key, value)| {
                         command.replace(&format!("${{{key}}}"), value)
                     });
+                    // A plugin's command written for a shell may not hold `${user_config.KEY}`:
+                    // newer versions of Claude Code (2.1.207) refuse it as shell injection, the
+                    // value going through `args` or `$CLAUDE_PLUGIN_OPTION_<KEY>` instead.
+                    let has_args = source
+                        .claude
+                        .and_then(|claude| {
+                            claude.options.get(&(
+                                hook_event_name_label(event_name).to_string(),
+                                group_index,
+                                handler_index,
+                            ))
+                        })
+                        .is_some_and(|options| options.args.is_some());
+                    if !has_args
+                        && source.claude.is_some_and(|claude| claude.plugin.is_some())
+                        && command.contains("${user_config.")
+                    {
+                        source.record_load_failure(
+                            format!(
+                                "skipping a hook in {}: its shell command holds ${{user_config.…}}, which Claude Code refuses; pass the value through `args` or $CLAUDE_PLUGIN_OPTION_<KEY>",
+                                source.path.display()
+                            ),
+                            warnings,
+                        );
+                        continue;
+                    }
                     // `${user_config.KEY}` of a Claude Code plugin. A hook that names a
                     // required or undeclared option without a value cannot run, as in Claude
                     // Code.
