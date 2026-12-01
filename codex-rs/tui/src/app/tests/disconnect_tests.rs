@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: /exit and /quit ask to quit from the prompt
+
 //! Offline editing, uncertain submissions, and stale events never consume local work.
 
 use super::*;
@@ -226,7 +231,7 @@ async fn lost_mutation_reply_preserves_work_without_resubmitting() -> Result<()>
         app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Enter.into()))
             .await?;
         let exit = std::iter::from_fn(|| events.try_recv().ok())
-            .find(|event| matches!(event, AppEvent::Exit(_)))
+            .find(|event| matches!(event, AppEvent::ExitFromPrompt))
             .expect("quit command should request exit");
         assert!(matches!(
             app.handle_event(&mut tui, &mut session, exit).await?,
