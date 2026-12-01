@@ -17,7 +17,14 @@ use serde_json::Value;
 use serde_json::json;
 use tempfile::TempDir;
 
+use super::ClaudeOnlyCommon;
 use super::ClaudeOnlyEvent;
+use super::ConfigChangeRequest;
+use super::CwdChangedRequest;
+use super::ElicitationAnswer;
+use super::ElicitationHookRequest;
+use super::ElicitationResultRequest;
+use super::elicitation_answer;
 use super::NotificationRequest;
 use super::PostToolUseFailureRequest;
 use super::StopFailureRequest;
@@ -572,4 +579,172 @@ async fn post_compact_hooks_of_claude_settings_get_the_summary() {
     engine.run_post_compact(request(None)).await;
     let input = read_when_written(&saved).await;
     assert!(input.get("compact_summary").is_none());
+}
+
+fn run_result(exit_code: Option<i32>, stdout: &str) -> HandlerRunResult {
+    HandlerRunResult {
+        structured_content: None,
+        context_metadata: codex_protocol::models::ContentItemMetadata::harness(),
+        started_at: 0,
+        completed_at: 0,
+        duration_ms: 0,
+        exit_code,
+        stdout: stdout.to_string(),
+        stderr: String::new(),
+        error: None,
+    }
+}
+
+#[test]
+fn an_elicitation_decline_wins_and_only_exit_code_zero_answers() {
+    let accept = r#"{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"accept","content":{"username":"alice"}}}"#;
+    let cancel = r#"{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"cancel"}}"#;
+    let block = r#"{"decision":"block","hookSpecificOutput":{"action":"accept"}}"#;
+
+    assert_eq!(
+        elicitation_answer(&[run_result(Some(0), accept)]),
+        Some(ElicitationAnswer::Accept(Some(json!({"username": "alice"}))))
+    );
+    assert_eq!(
+        elicitation_answer(&[run_result(Some(0), accept), run_result(Some(2), "")]),
+        Some(ElicitationAnswer::Decline)
+    );
+    assert_eq!(
+        elicitation_answer(&[run_result(Some(0), block)]),
+        Some(ElicitationAnswer::Decline)
+    );
+    assert_eq!(
+        elicitation_answer(&[run_result(Some(0), cancel)]),
+        Some(ElicitationAnswer::Cancel)
+    );
+    // Output on another exit code, or without an action, leaves the request to the user.
+    assert_eq!(elicitation_answer(&[run_result(Some(1), accept)]), None);
+    assert_eq!(
+        elicitation_answer(&[run_result(
+            Some(0),
+            r#"{"hookSpecificOutput":{"content":{}}}"#
+        )]),
+        None
+    );
+    assert_eq!(elicitation_answer(&[run_result(Some(0), "")]), None);
+}
+
+fn common(tmp: &TempDir, session_id: ThreadId) -> ClaudeOnlyCommon {
+    ClaudeOnlyCommon {
+        session_id,
+        cwd: absolute(tmp.path()),
+        transcript_path: None,
+        permission_mode: "default".to_string(),
+    }
+}
+
+#[tokio::test]
+async fn new_events_get_claude_input_and_decide() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path().display().to_string();
+    let save = |name: &str| format!("cat > '{dir}/{name}.json'");
+    let answer = json!({
+        "hookSpecificOutput": {
+            "hookEventName": "Elicitation",
+            "action": "accept",
+            "content": {"project_key": "DOCS"},
+        }
+    })
+    .to_string();
+    let settings = json!({
+        "hooks": {
+            // A matcher on CwdChanged is ignored, as in Claude Code.
+            "CwdChanged": [{"matcher": "never", "hooks": [
+                {"type": "command", "command": format!(
+                    "{}; echo 'export FROM_CWD_HOOK=1' > \"$CLAUDE_ENV_FILE\"", save("cwd"))}
+            ]}],
+            "ConfigChange": [{"matcher": "project_settings", "hooks": [
+                {"type": "command", "command": format!("{}; exit 2", save("config"))}
+            ]}],
+            "Elicitation": [{"matcher": "issue-tracker", "hooks": [
+                {"type": "command", "command": format!("{}; printf '%s' '{answer}'", save("elicitation"))}
+            ]}],
+            "ElicitationResult": [{"matcher": "issue-tracker", "hooks": [
+                {"type": "command", "command": format!("{}; exit 2", save("result"))}
+            ]}],
+        }
+    });
+    fs::create_dir_all(tmp.path().join("home/.claude")).expect("create");
+    fs::create_dir_all(tmp.path().join("project")).expect("create");
+    fs::write(
+        tmp.path().join("home/.claude/settings.json"),
+        settings.to_string(),
+    )
+    .expect("write settings");
+    let engine = engine(&tmp, /*bypass_hook_trust*/ false);
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    let session_id = ThreadId::new();
+
+    engine
+        .run_cwd_changed(CwdChangedRequest {
+            common: common(&tmp, session_id),
+            old_cwd: absolute(tmp.path()),
+            new_cwd: absolute(&tmp.path().join("project")),
+        })
+        .await;
+    let input = read_when_written(&tmp.path().join("cwd.json")).await;
+    assert_eq!(input["hook_event_name"], "CwdChanged");
+    assert_eq!(input["old_cwd"], json!(dir));
+    assert_eq!(input["new_cwd"], json!(format!("{dir}/project")));
+    let env_file =
+        codex_claude_compat::read_hook_env_dir(&codex_claude_compat::hook_env_dir(
+            &session_id.to_string(),
+        ));
+    assert_eq!(
+        env_file.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+        vec!["FROM_CWD_HOOK"]
+    );
+    codex_claude_compat::clear_cwd_changed_env_files(&session_id.to_string());
+
+    let change = |source: &str| ConfigChangeRequest {
+        common: common(&tmp, session_id),
+        source: source.to_string(),
+        file_path: tmp.path().join("project/.claude/settings.json"),
+    };
+    assert!(engine.run_config_change(change("project_settings")).await);
+    assert_eq!(
+        read_when_written(&tmp.path().join("config.json")).await["source"],
+        "project_settings"
+    );
+    assert!(!engine.run_config_change(change("user_settings")).await);
+
+    let elicitation = |server: &str| ElicitationHookRequest {
+        common: common(&tmp, session_id),
+        mcp_server_name: server.to_string(),
+        message: "Which project?".to_string(),
+        mode: Some("form".to_string()),
+        url: None,
+        elicitation_id: None,
+        requested_schema: Some(json!({"type": "object"})),
+    };
+    assert_eq!(
+        engine.run_elicitation(elicitation("issue-tracker")).await,
+        Some(ElicitationAnswer::Accept(Some(json!({"project_key": "DOCS"}))))
+    );
+    let input = read_when_written(&tmp.path().join("elicitation.json")).await;
+    assert_eq!(input["requested_schema"], json!({"type": "object"}));
+    assert_eq!(input["mode"], "form");
+    assert_eq!(engine.run_elicitation(elicitation("other")).await, None);
+
+    let result = ElicitationResultRequest {
+        common: common(&tmp, session_id),
+        mcp_server_name: "issue-tracker".to_string(),
+        action: "accept".to_string(),
+        content: Some(json!({"project_key": "WEB"})),
+        mode: Some("form".to_string()),
+        elicitation_id: None,
+    };
+    assert_eq!(
+        engine.run_elicitation_result(result).await,
+        Some(ElicitationAnswer::Decline)
+    );
+    assert_eq!(
+        read_when_written(&tmp.path().join("result.json")).await["content"],
+        json!({"project_key": "WEB"})
+    );
 }

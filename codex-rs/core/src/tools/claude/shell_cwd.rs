@@ -108,9 +108,8 @@ impl Tracking {
         Some((directory, file))
     }
 
-    /// Records where a command that succeeded ended (`reported`, its `pwd -P`). Returns the
-    /// message for the model when the command ended outside the project.
-    pub(super) fn finish(&self, session: &Session, reported: &str) -> Option<String> {
+    /// Records where a command that succeeded ended (`reported`, its `pwd -P`).
+    pub(super) fn finish(&self, session: &Session, reported: &str) -> Finished {
         let project_display = self.project.as_path().display().to_string();
         let reported = Path::new(reported);
         let physical_project = std::fs::canonicalize(self.project.as_path()).ok();
@@ -121,11 +120,13 @@ impl Tracking {
             reported,
         ) {
             // Calls run side by side: one that did not move must not undo another's `cd`.
-            NextCwd::Unchanged => return None,
+            NextCwd::Unchanged => return Finished::default(),
             NextCwd::Project => (None, false),
             NextCwd::Carry(cwd) => (AbsolutePathBuf::from_absolute_path(&cwd).ok(), false),
             NextCwd::Reset => (None, true),
         };
+        let old_cwd = self.start.clone().unwrap_or_else(|| self.project.clone());
+        let new_cwd = next.clone().unwrap_or_else(|| self.project.clone());
         *state(session)
             .0
             .lock()
@@ -134,8 +135,21 @@ impl Tracking {
             project: self.project.clone(),
             cwd,
         });
-        reset.then(|| codex_claude_compat::tools::bash::shell_reset_message(&project_display))
+        Finished {
+            reset_message: reset
+                .then(|| codex_claude_compat::tools::bash::shell_reset_message(&project_display)),
+            moved: (old_cwd != new_cwd).then_some((old_cwd, new_cwd)),
+        }
     }
+}
+
+/// What a command's end did to the directory the next one starts in.
+#[derive(Default)]
+pub(super) struct Finished {
+    /// The message for the model when the command ended outside the project.
+    pub(super) reset_message: Option<String>,
+    /// The directory before and after, when it changed (Claude Code's `CwdChanged`).
+    pub(super) moved: Option<(AbsolutePathBuf, AbsolutePathBuf)>,
 }
 
 /// Where the next command starts, after one that started in `start` (the project when

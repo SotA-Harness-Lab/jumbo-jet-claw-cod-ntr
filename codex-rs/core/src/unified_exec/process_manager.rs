@@ -1565,6 +1565,7 @@ impl UnifiedExecProcessManager {
         );
         set_tool_call_id_env_var(&mut env, Some(&context.call_id));
         inject_session_env(&mut env, context.session.session_id());
+        crate::claude_env::apply_settings_env(&context.session, &mut env);
         crate::claude_env::apply_session_start_env(&context.session, &mut env);
         inject_apply_patch_env(&mut env);
         let active_permission_profile = prepared.turn_environment.active_permission_profile();
@@ -1572,6 +1573,7 @@ impl UnifiedExecProcessManager {
         let mut env = apply_unified_exec_env(env);
         strip_output_env(&mut env);
         let mut explicit_env_overrides = shell_environment_policy.r#set.clone();
+        crate::claude_env::apply_settings_env(&context.session, &mut explicit_env_overrides);
         strip_output_env(&mut explicit_env_overrides);
         let exec_server_env_config = ExecServerEnvConfig {
             policy: exec_env_policy_from_shell_policy(shell_environment_policy),

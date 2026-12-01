@@ -354,6 +354,24 @@ impl ExecPolicyManager {
         self.policy.load_full()
     }
 
+    /// Reads the rules again with Claude Code's Bash rules as its settings files have them now,
+    /// when one of those files changed during the session (with the Claude tools off; with them
+    /// on, the tools read Claude Code's rules themselves).
+    pub(crate) async fn reload_with_claude_bash_rules(&self, config_stack: &ConfigLayerStack) {
+        let Ok(_update_guard) = self.update_lock.acquire().await else {
+            return;
+        };
+        match load_exec_policy_with_warning_for(config_stack, /*claude_bash_rules*/ true).await {
+            Ok((policy, warning)) => {
+                if let Some(err) = warning {
+                    tracing::warn!("failed to parse rules: {err}");
+                }
+                self.policy.store(Arc::new(policy));
+            }
+            Err(err) => tracing::warn!("failed to read the rules again: {err}"),
+        }
+    }
+
     pub(crate) fn snapshot(&self) -> (Arc<Policy>, Option<Arc<RequirementsExecPolicy>>) {
         (self.current(), self.source_requirements.clone())
     }

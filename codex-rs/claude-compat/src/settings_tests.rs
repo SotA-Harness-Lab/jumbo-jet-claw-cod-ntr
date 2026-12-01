@@ -10,6 +10,7 @@ use serde_json::json;
 use super::BashPrefixRule;
 use super::PermissionDecision;
 use super::bash_prefix_rules;
+use super::hold_settings_edit;
 use super::local_settings_paths;
 use super::read_settings;
 use super::settings_effort_level;
@@ -298,4 +299,23 @@ fn a_stamp_changes_when_a_settings_file_is_written_created_or_removed() {
 
     std::fs::remove_file(&created).unwrap();
     assert!(settings_stamp(&paths) != after_create);
+}
+
+#[test]
+fn a_held_edit_reads_as_before_until_the_file_changes_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let paths = vec![path.clone()];
+    std::fs::write(&path, "{}").unwrap();
+    let before = settings_stamp(&paths);
+
+    std::fs::write(&path, r#"{"env": {"A": "1"}}"#).unwrap();
+    let edited = settings_stamp(&paths);
+    assert_eq!(before.changed_files(&edited), vec![0]);
+
+    hold_settings_edit(&path, &before, 0);
+    assert_eq!(settings_stamp(&paths), before);
+
+    std::fs::write(&path, r#"{"env": {"A": "22"}}"#).unwrap();
+    assert_eq!(before.changed_files(&settings_stamp(&paths)), vec![0]);
 }

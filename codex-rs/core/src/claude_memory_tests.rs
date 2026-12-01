@@ -14,6 +14,7 @@ use pretty_assertions::assert_eq;
 
 use super::claude_auto_memory;
 use super::claude_auto_memory_for;
+use super::profile_with_writable_memory_dir;
 use super::with_writable_memory_dir;
 
 fn no_env(_: &str) -> Option<String> {
@@ -237,6 +238,34 @@ fn memory_is_writable_where_the_workspace_is() {
     );
     assert_eq!(
         with_writable_memory_dir(&FileSystemSandboxPolicy::unrestricted(), &cwd, &memory_dir),
+        None
+    );
+}
+
+#[test]
+fn a_profile_chosen_later_gets_the_memory_directory_too() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cwd = tmp.path().join("repo");
+    let memory_dir =
+        AbsolutePathBuf::from_absolute_path(tmp.path().join("home/.claude/projects/-repo/memory"))
+            .expect("absolute");
+    fs::create_dir_all(&cwd).unwrap();
+    fs::create_dir_all(memory_dir.as_path()).unwrap();
+    let workspace_write = PermissionProfile::workspace_write_with(
+        &[],
+        NetworkSandboxPolicy::Restricted,
+        /*exclude_tmpdir_env_var*/ true,
+        /*exclude_slash_tmp*/ true,
+    );
+
+    let granted = profile_with_writable_memory_dir(&workspace_write, &cwd, &memory_dir)
+        .expect("memory made writable");
+    let policy = granted.file_system_sandbox_policy();
+    assert!(policy.can_write_local_path_with_cwd(memory_dir.as_path(), &cwd));
+    assert_eq!(granted.network_sandbox_policy(), NetworkSandboxPolicy::Restricted);
+    assert_eq!(granted.enforcement(), workspace_write.enforcement());
+    assert_eq!(
+        profile_with_writable_memory_dir(&granted, &cwd, &memory_dir),
         None
     );
 }

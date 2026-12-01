@@ -411,7 +411,9 @@ fn append_claude_only_handlers(
             } else {
                 HookMatcher::new
             };
-            let matcher = match group.matcher.as_deref().map(compile).transpose() {
+            // A matcher on an event Claude Code does not match against is ignored there.
+            let group_matcher = group.matcher.as_deref().filter(|_| event.has_matcher());
+            let matcher = match group_matcher.map(compile).transpose() {
                 Ok(matcher) => matcher,
                 Err(err) => {
                     warnings.push(format!(
