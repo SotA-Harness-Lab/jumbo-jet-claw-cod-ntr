@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added --daemon; a session runs inside the TUI by default
+
 use clap::Args;
 use clap::FromArgMatches;
 use clap::Parser;
@@ -80,9 +85,15 @@ pub struct Cli {
     #[arg(long = "no-alt-screen", default_value_t = false)]
     pub no_alt_screen: bool,
 
-    /// Run without the shared background server, even if it is already running.
+    /// Run without the shared background server, even if it is already running. This is the
+    /// default, as in Claude Code: the session runs inside the TUI and ends with it.
     #[arg(long)]
     pub no_daemon: bool,
+
+    /// Run in the shared background server, started if it is not running, so that work goes on
+    /// after the TUI is closed.
+    #[arg(long, conflicts_with = "no_daemon")]
+    pub daemon: bool,
 
     #[clap(skip)]
     pub config_overrides: CliConfigOverrides,

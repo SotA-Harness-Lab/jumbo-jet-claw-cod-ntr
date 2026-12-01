@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; ran a session inside the TUI unless --daemon is given
 
 //! Orchestrates startup while the provisional composer owns terminal input.
 //!
@@ -18,6 +18,12 @@ pub(super) async fn run_main_inner(
     loader_overrides: LoaderOverrides,
     mut explicit_remote_endpoint: Option<RemoteAppServerEndpoint>,
 ) -> std::io::Result<AppExitInfo> {
+    // As in Claude Code, a session runs inside the TUI and ends with it, unless `--daemon` asks
+    // for the shared background server. The agents overview shows that server's sessions, and a
+    // remote server is the remote's.
+    if !cli.daemon && !cli.agents_overview && explicit_remote_endpoint.is_none() {
+        cli.no_daemon = true;
+    }
     if cli.no_daemon && explicit_remote_endpoint.is_some() {
         return Err(std::io::Error::other(
             "--no-daemon cannot be used with --remote.",

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration; read Claude Code's configuration in place; renamed the program; settle the version reported to the service at startup
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration; read Claude Code's configuration in place; renamed the program; settle the version reported to the service at startup; passed --daemon on to resume and fork
 
 use clap::Args;
 use clap::CommandFactory;
@@ -2792,6 +2792,7 @@ fn merge_interactive_cli_flags(interactive: &mut TuiCli, subcommand_cli: TuiCli)
         web_search,
         no_alt_screen,
         no_daemon,
+        daemon,
         prompt,
         mut config_overrides,
         ..
@@ -2813,6 +2814,7 @@ fn merge_interactive_cli_flags(interactive: &mut TuiCli, subcommand_cli: TuiCli)
     }
     interactive.no_alt_screen |= no_alt_screen;
     interactive.no_daemon |= no_daemon;
+    interactive.daemon |= daemon;
     if strict_config {
         interactive.strict_config = true;
     }
@@ -4038,6 +4040,22 @@ enabled = true
                 ["codex", command, "--last", "--no-daemon"],
             ] {
                 assert!(finalize(&args).no_daemon);
+            }
+        }
+    }
+
+    #[test]
+    fn resume_and_fork_preserve_daemon() {
+        for (command, finalize) in [
+            ("resume", finalize_resume_from_args as fn(&[&str]) -> TuiCli),
+            ("fork", finalize_fork_from_args as fn(&[&str]) -> TuiCli),
+        ] {
+            for args in [
+                ["codex", "--daemon", command, "--last"],
+                ["codex", command, "--last", "--daemon"],
+            ] {
+                let cli = finalize(&args);
+                assert!(cli.daemon && !cli.no_daemon);
             }
         }
     }
