@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code;
+// the detached PTY child daemonizes, since killing a group now reaches its descendants
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -919,11 +920,15 @@ fn assert_pty_shutdown_with_detached_child(
         let marker = "__codex_detached_pid:";
         // The detached child retains the slave descriptors but outlives the
         // original process group. Its alarm bounds a regressed runtime drop.
+        // It daemonizes (its parent exits after setsid), so it is no longer a
+        // descendant of the group, which a kill of the group would reach.
         let script = format!(
             r"import os, select, signal, time, tty
 signal.alarm(10)
 if os.fork() == 0:
     os.setsid()
+    if os.fork() != 0:
+        os._exit(0)
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.alarm(10)
     tty.setraw(0)

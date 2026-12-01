@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: kill and terminate also reach descendants that left the group
+
 //! Process-group helpers shared by pipe/pty and shell command execution.
 //!
 //! This module centralizes the OS-specific pieces that ensure a spawned
@@ -15,6 +20,9 @@
 //!
 //! On macOS, `terminate_process_group` and `kill_process_group` retry denied
 //! group signals against individual members.
+//! `kill_process_group`, `kill_process_group_by_pid` and `terminate_process_group`
+//! also signal the group's descendants that moved to a group of their own
+//! (`timeout`, `setsid`), as `process_tree` finds them.
 //! On non-Unix platforms these helpers are no-ops.
 
 use std::io;
@@ -102,7 +110,9 @@ pub fn kill_process_group_by_pid(pid: u32) -> io::Result<()> {
         return Ok(());
     }
 
+    let outside = crate::process_tree::current_descendants_outside_group(pgid);
     let result = unsafe { libc::killpg(pgid, libc::SIGKILL) };
+    crate::process_tree::signal_processes(&outside, libc::SIGKILL);
     if result == -1 {
         let err = io::Error::last_os_error();
         if err.kind() != ErrorKind::NotFound && err.raw_os_error() != Some(libc::ESRCH) {
@@ -230,7 +240,9 @@ fn signal_process_group_with_member_fallback(
 /// Returns `Ok(true)` when SIGTERM was delivered to an existing group and
 /// `Ok(false)` when the group no longer exists.
 pub fn terminate_process_group(process_group_id: u32) -> io::Result<bool> {
-    signal_process_group_id(process_group_id as libc::pid_t, libc::SIGTERM)
+    signal_group_and_descendants(process_group_id, libc::SIGTERM, |group| {
+        signal_process_group_id(group as libc::pid_t, libc::SIGTERM)
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -238,12 +250,14 @@ pub fn terminate_process_group(process_group_id: u32) -> io::Result<bool> {
 ///
 /// Returns `Ok(true)` when the group or at least one member was signalled.
 pub fn terminate_process_group(process_group_id: u32) -> io::Result<bool> {
-    signal_process_group_with_member_fallback(
-        process_group_id,
-        libc::SIGTERM,
-        signal_process_group_id,
-        signal_process_id,
-    )
+    signal_group_and_descendants(process_group_id, libc::SIGTERM, |group| {
+        signal_process_group_with_member_fallback(
+            group,
+            libc::SIGTERM,
+            signal_process_group_id,
+            signal_process_id,
+        )
+    })
 }
 
 #[cfg(not(unix))]
@@ -267,19 +281,40 @@ pub fn interrupt_process_group(_process_group_id: u32) -> io::Result<()> {
 #[cfg(all(unix, not(target_os = "macos")))]
 /// Kill a specific process group ID (best-effort).
 pub fn kill_process_group(process_group_id: u32) -> io::Result<()> {
-    signal_process_group_id(process_group_id as libc::pid_t, libc::SIGKILL).map(|_| ())
+    signal_group_and_descendants(process_group_id, libc::SIGKILL, |group| {
+        signal_process_group_id(group as libc::pid_t, libc::SIGKILL)
+    })
+    .map(|_| ())
 }
 
 #[cfg(target_os = "macos")]
 /// Kill a specific process group, retrying denied signals against its members (best-effort).
 pub fn kill_process_group(process_group_id: u32) -> io::Result<()> {
-    signal_process_group_with_member_fallback(
-        process_group_id,
-        libc::SIGKILL,
-        signal_process_group_id,
-        signal_process_id,
-    )
+    signal_group_and_descendants(process_group_id, libc::SIGKILL, |group| {
+        signal_process_group_with_member_fallback(
+            group,
+            libc::SIGKILL,
+            signal_process_group_id,
+            signal_process_id,
+        )
+    })
     .map(|_| ())
+}
+
+#[cfg(unix)]
+/// Signal a group with `signal_group`, then its descendants outside it, found before the group is
+/// signalled. Reports what `signal_group` reports.
+fn signal_group_and_descendants(
+    process_group_id: u32,
+    signal: libc::c_int,
+    signal_group: impl FnOnce(u32) -> io::Result<bool>,
+) -> io::Result<bool> {
+    let outside = libc::pid_t::try_from(process_group_id)
+        .map(crate::process_tree::current_descendants_outside_group)
+        .unwrap_or_default();
+    let result = signal_group(process_group_id);
+    crate::process_tree::signal_processes(&outside, signal);
+    result
 }
 
 #[cfg(not(unix))]
