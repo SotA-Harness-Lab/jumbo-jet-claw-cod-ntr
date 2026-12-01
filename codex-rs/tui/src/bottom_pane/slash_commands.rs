@@ -30,6 +30,8 @@ pub(crate) struct SkillCommand {
     pub(crate) description: String,
     /// The skill's `argument-hint`, shown after its name.
     pub(crate) argument_hint: Option<String>,
+    /// The names of the skill's `arguments`, shown in the input for those not typed yet.
+    pub(crate) argument_names: Vec<String>,
 }
 
 /// Whether the user may run `skill` as `/<name>`: not when its frontmatter says

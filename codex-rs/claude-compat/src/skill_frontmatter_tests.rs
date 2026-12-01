@@ -46,6 +46,16 @@ fn the_argument_hint_is_read_as_text() {
 }
 
 #[test]
+fn the_argument_names_are_read_in_order() {
+    let names = |frontmatter: &str| {
+        skill_frontmatter(&format!("---\n{frontmatter}\n---\nBody\n")).argument_names
+    };
+    assert_eq!(names("name: demo"), Vec::<String>::new());
+    assert_eq!(names("arguments: file mode"), vec!["file", "mode"]);
+    assert_eq!(names("arguments: [file, mode]"), vec!["file", "mode"]);
+}
+
+#[test]
 fn paths_are_read_as_a_rule_reads_them() {
     let paths =
         |frontmatter: &str| skill_frontmatter(&format!("---\n{frontmatter}\n---\nBody\n")).paths;

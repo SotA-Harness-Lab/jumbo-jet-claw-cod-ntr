@@ -980,6 +980,7 @@ impl ChatComposer {
                     name: skill.name.clone(),
                     description: skill_description(skill).unwrap_or_default(),
                     argument_hint: frontmatter.argument_hint,
+                    argument_names: frontmatter.argument_names,
                 })
             })
             .collect();
@@ -5048,6 +5049,24 @@ impl ChatComposer {
                         &mut state,
                         Style::default(),
                         &highlights,
+                    );
+                }
+                // A skill's argument hint follows the cursor at the end of `/<name> `.
+                if !options.unfocused
+                    && self.draft.textarea.cursor() == self.draft.textarea.text().len()
+                    && let Some(hint) = self
+                        .slash_input()
+                        .argument_hint(self.draft.textarea.text())
+                    && let Some((x, y)) = self
+                        .draft
+                        .textarea
+                        .cursor_pos_with_state(textarea_rect, *state)
+                {
+                    buf.set_span(
+                        x,
+                        y,
+                        &Span::from(hint).dim(),
+                        textarea_rect.right().saturating_sub(x),
                     );
                 }
             }

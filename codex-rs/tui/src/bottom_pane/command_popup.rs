@@ -734,6 +734,7 @@ mod tests {
             name: name.to_string(),
             description: format!("{name} skill"),
             argument_hint: None,
+            argument_names: Vec::new(),
         };
         let mut popup = CommandPopup::new(CommandPopupFlags::default(), Vec::new())
             .with_skill_commands(vec![skill("zz-deploy"), skill("init-project")]);
@@ -772,6 +773,7 @@ mod tests {
                 name: "zz-deploy".to_string(),
                 description: "Deploy the app".to_string(),
                 argument_hint: Some("<environment>".to_string()),
+                argument_names: Vec::new(),
             }]);
         popup.on_composer_text_change("/zz".to_string());
         let names = popup

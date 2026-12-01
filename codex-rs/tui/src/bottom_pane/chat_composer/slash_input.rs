@@ -222,6 +222,34 @@ impl<'a> SlashInput<'a> {
         find_slash_command(name, self.command_flags, self.service_tier_commands)
     }
 
+    /// What is shown dimmed after the input `text`, as Claude Code shows it: the
+    /// `argument-hint` of the skill `/<name>` once the name and one space are typed, and
+    /// otherwise, while the input ends with a space, the names of the skill's `arguments`
+    /// not typed yet, as `[name] [name]`.
+    pub(super) fn argument_hint(&self, text: &str) -> Option<String> {
+        if !self.enabled || self.is_bash_mode {
+            return None;
+        }
+        let (name, arguments) = text.strip_prefix('/')?.split_once(' ')?;
+        let skill = self.skill_command(name)?;
+        if arguments.is_empty()
+            && let Some(hint) = &skill.argument_hint
+        {
+            return Some(hint.clone());
+        }
+        if skill.argument_names.is_empty() || !text.ends_with(' ') {
+            return None;
+        }
+        let typed = codex_claude_compat::parse_arguments(arguments).len();
+        let remaining: Vec<String> = skill
+            .argument_names
+            .iter()
+            .skip(typed)
+            .map(|name| format!("[{name}]"))
+            .collect();
+        (!remaining.is_empty()).then(|| remaining.join(" "))
+    }
+
     /// The skill `/<name>` invokes, when no command has that name.
     pub(super) fn skill_command(&self, name: &str) -> Option<&'a SkillCommand> {
         find_skill_command(
@@ -848,11 +876,65 @@ mod tests {
             name: "zz-deploy".to_string(),
             description: "Deploy the app".to_string(),
             argument_hint: None,
+            argument_names: Vec::new(),
         }];
         composer.draft.textarea.set_text_clearing_elements(text);
         composer.draft.textarea.set_cursor(text.len());
         composer.sync_popups();
         composer
+    }
+
+    #[test]
+    fn a_skill_shows_its_argument_hint_after_its_name_and_a_space() {
+        let mut composer = composer_with_skill("");
+        composer.skill_commands[0].argument_hint = Some("<environment>".to_string());
+        let hint = |text: &str| composer.slash_input().argument_hint(text);
+        assert_eq!(hint("/zz-deploy "), Some("<environment>".to_string()));
+        assert_eq!(hint("/zz-deploy"), None);
+        assert_eq!(hint("/zz-deploy  "), None);
+        assert_eq!(hint("/zz-deploy prod"), None);
+        assert_eq!(hint("/zz-deploy prod "), None);
+        assert_eq!(hint("/zz-other "), None);
+        assert_eq!(hint(" /zz-deploy "), None);
+    }
+
+    #[test]
+    fn a_skill_shows_the_names_of_the_arguments_still_to_type() {
+        let mut composer = composer_with_skill("");
+        composer.skill_commands[0].argument_names =
+            vec!["environment".to_string(), "tag".to_string()];
+        let hint = |text: &str| composer.slash_input().argument_hint(text);
+        assert_eq!(hint("/zz-deploy "), Some("[environment] [tag]".to_string()));
+        assert_eq!(hint("/zz-deploy prod "), Some("[tag]".to_string()));
+        assert_eq!(hint("/zz-deploy \"my prod\" "), Some("[tag]".to_string()));
+        assert_eq!(hint("/zz-deploy prod"), None);
+        assert_eq!(hint("/zz-deploy prod v1 "), None);
+    }
+
+    #[test]
+    fn the_argument_hint_is_drawn_dimmed_after_the_cursor() {
+        use crate::render::renderable::Renderable;
+        use ratatui::buffer::Buffer;
+        use ratatui::layout::Rect;
+        use ratatui::style::Modifier;
+
+        let mut composer = composer_with_skill("/zz-deploy ");
+        composer.skill_commands[0].argument_hint = Some("<environment>".to_string());
+        let area = Rect::new(0, 0, 60, 6);
+        let mut buf = Buffer::empty(area);
+        composer.render(area, &mut buf);
+        let (row, line) = (0..area.height)
+            .map(|y| {
+                let line: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+                (y, line)
+            })
+            .find(|(_, line)| line.contains("/zz-deploy"))
+            .expect("the input row");
+        assert!(line.contains("/zz-deploy <environment>"), "{line}");
+        let column = line.find('<').expect("the hint") as u16;
+        assert!(buf[(column, row)].modifier.contains(Modifier::DIM));
+        // Nothing of it is part of the text.
+        assert_eq!(composer.draft.textarea.text(), "/zz-deploy ");
     }
 
     #[test]

@@ -19,6 +19,8 @@ pub struct SkillFrontmatter {
     pub user_invocable: bool,
     /// `argument-hint`: what to type after `/<name>`, shown while the name is typed.
     pub argument_hint: Option<String>,
+    /// `arguments`: the names of the skill's arguments, in order.
+    pub argument_names: Vec<String>,
     /// `paths`: the globs of the files that bring the skill up, read as a rule's `paths:`
     /// are. `None` for a skill offered from the start.
     pub paths: Option<Vec<String>>,
@@ -44,6 +46,7 @@ impl Default for SkillFrontmatter {
         Self {
             user_invocable: true,
             argument_hint: None,
+            argument_names: Vec::new(),
             paths: None,
             allowed_tools: Vec::new(),
             disallowed_tools: Vec::new(),
@@ -91,6 +94,7 @@ pub fn skill_frontmatter(contents: &str) -> SkillFrontmatter {
         argument_hint: value
             .get("argument-hint")
             .and_then(|hint| text_value(hint, frontmatter, "argument-hint")),
+        argument_names: crate::skill_invocation::argument_names(frontmatter),
         paths: rule_globs(frontmatter),
         allowed_tools: value
             .get("allowed-tools")

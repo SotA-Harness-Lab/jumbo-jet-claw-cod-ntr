@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: /exit and /quit ask to quit from the prompt
+
 //! Recovery commands remain usable when only the current conversation is unavailable.
 
 use super::active_reconnect::drain_history;
@@ -119,7 +124,7 @@ async fn unavailable_thread_routes_local_and_recovery_commands() -> Result<()> {
                     | ("/subagents", AppEvent::OpenAgentPicker)
                     | ("/raw on", AppEvent::RawOutputModeChanged { enabled: true })
                     | ("/warnings", AppEvent::OpenWarnings)
-                    | ("/quit" | "/exit", AppEvent::Exit(_))
+                    | ("/quit" | "/exit", AppEvent::ExitFromPrompt)
             );
         }
         assert!(dispatched, "{command}");
