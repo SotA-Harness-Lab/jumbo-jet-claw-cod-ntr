@@ -10,6 +10,11 @@ use crate::engine::HookListEntry;
 use crate::engine::claude_settings::ClaudeSettingsStamp;
 use crate::engine::command_runner::CommandHookRuntime;
 use crate::events::claude_only::ClaudeOnlyEvent;
+use crate::events::claude_only::ConfigChangeRequest;
+use crate::events::claude_only::CwdChangedRequest;
+use crate::events::claude_only::ElicitationAnswer;
+use crate::events::claude_only::ElicitationHookRequest;
+use crate::events::claude_only::ElicitationResultRequest;
 use crate::events::claude_only::NotificationRequest;
 use crate::events::claude_only::PostToolUseFailureOutcome;
 use crate::events::claude_only::PostToolUseFailureRequest;
@@ -425,6 +430,54 @@ impl Hooks {
     /// error.
     pub fn spawn_stop_failure(&self, request: StopFailureRequest) {
         self.engine.spawn_stop_failure(request);
+    }
+
+    /// Whether Claude Code's settings declare `CwdChanged` hooks.
+    pub fn has_cwd_changed_hooks(&self) -> bool {
+        self.engine
+            .has_claude_only_handlers(ClaudeOnlyEvent::CwdChanged)
+    }
+
+    /// Runs Claude Code's `CwdChanged` hooks after a command changed the session's directory.
+    pub async fn run_cwd_changed(&self, request: CwdChangedRequest) {
+        self.engine.run_cwd_changed(request).await;
+    }
+
+    /// Whether Claude Code's settings declare `ConfigChange` hooks.
+    pub fn has_config_change_hooks(&self) -> bool {
+        self.engine
+            .has_claude_only_handlers(ClaudeOnlyEvent::ConfigChange)
+    }
+
+    /// Runs Claude Code's `ConfigChange` hooks for a changed settings file; `true` when one
+    /// blocks the change.
+    pub async fn run_config_change(&self, request: ConfigChangeRequest) -> bool {
+        self.engine.run_config_change(request).await
+    }
+
+    /// Whether Claude Code's settings declare `Elicitation` or `ElicitationResult` hooks.
+    pub fn has_elicitation_hooks(&self) -> bool {
+        self.engine
+            .has_claude_only_handlers(ClaudeOnlyEvent::Elicitation)
+            || self
+                .engine
+                .has_claude_only_handlers(ClaudeOnlyEvent::ElicitationResult)
+    }
+
+    /// Runs Claude Code's `Elicitation` hooks before the user is asked.
+    pub async fn run_elicitation(
+        &self,
+        request: ElicitationHookRequest,
+    ) -> Option<ElicitationAnswer> {
+        self.engine.run_elicitation(request).await
+    }
+
+    /// Runs Claude Code's `ElicitationResult` hooks on the user's answer.
+    pub async fn run_elicitation_result(
+        &self,
+        request: ElicitationResultRequest,
+    ) -> Option<ElicitationAnswer> {
+        self.engine.run_elicitation_result(request).await
     }
 
     /// None if unconfigured; Sync if any handler must finish before continuing.

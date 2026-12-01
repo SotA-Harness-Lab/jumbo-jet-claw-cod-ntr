@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Claude Code hook events that Codex's own hook configuration does not have:
-//! `Notification`, `PostToolUseFailure` and `StopFailure`.
+//! `Notification`, `PostToolUseFailure`, `StopFailure`, `CwdChanged`, `ConfigChange`,
+//! `Elicitation` and `ElicitationResult`.
 //!
 //! They are read from Claude Code's settings files and receive Claude Code's input shapes.
 //! They run outside the transcript. `PostToolUseFailure` can send the model additional
-//! context, command feedback or a judge's reason.
+//! context, command feedback or a judge's reason; `ConfigChange` can keep an edit of the
+//! settings from taking effect; `Elicitation` can answer an MCP server's request for the user,
+//! and `ElicitationResult` can change or block the user's answer.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -36,13 +39,25 @@ pub(crate) enum ClaudeOnlyEvent {
     PostToolUseFailure,
     /// A turn ended on an error from the model provider instead of an answer.
     StopFailure,
+    /// A `Bash` command of the main session changed the directory the next one starts in.
+    CwdChanged,
+    /// One of Claude Code's settings files changed during the session.
+    ConfigChange,
+    /// An MCP server asks the user for input.
+    Elicitation,
+    /// The user answered an MCP server's request, before the answer is sent.
+    ElicitationResult,
 }
 
 impl ClaudeOnlyEvent {
-    pub(crate) const ALL: [Self; 3] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Notification,
         Self::PostToolUseFailure,
         Self::StopFailure,
+        Self::CwdChanged,
+        Self::ConfigChange,
+        Self::Elicitation,
+        Self::ElicitationResult,
     ];
 
     /// The event's name in Claude Code's settings and in `hook_event_name`.
@@ -51,7 +66,17 @@ impl ClaudeOnlyEvent {
             Self::Notification => "Notification",
             Self::PostToolUseFailure => "PostToolUseFailure",
             Self::StopFailure => "StopFailure",
+            Self::CwdChanged => "CwdChanged",
+            Self::ConfigChange => "ConfigChange",
+            Self::Elicitation => "Elicitation",
+            Self::ElicitationResult => "ElicitationResult",
         }
+    }
+
+    /// Whether Claude Code matches the event's handlers against anything; a `matcher` on an
+    /// event without one is ignored.
+    pub(crate) fn has_matcher(self) -> bool {
+        self != Self::CwdChanged
     }
 
     /// The Codex event whose name a handler of this event carries internally. It never
@@ -60,7 +85,9 @@ impl ClaudeOnlyEvent {
         match self {
             Self::Notification => HookEventName::PermissionRequest,
             Self::PostToolUseFailure => HookEventName::PostToolUse,
-            Self::StopFailure => HookEventName::Stop,
+            Self::StopFailure | Self::ConfigChange => HookEventName::Stop,
+            Self::CwdChanged => HookEventName::PostToolUse,
+            Self::Elicitation | Self::ElicitationResult => HookEventName::PermissionRequest,
         }
     }
 }
@@ -119,6 +146,65 @@ pub struct StopFailureRequest {
     pub error: String,
     pub error_details: Option<String>,
     pub last_assistant_message: Option<String>,
+}
+
+/// The fields every Claude-only event's input starts with.
+#[derive(Debug, Clone)]
+pub struct ClaudeOnlyCommon {
+    pub session_id: ThreadId,
+    pub cwd: AbsolutePathBuf,
+    pub transcript_path: Option<PathBuf>,
+    pub permission_mode: String,
+}
+
+/// A `Bash` command changed the directory the session's next one starts in.
+#[derive(Debug, Clone)]
+pub struct CwdChangedRequest {
+    pub common: ClaudeOnlyCommon,
+    pub old_cwd: AbsolutePathBuf,
+    pub new_cwd: AbsolutePathBuf,
+}
+
+/// A settings file changed. `source` is Claude Code's name for its kind, matched by the
+/// handlers' matchers: `user_settings`, `project_settings` or `local_settings`.
+#[derive(Debug, Clone)]
+pub struct ConfigChangeRequest {
+    pub common: ClaudeOnlyCommon,
+    pub source: String,
+    pub file_path: PathBuf,
+}
+
+/// An MCP server's request for the user's input.
+#[derive(Debug, Clone)]
+pub struct ElicitationHookRequest {
+    pub common: ClaudeOnlyCommon,
+    pub mcp_server_name: String,
+    pub message: String,
+    /// `form` or `url`.
+    pub mode: Option<String>,
+    pub url: Option<String>,
+    pub elicitation_id: Option<String>,
+    pub requested_schema: Option<Value>,
+}
+
+/// The user's answer to an MCP server's request, before it is sent.
+#[derive(Debug, Clone)]
+pub struct ElicitationResultRequest {
+    pub common: ClaudeOnlyCommon,
+    pub mcp_server_name: String,
+    /// `accept`, `decline` or `cancel`.
+    pub action: String,
+    pub content: Option<Value>,
+    pub mode: Option<String>,
+    pub elicitation_id: Option<String>,
+}
+
+/// What `Elicitation` or `ElicitationResult` hooks answer in place of the user.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElicitationAnswer {
+    Accept(Option<Value>),
+    Decline,
+    Cancel,
 }
 
 /// Claude Code's name for the kind of error that ended a turn (`rate_limit`, `server_error`,
@@ -260,6 +346,134 @@ impl ClaudeHooksEngine {
         }
     }
 
+    /// Runs the `CwdChanged` hooks, waiting for them: what they write to `CLAUDE_ENV_FILE`
+    /// is for the next command. Their output is ignored; they cannot keep the change.
+    pub(crate) async fn run_cwd_changed(&self, request: CwdChangedRequest) {
+        let handlers = self.select_claude_only(
+            ClaudeOnlyEvent::CwdChanged,
+            &[""],
+            /*tool_call*/ None,
+        );
+        let input = with_common(
+            ClaudeOnlyEvent::CwdChanged,
+            &request.common,
+            json!({
+                "old_cwd": request.old_cwd.display().to_string(),
+                "new_cwd": request.new_cwd.display().to_string(),
+            }),
+        );
+        self.run_claude_only(handlers, &input, &request.common.cwd)
+            .await;
+    }
+
+    /// Runs the `ConfigChange` hooks; `true` when one of them blocks the change, by exit code
+    /// 2 or `"decision": "block"`. What blocks a change is shown to nobody.
+    pub(crate) async fn run_config_change(&self, request: ConfigChangeRequest) -> bool {
+        let handlers = self.select_claude_only(
+            ClaudeOnlyEvent::ConfigChange,
+            &[request.source.as_str()],
+            /*tool_call*/ None,
+        );
+        let input = with_common(
+            ClaudeOnlyEvent::ConfigChange,
+            &request.common,
+            json!({
+                "source": request.source,
+                "file_path": request.file_path.display().to_string(),
+            }),
+        );
+        self.run_claude_only(handlers, &input, &request.common.cwd)
+            .await
+            .iter()
+            .any(blocks)
+    }
+
+    /// Runs the `Elicitation` hooks: their answer, when one answers for the user.
+    pub(crate) async fn run_elicitation(
+        &self,
+        request: ElicitationHookRequest,
+    ) -> Option<ElicitationAnswer> {
+        let handlers = self.select_claude_only(
+            ClaudeOnlyEvent::Elicitation,
+            &[request.mcp_server_name.as_str()],
+            /*tool_call*/ None,
+        );
+        let mut fields = json!({
+            "mcp_server_name": request.mcp_server_name,
+            "message": request.message,
+        });
+        insert_some(&mut fields, "mode", request.mode.map(Value::String));
+        insert_some(&mut fields, "url", request.url.map(Value::String));
+        insert_some(
+            &mut fields,
+            "elicitation_id",
+            request.elicitation_id.map(Value::String),
+        );
+        insert_some(&mut fields, "requested_schema", request.requested_schema);
+        let input = with_common(ClaudeOnlyEvent::Elicitation, &request.common, fields);
+        let results = self
+            .run_claude_only(handlers, &input, &request.common.cwd)
+            .await;
+        elicitation_answer(&results)
+    }
+
+    /// Runs the `ElicitationResult` hooks: the answer that replaces the user's, when one
+    /// changes or blocks it.
+    pub(crate) async fn run_elicitation_result(
+        &self,
+        request: ElicitationResultRequest,
+    ) -> Option<ElicitationAnswer> {
+        let handlers = self.select_claude_only(
+            ClaudeOnlyEvent::ElicitationResult,
+            &[request.mcp_server_name.as_str()],
+            /*tool_call*/ None,
+        );
+        let mut fields = json!({
+            "mcp_server_name": request.mcp_server_name,
+            "action": request.action,
+        });
+        insert_some(&mut fields, "content", request.content);
+        insert_some(&mut fields, "mode", request.mode.map(Value::String));
+        insert_some(
+            &mut fields,
+            "elicitation_id",
+            request.elicitation_id.map(Value::String),
+        );
+        let input = with_common(ClaudeOnlyEvent::ElicitationResult, &request.common, fields);
+        let results = self
+            .run_claude_only(handlers, &input, &request.common.cwd)
+            .await;
+        elicitation_answer(&results)
+    }
+
+    /// Runs `handlers`, the ones marked `async` in the background; the results of the others.
+    async fn run_claude_only(
+        &self,
+        handlers: Vec<ConfiguredHandler>,
+        input: &Value,
+        cwd: &AbsolutePathBuf,
+    ) -> Vec<HandlerRunResult> {
+        if handlers.is_empty() {
+            return Vec::new();
+        }
+        let (background, foreground): (Vec<_>, Vec<_>) = handlers
+            .into_iter()
+            .partition(|handler| handler.execution_mode() == HookExecutionMode::Async);
+        if !background.is_empty() {
+            self.spawn_all(background, input.clone(), cwd.clone());
+        }
+        let results = futures::future::join_all(foreground.iter().map(|handler| {
+            dispatcher::execute_handler(self, handler, input, cwd.as_path(), /*metadata*/ None)
+        }))
+        .await;
+        for (handler, result) in foreground.iter().zip(&results) {
+            if let Some(error) = &result.error {
+                tracing::warn!(source_path = %handler.source_path, %error, "Claude Code hook failed");
+            }
+        }
+        results
+    }
+
     fn spawn_all(&self, handlers: Vec<ConfiguredHandler>, input: Value, cwd: AbsolutePathBuf) {
         let engine = self.clone();
         self.command_runtime.schedule_async_task(async move {
@@ -300,6 +514,74 @@ fn post_tool_use_failure_context(result: &HandlerRunResult) -> Option<String> {
         Some(2) => common::trimmed_non_empty(&result.stderr),
         _ => None,
     }
+}
+
+/// The JSON a handler printed on exit code 0, if any.
+fn json_output(result: &HandlerRunResult) -> Option<Value> {
+    if result.error.is_some() || result.exit_code != Some(0) {
+        return None;
+    }
+    serde_json::from_str(result.stdout.trim()).ok()
+}
+
+/// Whether a handler blocks with exit code 2 or a top-level `"decision": "block"`.
+fn blocks(result: &HandlerRunResult) -> bool {
+    if result.error.is_some() {
+        return false;
+    }
+    result.exit_code == Some(2)
+        || json_output(result).is_some_and(|output| {
+            output.get("decision").and_then(Value::as_str) == Some("block")
+        })
+}
+
+/// The answer of `Elicitation` or `ElicitationResult` handlers: a decline from one (exit code
+/// 2, `"decision": "block"` or `"action": "decline"`) wins over another's accept or cancel;
+/// otherwise the first handler's `hookSpecificOutput.action`, printed with exit code 0.
+pub(crate) fn elicitation_answer(results: &[HandlerRunResult]) -> Option<ElicitationAnswer> {
+    let answers = results
+        .iter()
+        .filter_map(|result| {
+            if blocks(result) {
+                return Some(ElicitationAnswer::Decline);
+            }
+            let output = json_output(result)?;
+            let specific = output.get("hookSpecificOutput")?;
+            match specific.get("action").and_then(Value::as_str)? {
+                "accept" => Some(ElicitationAnswer::Accept(specific.get("content").cloned())),
+                "decline" => Some(ElicitationAnswer::Decline),
+                "cancel" => Some(ElicitationAnswer::Cancel),
+                _ => None,
+            }
+        })
+        .collect::<Vec<_>>();
+    if answers.contains(&ElicitationAnswer::Decline) {
+        return Some(ElicitationAnswer::Decline);
+    }
+    answers.into_iter().next()
+}
+
+fn insert_some(fields: &mut Value, key: &str, value: Option<Value>) {
+    if let Some(value) = value {
+        fields[key] = value;
+    }
+}
+
+/// `fields` after the input fields every event has.
+fn with_common(event: ClaudeOnlyEvent, common: &ClaudeOnlyCommon, fields: Value) -> Value {
+    let mut input = json!({
+        "session_id": common.session_id.to_string(),
+        "transcript_path": path_value(common.transcript_path.as_ref()),
+        "cwd": common.cwd.display().to_string(),
+        "permission_mode": common.permission_mode,
+        "hook_event_name": event.label(),
+    });
+    if let (Some(input), Some(fields)) = (input.as_object_mut(), fields.as_object()) {
+        for (key, value) in fields {
+            input.insert(key.clone(), value.clone());
+        }
+    }
+    input
 }
 
 fn path_value(path: Option<&PathBuf>) -> Value {

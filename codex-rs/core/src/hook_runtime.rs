@@ -17,6 +17,11 @@ use codex_analytics::CompactionTrigger;
 use codex_analytics::HookRunFact;
 use codex_analytics::build_track_events_context;
 use codex_hooks::InterruptRequest;
+use codex_hooks::ClaudeOnlyCommon;
+use codex_hooks::CwdChangedRequest;
+use codex_hooks::ElicitationAnswer;
+use codex_hooks::ElicitationHookRequest;
+use codex_hooks::ElicitationResultRequest;
 use codex_hooks::NotificationRequest;
 use codex_hooks::PermissionRequestDecision;
 use codex_hooks::PermissionRequestOutcome;
@@ -43,6 +48,7 @@ use codex_protocol::items::TurnItem;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ModelInfo;
+use codex_protocol::approvals::ElicitationRequest;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
@@ -63,6 +69,7 @@ use codex_rollout::state_db;
 use codex_thread_store::PersistContext;
 use codex_thread_store::ReadThreadParams;
 use codex_user_input::ResolvedUserInput;
+use codex_rmcp_client::ElicitationResponse;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::Map;
 use serde_json::Value;
@@ -205,8 +212,13 @@ pub(crate) async fn run_pending_session_start_hooks(
 
 /// Reads the hooks again when one of Claude Code's settings files they come from was
 /// written, created or removed since, as Claude Code applies such an edit in the running
-/// session. Checked before each prompt and each tool call.
-async fn refresh_hooks_if_claude_settings_changed(sess: &Session) {
+/// session, and applies the rest of such an edit (`Session::apply_claude_settings_changes`).
+/// Checked before each prompt and each tool call.
+async fn refresh_hooks_if_claude_settings_changed(sess: &Session, approval_policy: AskForApproval) {
+    // First, so that the hooks from before the edit judge it (`ConfigChange`), and a blocked
+    // edit leaves the hooks as they are.
+    sess.apply_claude_settings_changes(hook_permission_mode(approval_policy))
+        .await;
     if sess.hooks().claude_settings_changed() {
         sess.refresh_hooks(sess.get_config().await).await;
     }
@@ -226,7 +238,7 @@ pub(crate) async fn run_pre_tool_use_hooks(
     tool_cwd: Option<codex_utils_path_uri::PathUri>,
     target_environments: &[&str],
 ) -> PreToolUseHookResult {
-    refresh_hooks_if_claude_settings_changed(sess).await;
+    refresh_hooks_if_claude_settings_changed(sess, step_context.settings.approval_policy()).await;
     let turn_context = &step_context.turn;
     let request = PreToolUseRequest {
         session_id: sess.session_id().into(),
@@ -420,6 +432,169 @@ pub(crate) async fn run_post_tool_use_failure_hooks(
     .run_post_tool_use_failure(request)
     .await
     .additional_contexts
+}
+
+/// Runs Claude Code's `CwdChanged` hooks after a `Bash` command of the main session changed
+/// the directory the next one starts in. What they write to `CLAUDE_ENV_FILE` replaces what
+/// the hooks wrote at the last change, for the commands run from now on.
+pub(crate) async fn run_cwd_changed_hooks(
+    sess: &Session,
+    turn_context: &TurnContext,
+    old_cwd: AbsolutePathBuf,
+    new_cwd: AbsolutePathBuf,
+) {
+    let hooks = sess.hooks();
+    if !hooks.has_cwd_changed_hooks() {
+        return;
+    }
+    codex_claude_compat::clear_cwd_changed_env_files(&sess.session_id().to_string());
+    let common = ClaudeOnlyCommon {
+        session_id: sess.session_id().into(),
+        cwd: new_cwd.clone(),
+        transcript_path: sess.hook_transcript_path().await,
+        permission_mode: hook_permission_mode(turn_context.approval_policy()),
+    };
+    hooks
+        .run_cwd_changed(CwdChangedRequest {
+            common,
+            old_cwd,
+            new_cwd,
+        })
+        .await;
+    crate::claude_env::load_session_start_env(sess);
+}
+
+/// Runs Claude Code's `Elicitation` hooks before the user is asked for an MCP server's
+/// input: the response one of them gives in the user's place, if any.
+pub(crate) async fn run_elicitation_hooks(
+    sess: &Session,
+    turn_context: &TurnContext,
+    server_name: &str,
+    request: &ElicitationRequest,
+) -> Option<ElicitationResponse> {
+    let hooks = sess.hooks();
+    if !hooks.has_elicitation_hooks() {
+        return None;
+    }
+    let (message, mode, url, elicitation_id, requested_schema) = match request {
+        ElicitationRequest::Url {
+            message,
+            url,
+            elicitation_id,
+            ..
+        } => (
+            message.clone(),
+            Some("url"),
+            Some(url.clone()),
+            Some(elicitation_id.clone()),
+            None,
+        ),
+        ElicitationRequest::Form {
+            message,
+            requested_schema,
+            ..
+        }
+        | ElicitationRequest::OpenAiForm {
+            message,
+            requested_schema,
+            ..
+        }
+        | ElicitationRequest::OpenAiElicitationForm {
+            message,
+            requested_schema,
+            ..
+        } => (
+            message.clone(),
+            Some("form"),
+            None,
+            None,
+            Some(requested_schema.clone()),
+        ),
+        ElicitationRequest::UserVerification { description, .. } => {
+            (description.clone(), None, None, None, None)
+        }
+    };
+    let answer = hooks
+        .run_elicitation(ElicitationHookRequest {
+            common: claude_only_common(sess, turn_context).await,
+            mcp_server_name: server_name.to_string(),
+            message,
+            mode: mode.map(str::to_string),
+            url,
+            elicitation_id,
+            requested_schema,
+        })
+        .await?;
+    Some(elicitation_response(answer))
+}
+
+/// Runs Claude Code's `ElicitationResult` hooks on the user's answer to an MCP server's
+/// request: the answer to send, as they changed or blocked it.
+pub(crate) async fn run_elicitation_result_hooks(
+    sess: &Session,
+    turn_context: &TurnContext,
+    server_name: &str,
+    request: &ElicitationRequest,
+    response: ElicitationResponse,
+) -> ElicitationResponse {
+    let hooks = sess.hooks();
+    if !hooks.has_elicitation_hooks() {
+        return response;
+    }
+    let (mode, elicitation_id) = match request {
+        ElicitationRequest::Url { elicitation_id, .. } => {
+            (Some("url"), Some(elicitation_id.clone()))
+        }
+        ElicitationRequest::UserVerification { .. } => (None, None),
+        _ => (Some("form"), None),
+    };
+    let action = match response.action {
+        rmcp::model::ElicitationAction::Accept => "accept",
+        rmcp::model::ElicitationAction::Decline => "decline",
+        rmcp::model::ElicitationAction::Cancel => "cancel",
+        // An answer Claude Code has no name for goes to the server as it is.
+        _ => return response,
+    };
+    let answer = hooks
+        .run_elicitation_result(ElicitationResultRequest {
+            common: claude_only_common(sess, turn_context).await,
+            mcp_server_name: server_name.to_string(),
+            action: action.to_string(),
+            content: response.content.clone(),
+            mode: mode.map(str::to_string),
+            elicitation_id,
+        })
+        .await;
+    match answer {
+        Some(answer) => ElicitationResponse {
+            meta: response.meta,
+            ..elicitation_response(answer)
+        },
+        None => response,
+    }
+}
+
+fn elicitation_response(answer: ElicitationAnswer) -> ElicitationResponse {
+    let (action, content) = match answer {
+        ElicitationAnswer::Accept(content) => (rmcp::model::ElicitationAction::Accept, content),
+        ElicitationAnswer::Decline => (rmcp::model::ElicitationAction::Decline, None),
+        ElicitationAnswer::Cancel => (rmcp::model::ElicitationAction::Cancel, None),
+    };
+    ElicitationResponse {
+        action,
+        content,
+        meta: None,
+    }
+}
+
+async fn claude_only_common(sess: &Session, turn_context: &TurnContext) -> ClaudeOnlyCommon {
+    ClaudeOnlyCommon {
+        session_id: sess.session_id().into(),
+        #[allow(deprecated)]
+        cwd: turn_context.cwd.clone(),
+        transcript_path: sess.hook_transcript_path().await,
+        permission_mode: hook_permission_mode(turn_context.approval_policy()),
+    }
 }
 
 /// Starts Claude Code's `Notification` hooks while Codex waits for the user, without
@@ -861,7 +1036,7 @@ pub(crate) async fn inspect_pending_input(
 ) -> HookRuntimeOutcome {
     match pending_input_item {
         TurnInput::UserInput { content, .. } => {
-            refresh_hooks_if_claude_settings_changed(sess).await;
+            refresh_hooks_if_claude_settings_changed(sess, turn_context.approval_policy()).await;
             let request = UserPromptSubmitRequest {
                 session_id: sess.session_id().into(),
                 turn_id: turn_context.sub_id.clone(),

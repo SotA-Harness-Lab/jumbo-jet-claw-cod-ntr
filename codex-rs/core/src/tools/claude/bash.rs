@@ -255,15 +255,26 @@ impl BashHandler {
             timeout_ms: bash::timeout_ms(args.timeout),
         };
         let (mut model_text, is_error) = bash::format_result(&run);
-        let reset = match (&tracking, &report) {
+        let finished = match (&tracking, &report) {
             (Some(tracking), Some((_directory, file))) if exit_code == Some(0) && !timed_out => {
                 std::fs::read_to_string(file).ok().and_then(|contents| {
                     bash::recorded_cwd(&contents)
-                        .and_then(|cwd| tracking.finish(&invocation.session, cwd))
+                        .map(|cwd| tracking.finish(&invocation.session, cwd))
                 })
             }
             _ => None,
-        };
+        }
+        .unwrap_or_default();
+        if let Some((old_cwd, new_cwd)) = finished.moved {
+            crate::hook_runtime::run_cwd_changed_hooks(
+                &invocation.session,
+                &invocation.step_context.turn,
+                old_cwd,
+                new_cwd,
+            )
+            .await;
+        }
+        let reset = finished.reset_message;
         let stdout = bash::strip_empty_lines(text);
         if let Some(reset) = &reset {
             if stdout.is_empty() && !is_error {

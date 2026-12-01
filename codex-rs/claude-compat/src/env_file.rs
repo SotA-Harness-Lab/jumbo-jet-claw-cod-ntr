@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 
-//! `CLAUDE_ENV_FILE`: a file a `SessionStart` hook of Claude Code writes variables into, for
-//! the commands run later in the session.
+//! `CLAUDE_ENV_FILE`: a file a `SessionStart` or `CwdChanged` hook of Claude Code writes
+//! variables into, for the commands run later in the session (a `CwdChanged` hook's until the
+//! next change of directory).
 //!
 //! Claude Code puts the files' text in front of every command it runs. Here a file's
 //! assignments (`NAME=value`, `export NAME=value` and `declare -x NAME=value` as `export -p`
@@ -29,6 +30,31 @@ pub fn hook_env_dir(session_id: &str) -> PathBuf {
 /// The file the hook at `index` among the session's `SessionStart` hooks writes.
 pub fn hook_env_file(session_id: &str, index: i64) -> PathBuf {
     hook_env_dir(session_id).join(format!("sessionstart-hook-{index}.sh"))
+}
+
+const CWD_CHANGED_PREFIX: &str = "w-cwdchanged-hook-";
+
+/// The file the hook at `index` among the session's `CwdChanged` hooks writes. The name sorts
+/// after the `SessionStart` files', so that a variable both set takes the later value.
+pub fn cwd_changed_env_file(session_id: &str, index: i64) -> PathBuf {
+    hook_env_dir(session_id).join(format!("{CWD_CHANGED_PREFIX}{index}.sh"))
+}
+
+/// Removes what the session's `CwdChanged` hooks wrote, as Claude Code clears it at the next
+/// change of directory.
+pub fn clear_cwd_changed_env_files(session_id: &str) {
+    let Ok(entries) = std::fs::read_dir(hook_env_dir(session_id)) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(CWD_CHANGED_PREFIX))
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// One assignment of a hook's file, whose value may name variables.

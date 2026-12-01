@@ -366,15 +366,21 @@ pub(crate) async fn execute_handler(
             } else {
                 &engine.command_runtime
             };
-            // Claude Code gives its `SessionStart` hooks a file to write variables into for
-            // the session's later commands.
+            // Claude Code gives its `SessionStart` and `CwdChanged` hooks a file to write
+            // variables into for the session's later commands.
             let env_with_file;
+            let cwd_changed = event_input.get("hook_event_name").and_then(Value::as_str)
+                == Some("CwdChanged");
             let env = match event_input.get("session_id").and_then(Value::as_str) {
                 Some(session_id)
-                    if *posix_sh && handler.event_name == HookEventName::SessionStart =>
+                    if *posix_sh
+                        && (cwd_changed || handler.event_name == HookEventName::SessionStart) =>
                 {
-                    let path =
-                        codex_claude_compat::hook_env_file(session_id, handler.display_order);
+                    let path = if cwd_changed {
+                        codex_claude_compat::cwd_changed_env_file(session_id, handler.display_order)
+                    } else {
+                        codex_claude_compat::hook_env_file(session_id, handler.display_order)
+                    };
                     if let Some(dir) = path.parent() {
                         let _ = std::fs::create_dir_all(dir);
                     }

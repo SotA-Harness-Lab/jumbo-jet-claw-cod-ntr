@@ -4,9 +4,13 @@
 //! Claude Code's `settings.json`: the parts Codex can apply, `env`, `effortLevel` and the
 //! Bash permission rules.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::LazyLock;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::time::SystemTime;
 
 use serde_json::Value;
@@ -108,20 +112,63 @@ fn owned_by_user(_path: &Path) -> bool {
 /// once one of them was written, created or removed, which is when Claude Code applies an
 /// edit to its settings in the running session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SettingsStamp(Vec<Option<(u64, Option<SystemTime>)>>);
+pub struct SettingsStamp(Vec<FileStamp>);
 
-/// The [`SettingsStamp`] of `paths` now.
+/// One file of a [`SettingsStamp`]: its length and modification time, or nothing when it does
+/// not exist.
+type FileStamp = Option<(u64, Option<SystemTime>)>;
+
+impl SettingsStamp {
+    /// The positions of the files that differ between this stamp and `other`, a stamp of the
+    /// same paths.
+    pub fn changed_files(&self, other: &Self) -> Vec<usize> {
+        (0..self.0.len().max(other.0.len()))
+            .filter(|index| self.0.get(*index) != other.0.get(*index))
+            .collect()
+    }
+}
+
+/// Edits of settings files that a `ConfigChange` hook blocked, by path: the file's stamp after
+/// the edit, and the one it had before, which it keeps reading as.
+static HELD_EDITS: LazyLock<Mutex<HashMap<PathBuf, (FileStamp, FileStamp)>>> =
+    LazyLock::new(Mutex::default);
+
+fn file_stamp(path: &Path) -> FileStamp {
+    std::fs::metadata(path)
+        .ok()
+        .map(|metadata| (metadata.len(), metadata.modified().ok()))
+}
+
+/// The [`SettingsStamp`] of `paths` now. A file whose edit was held back
+/// ([`hold_settings_edit`]) reads as it did before the edit, until it changes again.
 pub fn settings_stamp(paths: &[PathBuf]) -> SettingsStamp {
+    let held = HELD_EDITS.lock().unwrap_or_else(PoisonError::into_inner);
     SettingsStamp(
         paths
             .iter()
             .map(|path| {
-                std::fs::metadata(path)
-                    .ok()
-                    .map(|metadata| (metadata.len(), metadata.modified().ok()))
+                let now = file_stamp(path);
+                match held.get(path) {
+                    Some((edited, before)) if *edited == now => *before,
+                    _ => now,
+                }
             })
             .collect(),
     )
+}
+
+/// Keeps the edit of `path`, the file at `index` of the paths `before` was taken of, from
+/// taking effect, as a blocking `ConfigChange` hook does in Claude Code: until the file
+/// changes again, every [`settings_stamp`] reads it as `before` does, so whatever reloads on
+/// a change of stamp keeps the settings it has.
+pub fn hold_settings_edit(path: &Path, before: &SettingsStamp, index: usize) {
+    let Some(kept) = before.0.get(index) else {
+        return;
+    };
+    HELD_EDITS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(path.to_path_buf(), (file_stamp(path), *kept));
 }
 
 /// The largest settings or `.mcp.json` file read; a larger one is an error.

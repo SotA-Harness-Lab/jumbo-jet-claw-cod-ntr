@@ -4741,27 +4741,26 @@ impl Config {
             );
         // Claude Code's auto memory lies outside the workspace; a session that may write its
         // workspace may write the memory too, unless requirements forbid it.
-        if !active_project.is_untrusted()
-            && let Some(memory_dir) =
-                crate::claude_memory::local_auto_memory_dir(
-                    resolved_cwd.as_path(),
-                    active_project.is_trusted(),
-                )
-                .await
-            && let Some(policy) = crate::claude_memory::with_writable_memory_dir(
-                &effective_file_system_sandbox_policy,
+        let claude_auto_memory_dir = if active_project.is_untrusted() {
+            None
+        } else {
+            crate::claude_memory::local_auto_memory_dir(
                 resolved_cwd.as_path(),
-                &memory_dir,
+                active_project.is_trusted(),
             )
-        {
-            let profile = PermissionProfile::from_runtime_permissions_with_enforcement(
+            .await
+        };
+        if let Some(memory_dir) = &claude_auto_memory_dir
+            && let Some(profile) = crate::claude_memory::permissions_with_writable_memory_dir(
                 enforcement,
-                &policy,
+                &effective_file_system_sandbox_policy,
                 effective_network_sandbox_policy,
-            );
-            if constrained_permission_profile.value.can_set(&profile).is_ok() {
-                effective_permission_profile = profile;
-            }
+                resolved_cwd.as_path(),
+                memory_dir,
+            )
+            && constrained_permission_profile.value.can_set(&profile).is_ok()
+        {
+            effective_permission_profile = profile;
         }
         constrained_permission_profile
             .value
@@ -5714,7 +5713,7 @@ fn add_claude_code_env(
 
 /// The `env` entries of Claude Code's settings files (the user's, then the project's, later
 /// files winning); a project's files only once the project is trusted.
-fn claude_code_settings_env(
+pub(crate) fn claude_code_settings_env(
     cwd: &AbsolutePathBuf,
     project_trusted: bool,
 ) -> std::collections::HashMap<String, String> {
@@ -5816,7 +5815,7 @@ fn claude_code_setting<T>(
 /// approvals in the project's `.claude/settings.json` and `.claude/settings.local.json`
 /// come with the repository, which would otherwise approve its own servers and have their
 /// commands run. What those files disable is honoured either way.
-fn claude_code_mcp_servers(
+pub(crate) fn claude_code_mcp_servers(
     cwd: &AbsolutePathBuf,
     project_trusted: bool,
 ) -> std::collections::BTreeMap<String, McpServerConfig> {

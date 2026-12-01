@@ -831,6 +831,15 @@ impl Session {
         request: ElicitationRequest,
     ) -> Option<ElicitationResponse> {
         let server_name = server_key.name().to_owned();
+        // Claude Code's `Elicitation` hooks may answer in the user's place, and then no one
+        // is asked and the `ElicitationResult` hooks do not run.
+        if let Some(response) =
+            crate::hook_runtime::run_elicitation_hooks(self, turn_context, &server_name, &request)
+                .await
+        {
+            return Some(response);
+        }
+        let hook_request = request.clone();
         // This callback carries a request ID, not a reliable tool invocation owner.
         // Do not report its human wait as ordinary tool execution.
         if turn_context
@@ -882,7 +891,7 @@ impl Session {
         .await;
         let event = EventMsg::ElicitationRequest(ElicitationRequestEvent {
             turn_id: Some(turn_context.sub_id.clone()),
-            server_name,
+            server_name: server_name.clone(),
             environment_id: server_key.scoped_environment_id().map(str::to_owned),
             id,
             request,
@@ -901,7 +910,17 @@ impl Session {
                     plugin_install_telemetry.tool_name.as_str(),
                 );
         }
-        rx_response.await.ok()
+        let response = rx_response.await.ok()?;
+        Some(
+            crate::hook_runtime::run_elicitation_result_hooks(
+                self,
+                turn_context,
+                &server_name,
+                &hook_request,
+                response,
+            )
+            .await,
+        )
     }
 
     #[expect(

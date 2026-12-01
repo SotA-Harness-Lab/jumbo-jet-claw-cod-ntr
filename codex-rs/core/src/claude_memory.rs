@@ -8,11 +8,16 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::LazyLock;
+use std::sync::Mutex;
 
 use codex_claude_compat::CLAUDE_DIR;
 use codex_claude_compat::FileSource;
 use codex_claude_compat::LocalFiles;
+use codex_protocol::models::PermissionProfile;
+use codex_protocol::models::SandboxEnforcement;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
+use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::Value;
 
@@ -147,6 +152,26 @@ pub(crate) async fn local_auto_memory_dir(
     if cfg!(test) || !codex_claude_compat::enabled() {
         return None;
     }
+    let dir = find_local_auto_memory_dir(cwd, project_trusted).await;
+    if let Ok(mut known) = KNOWN_DIRS.lock() {
+        known.insert(cwd.to_path_buf(), dir.clone());
+    }
+    dir
+}
+
+/// The auto memory directory last found for each working directory, so that a permission
+/// profile chosen during a session, which is applied without reading any file, can make it
+/// writable too. Sessions in one directory read the same settings, so they share an entry.
+static KNOWN_DIRS: LazyLock<Mutex<HashMap<PathBuf, Option<AbsolutePathBuf>>>> =
+    LazyLock::new(Mutex::default);
+
+/// The auto memory directory [`local_auto_memory_dir`] last found for `cwd`; `None` when there
+/// was none, or when it was never looked for (a project that is not trusted).
+pub(crate) fn known_auto_memory_dir(cwd: &Path) -> Option<AbsolutePathBuf> {
+    KNOWN_DIRS.lock().ok()?.get(cwd).cloned().flatten()
+}
+
+async fn find_local_auto_memory_dir(cwd: &Path, project_trusted: bool) -> Option<AbsolutePathBuf> {
     let home_dir = dirs::home_dir();
     let memory = claude_auto_memory_for(
         &LocalFiles,
@@ -185,6 +210,39 @@ pub(crate) fn with_writable_memory_dir(
             .clone()
             .with_additional_writable_roots(cwd, std::slice::from_ref(memory_dir)),
     )
+}
+
+/// `profile` with `memory_dir` writable too, as [`with_writable_memory_dir`] decides; `None`
+/// when nothing changes. Applied to the profile a session starts with and to each one it is
+/// given later (`/permissions`), so that the memory stays writable as Claude Code keeps it.
+pub(crate) fn profile_with_writable_memory_dir(
+    profile: &PermissionProfile,
+    cwd: &Path,
+    memory_dir: &AbsolutePathBuf,
+) -> Option<PermissionProfile> {
+    permissions_with_writable_memory_dir(
+        profile.enforcement(),
+        &profile.file_system_sandbox_policy(),
+        profile.network_sandbox_policy(),
+        cwd,
+        memory_dir,
+    )
+}
+
+/// [`profile_with_writable_memory_dir`] for a profile still in its parts.
+pub(crate) fn permissions_with_writable_memory_dir(
+    enforcement: SandboxEnforcement,
+    file_system: &FileSystemSandboxPolicy,
+    network: NetworkSandboxPolicy,
+    cwd: &Path,
+    memory_dir: &AbsolutePathBuf,
+) -> Option<PermissionProfile> {
+    let policy = with_writable_memory_dir(file_system, cwd, memory_dir)?;
+    Some(PermissionProfile::from_runtime_permissions_with_enforcement(
+        enforcement,
+        &policy,
+        network,
+    ))
 }
 
 /// The process environment, for [`claude_auto_memory`].

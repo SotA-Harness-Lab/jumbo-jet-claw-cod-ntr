@@ -86,3 +86,25 @@ fn lines_that_are_not_plain_assignments_are_left_out_whole() {
         pairs(&[("PATH", "/bin")])
     );
 }
+
+#[test]
+fn cwd_changed_files_sort_after_session_start_files_and_are_cleared_alone() {
+    let session_id = format!("test-{}", std::process::id());
+    let session_start = super::hook_env_file(&session_id, 0);
+    let cwd_changed = super::cwd_changed_env_file(&session_id, 0);
+    std::fs::create_dir_all(session_start.parent().unwrap()).unwrap();
+    std::fs::write(&session_start, "export A=start\n").unwrap();
+    std::fs::write(&cwd_changed, "export A=cwd\n").unwrap();
+
+    let mut env = HashMap::new();
+    apply_env_assignments(
+        &super::read_hook_env_dir(&super::hook_env_dir(&session_id)),
+        &mut env,
+    );
+    assert_eq!(env.get("A").map(String::as_str), Some("cwd"));
+
+    super::clear_cwd_changed_env_files(&session_id);
+    assert!(session_start.exists());
+    assert!(!cwd_changed.exists());
+    let _ = std::fs::remove_dir_all(super::hook_env_dir(&session_id));
+}

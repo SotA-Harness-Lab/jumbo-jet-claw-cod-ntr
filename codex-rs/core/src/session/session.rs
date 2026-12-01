@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks
+// Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks; keep Claude Code's auto memory
+// writable under a permission profile chosen during the session
 
 use super::input_queue::InputQueue;
 use super::mcp_refresh::McpRefresh;
@@ -457,7 +458,7 @@ impl SessionConfiguration {
         }
 
         if let Some(permission_profile) = updates.permission_profile.clone() {
-            let snapshot = match updates.active_permission_profile.clone() {
+            let snapshot_of = |permission_profile| match updates.active_permission_profile.clone() {
                 Some(active) => PermissionProfileSnapshot::active_with_profile_workspace_roots(
                     permission_profile,
                     active,
@@ -465,9 +466,23 @@ impl SessionConfiguration {
                 ),
                 None => PermissionProfileSnapshot::legacy(permission_profile),
             };
-            next_configuration
-                .permission_profile_state
-                .set_permission_profile_snapshot(snapshot)?;
+            // Claude Code's auto memory stays writable under a profile chosen during the
+            // session, as under the one the session started with, where requirements allow it.
+            let cwd = next_configuration.legacy_fallback_cwd.as_path();
+            let with_memory = crate::claude_memory::known_auto_memory_dir(cwd).and_then(|dir| {
+                crate::claude_memory::profile_with_writable_memory_dir(&permission_profile, cwd, &dir)
+            });
+            let memory_applied = with_memory.is_some_and(|profile| {
+                next_configuration
+                    .permission_profile_state
+                    .set_permission_profile_snapshot(snapshot_of(profile))
+                    .is_ok()
+            });
+            if !memory_applied {
+                next_configuration
+                    .permission_profile_state
+                    .set_permission_profile_snapshot(snapshot_of(permission_profile))?;
+            }
             if let Some(active_permission_profile) = next_configuration.active_permission_profile()
             {
                 let mut config = (*next_configuration.original_config_do_not_use).clone();
