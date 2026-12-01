@@ -16,6 +16,8 @@ mod linux_fds;
 pub mod pipe;
 mod process;
 pub mod process_group;
+#[cfg(unix)]
+mod process_tree;
 pub mod pty;
 pub use pty::ChildFds;
 #[cfg(test)]
