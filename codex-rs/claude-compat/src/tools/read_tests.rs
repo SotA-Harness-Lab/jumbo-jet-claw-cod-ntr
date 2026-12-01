@@ -4,6 +4,8 @@
 use pretty_assertions::assert_eq;
 
 use super::LineSlicer;
+use super::MAX_TOKENS;
+use super::ReadInput;
 use super::TextSlice;
 use super::binary_extension;
 use super::description;
@@ -210,4 +212,29 @@ fn chunked_reads_keep_only_what_may_be_returned() {
     slicer.push("x".repeat(100_001).as_bytes());
     assert!(slicer.too_long());
     assert_eq!(slicer.finish(), Err(100_001));
+}
+
+#[test]
+fn allow_large_is_read_and_lifts_the_slicer_limit() {
+    let input = ReadInput::parse(serde_json::json!({
+        "file_path": "/tmp/big.log",
+        "allow_large": true,
+    }))
+    .expect("valid input");
+    assert!(input.allow_large);
+    assert!(
+        !ReadInput::parse(serde_json::json!({"file_path": "/tmp/a"}))
+            .expect("valid input")
+            .allow_large
+    );
+
+    let line = "x".repeat(99);
+    let text = format!("{line}\n").repeat(MAX_TOKENS * 4 / 100 + 10);
+    let mut usual = LineSlicer::new(None, None);
+    usual.push(text.as_bytes());
+    assert!(usual.too_long());
+    let mut large = LineSlicer::new(None, None).with_max_tokens(MAX_TOKENS * 2);
+    large.push(text.as_bytes());
+    assert!(!large.too_long());
+    assert!(large.finish().is_ok());
 }

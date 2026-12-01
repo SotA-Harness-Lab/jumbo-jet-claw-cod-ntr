@@ -113,3 +113,25 @@ pub fn render(query: &str, results: &str) -> String {
 #[cfg(test)]
 #[path = "web_search_tests.rs"]
 mod tests;
+
+/// The searches a session may make, unless `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION` (a
+/// positive whole number in plain digits) sets another number: the cap can be raised or
+/// lowered, never turned off.
+pub const DEFAULT_MAX_SEARCHES_PER_SESSION: usize = 200;
+
+/// The cap `env` sets.
+pub fn max_searches_per_session(env: &dyn Fn(&str) -> Option<String>) -> usize {
+    env("CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION")
+        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|cap| *cap > 0)
+        .unwrap_or(DEFAULT_MAX_SEARCHES_PER_SESSION)
+}
+
+/// What a search past the cap returns instead of results. Claude Code's documentation
+/// describes this notice without giving its text; the wording is this fork's.
+pub fn search_limit_notice(cap: usize) -> String {
+    format!(
+        "Web search limit reached: this session has made its {cap} searches, and no more are run. Continue with the information already gathered, and say in your answer that the search limit was reached."
+    )
+}

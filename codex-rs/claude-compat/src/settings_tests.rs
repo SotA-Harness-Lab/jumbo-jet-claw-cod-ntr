@@ -319,3 +319,22 @@ fn a_held_edit_reads_as_before_until_the_file_changes_again() {
     std::fs::write(&path, r#"{"env": {"A": "22"}}"#).unwrap();
     assert_eq!(before.changed_files(&settings_stamp(&paths)), vec![0]);
 }
+
+#[test]
+fn skill_overrides_take_the_last_file_s_state() {
+    let user = json!({"skillOverrides": {"deploy": "off", "legacy": "name-only", "keep": "off"}});
+    let project =
+        json!({"skillOverrides": {"keep": "on", "quiet": "user-invocable-only", "odd": "x"}});
+    let overrides = super::skill_overrides([&user, &project]);
+    assert_eq!(overrides.get("deploy"), Some(&super::SkillOverride::Off));
+    assert_eq!(
+        overrides.get("legacy"),
+        Some(&super::SkillOverride::NameOnly)
+    );
+    assert_eq!(
+        overrides.get("quiet"),
+        Some(&super::SkillOverride::UserInvocableOnly)
+    );
+    assert_eq!(overrides.get("keep"), None);
+    assert_eq!(overrides.get("odd"), None);
+}

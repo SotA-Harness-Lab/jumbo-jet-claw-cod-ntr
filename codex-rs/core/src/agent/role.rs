@@ -44,6 +44,7 @@ struct AgentRoleOverrides {
     model_verbosity: Option<Verbosity>,
     personality: Option<Personality>,
     service_tier: Option<String>,
+    model_auto_compact_token_limit: Option<i64>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     features: BTreeMap<String, bool>,
     skills: Option<SkillsConfig>,
@@ -87,6 +88,7 @@ async fn apply_role_to_config_inner(
         model_verbosity: role_config.model_verbosity,
         personality: role_config.personality,
         service_tier: role_config.service_tier,
+        model_auto_compact_token_limit: role_config.model_auto_compact_token_limit,
         ..Default::default()
     };
 
@@ -201,6 +203,14 @@ mod role_overrides {
         }
         if let Some(summary) = overrides.model_reasoning_summary {
             next_config.model_reasoning_summary = Some(summary);
+        }
+        // A role can only lower the limit the agent would compact at.
+        if let Some(limit) = overrides.model_auto_compact_token_limit {
+            next_config.model_auto_compact_token_limit = Some(
+                next_config
+                    .model_auto_compact_token_limit
+                    .map_or(limit, |current| current.min(limit)),
+            );
         }
         if let Some(verbosity) = overrides.model_verbosity {
             next_config.model_verbosity = Some(verbosity);

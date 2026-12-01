@@ -51,6 +51,36 @@ pub(crate) fn nested_skill_roots(session_data: &ExtensionData) -> Vec<AbsolutePa
         .unwrap_or_default()
 }
 
+/// The `.claude/skills` folders of the directories added to the session (`--add-dir` and
+/// Codex's other writable roots, the working directory left out), whose skills Claude Code
+/// loads as a project's.
+pub(crate) fn added_directory_skill_roots(config: &crate::config::Config) -> Vec<AbsolutePathBuf> {
+    // Unit tests never read real directories' Claude Code configuration.
+    if cfg!(test) || !codex_claude_compat::enabled() {
+        return Vec::new();
+    }
+    config
+        .workspace_roots
+        .iter()
+        .filter(|dir| **dir != config.cwd)
+        .map(|dir| dir.join(codex_claude_compat::CLAUDE_DIR).join("skills"))
+        .collect()
+}
+
+/// [`nested_skill_roots`], then [`added_directory_skill_roots`].
+pub(crate) fn session_skill_roots(
+    session_data: &ExtensionData,
+    config: &crate::config::Config,
+) -> Vec<AbsolutePathBuf> {
+    let mut roots = nested_skill_roots(session_data);
+    for root in added_directory_skill_roots(config) {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
 /// Looks for `.claude/skills` folders in the directories between each of `files` and
 /// `cwd`, and keeps those found for the session.
 pub(crate) async fn discover(session_data: &ExtensionData, cwd: &Path, files: &[PathBuf]) {

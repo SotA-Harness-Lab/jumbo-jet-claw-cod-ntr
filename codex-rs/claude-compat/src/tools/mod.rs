@@ -16,7 +16,9 @@ pub mod glob;
 pub mod grep;
 pub mod input;
 pub mod lsp;
+pub mod mcp_resources;
 pub mod notebook;
+pub mod notebook_edit;
 pub mod patch;
 pub mod read;
 pub mod ripgrep;
@@ -27,6 +29,8 @@ pub mod web_fetch;
 pub mod web_search;
 pub mod write;
 
+use std::path::Path;
+
 /// Claude Code's name of its shell tool.
 pub const BASH: &str = "Bash";
 /// Claude Code's name of its file reading tool.
@@ -35,6 +39,8 @@ pub const READ: &str = "Read";
 pub const WRITE: &str = "Write";
 /// Claude Code's name of its string replacement tool.
 pub const EDIT: &str = "Edit";
+/// Claude Code's name of its notebook cell editing tool.
+pub const NOTEBOOK_EDIT: &str = "NotebookEdit";
 /// Claude Code's name of its file search tool.
 pub const GLOB: &str = "Glob";
 /// Claude Code's name of its content search tool.
@@ -63,6 +69,60 @@ pub fn tool_use_error(message: &str) -> String {
 /// Claude Code's message for a path that does not exist.
 pub fn file_not_found_message(cwd: &str) -> String {
     format!("File does not exist. Note: your current working directory is {cwd}.")
+}
+
+/// Claude Code's suggestion for a path that does not exist, to follow its "does not exist"
+/// message as ` Did you mean <it>?`: the same path under `cwd` when the model left out the
+/// working directory's own folder (`<parent of cwd>/x` that exists as `<cwd>/x`); otherwise,
+/// with `similar_name` (`Read`, `Edit`), the name of a file in the same directory with the
+/// same name but another extension.
+pub fn path_suggestion(requested: &Path, cwd: &Path, similar_name: bool) -> Option<String> {
+    if let Some(corrected) = path_under_cwd(requested, cwd) {
+        return Some(corrected.display().to_string());
+    }
+    if !similar_name {
+        return None;
+    }
+    let dir = requested.parent()?;
+    let stem = requested.file_stem()?;
+    let requested_name = requested.file_name()?;
+    let mut names = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name())
+        .filter(|name| name != requested_name && Path::new(name).file_stem() == Some(stem))
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+        .first()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
+/// `requested` moved under `cwd`, when it lies under `cwd`'s parent but not under `cwd` and
+/// the moved path exists.
+fn path_under_cwd(requested: &Path, cwd: &Path) -> Option<std::path::PathBuf> {
+    let cwd_parent = cwd.parent()?;
+    // The requested directory with its links resolved, as `cwd` is (`/tmp` on macOS).
+    let resolved = match (requested.parent(), requested.file_name()) {
+        (Some(dir), Some(name)) => std::fs::canonicalize(dir)
+            .map(|dir| dir.join(name))
+            .unwrap_or_else(|_| requested.to_path_buf()),
+        _ => requested.to_path_buf(),
+    };
+    if resolved.starts_with(cwd) {
+        return None;
+    }
+    let relative = resolved.strip_prefix(cwd_parent).ok()?;
+    let corrected = cwd.join(relative);
+    corrected.exists().then_some(corrected)
+}
+
+/// `message` followed by ` Did you mean <suggestion>?` when there is one.
+pub fn with_suggestion(mut message: String, suggestion: Option<String>) -> String {
+    if let Some(suggestion) = suggestion {
+        message.push_str(&format!(" Did you mean {suggestion}?"));
+    }
+    message
 }
 
 /// Claude Code's rendering of a byte count (`formatFileSize`).

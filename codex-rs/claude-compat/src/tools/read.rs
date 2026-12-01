@@ -23,6 +23,7 @@ pub const OFFSET_PARAM_DESCRIPTION: &str =
     "The line number to start reading from. Only provide if the file is too large to read at once";
 pub const LIMIT_PARAM_DESCRIPTION: &str =
     "The number of lines to read. Only provide if the file is too large to read at once.";
+pub const ALLOW_LARGE_PARAM_DESCRIPTION: &str = "Set to true to read a text file, or a line range of one, that is over the usual size limits, up to what still fits in your context. Only use this when you genuinely need all of it or the user asked for the whole file; otherwise read it in parts with offset and limit, or search it.";
 
 /// The most pages a read of a PDF returns (Claude Code's `PDF_MAX_PAGES_PER_READ`).
 pub const PDF_MAX_PAGES_PER_READ: u32 = 20;
@@ -64,6 +65,8 @@ pub struct ReadInput {
     pub offset: Option<usize>,
     pub limit: Option<usize>,
     pub pages: Option<String>,
+    /// Read past the usual limits, up to what still fits in the context (newer versions).
+    pub allow_large: bool,
 }
 
 impl ReadInput {
@@ -75,12 +78,14 @@ impl ReadInput {
         let offset = input.count("offset");
         let limit = input.count("limit");
         let pages = input.string("pages");
+        let allow_large = input.boolean("allow_large").unwrap_or(false);
         input.finish()?;
         Ok(Self {
             file_path,
             offset,
             limit,
             pages,
+            allow_large,
         })
     }
 }
@@ -320,6 +325,8 @@ pub struct LineSlicer {
     selected_bytes: usize,
     /// Bytes of a byte order mark matched at the start of the file, while it may be one.
     bom: Option<usize>,
+    /// The most bytes the selected lines may take; see [`token_limit_bytes`].
+    max_bytes: usize,
 }
 
 const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
@@ -338,7 +345,14 @@ impl LineSlicer {
             selected: Vec::new(),
             selected_bytes: 0,
             bom: Some(0),
+            max_bytes: token_limit_bytes(MAX_TOKENS),
         }
+    }
+
+    /// The slicer with another limit of tokens than [`MAX_TOKENS`] (`allow_large`).
+    pub fn with_max_tokens(mut self, max_tokens: usize) -> Self {
+        self.max_bytes = token_limit_bytes(max_tokens);
+        self
     }
 
     fn selecting(&self) -> bool {
@@ -404,7 +418,7 @@ impl LineSlicer {
     /// Whether the selected lines are already past what a read may return
     /// ([`exceeds_token_limit`]), so that the rest of the file need not be read.
     pub fn too_long(&self) -> bool {
-        self.selected_bytes > MAX_TOKENS * 4
+        self.selected_bytes > self.max_bytes
     }
 
     /// The selected lines; `Err` with their size in bytes when they are too long to return.
@@ -462,13 +476,45 @@ pub fn estimated_tokens(content: &str) -> usize {
 
 /// Whether the selected text is too large to return.
 pub fn exceeds_token_limit(content: &str) -> bool {
-    content.len() > MAX_TOKENS * 4
+    exceeds_tokens(content, MAX_TOKENS)
+}
+
+/// Whether the selected text takes more than `max_tokens`, as Claude Code estimates them.
+pub fn exceeds_tokens(content: &str, max_tokens: usize) -> bool {
+    content.len() > token_limit_bytes(max_tokens)
+}
+
+/// The bytes `max_tokens` stand for, at four bytes a token.
+fn token_limit_bytes(max_tokens: usize) -> usize {
+    max_tokens.saturating_mul(4)
+}
+
+/// For a read with `allow_large` that would not fit in what is left of the context.
+pub fn context_limit_message(tokens: usize, available: usize) -> String {
+    format!(
+        "File content ({tokens} tokens) exceeds what still fits in the context ({available} tokens). Use offset and limit parameters to read specific portions of the file, or search for specific content instead of reading the whole file."
+    )
 }
 
 pub fn token_limit_message(tokens: usize) -> String {
+    token_limit_message_for(tokens, MAX_TOKENS)
+}
+
+/// [`token_limit_message`] for a limit of `max_tokens`.
+pub fn token_limit_message_for(tokens: usize, max_tokens: usize) -> String {
     format!(
-        "File content ({tokens} tokens) exceeds maximum allowed tokens ({MAX_TOKENS}). Use offset and limit parameters to read specific portions of the file, or search for specific content instead of reading the whole file."
+        "File content ({tokens} tokens) exceeds maximum allowed tokens ({max_tokens}). Use offset and limit parameters to read specific portions of the file, or search for specific content instead of reading the whole file."
     )
+}
+
+/// The most tokens a read returns: `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS` when it is a
+/// positive number, [`MAX_TOKENS`] otherwise. `env` looks up a variable.
+pub fn max_tokens_from_env(env: &dyn Fn(&str) -> Option<String>) -> usize {
+    env("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS")
+        .and_then(|value| super::bash::leading_integer(&value))
+        .filter(|tokens| *tokens > 0)
+        .and_then(|tokens| usize::try_from(tokens).ok())
+        .unwrap_or(MAX_TOKENS)
 }
 
 pub fn too_large_message(size: u64) -> String {

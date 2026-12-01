@@ -79,6 +79,10 @@ pub(crate) fn skills_load_input_for_environments<'a>(
     .with_plugin_skill_snapshots(
         plugins_manager.plugin_skill_snapshots_for_config(&config.plugins_config_input()),
     );
+    // Claude Code compatibility: the skills of directories added to the session.
+    let input = input.with_nested_repository_skill_roots(
+        crate::claude_nested_skills::added_directory_skill_roots(config),
+    );
     let input = match fs {
         Some(environment) => input.with_environment_id(&environment.selection.environment_id),
         None => input,
@@ -112,8 +116,10 @@ impl Session {
             .map(|(environment, _, access)| (environment.cwd().clone(), access.cache_key()));
         // Claude Code compatibility: `.claude/skills` folders found below the working
         // directory since the turn started count from the next step.
-        let nested_roots =
-            crate::claude_nested_skills::nested_skill_roots(&self.services.session_extension_data);
+        let nested_roots = crate::claude_nested_skills::session_skill_roots(
+            &self.services.session_extension_data,
+            &turn.config,
+        );
         let cwd = workspace
             .as_ref()
             .map_or_else(|| turn.config.cwd.clone(), |(_, cwd, _)| cwd.clone());

@@ -57,6 +57,8 @@ pub(crate) fn register(
     registry: &mut ToolRegistry,
     options: ExecCommandHandlerOptions,
     unified_exec: bool,
+    limits: bash::BashLimits,
+    git: bash::GitInstructions,
 ) {
     if !registry
         .tool_policy
@@ -67,6 +69,8 @@ pub(crate) fn register(
     registry.add(BashHandler {
         foreground: ExecCommandHandler::one_shot(options),
         background: unified_exec.then(|| ExecCommandHandler::new(options)),
+        limits,
+        git,
     });
     if unified_exec {
         registry.add(WriteStdinHandler);
@@ -78,6 +82,10 @@ struct BashHandler {
     foreground: ExecCommandHandler,
     /// Starts a command that keeps running; `None` when Codex's unified exec is off.
     background: Option<ExecCommandHandler>,
+    /// The timeouts and output limit Claude Code's environment sets.
+    limits: bash::BashLimits,
+    /// What the description says about Git.
+    git: bash::GitInstructions,
 }
 
 impl ToolExecutor<ToolInvocation> for BashHandler {
@@ -93,7 +101,7 @@ impl ToolExecutor<ToolInvocation> for BashHandler {
             ),
             (
                 "timeout".to_string(),
-                JsonSchema::number(Some(bash::timeout_param_description())),
+                JsonSchema::number(Some(self.limits.timeout_param_description())),
             ),
             (
                 "description".to_string(),
@@ -112,7 +120,12 @@ impl ToolExecutor<ToolInvocation> for BashHandler {
         }
         ToolSpec::Function(ResponsesApiTool {
             name: BASH.to_string(),
-            description: bash::description(OFFERED_TOOLS, self.background.is_some()),
+            description: bash::description_with(
+                OFFERED_TOOLS,
+                self.background.is_some(),
+                &self.limits,
+                &self.git,
+            ),
             strict: false,
             defer_loading: None,
             parameters: JsonSchema::object(
@@ -143,11 +156,22 @@ impl CoreToolRuntime for BashHandler {
 }
 
 /// The `exec_command` arguments for a Claude Code `Bash` call. Output is truncated by
-/// Codex, to the token budget its shell tool uses by default.
-fn exec_command_arguments(args: &BashArgs, background: bool, workdir: Option<&str>) -> Value {
+/// Codex, to the token budget its shell tool uses by default, or to `max_output_length`
+/// characters (`BASH_MAX_OUTPUT_LENGTH`) at four characters a token, and the timeout is
+/// Claude Code's (`limits`).
+fn exec_command_arguments(
+    args: &BashArgs,
+    background: bool,
+    workdir: Option<&str>,
+    limits: &bash::BashLimits,
+) -> Value {
+    let max_output_tokens = limits.max_output_length.map_or_else(
+        || crate::unified_exec::resolve_max_tokens(/*max_tokens*/ None),
+        |length| length.div_ceil(4),
+    );
     let mut arguments = json!({
         "cmd": args.command,
-        "max_output_tokens": crate::unified_exec::resolve_max_tokens(/*max_tokens*/ None),
+        "max_output_tokens": max_output_tokens,
     });
     if let Some(workdir) = workdir {
         arguments["workdir"] = json!(workdir);
@@ -155,7 +179,7 @@ fn exec_command_arguments(args: &BashArgs, background: bool, workdir: Option<&st
     if background {
         arguments["yield_time_ms"] = json!(BACKGROUND_YIELD_MS);
     } else {
-        arguments["timeout_ms"] = json!(bash::timeout_ms(args.timeout));
+        arguments["timeout_ms"] = json!(limits.timeout_ms(args.timeout));
     }
     if args.dangerously_disable_sandbox == Some(true) {
         arguments["sandbox_permissions"] = json!("require_escalated");
@@ -193,7 +217,7 @@ impl BashHandler {
             .and_then(|tracking| tracking.start.as_ref())
             .and_then(|start| start.as_path().to_str());
         let payload = ToolPayload::Function {
-            arguments: exec_command_arguments(&args, background, workdir).to_string(),
+            arguments: exec_command_arguments(&args, background, workdir, &self.limits).to_string(),
         };
         // A background command's directory does not carry over, as in Claude Code.
         let report = tracking
@@ -252,7 +276,7 @@ impl BashHandler {
             output: text,
             exit_code,
             timed_out,
-            timeout_ms: bash::timeout_ms(args.timeout),
+            timeout_ms: self.limits.timeout_ms(args.timeout),
         };
         let (mut model_text, is_error) = bash::format_result(&run);
         let finished = match (&tracking, &report) {
@@ -333,5 +357,10 @@ pub(super) fn exec_command_arguments_for_test(arguments: &str, background: bool)
         .map_err(|err| err.to_string())
         .and_then(BashArgs::parse)
         .unwrap_or_else(|err| panic!("invalid Bash arguments: {err}"));
-    exec_command_arguments(&args, background, /*workdir*/ None)
+    exec_command_arguments(
+        &args,
+        background,
+        /*workdir*/ None,
+        &bash::BashLimits::default(),
+    )
 }

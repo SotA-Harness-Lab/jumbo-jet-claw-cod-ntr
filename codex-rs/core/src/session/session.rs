@@ -470,7 +470,11 @@ impl SessionConfiguration {
             // session, as under the one the session started with, where requirements allow it.
             let cwd = next_configuration.legacy_fallback_cwd.as_path();
             let with_memory = crate::claude_memory::known_auto_memory_dir(cwd).and_then(|dir| {
-                crate::claude_memory::profile_with_writable_memory_dir(&permission_profile, cwd, &dir)
+                crate::claude_memory::profile_with_writable_memory_dir(
+                    &permission_profile,
+                    cwd,
+                    &dir,
+                )
             });
             let memory_applied = with_memory.is_some_and(|profile| {
                 next_configuration

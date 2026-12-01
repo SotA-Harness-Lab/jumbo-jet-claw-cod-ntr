@@ -146,6 +146,23 @@ impl<'a> Input<'a> {
         }
     }
 
+    /// A string that must be one of `allowed`; anything else is an issue.
+    pub fn one_of(&mut self, name: &str, allowed: &[&str]) -> Option<String> {
+        let value = self.string(name)?;
+        if allowed.contains(&value.as_str()) {
+            return Some(value);
+        }
+        self.issues.push(format!(
+            "The parameter `{name}` is expected as one of {}",
+            allowed
+                .iter()
+                .map(|value| format!("\"{value}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        None
+    }
+
     /// Ends reading: `Err` with Claude Code's message when anything was wrong.
     pub fn finish(self) -> Result<(), String> {
         if self.issues.is_empty() {

@@ -9,8 +9,10 @@ use tempfile::TempDir;
 
 use super::InstructionFile;
 use super::InstructionKind;
+use super::added_directory_instructions;
 use super::directory_instructions;
 use super::file_instructions;
+use super::managed_instructions;
 use super::render_instruction_files;
 use super::rendered_instruction_paths;
 use super::user_instructions;
@@ -348,5 +350,93 @@ async fn a_rule_s_includes_follow_it_and_the_chain_stops_four_files_down() {
             .map(|file| file.content.split(' ').next().unwrap_or_default())
             .collect::<Vec<_>>(),
         vec!["always", "one", "two", "three", "four"]
+    );
+}
+
+#[tokio::test]
+async fn managed_instructions_are_its_claude_md_then_its_unconditional_rules() {
+    let managed = TempDir::new().expect("temp dir");
+    let rules = managed.path().join(".claude/rules");
+    fs::create_dir_all(&rules).expect("create");
+    fs::write(managed.path().join("CLAUDE.md"), "policy @extra.md").expect("write");
+    fs::write(managed.path().join("extra.md"), "extra").expect("write");
+    fs::write(rules.join("always.md"), "always").expect("write");
+    fs::write(rules.join("py.md"), "---\npaths: \"*.py\"\n---\npython").expect("write");
+
+    let files = managed_instructions(&LocalFiles, managed.path(), /*home_dir*/ None)
+        .await
+        .expect("read");
+
+    assert_eq!(
+        files
+            .iter()
+            .map(|file| file.content.as_str())
+            .collect::<Vec<_>>(),
+        vec!["policy @extra.md", "extra", "always"]
+    );
+    assert!(
+        managed_instructions(&LocalFiles, &managed.path().join("none"), None)
+            .await
+            .expect("read")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn an_added_directory_gives_its_project_files_but_not_its_local_file() {
+    let dir = TempDir::new().expect("temp dir");
+    fs::create_dir_all(dir.path().join(".claude/rules")).expect("create");
+    fs::write(dir.path().join("CLAUDE.md"), "added doc").expect("write");
+    fs::write(dir.path().join(".claude/CLAUDE.md"), "dot doc").expect("write");
+    fs::write(dir.path().join(".claude/rules/r.md"), "rule").expect("write");
+    fs::write(dir.path().join("CLAUDE.local.md"), "local").expect("write");
+
+    let files = added_directory_instructions(
+        &LocalFiles,
+        dir.path(),
+        /*home_dir*/ None,
+        &mut std::collections::HashSet::new(),
+    )
+    .await
+    .expect("read");
+
+    assert_eq!(
+        files
+            .iter()
+            .map(|file| file.content.as_str())
+            .collect::<Vec<_>>(),
+        vec!["added doc", "dot doc", "rule"]
+    );
+    assert!(super::added_directories_instructions_enabled(&|name| {
+        (name == "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD").then(|| "1".to_string())
+    }));
+    assert!(!super::added_directories_instructions_enabled(&|_| None));
+}
+
+#[test]
+fn large_instruction_files_get_claude_code_s_warning() {
+    let file = |path: &str, length: usize| InstructionFile {
+        path: std::path::PathBuf::from(path),
+        kind: InstructionKind::Project,
+        content: "x".repeat(length),
+    };
+    assert_eq!(
+        super::large_instruction_files_warning(&[file("/a/CLAUDE.md", 40_000)]),
+        None
+    );
+    assert_eq!(
+        super::large_instruction_files_warning(&[file("/a/CLAUDE.md", 52_345)]).as_deref(),
+        Some("Large CLAUDE.md file detected (52,345 chars > 40,000)\n/a/CLAUDE.md: 52,345 chars")
+    );
+    assert_eq!(
+        super::large_instruction_files_warning(&[
+            file("/a/CLAUDE.md", 41_000),
+            file("/b/CLAUDE.md", 1_000_000),
+        ])
+        .as_deref(),
+        Some(
+            "2 large CLAUDE.md files detected (each > 40,000 chars)\n\
+             /b/CLAUDE.md: 1,000,000 chars\n/a/CLAUDE.md: 41,000 chars"
+        )
     );
 }

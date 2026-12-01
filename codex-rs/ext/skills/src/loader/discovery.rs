@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: load Claude Code's custom slash commands
+// Modified by Tianyu (Sky) Lu in 2026: load Claude Code's custom slash commands; a plugin root's SKILL.md
 
 use std::collections::HashSet;
 use std::io;
@@ -78,6 +78,23 @@ pub(super) async fn discover_skills(
         && root
             .basename()
             .is_some_and(|name| name.ends_with(COMMAND_FILE_SUFFIX))
+        && file_system
+            .get_metadata(root, GetMetadataOptions::default())
+            .await
+            .is_ok_and(|metadata| metadata.is_file)
+    {
+        return SkillDiscovery {
+            skills: vec![DiscoveredSkill {
+                path: root.clone(),
+                metadata: SkillMetadataDiscovery::Absent,
+            }],
+            namespace_roots: HashSet::from([root.clone()]),
+            ..empty_discovery()
+        };
+    }
+    // The root of a Claude Code plugin that is its own skill names its SKILL.md.
+    if options.mode != SkillDiscoveryMode::CommandFiles
+        && root.basename().as_deref() == Some(SKILLS_FILENAME)
         && file_system
             .get_metadata(root, GetMetadataOptions::default())
             .await

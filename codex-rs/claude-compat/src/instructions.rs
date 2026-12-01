@@ -164,6 +164,94 @@ pub fn rendered_instruction_paths(text: &str) -> Vec<PathBuf> {
 
 /// The user's global instructions: `<claude_home>/CLAUDE.md`, then the rules under
 /// `<claude_home>/rules` that are not limited to some files.
+/// The size past which Claude Code warns about an instruction file, in characters.
+pub const MAX_INSTRUCTION_CHARACTERS: usize = 40_000;
+
+/// Claude Code's warning about instruction files longer than
+/// [`MAX_INSTRUCTION_CHARACTERS`], with the files, longest first; `None` when there is none.
+pub fn large_instruction_files_warning(files: &[InstructionFile]) -> Option<String> {
+    let mut large = files
+        .iter()
+        .map(|file| (file, file.content.chars().count()))
+        .filter(|(_, length)| *length > MAX_INSTRUCTION_CHARACTERS)
+        .collect::<Vec<_>>();
+    large.sort_by_key(|(_, length)| std::cmp::Reverse(*length));
+    let limit = with_thousands(MAX_INSTRUCTION_CHARACTERS);
+    let message = match large.as_slice() {
+        [] => return None,
+        [(_, length)] => format!(
+            "Large CLAUDE.md file detected ({} chars > {limit})",
+            with_thousands(*length)
+        ),
+        files => format!(
+            "{} large CLAUDE.md files detected (each > {limit} chars)",
+            files.len()
+        ),
+    };
+    let details = large
+        .iter()
+        .map(|(file, length)| format!("{}: {} chars", file.path.display(), with_thousands(*length)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(format!("{message}\n{details}"))
+}
+
+/// `n` with a comma between each group of three digits, as Claude Code prints it.
+fn with_thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// The directory Claude Code reads managed (policy) settings and instructions from:
+/// `/Library/Application Support/ClaudeCode` on macOS, `/etc/claude-code` elsewhere.
+pub fn managed_dir() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/Library/Application Support/ClaudeCode")
+    } else {
+        PathBuf::from("/etc/claude-code")
+    }
+}
+
+/// The managed instructions, which Claude Code loads before all others and which
+/// `claudeMdExcludes` cannot leave out: `CLAUDE.md` in `managed_dir` with its imports, then
+/// the rules under its `.claude/rules` that are not limited to some files.
+pub async fn managed_instructions(
+    source: &dyn FileSource,
+    managed_dir: &Path,
+    home_dir: Option<&Path>,
+) -> io::Result<Vec<InstructionFile>> {
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    load_instruction_file(
+        source,
+        &managed_dir.join(CLAUDE_MD),
+        InstructionKind::User,
+        home_dir,
+        /*import_root*/ None,
+        &mut seen,
+        &mut files,
+    )
+    .await?;
+    push_unconditional_rules(
+        source,
+        &managed_dir.join(CLAUDE_DIR).join(RULES_DIR),
+        InstructionKind::User,
+        home_dir,
+        /*import_root*/ None,
+        &mut seen,
+        &mut files,
+    )
+    .await?;
+    Ok(files)
+}
+
 pub async fn user_instructions(
     source: &dyn FileSource,
     claude_home: &Path,
@@ -249,6 +337,51 @@ pub async fn directory_instructions(
     )
     .await?;
     Ok(files)
+}
+
+/// The instructions of a directory added to the session (`--add-dir`), which Claude Code
+/// loads when `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` is set: its `CLAUDE.md`,
+/// `.claude/CLAUDE.md` and the unconditional rules under `.claude/rules`, as a project's, but
+/// not `CLAUDE.local.md`. Imports may not leave the directory.
+pub async fn added_directory_instructions(
+    source: &dyn FileSource,
+    dir: &Path,
+    home_dir: Option<&Path>,
+    seen: &mut HashSet<PathBuf>,
+) -> io::Result<Vec<InstructionFile>> {
+    let mut files = Vec::new();
+    let dot_claude = dir.join(CLAUDE_DIR);
+    for path in [dir.join(CLAUDE_MD), dot_claude.join(CLAUDE_MD)] {
+        load_instruction_file(
+            source,
+            &path,
+            InstructionKind::Project,
+            home_dir,
+            Some(dir),
+            seen,
+            &mut files,
+        )
+        .await?;
+    }
+    push_unconditional_rules(
+        source,
+        &dot_claude.join(RULES_DIR),
+        InstructionKind::Project,
+        home_dir,
+        Some(dir),
+        seen,
+        &mut files,
+    )
+    .await?;
+    Ok(files)
+}
+
+/// Whether Claude Code loads the instructions of added directories
+/// (`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`); `env` looks up a variable.
+pub fn added_directories_instructions_enabled(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    crate::memory_instructions::env_is_truthy(
+        env("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD").as_deref(),
+    )
 }
 
 /// The instructions Claude Code adds when the model reads `file`, beyond those loaded at

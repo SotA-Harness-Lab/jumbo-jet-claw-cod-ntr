@@ -83,10 +83,44 @@ pub fn mcp_server_declarations(
         }
     }
 
+    // Claude Code keeps the name for itself and skips a server that takes it.
+    if servers.remove(RESERVED_SERVER_NAME).is_some() {
+        tracing::warn!("MCP server {RESERVED_SERVER_NAME} skipped: the name is reserved");
+    }
+
     servers
         .into_iter()
         .map(|(name, server)| (name, expand_server(server, env)))
         .collect()
+}
+
+/// The server name Claude Code reserves.
+pub const RESERVED_SERVER_NAME: &str = "workspace";
+
+/// Gives each stdio server among `servers` the variables Claude Code sets for it,
+/// `CLAUDECODE=1` and `CLAUDE_PROJECT_DIR`, unless its own `env` sets them.
+pub fn add_stdio_server_env(servers: &mut BTreeMap<String, Value>, project_dir: &Path) {
+    for server in servers.values_mut() {
+        let Value::Object(server) = server else {
+            continue;
+        };
+        let stdio = match server.get("type").and_then(Value::as_str) {
+            Some(kind) => kind == "stdio",
+            None => server.contains_key("command"),
+        };
+        if !stdio {
+            continue;
+        }
+        let env = server
+            .entry("env")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Value::Object(env) = env {
+            env.entry("CLAUDECODE")
+                .or_insert_with(|| Value::String("1".to_string()));
+            env.entry("CLAUDE_PROJECT_DIR")
+                .or_insert_with(|| Value::String(project_dir.display().to_string()));
+        }
+    }
 }
 
 /// The environment variables that read as empty in a remote server's `url` and `headers`:

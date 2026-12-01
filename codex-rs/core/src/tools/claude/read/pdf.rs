@@ -109,7 +109,10 @@ pub(super) async fn read(
         };
         log_text.push_str(&label);
         content.push(FunctionCallOutputContentItem::InputText { text: label });
-        if let Some((_, jpeg)) = rendered.as_ref().and_then(|rendered| rendered.get(position)) {
+        if let Some((_, jpeg)) = rendered
+            .as_ref()
+            .and_then(|rendered| rendered.get(position))
+        {
             content.push(image_item("image/jpeg", jpeg));
         }
     }

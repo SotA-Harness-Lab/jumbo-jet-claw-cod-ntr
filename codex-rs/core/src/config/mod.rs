@@ -4163,7 +4163,7 @@ impl Config {
                 .unwrap_or_default(),
         };
         let code_mode = resolve_code_mode_config(&cfg);
-        let multi_agent_v2 = resolve_multi_agent_v2_config(&cfg);
+        let mut multi_agent_v2 = resolve_multi_agent_v2_config(&cfg);
         let token_budget = resolve_token_budget_config(&cfg, &features)?;
         let rollout_budget = resolve_rollout_budget_config(&cfg, &features)?;
         let current_time_reminder = resolve_current_time_reminder_config(&cfg, &features)?;
@@ -4180,14 +4180,31 @@ impl Config {
 
         let mut agent_roles =
             load_agent_roles(fs, &cfg, &config_layer_stack, &mut startup_warnings).await?;
-        // Claude Code subagents, the project's over the user's and the nearest project
-        // directory's over those above it; Codex's own roles win.
+        // Claude Code subagents: the managed ones over the project's, the project's over those
+        // of added directories and the user's, and the nearest project directory's over those
+        // above it; Codex's own roles win.
         if !cfg!(test) && codex_claude_compat::enabled() {
-            let agents_dirs = claude_code_agents_dirs(
+            let mut agents_dirs = claude_code_agents_dirs(
                 dirs::home_dir(),
                 &resolved_cwd,
                 !active_project.is_untrusted(),
             );
+            let added_dirs = workspace_roots
+                .iter()
+                .filter(|dir| **dir != resolved_cwd)
+                .map(|dir| dir.join(codex_claude_compat::CLAUDE_DIR).join("agents"))
+                .filter(|dir| !agents_dirs.contains(dir))
+                .collect::<Vec<_>>();
+            // Right after the user's directory, which comes first when there is one.
+            let after_user = usize::from(!agents_dirs.is_empty());
+            agents_dirs.splice(after_user..after_user, added_dirs);
+            if let Ok(managed) = AbsolutePathBuf::from_absolute_path_checked(
+                codex_claude_compat::managed_dir()
+                    .join(codex_claude_compat::CLAUDE_DIR)
+                    .join("agents"),
+            ) {
+                agents_dirs.push(managed);
+            }
             let mut claude_roles = std::collections::BTreeMap::new();
             for agents_dir in &agents_dirs {
                 match codex_agent_roles::load_claude_code_agent_roles(
@@ -4270,6 +4287,26 @@ impl Config {
                 .await
                 {
                     agent_roles.entry(name).or_insert(role);
+                }
+            }
+        }
+
+        // Claude Code's built-in `Explore` and `Plan`, below every other agent of their name.
+        if !cfg!(test) && codex_claude_compat::enabled() {
+            if let Some(builtin_dir) = claude_builtin_agents_dir(codex_home.as_path()) {
+                match codex_agent_roles::load_claude_code_agent_roles(
+                    fs,
+                    &builtin_dir,
+                    &mut startup_warnings,
+                )
+                .await
+                {
+                    Ok(roles) => {
+                        for (name, role) in roles {
+                            agent_roles.entry(name).or_insert(role);
+                        }
+                    }
+                    Err(err) => tracing::warn!("failed to read Claude Code's built-in agents: {err}"),
                 }
             }
         }
@@ -4368,10 +4405,23 @@ impl Config {
             .as_ref()
             .and_then(|agents| agents.enabled)
             .unwrap_or(true);
-        let agent_max_threads = cfg
+        let mut agent_max_threads = cfg
             .agents
             .as_ref()
             .and_then(|agents| agents.max_concurrent_threads_per_session);
+        // Claude Code's `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` caps the subagents running at
+        // once where Codex's own configuration sets no cap.
+        let v2_cap_configured = multi_agent_v2_toml_config(cfg.features.as_ref())
+            .and_then(|config| config.max_concurrent_threads_per_session)
+            .is_some();
+        if agent_max_threads.is_none()
+            && let Some(cap) = claude_code_max_concurrent_subagents(&resolved_cwd, active_project.is_trusted())
+        {
+            agent_max_threads = Some(cap);
+            if !v2_cap_configured {
+                multi_agent_v2.max_concurrent_threads_per_session = cap.saturating_add(1);
+            }
+        }
         if agent_max_threads == Some(0) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -5659,6 +5709,24 @@ fn claude_code_agents_dirs(
     agents_dirs
 }
 
+/// The directory that holds Claude Code's built-in agents as subagent files,
+/// `$CODEX_HOME/ccn/claude-agents`, each file written again when its contents are not this
+/// build's. `None` when it cannot be written.
+fn claude_builtin_agents_dir(codex_home: &Path) -> Option<AbsolutePathBuf> {
+    let dir = codex_home.join("ccn").join("claude-agents");
+    std::fs::create_dir_all(&dir).ok()?;
+    for (file, contents) in codex_claude_compat::builtin_agent_files() {
+        let path = dir.join(file);
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(contents.as_str())
+            && let Err(err) = std::fs::write(&path, contents)
+        {
+            tracing::warn!("failed to write {}: {err}", path.display());
+            return None;
+        }
+    }
+    AbsolutePathBuf::from_absolute_path_checked(dir).ok()
+}
+
 /// The plugins installed and enabled in Claude Code for `cwd` that Codex uses, with a startup
 /// warning for each one left out; `enable` lists those to use even when found incompatible.
 fn claude_code_plugins(
@@ -5722,7 +5790,7 @@ pub(crate) fn claude_code_settings_env(
         .collect()
 }
 
-fn claude_code_settings(
+pub(crate) fn claude_code_settings(
     cwd: &AbsolutePathBuf,
     project_trusted: bool,
 ) -> impl Iterator<Item = (PathBuf, serde_json::Value)> {
@@ -5741,6 +5809,27 @@ fn claude_code_settings(
                 None
             }
         })
+}
+
+/// `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, from the `env` of Claude Code's settings files and
+/// then Codex's own environment, when it is a positive whole number in plain digits, as Claude
+/// Code takes it.
+fn claude_code_max_concurrent_subagents(
+    cwd: &AbsolutePathBuf,
+    project_trusted: bool,
+) -> Option<usize> {
+    // Unit tests never read the real home directory's Claude Code settings.
+    if cfg!(test) || !codex_claude_compat::enabled() {
+        return None;
+    }
+    let name = "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS";
+    claude_code_settings_env(cwd, project_trusted)
+        .get(name)
+        .cloned()
+        .or_else(|| std::env::var(name).ok())
+        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|cap| *cap > 0)
 }
 
 /// The time limits Claude Code's `MCP_TIMEOUT` and `MCP_TOOL_TIMEOUT` give its MCP servers,
@@ -5857,7 +5946,7 @@ pub(crate) fn claude_code_mcp_servers(
     // `~/.claude.json` keeps a project's servers under the main checkout of its repository,
     // or under the directory itself outside a repository.
     let project_root = codex_claude_compat::claude_json_project_root(cwd.as_path());
-    let declarations = codex_claude_compat::mcp_server_declarations(
+    let mut declarations = codex_claude_compat::mcp_server_declarations(
         claude_json.as_ref(),
         &settings,
         &mcp_json_files,
@@ -5865,6 +5954,7 @@ pub(crate) fn claude_code_mcp_servers(
         project_trusted,
         &|name| std::env::var(name).ok(),
     );
+    codex_claude_compat::add_stdio_server_env(&mut declarations, cwd.as_path());
     if declarations.is_empty() {
         return std::collections::BTreeMap::new();
     }

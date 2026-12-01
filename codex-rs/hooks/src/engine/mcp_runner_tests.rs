@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: handler options of Claude Code hooks
+
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -111,6 +116,7 @@ async fn mcp_tool_results_use_command_hook_output_contract() {
             tool: "scan".to_string(),
             input: configured_input.clone(),
         },
+        options: Default::default(),
     };
     let calls = Arc::new(Mutex::new(Vec::new()));
     let executor = RecordingExecutor {

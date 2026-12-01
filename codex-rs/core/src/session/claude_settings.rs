@@ -169,7 +169,10 @@ impl Session {
     async fn reapply_permission_profile(&self) {
         let snapshot = {
             let state = self.state.lock().await;
-            state.session_configuration.permission_profile_state.snapshot()
+            state
+                .session_configuration
+                .permission_profile_state
+                .snapshot()
         };
         let update = SessionSettingsUpdate {
             permission_profile: Some(snapshot.permission_profile().clone()),

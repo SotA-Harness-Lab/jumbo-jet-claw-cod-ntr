@@ -506,3 +506,25 @@ fn an_untrusted_project_can_turn_a_plugin_off_but_not_on() {
         vec!["a@m"]
     );
 }
+
+#[test]
+fn a_plugin_for_other_claude_code_versions_is_incompatible() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let manifest = |engines: &str| {
+        std::fs::create_dir_all(dir.path().join(".claude-plugin")).expect("mkdir");
+        std::fs::write(
+            dir.path().join(".claude-plugin/plugin.json"),
+            format!(r#"{{"name": "p", "engines": {{"claude-code": "{engines}"}}}}"#),
+        )
+        .expect("write");
+        super::incompatibility(dir.path())
+    };
+    assert_eq!(
+        manifest(">=2.1.400"),
+        Some(
+            "it works on Claude Code >=2.1.400, and Codex follows Claude Code 2.1.330".to_string()
+        )
+    );
+    assert_eq!(manifest(">=2.1.300"), None);
+    assert_eq!(manifest("not a range"), None);
+}

@@ -229,7 +229,13 @@ pub fn settings_env(settings: &Value) -> Vec<(String, String)> {
 /// `medium`, `high` and `xhigh` are Codex's levels of the same name, and `max` becomes `xhigh`,
 /// as a subagent's `effort` does. Any other value is passed over.
 pub fn settings_effort_level(settings: &Value) -> Option<&'static str> {
-    match settings.get("effortLevel").and_then(Value::as_str)? {
+    codex_effort(settings.get("effortLevel").and_then(Value::as_str)?)
+}
+
+/// A Claude Code effort level as a Codex reasoning effort: `low`, `medium`, `high` and `xhigh`
+/// are Codex's levels of the same name, and `max` becomes `xhigh`.
+pub fn codex_effort(level: &str) -> Option<&'static str> {
+    match level {
         "low" => Some("low"),
         "medium" => Some("medium"),
         "high" => Some("high"),
@@ -303,3 +309,45 @@ fn bash_prefix(rule: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 #[path = "settings_tests.rs"]
 mod tests;
+
+/// What `skillOverrides` of Claude Code's settings does to one skill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkillOverride {
+    /// Listed to the model by name only, without its description.
+    NameOnly,
+    /// Hidden from the model; the user can still invoke it.
+    UserInvocableOnly,
+    /// Hidden from the model and the user.
+    Off,
+}
+
+/// `skillOverrides` of the settings files (lowest precedence first, later ones winning for a
+/// skill both name): each skill's state; a skill left out, or set to `"on"`, is as usual.
+pub fn skill_overrides<'a>(
+    settings: impl IntoIterator<Item = &'a Value>,
+) -> std::collections::HashMap<String, SkillOverride> {
+    let mut overrides = std::collections::HashMap::new();
+    for settings in settings {
+        let Some(entries) = settings.get("skillOverrides").and_then(Value::as_object) else {
+            continue;
+        };
+        for (name, state) in entries {
+            match state.as_str() {
+                Some("name-only") => {
+                    overrides.insert(name.clone(), SkillOverride::NameOnly);
+                }
+                Some("user-invocable-only") => {
+                    overrides.insert(name.clone(), SkillOverride::UserInvocableOnly);
+                }
+                Some("off") => {
+                    overrides.insert(name.clone(), SkillOverride::Off);
+                }
+                Some("on") => {
+                    overrides.remove(name);
+                }
+                _ => {}
+            }
+        }
+    }
+    overrides
+}

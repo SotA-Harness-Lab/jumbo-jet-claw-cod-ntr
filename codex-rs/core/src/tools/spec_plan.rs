@@ -204,6 +204,7 @@ pub(crate) fn build_tool_router(
     crate::tools::claude::replace_codex_search(turn_context, &mut registry);
     append_dynamic_tool_runtimes(dynamic_tools, &mut registry);
     crate::tools::claude::restrict_to_subagent_tools(turn_context, &mut registry);
+    crate::tools::claude::restrict_to_skill_tools(turn_context, &mut registry);
     crate::tools::claude::remove_denied_tools(session, turn_context, &mut registry);
     let hosted_specs = if let Some(mode) = native_mode {
         hosted_model_tool_specs(
@@ -1329,6 +1330,10 @@ fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistr
             registry,
             options,
             features.enabled(Feature::UnifiedExec),
+            codex_claude_compat::tools::bash::BashLimits::from_env(
+                &crate::claude_env::claude_env_lookup(&turn_context.config),
+            ),
+            crate::claude_env::claude_git_instructions(&turn_context.config),
         );
         return;
     }

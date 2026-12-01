@@ -1462,3 +1462,42 @@ async fn claude_manifest_mcp_servers_merge_with_mcp_json() {
         ])
     );
 }
+
+#[test]
+fn a_claude_code_plugin_can_be_its_own_skill() {
+    let roots = |manifest: &str, skills_dir: bool| {
+        let temp_dir = TempDir::new().expect("tempdir");
+        let plugin_root = AbsolutePathBuf::try_from(temp_dir.path().join("p")).expect("root");
+        write_file(
+            &plugin_root.as_path().join(".claude-plugin/plugin.json"),
+            manifest,
+        );
+        write_file(
+            &plugin_root.as_path().join("SKILL.md"),
+            "---\nname: root\ndescription: d\n---\nDo x.\n",
+        );
+        if skills_dir {
+            write_file(
+                &plugin_root.as_path().join("skills/a/SKILL.md"),
+                "---\nname: a\ndescription: d\n---\nDo a.\n",
+            );
+        }
+        let loaded = load_plugin_manifest_with_format(plugin_root.as_path()).expect("manifest");
+        plugin_skill_roots(&plugin_root, &loaded.manifest.paths, loaded.format)
+            .into_iter()
+            .map(|root| {
+                root.as_path()
+                    .strip_prefix(plugin_root.as_path())
+                    .expect("inside the plugin")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(roots(r#"{"name": "p"}"#, false), vec!["SKILL.md"]);
+    assert_eq!(roots(r#"{"name": "p"}"#, true), vec!["skills"]);
+    assert_eq!(
+        roots(r#"{"name": "p", "skills": "./"}"#, true),
+        vec!["SKILL.md", "skills"]
+    );
+}

@@ -27,6 +27,10 @@ pub const SUBAGENT_TYPE_PARAM_DESCRIPTION: &str =
 pub const MODEL_PARAM_DESCRIPTION: &str = "Optional model override for this agent, by the name of a model this session can use. Takes precedence over the agent definition's model. If omitted, uses the agent definition's model, or inherits from the parent.";
 pub const RUN_IN_BACKGROUND_PARAM_DESCRIPTION: &str =
     "Set to true to run this agent in the background. You will be notified when it completes.";
+/// The `effort` parameter of newer versions (2.1.292).
+pub const EFFORT_PARAM_DESCRIPTION: &str = "Reasoning effort for this agent. Set this ONLY when the user, or instructions such as CLAUDE.md or a skill, explicitly ask that this agent or delegated work run at a specific effort level, never on your own judgment; otherwise omit it and the agent runs at its usual effort. Ignored for subagent_type: \"fork\": a fork runs at your own effort.";
+/// The values of `effort`.
+pub const EFFORT_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 /// Claude Code's text for a subagent that finished without a message.
 pub const NO_OUTPUT_MESSAGE: &str = "(Subagent completed but returned no output.)";

@@ -40,6 +40,8 @@ mod world_state;
 mod world_state_catalogs;
 
 pub use catalog::merge_catalogs;
+pub use claude_grants::denied_skill_tools;
+pub use claude_grants::deny_skill_tools;
 pub use claude_grants::grant_skill_tools;
 pub use claude_grants::granted_skill_tools;
 pub use claude_grants::skill_tool_grants;

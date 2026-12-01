@@ -116,6 +116,7 @@ fn permission_request_timeout_only_counts_synchronous_handlers() {
             posix_sh: false,
             env: HashMap::new(),
         },
+        options: Default::default(),
     };
     let asynchronous_handler = ConfiguredHandler {
         timeout_sec: 600,
@@ -2418,6 +2419,7 @@ fn executor_stop_hook_fixture() -> (
                 }))
                 .expect("executor hook input"),
             },
+            options: Default::default(),
         }]
     );
     assert_eq!(
@@ -2569,6 +2571,7 @@ async fn executor_stop_hooks_run_unless_regular_hooks_block_without_stopping() {
             tool: "check".to_string(),
             input: Default::default(),
         },
+        options: Default::default(),
     });
 
     let outcome = engine.run_stop(request.clone()).await;
@@ -2606,6 +2609,7 @@ async fn executor_stop_hooks_run_unless_regular_hooks_block_without_stopping() {
             tool: "terminate".to_string(),
             input: Default::default(),
         },
+        options: Default::default(),
     });
 
     let outcome = engine.run_stop(request).await;

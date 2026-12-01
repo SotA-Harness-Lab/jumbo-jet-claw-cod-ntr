@@ -262,7 +262,10 @@ fn a_profile_chosen_later_gets_the_memory_directory_too() {
         .expect("memory made writable");
     let policy = granted.file_system_sandbox_policy();
     assert!(policy.can_write_local_path_with_cwd(memory_dir.as_path(), &cwd));
-    assert_eq!(granted.network_sandbox_policy(), NetworkSandboxPolicy::Restricted);
+    assert_eq!(
+        granted.network_sandbox_policy(),
+        NetworkSandboxPolicy::Restricted
+    );
     assert_eq!(granted.enforcement(), workspace_write.enforcement());
     assert_eq!(
         profile_with_writable_memory_dir(&granted, &cwd, &memory_dir),

@@ -48,3 +48,21 @@ allowed-tools: Bash(${CLAUDE_PROJECT_DIR}/check.sh *)
 ";
     assert!(skill_tool_grants(contents, "/skills/render/SKILL.md", Some("/work/a*b")).is_empty());
 }
+
+#[test]
+fn disallowed_tools_are_taken_away_for_the_turn() {
+    let turn_store = codex_extension_api::ExtensionData::new("turn");
+    super::deny_skill_tools(
+        &turn_store,
+        "---\nname: loop\ndisallowed-tools: AskUserQuestion, Bash\n---\nRun.\n",
+    );
+    super::deny_skill_tools(
+        &turn_store,
+        "---\nname: other\ndisallowed-tools: [Bash]\n---\nGo.\n",
+    );
+    assert_eq!(
+        super::denied_skill_tools(&turn_store),
+        vec!["AskUserQuestion".to_string(), "Bash".to_string()]
+    );
+    assert!(super::denied_skill_tools(&codex_extension_api::ExtensionData::new("next")).is_empty());
+}

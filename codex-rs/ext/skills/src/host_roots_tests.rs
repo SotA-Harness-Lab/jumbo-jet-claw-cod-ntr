@@ -334,6 +334,8 @@ fn layer_roots_preserve_scope_precedence_and_disabled_projects() {
         project_layer(&nested_project_folder),
     ]);
 
+    // Claude Code's managed skills and commands come after the user's.
+    let managed = absolute(codex_claude_compat::managed_dir().join(".claude"));
     let roots = roots_from_layer_stack(
         &config_stack,
         Some(&home_folder),
@@ -354,6 +356,8 @@ fn layer_roots_preserve_scope_precedence_and_disabled_projects() {
             (SkillScope::User, home_folder.join(".agents/skills")),
             (SkillScope::User, home_folder.join(".claude/skills")),
             (SkillScope::User, home_folder.join(".claude/commands")),
+            (SkillScope::Admin, managed.join("skills")),
+            (SkillScope::Admin, managed.join("commands")),
             (SkillScope::System, user_folder.join("skills/.system")),
             (SkillScope::Admin, system_folder.join("skills")),
         ]
@@ -1061,7 +1065,8 @@ async fn resolved_config_and_repo_roots_preserve_order_and_dedupe_paths_not_name
         /*empty_remote_roots*/ None,
     )
     .await;
-    assert_eq!(roots.len(), 10);
+    // With Claude Code's managed skills and commands, which this machine has none of.
+    assert_eq!(roots.len(), 12);
     let outcome = load_and_merge_host_skill_roots(
         roots,
         &Semaphore::new(MAX_CONCURRENT_ROOT_SCANS),

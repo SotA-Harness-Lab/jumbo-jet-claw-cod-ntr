@@ -484,6 +484,7 @@ mod tests {
                 posix_sh: false,
                 env: std::collections::HashMap::new(),
             },
+            options: Default::default(),
         }
     }
 

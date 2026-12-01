@@ -252,7 +252,8 @@ pub(crate) fn normalize_agent_role_nickname_candidates(
 }
 
 /// The role file a Claude Code subagent amounts to: its name and description, its body as
-/// developer instructions and its `effort` as the reasoning effort. Model and the other
+/// developer instructions, its `effort` as the reasoning effort and its `autoCompactWindow` as
+/// the auto-compaction limit. Model and the other
 /// Claude Code fields have no Codex counterpart and are left out. `tools` and
 /// `disallowedTools` are not part of the role: with the Claude tool set on, the Claude tool layer
 /// reads them from the role's file when it builds the spawned agent's tools.
@@ -277,6 +278,16 @@ fn claude_subagent_role_toml(contents: &str, path: &Path) -> Option<String> {
         table.insert(
             "model_reasoning_effort".to_string(),
             TomlValue::String(effort.to_string()),
+        );
+    }
+    // Codex compacts at nine tenths of a model's context window, so a window of Claude
+    // Code's becomes that limit.
+    if let Some(window) = subagent.auto_compact_window
+        && let Ok(limit) = i64::try_from(window / 10 * 9)
+    {
+        table.insert(
+            "model_auto_compact_token_limit".to_string(),
+            TomlValue::Integer(limit),
         );
     }
     toml::to_string(&TomlValue::Table(table)).ok()

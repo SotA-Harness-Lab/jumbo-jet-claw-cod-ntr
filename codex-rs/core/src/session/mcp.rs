@@ -837,6 +837,8 @@ impl Session {
             crate::hook_runtime::run_elicitation_hooks(self, turn_context, &server_name, &request)
                 .await
         {
+            self.notify_elicitation_response(turn_context, &server_name)
+                .await;
             return Some(response);
         }
         let hook_request = request.clone();
@@ -911,16 +913,28 @@ impl Session {
                 );
         }
         let response = rx_response.await.ok()?;
-        Some(
-            crate::hook_runtime::run_elicitation_result_hooks(
-                self,
-                turn_context,
-                &server_name,
-                &hook_request,
-                response,
-            )
-            .await,
+        let response = crate::hook_runtime::run_elicitation_result_hooks(
+            self,
+            turn_context,
+            &server_name,
+            &hook_request,
+            response,
         )
+        .await;
+        self.notify_elicitation_response(turn_context, &server_name)
+            .await;
+        Some(response)
+    }
+
+    /// Claude Code's `elicitation_response` notification: the answer goes back to the server.
+    async fn notify_elicitation_response(&self, turn_context: &TurnContext, server_name: &str) {
+        crate::hook_runtime::run_notification_hooks(
+            self,
+            turn_context,
+            "elicitation_response",
+            format!("Codex sent the response to MCP server \"{server_name}\""),
+        )
+        .await;
     }
 
     #[expect(

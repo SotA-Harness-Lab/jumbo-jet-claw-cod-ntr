@@ -48,13 +48,22 @@ fn finds_descendants_that_left_the_group_at_any_depth() {
 fn leaves_out_the_group_itself_and_its_parents() {
     let processes = [entry(1, 0, 1), entry(200, 1, 200), entry(201, 200, 200)];
 
-    assert_eq!(descendants_outside_group(&processes, 200), Vec::<i32>::new());
+    assert_eq!(
+        descendants_outside_group(&processes, 200),
+        Vec::<i32>::new()
+    );
 }
 
 #[test]
 fn never_looks_at_init_or_the_kernel() {
-    assert_eq!(super::current_descendants_outside_group(1), Vec::<i32>::new());
-    assert_eq!(super::current_descendants_outside_group(0), Vec::<i32>::new());
+    assert_eq!(
+        super::current_descendants_outside_group(1),
+        Vec::<i32>::new()
+    );
+    assert_eq!(
+        super::current_descendants_outside_group(0),
+        Vec::<i32>::new()
+    );
 }
 
 #[test]

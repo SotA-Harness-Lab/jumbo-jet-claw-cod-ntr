@@ -84,6 +84,25 @@ pub(crate) struct ConfiguredHandler {
     pub source: HookSource,
     pub display_order: i64,
     pub kind: ConfiguredHandlerKind,
+    /// What a handler of Claude Code's format sets that Codex's own hooks have no field for.
+    pub options: HandlerOptions,
+}
+
+/// Fields of a Claude Code hook handler that Codex's own handlers lack.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HandlerOptions {
+    /// `onFailure`: whether the action goes ahead when the handler fails (newer versions).
+    pub on_failure: Option<OnFailure>,
+    /// `args`: a command handler's argument list; the command is then the program, started
+    /// without a shell (newer versions).
+    pub args: Option<Vec<String>>,
+}
+
+/// A handler's `onFailure`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OnFailure {
+    Continue,
+    Block,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -485,6 +504,7 @@ impl ClaudeHooksEngine {
                         tool,
                         input,
                     },
+                    options: Default::default(),
                 });
                 display_order = display_order.saturating_add(1);
             }

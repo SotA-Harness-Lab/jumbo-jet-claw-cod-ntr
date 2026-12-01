@@ -282,6 +282,7 @@ fn a_plugins_http_handlers_keep_what_they_declare_under_the_settings_policy() {
 
     let extras = plugin_handler_extras(
         &absolute(hooks_file),
+        /*manifest_entry*/ None,
         &settings_http_hook_policy(&settings(&tmp)),
     );
 
@@ -382,4 +383,51 @@ fn a_stamp_tells_when_a_settings_file_changed() {
     )
     .expect("write");
     assert!(stamp.changed());
+}
+
+#[test]
+fn manifest_hooks_are_read_by_their_entry() {
+    let tmp = TempDir::new().expect("tempdir");
+    let manifest = tmp.path().join("plugin.json");
+    fs::write(
+        &manifest,
+        r#"{"hooks": [
+            "./hooks/extra.json",
+            {"hooks": {"Stop": [{"hooks": [
+                {"type": "prompt", "prompt": "Done? $ARGUMENTS"}
+            ]}]}},
+            {"PreToolUse": [{"matcher": "Bash", "hooks": [
+                {"type": "command", "command": "true", "if": "Bash(rm *)", "onFailure": "block"}
+            ]}], "StopFailure": [{"hooks": [{"type": "command", "command": "true"}]}]}
+        ]}"#,
+    )
+    .expect("write");
+    let policy = settings_http_hook_policy(&settings(&tmp));
+
+    let wrapped = plugin_handler_extras(&absolute(manifest.clone()), Some(1), &policy);
+    assert!(matches!(
+        wrapped.handlers[&("Stop".to_string(), 0, 0)].kind,
+        ClaudeHandlerKind::Prompt { .. }
+    ));
+    let bare = plugin_handler_extras(&absolute(manifest.clone()), Some(2), &policy);
+    let position = ("PreToolUse".to_string(), 0, 0);
+    assert!(bare.conditions.contains_key(&position));
+    assert_eq!(
+        bare.options[&position].on_failure,
+        Some(super::OnFailure::Block)
+    );
+    let groups =
+        super::plugin_claude_only_groups(&absolute(manifest.clone()), Some(2), &mut Vec::new());
+    assert_eq!(
+        groups
+            .iter()
+            .map(|(event, _)| event.label())
+            .collect::<Vec<_>>(),
+        vec!["StopFailure"]
+    );
+    assert!(
+        plugin_handler_extras(&absolute(manifest), Some(0), &policy)
+            .handlers
+            .is_empty()
+    );
 }

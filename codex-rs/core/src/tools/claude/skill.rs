@@ -236,7 +236,7 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
         variables.substitute(expanded),
         path.as_path(),
     );
-    let frontmatter = codex_claude_compat::skill_frontmatter(&contents);
+    let frontmatter = codex_claude_compat::skill_frontmatter_at(&contents, path.as_path());
     if frontmatter.context_fork
         && let Some(agent) = invocation
             .step_context
@@ -246,7 +246,9 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
     {
         return run_forked(&invocation, agent, &name, &expanded, &frontmatter).await;
     }
-    // The skill's `allowed-tools` run without asking for the rest of this turn.
+    // The skill's `allowed-tools` run without asking for the rest of this turn, and its
+    // `disallowed-tools` are taken away from the next request on.
+    codex_skills_extension::deny_skill_tools(&invocation.turn.extension_data, &contents);
     codex_skills_extension::grant_skill_tools(
         &invocation.turn.extension_data,
         codex_skills_extension::skill_tool_grants(

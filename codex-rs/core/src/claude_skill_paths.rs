@@ -6,7 +6,8 @@
 //! Claude Code keeps such a skill out of the model's list, and out of reach of the `Skill`
 //! tool, until a file its globs cover (relative to the working directory, read as a
 //! rule's `paths:`) is worked on; from then on it is offered for the rest of the session.
-//! Here the skills of a step are offered with those not brought up yet disabled.
+//! Here the skills of a step are offered with those not brought up yet disabled, and with
+//! `skillOverrides` of Claude Code's settings applied.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -40,6 +41,8 @@ struct ConditionalSkillsState {
     activated: HashSet<PathUri>,
     /// The snapshot last offered for `source`, with the number of skills it disables.
     offered: Option<(usize, Arc<HostSkillsSnapshot>)>,
+    /// `skillOverrides` of Claude Code's settings, read with `globs`.
+    overrides: HashMap<String, codex_claude_compat::SkillOverride>,
 }
 
 impl ConditionalSkills {
@@ -99,9 +102,11 @@ async fn offer_skills(
         .is_some_and(|source| std::ptr::eq(source.outcome(), snapshot.outcome()));
     if !known {
         let globs = read_globs(snapshot.outcome()).await;
+        let overrides = read_skill_overrides(cwd);
         let mut state = conditional.state();
         state.source = Some(Arc::clone(&snapshot));
         state.globs = globs;
+        state.overrides = overrides;
         state.offered = None;
     }
 
@@ -115,7 +120,10 @@ async fn offer_skills(
         .filter(|path| !state.activated.contains(*path))
         .cloned()
         .collect::<HashSet<_>>();
-    if hidden.is_empty() {
+    if hidden.is_empty()
+        && state.overrides.is_empty()
+        && nested_name_clashes(snapshot.outcome(), cwd).is_empty()
+    {
         return snapshot;
     }
     if let Some((count, offered)) = &state.offered
@@ -125,9 +133,90 @@ async fn offer_skills(
     }
     let mut outcome = snapshot.outcome().clone();
     outcome.disabled_paths.extend(hidden.iter().cloned());
+    apply_skill_overrides(&mut outcome, &state.overrides);
+    for (index, name) in nested_name_clashes(&outcome, cwd) {
+        outcome.skills[index].name = name;
+    }
     let offered = Arc::new(HostSkillsSnapshot::new(Arc::new(outcome)));
     state.offered = Some((hidden.len(), Arc::clone(&offered)));
     offered
+}
+
+/// `skillOverrides` of Claude Code's settings files for a session in `cwd`: the user's, the
+/// project's and the local ones. They only take skills away from the model or the user.
+fn read_skill_overrides(cwd: &Path) -> HashMap<String, codex_claude_compat::SkillOverride> {
+    // Unit tests never read the real home directory's Claude Code settings.
+    if cfg!(test) {
+        return HashMap::new();
+    }
+    let home = dirs::home_dir();
+    let claude_home = codex_claude_compat::user_config_dir();
+    let settings =
+        codex_claude_compat::settings_paths(claude_home.as_deref(), home.as_deref(), Some(cwd))
+            .iter()
+            .filter_map(|path| codex_claude_compat::read_settings(path).ok().flatten())
+            .collect::<Vec<_>>();
+    codex_claude_compat::skill_overrides(settings.iter())
+}
+
+/// Applies `skillOverrides` to the skills of `outcome` other than plugins': `off` disables a
+/// skill, `user-invocable-only` keeps the model from invoking it, `name-only` lists it
+/// without its description.
+fn apply_skill_overrides(
+    outcome: &mut SkillLoadOutcome,
+    overrides: &HashMap<String, codex_claude_compat::SkillOverride>,
+) {
+    use codex_claude_compat::SkillOverride;
+    let mut off = Vec::new();
+    for skill in outcome
+        .skills
+        .iter_mut()
+        .filter(|skill| skill.plugin_id.is_none() && skill.remote_plugin_id.is_none())
+    {
+        match overrides.get(&skill.name) {
+            Some(SkillOverride::Off) => off.push(skill.path_to_skills_md.clone()),
+            Some(SkillOverride::UserInvocableOnly) => {
+                skill
+                    .policy
+                    .get_or_insert_with(Default::default)
+                    .allow_implicit_invocation = Some(false);
+            }
+            Some(SkillOverride::NameOnly) => {
+                skill.description = String::new();
+                skill.short_description = None;
+            }
+            None => {}
+        }
+    }
+    outcome.disabled_paths.extend(off);
+}
+
+/// The skills of `.claude/skills` folders below `cwd` whose name another skill has too, each
+/// with the name Claude Code gives it then: the folder's directory relative to `cwd`, `:`,
+/// and the skill's name (`apps/web/.claude/skills/deploy` is `apps/web:deploy`).
+fn nested_name_clashes(outcome: &SkillLoadOutcome, cwd: &Path) -> Vec<(usize, String)> {
+    let mut counts = HashMap::<&str, usize>::new();
+    for skill in &outcome.skills {
+        *counts.entry(skill.name.as_str()).or_default() += 1;
+    }
+    outcome
+        .skills
+        .iter()
+        .enumerate()
+        .filter(|(_, skill)| counts.get(skill.name.as_str()).copied().unwrap_or(0) > 1)
+        .filter_map(|(index, skill)| {
+            let path = skill.path_to_skills_md.to_abs_path().ok()?;
+            // `<dir>/.claude/skills/<name>/SKILL.md`
+            let skills_dir = path.as_path().parent()?.parent()?;
+            let dot_claude = skills_dir.parent()?;
+            if skills_dir.file_name()? != "skills" || dot_claude.file_name()? != ".claude" {
+                return None;
+            }
+            let dir = dot_claude.parent()?.strip_prefix(cwd).ok()?;
+            let dir = dir.to_str().filter(|dir| !dir.is_empty())?;
+            Some((index, format!("{}:{}", dir.replace('\\', "/"), skill.name)))
+        })
+        .collect()
 }
 
 /// The conditional skills not yet `activated` that one of `touched` brings up.

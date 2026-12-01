@@ -546,6 +546,7 @@ const ORCHESTRATED_TOOLS: &[&str] = &[
     "Bash",
     "Write",
     "Edit",
+    "NotebookEdit",
 ];
 
 /// Takes a `PreToolUse` hook's `allow` or `ask` for the call `invocation`, before its tool

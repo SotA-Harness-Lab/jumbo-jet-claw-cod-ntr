@@ -69,6 +69,28 @@ struct ReadHandler {
 
 mod pdf;
 
+/// The tokens left in the model's context, nine tenths of it counted, so that the reply
+/// still fits; `None` when the model's context window is not known.
+async fn available_context_tokens(invocation: &ToolInvocation) -> Option<usize> {
+    let window = invocation
+        .step_context
+        .settings
+        .model_info
+        .usable_context_window()?;
+    let used = invocation.session.get_total_token_usage().await;
+    usize::try_from(window.saturating_mul(9) / 10 - used).ok()
+}
+
+/// The message for a read past `max_tokens`: Claude Code's for the `usual` limit, or, past
+/// it (`allow_large`), one that says how much of the context is left.
+pub(crate) fn limit_message(tokens: usize, max_tokens: usize, usual: usize) -> String {
+    if max_tokens > usual {
+        read::context_limit_message(tokens, max_tokens)
+    } else {
+        read::token_limit_message_for(tokens, usual)
+    }
+}
+
 impl ToolExecutor<ToolInvocation> for ReadHandler {
     fn tool_name(&self) -> ToolName {
         ToolName::plain(READ)
@@ -91,6 +113,10 @@ impl ToolExecutor<ToolInvocation> for ReadHandler {
             (
                 "pages".to_string(),
                 JsonSchema::string(Some(read::pages_param_description())),
+            ),
+            (
+                "allow_large".to_string(),
+                JsonSchema::boolean(Some(read::ALLOW_LARGE_PARAM_DESCRIPTION.to_string())),
             ),
         ]);
         ToolSpec::Function(ResponsesApiTool {
@@ -179,9 +205,7 @@ impl ReadHandler {
         }
 
         let Some(metadata) = target.metadata().await? else {
-            return Err(failed(codex_claude_compat::tools::file_not_found_message(
-                &target.cwd_display(),
-            )));
+            return Err(failed(target.file_not_found_message()));
         };
         if metadata.is_directory {
             return Err(rejected(&read::directory_message(&args.file_path)));
@@ -195,14 +219,31 @@ impl ReadHandler {
             let text = String::from_utf8_lossy(&bytes);
             return read_notebook(&invocation, &target, &args.file_path, &text);
         }
-        if args.limit.is_none() && metadata.size > read::MAX_SIZE_BYTES {
+        // The usual limit, which Claude Code's environment may move; `allow_large` lifts it up
+        // to what is left of the model's context.
+        let usual = read::max_tokens_from_env(&crate::claude_env::claude_env_lookup(
+            &invocation.turn.config,
+        ));
+        let max_tokens = if args.allow_large {
+            available_context_tokens(&invocation)
+                .await
+                .map_or(usual, |available| available.max(usual))
+        } else {
+            usual
+        };
+        if args.limit.is_none() && metadata.size > read::MAX_SIZE_BYTES && !args.allow_large {
             return Err(failed(read::too_large_message(metadata.size)));
         }
         // A file too large to read whole is read in chunks, keeping only the lines asked for.
         // A read of every line remembers the content, so that a later change of the
         // modification time alone does not count as a change.
         let (slice, digest) = if metadata.size > read::MAX_SIZE_BYTES {
-            (target.read_lines(args.offset, args.limit).await?, None)
+            (
+                target
+                    .read_lines(args.offset, args.limit, max_tokens, usual)
+                    .await?,
+                None,
+            )
         } else {
             let bytes = target.read_bytes().await?;
             let text = String::from_utf8_lossy(&bytes);
@@ -210,10 +251,12 @@ impl ReadHandler {
             let whole = slice.start_line == 1 && slice.num_lines == slice.total_lines;
             (slice, whole.then(|| ContentDigest::of(&text)))
         };
-        if read::exceeds_token_limit(&slice.content) {
-            return Err(failed(read::token_limit_message(read::estimated_tokens(
-                &slice.content,
-            ))));
+        if read::exceeds_tokens(&slice.content, max_tokens) {
+            return Err(failed(limit_message(
+                read::estimated_tokens(&slice.content),
+                max_tokens,
+                usual,
+            )));
         }
 
         let record = match digest {

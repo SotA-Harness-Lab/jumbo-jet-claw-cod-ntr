@@ -496,7 +496,8 @@ impl PermissionRules {
             // For the shell tools `name:*` is also the prefix rule `name *`, and Claude Code 2.1.331
             // applies both readings. `timeout` is the one field that is a program too, and models set
             // it on ordinary calls, so `Bash(timeout:*)` stays about the program alone.
-            if matches!(tool, "Bash" | "PowerShell") && field == "timeout" && pattern.trim() == "*" {
+            if matches!(tool, "Bash" | "PowerShell") && field == "timeout" && pattern.trim() == "*"
+            {
                 continue;
             }
             let Some(fact) = decoded

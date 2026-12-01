@@ -267,6 +267,17 @@ fn normalize(path: &str) -> String {
     }
 }
 
+/// Whether Claude Code's simple mode is on (`CLAUDE_CODE_SIMPLE`), in which it runs no hook
+/// and keeps no auto memory. `env` looks up an environment variable.
+pub fn simple_mode(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    env_truthy(env(SIMPLE_ENV).as_deref())
+}
+
+/// `isEnvTruthy` of Claude Code, for the rest of the crate.
+pub(crate) fn env_is_truthy(value: Option<&str>) -> bool {
+    env_truthy(value)
+}
+
 /// `isEnvTruthy` of Claude Code.
 fn env_truthy(value: Option<&str>) -> bool {
     value.is_some_and(|value| {
@@ -278,7 +289,7 @@ fn env_truthy(value: Option<&str>) -> bool {
 }
 
 /// `isEnvDefinedFalsy` of Claude Code.
-fn env_defined_falsy(value: Option<&str>) -> bool {
+pub(crate) fn env_defined_falsy(value: Option<&str>) -> bool {
     value.is_some_and(|value| {
         matches!(
             value.trim().to_ascii_lowercase().as_str(),

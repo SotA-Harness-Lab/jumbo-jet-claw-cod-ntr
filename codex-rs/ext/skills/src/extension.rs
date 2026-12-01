@@ -455,6 +455,10 @@ where
                 {
                     Ok(read_result) => {
                         let contents = if entry.authority.kind == SkillSourceKind::Host {
+                            crate::claude_grants::deny_skill_tools(
+                                turn_store,
+                                &read_result.contents,
+                            );
                             crate::claude_grants::grant_skill_tools(
                                 turn_store,
                                 crate::claude_grants::skill_tool_grants(
