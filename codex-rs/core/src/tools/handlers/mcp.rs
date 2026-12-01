@@ -604,11 +604,18 @@ fn create_tool_spec(
     schema_max_bytes: Option<usize>,
 ) -> Result<ToolSpec, serde_json::Error> {
     let tool_name = tool_info.canonical_tool_name();
-    let tool = if agent_plugin {
+    let mut tool = if agent_plugin {
         agent_plugin_mcp_tool_to_responses_api_tool(&tool_name, &tool_info.tool)?
     } else {
         mcp_tool_to_responses_api_tool(&tool_name, &tool_info.tool, schema_max_bytes)?
     };
+    // Claude Code's `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`, when set, cuts the description
+    // the model sees; Codex sets no such limit by default.
+    let max_chars =
+        codex_claude_compat::max_mcp_description_chars(&|name| std::env::var(name).ok());
+    if let Some(max_chars) = max_chars {
+        tool.description = codex_claude_compat::cut_to_chars(&tool.description, max_chars);
+    }
     let description = effective_namespace_description(tool_info, agent_plugin)
         .map(str::trim)
         .filter(|description| !description.is_empty())
@@ -623,6 +630,11 @@ fn create_tool_spec(
         })
         .unwrap_or_default();
 
+    // The server's instructions, which the namespace description carries, are cut the same way.
+    let description = match max_chars {
+        Some(max_chars) => codex_claude_compat::cut_to_chars(&description, max_chars),
+        None => description,
+    };
     Ok(ToolSpec::Namespace(ResponsesApiNamespace {
         name: tool_info.callable_namespace.clone(),
         description: take_bytes_at_char_boundary(&description, MAX_MCP_NAMESPACE_DESCRIPTION_BYTES)

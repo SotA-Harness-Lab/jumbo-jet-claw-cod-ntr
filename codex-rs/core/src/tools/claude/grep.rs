@@ -182,6 +182,14 @@ impl GrepHandler {
                 (!exclusions.is_empty()).then_some(search_dir.as_str()),
             )
             .await?;
+        // As Claude Code does, files with matches are sorted afterwards: newest first, by name
+        // among files of the same time.
+        let lines = if input.output_mode == grep::OutputMode::FilesWithMatches {
+            let times = target.modified_times(&lines).await;
+            grep::newest_first(lines, &times)
+        } else {
+            lines
+        };
         let mut result = grep::format_result(&input, lines, &target.cwd_display());
         note_timeout(&mut result.text, timed_out);
         Ok(boxed_tool_output(ClaudeToolOutput::new(

@@ -41,10 +41,7 @@ fn with_common(rest: &[&str]) -> Vec<String> {
 fn defaults_list_files_newest_first() {
     let input = GrepInput::parse(json!({ "pattern": "fn main" })).unwrap();
     assert_eq!(input.output_mode, OutputMode::FilesWithMatches);
-    assert_eq!(
-        rg_args(&input),
-        with_common(&["-l", "--sortr=modified", "fn main"])
-    );
+    assert_eq!(rg_args(&input), with_common(&["-l", "fn main"]));
 }
 
 #[test]
@@ -255,4 +252,13 @@ fn description_points_to_agent_only_when_offered() {
     assert!(!description(&["Bash", "Grep"]).contains("Agent tool"));
     assert!(description(&["Bash", "Grep", "Agent"]).contains("Use Agent tool for open-ended"));
     assert!(description(&[]).contains(r#""function\s+\w+""#));
+}
+
+#[test]
+fn files_are_newest_first_then_by_name() {
+    let files = ["c", "a", "b", "d"].map(str::to_string).to_vec();
+    assert_eq!(
+        super::newest_first(files, &[5, 9, 5, 1]),
+        ["a", "b", "c", "d"].map(str::to_string).to_vec()
+    );
 }

@@ -184,9 +184,21 @@ impl GrepInput {
     }
 }
 
+/// `files` sorted as Claude Code sorts the files with matches: by `modified_ms` (each file's
+/// modification time, in the same order), newest first, and by name among files of the same
+/// time.
+pub fn newest_first(files: Vec<String>, modified_ms: &[i64]) -> Vec<String> {
+    let mut timed = files
+        .into_iter()
+        .zip(modified_ms.iter().copied().chain(std::iter::repeat(0)))
+        .collect::<Vec<_>>();
+    timed.sort_by(|(a, a_time), (b, b_time)| b_time.cmp(a_time).then_with(|| a.cmp(b)));
+    timed.into_iter().map(|(file, _)| file).collect()
+}
+
 /// The ripgrep arguments of a search, before the path searched, as Claude Code builds
-/// them. Files with matches are listed newest first by ripgrep itself (`--sortr=modified`),
-/// where Claude Code stats each file afterwards. Lines and counts are sorted by path, so
+/// them. Files with matches are sorted afterwards ([`newest_first`]), as Claude Code sorts
+/// them, so that ripgrep searches on all its threads. Lines and counts are sorted by path, so
 /// that `offset` pages through the same order on every call; counts always name their
 /// file, also when the path searched is one file.
 pub fn rg_args(input: &GrepInput) -> Vec<String> {
@@ -204,7 +216,7 @@ pub fn rg_args(input: &GrepInput) -> Vec<String> {
     }
     match input.output_mode {
         OutputMode::FilesWithMatches => {
-            args.extend(["-l".to_string(), "--sortr=modified".to_string()]);
+            args.push("-l".to_string());
         }
         OutputMode::Count => args.extend([
             "-c".to_string(),
