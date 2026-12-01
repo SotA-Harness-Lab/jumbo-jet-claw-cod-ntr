@@ -160,6 +160,10 @@ fn entry_covers(entry: &str, name: &str, any_mcp: bool) -> bool {
     if entry == "*" {
         return any_mcp;
     }
+    // A tool whose server is known is covered by an entry naming exactly that server.
+    if let Some(registered) = crate::mcp_tool_servers::registered_server(name) {
+        return entry.strip_suffix("__*").unwrap_or(entry) == registered;
+    }
     let server = match entry.strip_suffix("__*") {
         Some(server) => server,
         None if !entry.contains("__") => entry,

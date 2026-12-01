@@ -33,6 +33,7 @@ mod ripgrep;
 mod scratch_file;
 mod shell_cwd;
 mod skill;
+mod structured_patch;
 mod subagent_tools;
 mod todo_write;
 mod web_fetch;

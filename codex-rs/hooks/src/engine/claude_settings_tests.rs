@@ -431,3 +431,26 @@ fn manifest_hooks_are_read_by_their_entry() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_spawned_subagent_takes_the_entrypoint_of_the_process_s_session() {
+    use codex_protocol::ThreadId;
+    use codex_protocol::protocol::SessionSource;
+    use codex_protocol::protocol::SubAgentSource;
+    let spawned = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+        parent_thread_id: ThreadId::new(),
+        depth: 1,
+        agent_path: None,
+        agent_nickname: None,
+        agent_role: None,
+    });
+    assert_eq!(
+        super::claude_entrypoint(&SessionSource::Cli),
+        Some("cli".to_string())
+    );
+    assert_eq!(super::claude_entrypoint(&spawned), Some("cli".to_string()));
+    assert_eq!(
+        super::claude_entrypoint(&SessionSource::SubAgent(SubAgentSource::Review)),
+        None
+    );
+}

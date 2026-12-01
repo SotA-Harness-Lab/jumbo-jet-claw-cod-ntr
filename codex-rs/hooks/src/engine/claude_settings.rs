@@ -62,14 +62,27 @@ pub struct ClaudePluginRoot {
 }
 
 /// Claude Code's `CLAUDE_CODE_ENTRYPOINT` for a Codex session started from `source`: the
-/// TUI is `cli`, `codex exec` is `sdk-cli` as for `claude -p`. Sessions of other sources get
-/// none, since Claude Code has no counterpart for them.
+/// TUI is `cli`, `codex exec` is `sdk-cli` as for `claude -p`. A subagent the model started
+/// gets the entrypoint of the process's session, as Claude Code's subagents share its
+/// environment. Sessions of other sources get none, since Claude Code has no counterpart for
+/// them.
 pub fn claude_entrypoint(source: &codex_protocol::protocol::SessionSource) -> Option<String> {
     use codex_protocol::protocol::SessionSource;
+    use codex_protocol::protocol::SubAgentSource;
+    static ROOT: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+    let root = |entrypoint: &'static str| {
+        *ROOT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(entrypoint);
+        Some(entrypoint)
+    };
     match source {
-        SessionSource::Cli => Some("cli"),
-        SessionSource::Exec => Some("sdk-cli"),
-        SessionSource::VSCode => Some("claude-vscode"),
+        SessionSource::Cli => root("cli"),
+        SessionSource::Exec => root("sdk-cli"),
+        SessionSource::VSCode => root("claude-vscode"),
+        SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. }) => *ROOT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
         SessionSource::Mcp
         | SessionSource::Custom(_)
         | SessionSource::Internal(_)

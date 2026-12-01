@@ -775,6 +775,11 @@ impl PermissionRules {
                 message: format!("Permission to use {tool} has been denied."),
             };
         }
+        // `Agent(<type>)` works as a deny rule only, as in Claude Code: as an ask or allow
+        // rule it does nothing.
+        if tool_name == crate::tools::AGENT {
+            return RuleVerdict::NoMatch;
+        }
         if let Some(rule) = self.matching_content(tool_name, PermissionDecision::Ask, content) {
             return RuleVerdict::Ask {
                 rule: rule.text.clone(),
@@ -1106,6 +1111,11 @@ pub(crate) fn normalize_tool_name(name: &str) -> &str {
 /// `mcp__<server>__<tool>` as server and tool.
 fn mcp_name(name: &str) -> Option<(&str, Option<&str>)> {
     let rest = name.strip_prefix("mcp__")?;
+    // A tool whose server is known is split after that server's name.
+    if let Some(server) = crate::mcp_tool_servers::registered_server(name) {
+        let (server, tool) = rest.split_at(server.len());
+        return Some((server, tool.strip_prefix("__")));
+    }
     let (server, tool) = match rest.split_once("__") {
         Some((server, tool)) => (server, Some(tool)),
         None => (rest, None),
@@ -1123,6 +1133,12 @@ fn tool_matches(rule: &PermissionRule, tool: &str) -> bool {
         && bash::matches_wildcard(&rule.tool, tool)
     {
         return true;
+    }
+    // A tool whose server is known is covered by a rule naming exactly that server.
+    if let Some(server) = crate::mcp_tool_servers::registered_server(tool)
+        && let Some(rule_rest) = rule.tool.strip_prefix("mcp__")
+    {
+        return rule_rest.strip_suffix("__*").unwrap_or(rule_rest) == server;
     }
     match (mcp_name(&rule.tool), mcp_name(tool)) {
         (Some((rule_server, rule_tool)), Some((server, _))) => {

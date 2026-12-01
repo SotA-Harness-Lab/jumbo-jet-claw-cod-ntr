@@ -194,8 +194,11 @@ impl EditHandler {
             "filePath": args.file_path,
             "oldString": args.old_string,
             "newString": args.new_string,
+            "structuredPatch": super::structured_patch::structured_patch(
+                current.as_ref().map(|(_, normalized)| normalized.as_str()).unwrap_or_default(),
+                &updated,
+            ),
             "originalFile": current.map(|(_, normalized)| normalized).unwrap_or_default(),
-            "structuredPatch": [],
             "userModified": false,
             "replaceAll": replace_all,
         });
