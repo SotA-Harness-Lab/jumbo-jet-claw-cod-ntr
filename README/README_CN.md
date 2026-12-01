@@ -119,6 +119,15 @@ ln -s <PACKAGE_DIR>/bin/codex ~/.local/bin/ccn
 
 `<TARGET>` 是你平台的目标三元组（`x86_64-unknown-linux-gnu`、`aarch64-apple-darwin`），`<PACKAGE_DIR>` 是你自己选的目录。包里的入口名叫 `codex`，它就是 ccn。在 Linux 上打包还会编译 `bwrap`，需要 libcap 的头文件；系统装了 bubblewrap 的话，改为传 `--bwrap-bin "$(command -v bwrap)"`。之后第一次运行 `ccn` 就会装好并启动后台服务；重新编译后，用 `ccn app-server daemon update --from-cli` 把新版放进去。不打包的话，启动 TUI 时用 `ccn --no-daemon`：服务就在 TUI 里运行，随它一起结束。
 
+Linux 的程序包也可以在容器里编译，只需要 podman 或 docker，在 Linux 或 macOS 上都行（macOS 上要先开着引擎的虚拟机，`podman machine start`）：
+
+```shell
+scripts/build-linux-package.sh
+ln -s codex-rs/target/linux-<ARCH>/package/bin/codex ~/.local/bin/ccn
+```
+
+`<ARCH>` 是 `x86_64` 或 `aarch64`，默认取本机的；其它选项（架构、`--profile release`、编译和程序包放在哪）见 `--help`。
+
 要用 Claude Code 的工具集，新建 `~/.codex/ccn-config.toml`：
 
 ```toml

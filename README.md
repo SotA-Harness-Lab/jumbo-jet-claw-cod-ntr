@@ -170,6 +170,17 @@ Linux the package also builds `bwrap`, which needs libcap's headers; with a syst
 rebuild, `ccn app-server daemon update --from-cli` puts the new build in it. Without a package, start the
 TUI with `ccn --no-daemon`: the server then runs inside it and ends with it.
 
+The Linux package can also be built in a container, with podman or docker and nothing else installed,
+from Linux or from macOS (where the engine's virtual machine has to be running, `podman machine start`):
+
+```shell
+scripts/build-linux-package.sh
+ln -s codex-rs/target/linux-<ARCH>/package/bin/codex ~/.local/bin/ccn
+```
+
+`<ARCH>` is `x86_64` or `aarch64`, the machine's by default; `--help` lists the options (the architecture,
+`--profile release`, where the build and the package go).
+
 To use Claude Code's tool set, create `~/.codex/ccn-config.toml`:
 
 ```toml
