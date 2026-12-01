@@ -109,7 +109,7 @@ fn a_malformed_glob_leaves_the_others_working() {
 }
 
 #[tokio::test]
-async fn loads_rules_sorted_with_their_globs() {
+async fn loads_rules_by_name_with_their_globs() {
     let dir = TempDir::new().expect("temp dir");
     let rules = dir.path().join("rules");
     std::fs::create_dir_all(rules.join("nested")).expect("create rules");
@@ -144,5 +144,53 @@ async fn loads_rules_sorted_with_their_globs() {
             .await
             .expect("missing directory"),
         Vec::new()
+    );
+}
+
+/// Files listed in a fixed order, which the loader sorts by name.
+struct Listed(Vec<(&'static str, Vec<(&'static str, bool)>)>);
+
+impl crate::FileSource for Listed {
+    fn read<'a>(&'a self, path: &'a Path) -> crate::source::SourceFuture<'a, Option<String>> {
+        let name = path.display().to_string();
+        Box::pin(async move { Ok(Some(format!("rule {name}"))) })
+    }
+
+    fn list<'a>(
+        &'a self,
+        dir: &'a Path,
+    ) -> crate::source::SourceFuture<'a, Vec<(std::path::PathBuf, bool)>> {
+        let entries = self
+            .0
+            .iter()
+            .find(|(listed, _)| Path::new(listed) == dir)
+            .map(|(_, entries)| {
+                entries
+                    .iter()
+                    .map(|(name, is_dir)| (dir.join(name), *is_dir))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Box::pin(async move { Ok(entries) })
+    }
+}
+
+#[tokio::test]
+async fn a_subfolder_s_rules_come_in_its_place() {
+    let source = Listed(vec![
+        ("/r", vec![("z.md", false), ("sub", true), ("a.md", false)]),
+        ("/r/sub", vec![("y.md", false), ("b.md", false)]),
+    ]);
+    let order = load_rules(&source, Path::new("/r"))
+        .await
+        .expect("load rules")
+        .into_iter()
+        .map(|rule| rule.path)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        order,
+        ["/r/a.md", "/r/sub/b.md", "/r/sub/y.md", "/r/z.md"]
+            .map(std::path::PathBuf::from)
+            .to_vec()
     );
 }

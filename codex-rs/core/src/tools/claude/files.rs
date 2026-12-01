@@ -110,6 +110,21 @@ impl<'a> FileTarget<'a> {
         )
     }
 
+    /// The modification time of each of `paths` (resolved as this target's path is), in
+    /// milliseconds; 0 for one that cannot be read, as Claude Code sorts a file it cannot stat.
+    pub(crate) async fn modified_times(&self, paths: &[String]) -> Vec<i64> {
+        let times = paths.iter().map(|path| async move {
+            let Ok(uri) = self.cwd.join(path) else {
+                return 0;
+            };
+            self.fs
+                .get_metadata(&uri, GetMetadataOptions::default(), Some(&self.sandbox))
+                .await
+                .map_or(0, |metadata| metadata.modified_at_ms)
+        });
+        futures::future::join_all(times).await
+    }
+
     /// The file's metadata, `None` when it does not exist.
     pub(crate) async fn metadata(&self) -> Result<Option<FileMetadata>, FunctionCallError> {
         match self

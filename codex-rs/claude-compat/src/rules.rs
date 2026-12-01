@@ -32,27 +32,43 @@ pub struct RuleFile {
     pub content: String,
 }
 
-/// Loads every `*.md` file under `rules_dir`, subfolders included, sorted by path. Files
-/// with an empty body are left out.
+/// Loads every `*.md` file under `rules_dir`, subfolders included, in the order Claude Code
+/// reads them on Node: each directory's entries by name (Node's `readdir` sorts them), a
+/// subfolder's files in its place. Files with an empty body are left out.
 pub async fn load_rules(source: &dyn FileSource, rules_dir: &Path) -> io::Result<Vec<RuleFile>> {
+    let list = async |dir: &Path| -> io::Result<Vec<(std::path::PathBuf, bool)>> {
+        let mut entries = source.list(dir).await?;
+        entries.sort_by(|(a, _), (b, _)| {
+            a.file_name()
+                .map(std::ffi::OsStr::as_encoded_bytes)
+                .cmp(&b.file_name().map(std::ffi::OsStr::as_encoded_bytes))
+        });
+        Ok(entries)
+    };
     let mut files = Vec::new();
-    let mut pending = vec![(rules_dir.to_path_buf(), 0usize)];
-    let mut visited = HashSet::new();
-    while let Some((dir, depth)) = pending.pop() {
-        if !visited.insert(dir.clone()) {
-            continue;
-        }
-        for (path, is_dir) in source.list(&dir).await? {
-            if is_dir {
-                if depth < MAX_RULES_DEPTH {
-                    pending.push((path, depth + 1));
-                }
-            } else if path.extension().is_some_and(|extension| extension == "md") {
-                files.push(path);
+    // Depth first: a stack of the entries still to visit, the next one on top.
+    let mut pending = list(rules_dir)
+        .await?
+        .into_iter()
+        .rev()
+        .map(|(path, is_dir)| (path, is_dir, 1usize))
+        .collect::<Vec<_>>();
+    let mut visited = HashSet::from([rules_dir.to_path_buf()]);
+    while let Some((path, is_dir, depth)) = pending.pop() {
+        if is_dir {
+            if depth <= MAX_RULES_DEPTH && visited.insert(path.clone()) {
+                let entries = list(&path).await?;
+                pending.extend(
+                    entries
+                        .into_iter()
+                        .rev()
+                        .map(|(path, is_dir)| (path, is_dir, depth + 1)),
+                );
             }
+        } else if path.extension().is_some_and(|extension| extension == "md") {
+            files.push(path);
         }
     }
-    files.sort();
 
     let mut rules = Vec::new();
     for path in files {

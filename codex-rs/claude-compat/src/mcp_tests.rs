@@ -283,3 +283,25 @@ fn stdio_servers_get_claude_code_s_variables_and_workspace_is_reserved() {
         })
     );
 }
+
+#[test]
+fn descriptions_are_cut_only_when_the_variable_sets_a_length() {
+    use super::cut_to_chars;
+    use super::max_mcp_description_chars;
+    assert_eq!(cut_to_chars("héllo", 2), "hé");
+    assert_eq!(cut_to_chars("hi", 5), "hi");
+    // Tests run with `CCN_CLAUDE_COMPAT=0`, which turns the limit off.
+    if crate::enabled() {
+        assert_eq!(
+            max_mcp_description_chars(&|_| Some("100".to_string())),
+            Some(100)
+        );
+        assert_eq!(max_mcp_description_chars(&|_| Some("1k".to_string())), None);
+    } else {
+        assert_eq!(
+            max_mcp_description_chars(&|_| Some("100".to_string())),
+            None
+        );
+    }
+    assert_eq!(max_mcp_description_chars(&|_| None), None);
+}

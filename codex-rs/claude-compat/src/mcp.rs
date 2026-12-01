@@ -94,6 +94,30 @@ pub fn mcp_server_declarations(
         .collect()
 }
 
+/// The most characters of an MCP tool's description and a server's instructions the model
+/// sees, when `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` (a positive whole number in plain
+/// digits) sets it; Claude Code's defaults (4,096 characters, 16,384 for a tool found through
+/// tool search) are not applied, Codex setting no limit of its own. `None` otherwise, or
+/// with `CCN_CLAUDE_COMPAT=0`.
+pub fn max_mcp_description_chars(env: &dyn Fn(&str) -> Option<String>) -> Option<usize> {
+    if !crate::enabled() {
+        return None;
+    }
+    env("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH")
+        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|chars| *chars > 0)
+}
+
+/// `text` cut to its first `max_chars` characters, as Claude Code cuts a description: the
+/// model sees the text before the cut, with no mark.
+pub fn cut_to_chars(text: &str, max_chars: usize) -> String {
+    match text.char_indices().nth(max_chars) {
+        Some((end, _)) => text[..end].to_string(),
+        None => text.to_string(),
+    }
+}
+
 /// The server name Claude Code reserves.
 pub const RESERVED_SERVER_NAME: &str = "workspace";
 
