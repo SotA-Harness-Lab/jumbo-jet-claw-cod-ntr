@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
 
-# Builds ccn's Linux package (the `ccn` entrypoint with the code-mode host, the exec server,
+# Builds jjcn's Linux package (the `jjcn` entrypoint with the code-mode host, the exec server,
 # bwrap and ripgrep) inside a Linux container, so that it can be built from macOS or from a
 # Linux machine without the build dependencies installed. Needs podman or docker.
 #
 #   scripts/build-linux-package.sh
-#   ln -s <PACKAGE_DIR>/bin/codex ~/.local/bin/ccn
+#   ln -s <PACKAGE_DIR>/bin/codex ~/.local/bin/jjcn
 #
 # Usage: build-linux-package.sh [--arch x86_64|aarch64] [--profile <PROFILE>]
 #                               [--build-dir <DIR>] [--package-dir <DIR>] [--engine podman|docker]
@@ -131,4 +131,4 @@ echo "=== building $target ($profile) into $package_dir"
   ' < /dev/null
 
 echo "=== done: $package_dir"
-echo "Put it on your PATH with: ln -s $package_dir/bin/codex ~/.local/bin/ccn"
+echo "Put it on your PATH with: ln -s $package_dir/bin/codex ~/.local/bin/jjcn"

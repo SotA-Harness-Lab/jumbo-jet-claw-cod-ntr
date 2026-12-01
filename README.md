@@ -164,7 +164,7 @@ from Linux or from macOS (where the engine's virtual machine has to be running, 
 
 ```shell
 scripts/build-linux-package.sh
-ln -s codex-rs/target/linux-<ARCH>/package/bin/codex ~/.local/bin/ccn
+ln -s codex-rs/target/linux-<ARCH>/package/bin/codex ~/.local/bin/jjcn
 ```
 
 `<ARCH>` is `x86_64` or `aarch64`, the machine's by default; `--help` lists the options (the architecture,

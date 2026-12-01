@@ -116,7 +116,7 @@ Linux 的程序包也可以在容器里编译，只需要 podman 或 docker，�
 
 ```shell
 scripts/build-linux-package.sh
-ln -s codex-rs/target/linux-<ARCH>/package/bin/codex ~/.local/bin/ccn
+ln -s codex-rs/target/linux-<ARCH>/package/bin/codex ~/.local/bin/jjcn
 ```
 
 `<ARCH>` 是 `x86_64` 或 `aarch64`，默认取本机的；其它选项（架构、`--profile release`、编译和程序包放在哪）见 `--help`。
