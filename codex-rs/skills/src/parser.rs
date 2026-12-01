@@ -164,10 +164,15 @@ fn parse_skill_metadata(
         name,
         description,
         short_description,
-        // Claude Code takes only a literal `true`, as a boolean or as a string.
+        // Claude Code takes `true`, `yes`, `on` and `1` in any case, as a boolean, a number or
+        // a string (newer versions, 2.1.218).
         disable_model_invocation: match parsed.disable_model_invocation {
             Some(serde_yaml::Value::Bool(value)) => value,
-            Some(serde_yaml::Value::String(value)) => value == "true",
+            Some(serde_yaml::Value::Number(value)) => value.as_i64() == Some(1),
+            Some(serde_yaml::Value::String(value)) => matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "true" | "yes" | "on" | "1"
+            ),
             _ => false,
         },
     })

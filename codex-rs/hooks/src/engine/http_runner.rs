@@ -124,7 +124,12 @@ async fn post(hook: &HttpHook, input_json: &str) -> Result<String, String> {
         .post(url)
         .header("Content-Type", "application/json")
         .body(input_json.to_string());
-    for (name, value) in &hook.headers {
+    // As in Claude Code (newer versions, 2.1.326), the body decides its own length: these two
+    // are not taken from the handler's headers.
+    for (name, value) in hook.headers.iter().filter(|(name, _)| {
+        !name.eq_ignore_ascii_case("content-length")
+            && !name.eq_ignore_ascii_case("transfer-encoding")
+    }) {
         request = request.header(
             name.as_str(),
             interpolate_env_vars(value, &allowed_env_vars, |name| std::env::var(name).ok()),

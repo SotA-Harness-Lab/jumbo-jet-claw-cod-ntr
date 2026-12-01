@@ -453,6 +453,8 @@ fn commit_and_pr_instructions(todo_write: bool, agent: bool, git: &GitInstructio
 /// What a finished command produced, as Codex's shell tool reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandRun<'a> {
+    /// The command, whose last program decides which exit codes are failures.
+    pub command: &'a str,
     /// Output of the command, stdout and stderr together, as Codex truncated it.
     pub output: &'a str,
     /// Exit code; `None` when the command did not exit by itself.
@@ -480,7 +482,7 @@ pub fn format_result(run: &CommandRun<'_>) -> (String, bool) {
         return (text, true);
     }
     match run.exit_code {
-        Some(code) if code != 0 => {
+        Some(code) if exit_code_is_failure(run.command, code) => {
             let mut text = format!("Exit code {code}");
             if !output.is_empty() {
                 text.push('\n');
@@ -491,6 +493,63 @@ pub fn format_result(run: &CommandRun<'_>) -> (String, bool) {
         _ if output.is_empty() => (format!("({BASH} completed with no output)"), false),
         _ => (output, false),
     }
+}
+
+/// Whether `code` is a failure of `command`, as Claude Code reads it: any code but 0, except
+/// 1 when the command's last program is `grep`, `rg`, `find`, `diff`, `test` or `[`, for
+/// which it is a result (no match, a partial search, a difference, a false condition). A
+/// command with `&&` is read the plain way, since its last program may never have run.
+pub fn exit_code_is_failure(command: &str, code: i32) -> bool {
+    if code == 0 {
+        return false;
+    }
+    let Some(last) = last_program(command) else {
+        return true;
+    };
+    !(code == 1
+        && matches!(
+            last.as_str(),
+            "grep" | "rg" | "find" | "diff" | "test" | "["
+        ))
+}
+
+/// The first word of the last command of `command`, split at `|`, `;`, `&` and line breaks
+/// outside quotes; `None` when the command has `&&`.
+fn last_program(command: &str) -> Option<String> {
+    let mut segments = vec![String::new()];
+    let mut quote = None;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some('"'), '\\') => {
+                segments.last_mut()?.push(c);
+                if let Some(next) = chars.next() {
+                    segments.last_mut()?.push(next);
+                }
+                continue;
+            }
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '\\') => {
+                chars.next();
+                continue;
+            }
+            (None, '&') if chars.peek() == Some(&'&') => return None,
+            (None, '|' | ';' | '&' | '\n') => {
+                segments.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        segments.last_mut()?.push(c);
+    }
+    segments
+        .iter()
+        .rev()
+        .find(|segment| !segment.trim().is_empty())
+        .and_then(|segment| segment.split_whitespace().next())
+        .map(str::to_string)
 }
 
 /// The result of a command started with `run_in_background`.

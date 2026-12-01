@@ -473,3 +473,11 @@ fn binary_content_is_told_apart_from_text() {
         "\n\n[Binary content (application/pdf, 2KB) also saved to /tmp/x.pdf]"
     );
 }
+
+#[test]
+fn the_deadline_follows_the_environment() {
+    use super::deadline_ms;
+    assert_eq!(deadline_ms(&|_| None), 300_000);
+    assert_eq!(deadline_ms(&|_| Some("60000".to_string())), 60_000);
+    assert_eq!(deadline_ms(&|_| Some("0".to_string())), 300_000);
+}

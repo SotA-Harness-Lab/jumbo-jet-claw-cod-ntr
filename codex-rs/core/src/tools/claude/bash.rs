@@ -306,6 +306,7 @@ impl BashHandler {
         // A one-shot run stopped at its timeout reports the exit code `timeout` itself uses.
         let timed_out = run == BashRun::Foreground && exit_code == Some(124);
         let run = bash::CommandRun {
+            command: &args.command,
             output: text,
             exit_code,
             timed_out,

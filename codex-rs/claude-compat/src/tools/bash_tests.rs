@@ -21,6 +21,7 @@ use super::timeout_ms;
 
 fn run(output: &str, exit_code: Option<i32>) -> CommandRun<'_> {
     CommandRun {
+        command: "ls",
         output,
         exit_code,
         timed_out: false,
@@ -64,6 +65,7 @@ fn a_non_zero_exit_is_an_error_with_its_code_first() {
 #[test]
 fn a_timeout_is_an_error() {
     let run = CommandRun {
+        command: "sleep 200",
         output: "partial",
         exit_code: None,
         timed_out: true,
@@ -237,4 +239,17 @@ fn git_instructions_follow_claude_code_s_settings() {
     assert!(!forced.omitted);
     let off = GitInstructions::from_settings(&[&user, &json!({"attribution": false})], &none);
     assert_eq!(off.commit_attribution, "");
+}
+
+#[test]
+fn some_programs_exit_with_1_as_a_result() {
+    use super::exit_code_is_failure;
+    assert!(!exit_code_is_failure("grep -r needle src", 1));
+    assert!(!exit_code_is_failure("cat a | rg needle", 1));
+    assert!(!exit_code_is_failure("[ -f x ]", 1));
+    assert!(!exit_code_is_failure("echo 'a && b'; diff a b", 1));
+    assert!(exit_code_is_failure("grep needle src", 2));
+    assert!(exit_code_is_failure("cd /missing && rg needle .", 1));
+    assert!(exit_code_is_failure("ls missing", 1));
+    assert!(exit_code_is_failure("grep x f | wc -l", 1));
 }

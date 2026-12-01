@@ -39,13 +39,72 @@ pub fn named_auto_memory_dir(base: &Path, name: &str) -> Option<PathBuf> {
 /// name being the project's path with every character but ASCII letters and digits
 /// replaced by `-`. `None` for a path too long to be named that way.
 pub fn auto_memory_dir(claude_home: &Path, project_root: &Path) -> Option<PathBuf> {
+    // JavaScript replaces each UTF-16 unit, so a character outside the BMP becomes two.
     let name = project_root
         .to_string_lossy()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .flat_map(|c| {
+            let dashes = if c.is_ascii_alphanumeric() {
+                0
+            } else {
+                c.len_utf16()
+            };
+            std::iter::repeat_n('-', dashes).chain((dashes == 0).then_some(c))
+        })
         .collect::<String>();
-    (name.len() <= MAX_PROJECT_NAME_LEN)
-        .then(|| claude_home.join("projects").join(name).join("memory"))
+    let projects = claude_home.join("projects");
+    if name.len() <= MAX_PROJECT_NAME_LEN {
+        return Some(projects.join(name).join("memory"));
+    }
+    // A longer name is cut and given a hash, which depends on the runtime Claude Code runs
+    // on (Bun or Node); the directory Claude Code made is found by its cut name instead,
+    // when there is exactly one.
+    let prefix = format!("{}-", &name[..MAX_PROJECT_NAME_LEN]);
+    let mut found = std::fs::read_dir(&projects)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|dir| {
+            dir.strip_prefix(&prefix).is_some_and(|hash| {
+                !hash.is_empty()
+                    && hash
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+            })
+        });
+    let dir = found.next()?;
+    found
+        .next()
+        .is_none()
+        .then(|| projects.join(dir).join("memory"))
+}
+
+/// For a session in a Git worktree nested inside its own repository's main checkout (as
+/// `claude -w` makes under `.claude/worktrees/`), the worktree's root and the main checkout's;
+/// `None` otherwise. Claude Code skips the checked-in instructions of the directories between
+/// the two, the worktree having its own copy of them.
+pub async fn nested_worktree(
+    source: &dyn FileSource,
+    cwd: &Path,
+) -> io::Result<Option<(PathBuf, PathBuf)>> {
+    let mut git_root = None;
+    for dir in cwd.ancestors() {
+        let dot_git = dir.join(".git");
+        if source
+            .list(dir)
+            .await?
+            .into_iter()
+            .any(|(path, _)| path == dot_git)
+        {
+            git_root = Some(dir.to_path_buf());
+            break;
+        }
+    }
+    let Some(git_root) = git_root else {
+        return Ok(None);
+    };
+    let main = auto_memory_project_root(source, cwd).await?;
+    Ok((main != git_root && git_root.starts_with(&main)).then_some((git_root, main)))
 }
 
 /// The project whose memory a session in `cwd` uses: the main checkout of the Git

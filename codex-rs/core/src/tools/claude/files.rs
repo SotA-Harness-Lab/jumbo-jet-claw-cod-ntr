@@ -154,11 +154,28 @@ impl<'a> FileTarget<'a> {
             .await
             .map_err(unreadable)?;
         let mut slicer = read::LineSlicer::new(offset, limit).with_max_tokens(max_tokens);
+        // A file that starts with UTF-16's byte-order mark is read as UTF-16, as Claude Code
+        // reads it.
+        let mut utf16: Option<read::Utf16LeDecoder> = None;
+        let mut first = true;
         while let Some(chunk) = stream.next().await {
-            slicer.push(&chunk.map_err(unreadable)?);
+            let chunk = chunk.map_err(unreadable)?;
+            if first {
+                first = false;
+                if read::Utf16LeDecoder::applies_to(&chunk) {
+                    utf16 = Some(read::Utf16LeDecoder::default());
+                }
+            }
+            match utf16.as_mut() {
+                Some(decoder) => slicer.push(&decoder.push(&chunk)),
+                None => slicer.push(&chunk),
+            }
             if slicer.too_long() {
                 break;
             }
+        }
+        if let Some(decoder) = utf16.as_mut() {
+            slicer.push(&decoder.finish());
         }
         slicer.finish().map_err(|bytes| {
             failed(super::read::limit_message(

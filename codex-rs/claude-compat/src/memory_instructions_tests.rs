@@ -185,3 +185,12 @@ fn environment_override_comes_before_settings() {
         Some(PathBuf::from("/srv/settings-memory"))
     );
 }
+
+#[test]
+fn the_claude_tool_set_gets_claude_code_s_tool_names() {
+    let text = super::auto_memory_instructions(std::path::Path::new("/m"), &|_| None);
+    let claude = super::with_claude_tool_names(&text);
+    assert!(claude.contains("write to it directly with the Write tool"));
+    assert!(claude.contains("use tasks instead of saving to memory. Tasks are great"));
+    assert!(!claude.contains("apply_patch") && !claude.contains("update_plan"));
+}

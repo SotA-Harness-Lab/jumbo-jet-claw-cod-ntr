@@ -1200,3 +1200,25 @@ pub fn secondary_model_answer(text: String) -> Result<String, String> {
 #[cfg(test)]
 #[path = "web_fetch_tests.rs"]
 mod tests;
+
+/// How long a whole fetch may take, redirects and retries included, unless
+/// `CLAUDE_CODE_WEBFETCH_DEADLINE_MS` (a positive number of milliseconds) sets another
+/// (newer versions, 2.1.268).
+pub const DEFAULT_DEADLINE_MS: u64 = 300_000;
+
+/// The deadline `env` sets.
+pub fn deadline_ms(env: &dyn Fn(&str) -> Option<String>) -> u64 {
+    env("CLAUDE_CODE_WEBFETCH_DEADLINE_MS")
+        .and_then(|value| super::bash::leading_integer(&value))
+        .filter(|ms| *ms > 0)
+        .unwrap_or(DEFAULT_DEADLINE_MS)
+}
+
+/// The error of a fetch stopped at its deadline. Claude Code's documentation gives no text
+/// for it; the wording is this fork's.
+pub fn deadline_message(deadline_ms: u64) -> String {
+    format!(
+        "Fetch did not finish within {} seconds",
+        deadline_ms.div_ceil(1000)
+    )
+}
