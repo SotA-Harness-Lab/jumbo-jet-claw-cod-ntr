@@ -67,18 +67,142 @@ pub const DISABLE_SANDBOX_PARAM_DESCRIPTION: &str =
 
 /// Description of the `timeout` parameter.
 pub fn timeout_param_description() -> String {
-    format!("Optional timeout in milliseconds (max {MAX_TIMEOUT_MS})")
+    BashLimits::default().timeout_param_description()
 }
 
 /// The timeout a call runs with: Claude Code takes a missing or zero timeout as the default
 /// and caps it at the maximum.
 pub fn timeout_ms(requested: Option<f64>) -> u64 {
-    match requested {
-        Some(timeout) if timeout.is_finite() && timeout >= 1.0 => {
-            (timeout as u64).min(MAX_TIMEOUT_MS)
+    BashLimits::default().timeout_ms(requested)
+}
+
+/// The limits of `Bash` that Claude Code's environment can move: `BASH_DEFAULT_TIMEOUT_MS`,
+/// `BASH_MAX_TIMEOUT_MS` (never below the default) and `BASH_MAX_OUTPUT_LENGTH` (at most
+/// 150,000 characters).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BashLimits {
+    pub default_timeout_ms: u64,
+    pub max_timeout_ms: u64,
+    /// The most characters of output; `None` when the variable is not set.
+    pub max_output_length: Option<usize>,
+}
+
+impl Default for BashLimits {
+    fn default() -> Self {
+        Self {
+            default_timeout_ms: DEFAULT_TIMEOUT_MS,
+            max_timeout_ms: MAX_TIMEOUT_MS,
+            max_output_length: None,
         }
-        _ => DEFAULT_TIMEOUT_MS,
     }
+}
+
+/// What the description says about Git, from Claude Code's settings: whether it has the
+/// sections on commits and pull requests (`includeGitInstructions`,
+/// `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS`) and the attribution they end with
+/// (`attribution.commit` and `attribution.pr`). Claude Code's default attribution names
+/// Claude Code and its model, which would be untrue here, so only what the settings write
+/// is used.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GitInstructions {
+    pub omitted: bool,
+    pub commit_attribution: String,
+    pub pr_attribution: String,
+}
+
+impl GitInstructions {
+    /// The instructions `settings` (Claude Code's settings files, later ones winning) and
+    /// `env` give.
+    pub fn from_settings(
+        settings: &[&serde_json::Value],
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Self {
+        let last = |read: &dyn Fn(&serde_json::Value) -> Option<String>| {
+            settings.iter().rev().find_map(|settings| read(settings))
+        };
+        let attribution = |key: &'static str| {
+            last(&|settings| match settings.get("attribution")? {
+                // `"attribution": false` takes both away (newer versions, 2.1.281).
+                serde_json::Value::Bool(false) => Some(String::new()),
+                attribution => attribution
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
+            })
+            .unwrap_or_default()
+        };
+        let disabled = env("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS");
+        let omitted = if crate::memory_instructions::env_is_truthy(disabled.as_deref()) {
+            true
+        } else if crate::memory_instructions::env_defined_falsy(disabled.as_deref()) {
+            false
+        } else {
+            last(&|settings| {
+                settings
+                    .get("includeGitInstructions")
+                    .and_then(serde_json::Value::as_bool)
+                    .map(|include| include.to_string())
+            })
+            .is_some_and(|include| include == "false")
+        };
+        Self {
+            omitted,
+            commit_attribution: attribution("commit"),
+            pr_attribution: attribution("pr"),
+        }
+    }
+}
+
+/// The most `BASH_MAX_OUTPUT_LENGTH` can raise the output to.
+pub const MAX_OUTPUT_LENGTH_UPPER_LIMIT: usize = 150_000;
+
+impl BashLimits {
+    /// The limits as Claude Code reads them; `env` looks up a variable.
+    pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Self {
+        let positive = |name: &str| {
+            env(name)
+                .and_then(|value| leading_integer(&value))
+                .filter(|value| *value > 0)
+        };
+        let default_timeout_ms = positive("BASH_DEFAULT_TIMEOUT_MS").unwrap_or(DEFAULT_TIMEOUT_MS);
+        let max_timeout_ms = positive("BASH_MAX_TIMEOUT_MS")
+            .unwrap_or(MAX_TIMEOUT_MS)
+            .max(default_timeout_ms);
+        let max_output_length = positive("BASH_MAX_OUTPUT_LENGTH")
+            .map(|length| (length as usize).min(MAX_OUTPUT_LENGTH_UPPER_LIMIT));
+        Self {
+            default_timeout_ms,
+            max_timeout_ms,
+            max_output_length,
+        }
+    }
+
+    pub fn timeout_param_description(&self) -> String {
+        format!(
+            "Optional timeout in milliseconds (max {})",
+            self.max_timeout_ms
+        )
+    }
+
+    pub fn timeout_ms(&self, requested: Option<f64>) -> u64 {
+        match requested {
+            Some(timeout) if timeout.is_finite() && timeout >= 1.0 => {
+                (timeout as u64).min(self.max_timeout_ms)
+            }
+            _ => self.default_timeout_ms,
+        }
+    }
+}
+
+/// `parseInt` of JavaScript: the leading digits of `text`, after spaces and a sign.
+pub fn leading_integer(text: &str) -> Option<u64> {
+    let text = text.trim_start();
+    let text = text.strip_prefix('+').unwrap_or(text);
+    let digits = text
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>();
+    digits.parse().ok()
 }
 
 /// The tool description, after Claude Code's. `available` lists the Claude Code tools the
@@ -89,6 +213,21 @@ pub fn timeout_ms(requested: Option<f64>) -> u64 {
 /// Codex's, and a background command is read with `write_stdin`. The commit and pull request instructions carry no attribution
 /// lines, as with Claude Code's `attribution` setting left empty.
 pub fn description(available: &[&str], background: bool) -> String {
+    description_with(
+        available,
+        background,
+        &BashLimits::default(),
+        &GitInstructions::default(),
+    )
+}
+
+/// [`description`] with the timeouts of `limits` and the Git instructions of `git`.
+pub fn description_with(
+    available: &[&str],
+    background: bool,
+    limits: &BashLimits,
+    git: &GitInstructions,
+) -> String {
     let has = |tool: &str| available.contains(&tool);
     let mut preferences = Vec::new();
     if has(GLOB) {
@@ -183,10 +322,10 @@ pub fn description(available: &[&str], background: bool) -> String {
             codex_prompt_texts::text!(
                 "claude-compat/tools/bash/description/you_may_specify_an_optional.md"
             ),
-            MAX_TIMEOUT_MS / 60_000,
-            DEFAULT_TIMEOUT_MS / 60_000,
-            MAX_TIMEOUT_MS = MAX_TIMEOUT_MS,
-            DEFAULT_TIMEOUT_MS = DEFAULT_TIMEOUT_MS
+            limits.max_timeout_ms / 60_000,
+            limits.default_timeout_ms / 60_000,
+            MAX_TIMEOUT_MS = limits.max_timeout_ms,
+            DEFAULT_TIMEOUT_MS = limits.default_timeout_ms
         ),
     ];
     if background {
@@ -258,12 +397,34 @@ pub fn description(available: &[&str], background: bool) -> String {
     text.push_str(codex_prompt_texts::text!(
         "claude-compat/tools/bash/description/command_sandbox_by_default_your.md"
     ));
-    text.push('\n');
-    text.push_str(&commit_and_pr_instructions(has(TODO_WRITE), has(AGENT)));
+    if !git.omitted {
+        text.push('\n');
+        text.push_str(&commit_and_pr_instructions(
+            has(TODO_WRITE),
+            has(AGENT),
+            git,
+        ));
+    }
     text
 }
 
-fn commit_and_pr_instructions(todo_write: bool, agent: bool) -> String {
+fn commit_and_pr_instructions(todo_write: bool, agent: bool, git: &GitInstructions) -> String {
+    let commit_attribution = &git.commit_attribution;
+    let create_commit = if commit_attribution.is_empty() {
+        "Create the commit with a message.".to_string()
+    } else {
+        format!("Create the commit with a message ending with:\n   {commit_attribution}")
+    };
+    let commit_example_end = if commit_attribution.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n   {commit_attribution}")
+    };
+    let pr_example_end = if git.pr_attribution.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{}", git.pr_attribution)
+    };
     let forbidden_tools = match (todo_write, agent) {
         (true, true) => Some(format!("the {TODO_WRITE} or {AGENT} tools")),
         (true, false) => Some(format!("the {TODO_WRITE} tool")),
@@ -281,6 +442,9 @@ fn commit_and_pr_instructions(todo_write: bool, agent: bool) -> String {
     format!(
         codex_prompt_texts::text!("claude-compat/tools/bash/commit_and_pr_instructions.md"),
         BASH = BASH,
+        create_commit = create_commit,
+        commit_example_end = commit_example_end,
+        pr_example_end = pr_example_end,
         never_use = never_use,
         do_not_use = do_not_use
     )

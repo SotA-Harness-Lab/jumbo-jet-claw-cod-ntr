@@ -87,6 +87,29 @@ impl<'a> FileTarget<'a> {
         self.cwd.inferred_native_path_string()
     }
 
+    /// Claude Code's suggestion for this path, which does not exist
+    /// ([`codex_claude_compat::tools::path_suggestion`]); on the local executor only.
+    pub(crate) fn not_found_suggestion(&self, similar_name: bool) -> Option<String> {
+        if self.environment.environment().is_remote() {
+            return None;
+        }
+        let requested = self.uri.to_abs_path().ok()?;
+        let cwd = self.cwd.to_abs_path().ok()?;
+        codex_claude_compat::tools::path_suggestion(
+            requested.as_path(),
+            cwd.as_path(),
+            similar_name,
+        )
+    }
+
+    /// Claude Code's message for a file that does not exist, with its suggestion.
+    pub(crate) fn file_not_found_message(&self) -> String {
+        codex_claude_compat::tools::with_suggestion(
+            codex_claude_compat::tools::file_not_found_message(&self.cwd_display()),
+            self.not_found_suggestion(/*similar_name*/ true),
+        )
+    }
+
     /// The file's metadata, `None` when it does not exist.
     pub(crate) async fn metadata(&self) -> Result<Option<FileMetadata>, FunctionCallError> {
         match self
@@ -120,6 +143,8 @@ impl<'a> FileTarget<'a> {
         &self,
         offset: Option<usize>,
         limit: Option<usize>,
+        max_tokens: usize,
+        usual: usize,
     ) -> Result<read::TextSlice, FunctionCallError> {
         let unreadable =
             |err: io::Error| failed(format!("unable to read {}: {err}", self.native_path()));
@@ -128,16 +153,20 @@ impl<'a> FileTarget<'a> {
             .read_file_stream(&self.uri, Some(&self.sandbox))
             .await
             .map_err(unreadable)?;
-        let mut slicer = read::LineSlicer::new(offset, limit);
+        let mut slicer = read::LineSlicer::new(offset, limit).with_max_tokens(max_tokens);
         while let Some(chunk) = stream.next().await {
             slicer.push(&chunk.map_err(unreadable)?);
             if slicer.too_long() {
                 break;
             }
         }
-        slicer
-            .finish()
-            .map_err(|bytes| failed(read::token_limit_message(bytes.div_ceil(4))))
+        slicer.finish().map_err(|bytes| {
+            failed(super::read::limit_message(
+                bytes.div_ceil(4),
+                max_tokens,
+                usual,
+            ))
+        })
     }
 
     /// The file as text; a file that is not UTF-8 cannot be edited.

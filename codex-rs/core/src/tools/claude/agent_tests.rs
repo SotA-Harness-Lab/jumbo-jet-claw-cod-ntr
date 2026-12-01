@@ -34,10 +34,7 @@ async fn a_finished_background_agent_gives_back_its_thread() {
     // its own record of completion notices.
     let control = manager.agent_control();
     close_when_finished(control.clone(), thread_id);
-    assert_ne!(
-        control.get_status(thread_id).await,
-        AgentStatus::NotFound
-    );
+    assert_ne!(control.get_status(thread_id).await, AgentStatus::NotFound);
 
     let agent_turn = agent.thread.session.new_default_turn().await;
     agent

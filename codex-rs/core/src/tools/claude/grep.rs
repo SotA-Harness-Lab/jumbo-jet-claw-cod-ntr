@@ -146,9 +146,9 @@ impl GrepHandler {
         if let Some(path) = &input.path
             && target.metadata().await?.is_none()
         {
-            return Err(rejected(&grep::path_not_found_message(
-                path,
-                &target.cwd_display(),
+            return Err(rejected(&codex_claude_compat::tools::with_suggestion(
+                grep::path_not_found_message(path, &target.cwd_display()),
+                target.not_found_suggestion(/*similar_name*/ false),
             )));
         }
 

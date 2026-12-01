@@ -15,6 +15,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use codex_claude_compat::tools::WEB_SEARCH;
@@ -54,6 +56,10 @@ pub(super) fn install(registry: &mut ToolRegistry) {
     };
     registry.add(WebSearchHandler { web_run });
 }
+
+/// The searches the session has started.
+#[derive(Default)]
+struct SearchCount(AtomicUsize);
 
 struct WebSearchHandler {
     web_run: Arc<dyn CoreToolRuntime>,
@@ -139,6 +145,24 @@ impl WebSearchHandler {
         web_search::validate(&args.query, allowed, blocked)
             .map_err(|message| rejected(&message))?;
         let _permission = check_permission(&invocation, WEB_SEARCH, PermissionInput::Tool).await?;
+        // Past the session's cap the search is not run, and the model is told to go on.
+        let cap = web_search::max_searches_per_session(&crate::claude_env::claude_env_lookup(
+            &invocation.turn.config,
+        ));
+        let made = invocation
+            .session
+            .services
+            .session_extension_data
+            .get_or_init::<SearchCount>(SearchCount::default)
+            .0
+            .fetch_add(1, Ordering::Relaxed);
+        if made >= cap {
+            let notice = web_search::search_limit_notice(cap);
+            return Ok(boxed_tool_output(ClaudeToolOutput::new(
+                notice.clone(),
+                json!({ "query": args.query, "results": [notice], "durationSeconds": 0.0 }),
+            )));
+        }
 
         let payload = ToolPayload::Function {
             arguments: web_search::search_commands(&args.query, allowed, blocked).to_string(),

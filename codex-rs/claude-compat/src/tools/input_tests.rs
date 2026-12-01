@@ -18,6 +18,7 @@ fn read_takes_numbers_sent_as_strings() {
             offset: Some(120),
             limit: Some(50),
             pages: None,
+            allow_large: false,
         })
     );
 }
@@ -31,6 +32,7 @@ fn read_takes_path_for_file_path_and_ignores_null_and_unknown_parameters() {
             offset: None,
             limit: None,
             pages: None,
+            allow_large: false,
         })
     );
 }

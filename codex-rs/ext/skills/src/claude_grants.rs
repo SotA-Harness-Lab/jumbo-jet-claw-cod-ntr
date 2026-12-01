@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 
-//! Claude Code compatibility: a skill's `allowed-tools`.
+//! Claude Code compatibility: a skill's `allowed-tools` and `disallowed-tools`.
 //!
 //! Claude Code runs the tools a skill's frontmatter lists in `allowed-tools` without asking
 //! during the turn that invokes the skill (by `/<name>`, or by the model through the
@@ -36,7 +36,7 @@ pub fn skill_tool_grants(
         .parent()
         .map(|dir| dir.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default();
-    codex_claude_compat::skill_frontmatter(contents)
+    codex_claude_compat::skill_frontmatter_at(contents, Path::new(skill_md_path))
         .allowed_tools
         .into_iter()
         .filter_map(|rule| {
@@ -78,6 +78,45 @@ pub fn granted_skill_tools(turn_store: &ExtensionData) -> Vec<String> {
         .get::<SkillToolGrants>()
         .map(|grants| {
             grants
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        })
+        .unwrap_or_default()
+}
+
+/// The tools taken away in one turn.
+#[derive(Default)]
+struct SkillToolDenials(Mutex<Vec<String>>);
+
+/// Takes away, for the rest of the turn whose store is `turn_store`, the tools the
+/// `disallowed-tools` of the skill whose `SKILL.md` holds `contents` names: Claude Code
+/// removes them from the model's tools while the skill is active, until the next message
+/// of the user. Only the Claude tool set applies them.
+pub fn deny_skill_tools(turn_store: &ExtensionData, contents: &str) {
+    let tools = codex_claude_compat::skill_frontmatter(contents).disallowed_tools;
+    if tools.is_empty() {
+        return;
+    }
+    let denials = turn_store.get_or_init(SkillToolDenials::default);
+    let mut denied = denials
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for tool in tools {
+        if !denied.contains(&tool) {
+            denied.push(tool);
+        }
+    }
+}
+
+/// The tools [`deny_skill_tools`] took away in the turn whose store is `turn_store`.
+pub fn denied_skill_tools(turn_store: &ExtensionData) -> Vec<String> {
+    turn_store
+        .get::<SkillToolDenials>()
+        .map(|denials| {
+            denials
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)

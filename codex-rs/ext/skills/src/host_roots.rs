@@ -197,6 +197,21 @@ fn roots_from_layer_stack<'a>(
                         SkillScope::User,
                         host,
                     ));
+                    // Claude Code's managed skills and commands, from its managed directory.
+                    if let Ok(managed) = AbsolutePathBuf::from_absolute_path_checked(
+                        codex_claude_compat::managed_dir().join(CLAUDE_DIR_NAME),
+                    ) {
+                        roots.push(HostSkillRoot::claude_skill(
+                            managed.join(SKILLS_DIR_NAME),
+                            SkillScope::Admin,
+                            host,
+                        ));
+                        roots.push(HostSkillRoot::commands(
+                            managed.join(COMMANDS_DIR_NAME),
+                            SkillScope::Admin,
+                            host,
+                        ));
+                    }
                 }
 
                 roots.push(HostSkillRoot::host(

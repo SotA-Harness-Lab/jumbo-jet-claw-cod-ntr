@@ -25,6 +25,9 @@ pub struct SkillFrontmatter {
     /// `allowed-tools`: permission rules (`Read`, `Bash(git add *)`) the turn that invokes
     /// the skill runs without asking, as written.
     pub allowed_tools: Vec<String>,
+    /// `disallowed-tools`: the tools taken away while the skill is active (newer versions,
+    /// 2.1.152), as written.
+    pub disallowed_tools: Vec<String>,
     /// `context: fork`: the skill runs in a subagent, whose answer is its result.
     pub context_fork: bool,
     /// `agent`: the subagent type a `context: fork` skill runs in.
@@ -43,12 +46,35 @@ impl Default for SkillFrontmatter {
             argument_hint: None,
             paths: None,
             allowed_tools: Vec::new(),
+            disallowed_tools: Vec::new(),
             context_fork: false,
             agent: None,
             model: None,
             effort: None,
         }
     }
+}
+
+/// [`skill_frontmatter`] of the file at `path`: for a command that the `commands` map of a
+/// plugin's manifest declares, the entry's `argumentHint`, `model` and `allowedTools` stand
+/// over the file's, as in Claude Code.
+pub fn skill_frontmatter_at(contents: &str, path: &std::path::Path) -> SkillFrontmatter {
+    let mut frontmatter = skill_frontmatter(contents);
+    let Some(mapped) = crate::plugin_vars::plugin_root_of(path)
+        .and_then(|root| crate::plugin_vars::mapped_plugin_command(root, path))
+    else {
+        return frontmatter;
+    };
+    if let Some(hint) = mapped.argument_hint {
+        frontmatter.argument_hint = Some(hint);
+    }
+    if let Some(model) = mapped.model.filter(|model| model != "inherit") {
+        frontmatter.model = Some(model);
+    }
+    if let Some(tools) = mapped.allowed_tools {
+        frontmatter.allowed_tools = tools;
+    }
+    frontmatter
 }
 
 /// Reads the fields of [`SkillFrontmatter`] from the text of a `SKILL.md` or command file.
@@ -68,6 +94,10 @@ pub fn skill_frontmatter(contents: &str) -> SkillFrontmatter {
         paths: rule_globs(frontmatter),
         allowed_tools: value
             .get("allowed-tools")
+            .map(tool_list_entries)
+            .unwrap_or_default(),
+        disallowed_tools: value
+            .get("disallowed-tools")
             .map(tool_list_entries)
             .unwrap_or_default(),
         context_fork: value.get("context").and_then(serde_yaml::Value::as_str) == Some("fork"),

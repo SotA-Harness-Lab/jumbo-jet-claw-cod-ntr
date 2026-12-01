@@ -24,6 +24,8 @@ mod files;
 mod glob;
 mod grep;
 mod lsp;
+mod mcp_resources;
+mod notebook_edit;
 mod output;
 mod permissions;
 mod read;
@@ -51,8 +53,8 @@ use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolRegistry;
 
 pub(crate) use bash::register as register_bash;
-pub(crate) use file_state::restore as restore_read_files;
 pub(crate) use bash::take_zsh_prelude;
+pub(crate) use file_state::restore as restore_read_files;
 pub(crate) use permissions::PermissionGuard;
 pub(crate) use permissions::PermissionInput;
 pub(crate) use permissions::apply_hook_permission;
@@ -63,6 +65,7 @@ pub(crate) use permissions::rule_allows;
 pub(crate) use shell_cwd::take_cwd_report;
 pub(crate) use subagent_tools::apply_subagent_mcp_servers;
 pub(crate) use subagent_tools::apply_subagent_permission_mode;
+pub(crate) use subagent_tools::restrict_to_skill_tools;
 pub(crate) use subagent_tools::restrict_to_subagent_tools;
 pub(crate) use subagent_tools::subagent_max_turns;
 
@@ -79,6 +82,7 @@ pub(crate) const OFFERED_TOOLS: &[&str] = &[
     codex_claude_compat::tools::READ,
     codex_claude_compat::tools::WRITE,
     codex_claude_compat::tools::EDIT,
+    codex_claude_compat::tools::NOTEBOOK_EDIT,
     codex_claude_compat::tools::GLOB,
     codex_claude_compat::tools::GREP,
     codex_claude_compat::tools::WEB_FETCH,
@@ -102,6 +106,8 @@ pub(crate) fn replace_codex_tools(turn_context: &TurnContext, registry: &mut Too
     read::install(&mut swap);
     write::install(&mut swap);
     edit::install(&mut swap);
+    notebook_edit::install(&mut swap);
+    mcp_resources::install(&mut swap);
     glob::install(&mut swap);
     grep::install(&mut swap);
     web_fetch::install(&mut swap);
@@ -212,13 +218,17 @@ pub(crate) fn after_tool_call(invocation: &ToolInvocation) {
         Vec::new()
     } else if invocation.tool_name.name == "apply_patch" {
         match &invocation.payload {
-            ToolPayload::Custom { input } => codex_claude_compat::tools::patch::patched_paths(input),
+            ToolPayload::Custom { input } => {
+                codex_claude_compat::tools::patch::patched_paths(input)
+            }
             ToolPayload::Function { arguments } => {
                 serde_json::from_str::<serde_json::Value>(arguments)
                     .ok()
                     .and_then(|arguments| {
                         let patch = arguments.get("input").or_else(|| arguments.get("patch"))?;
-                        Some(codex_claude_compat::tools::patch::patched_paths(patch.as_str()?))
+                        Some(codex_claude_compat::tools::patch::patched_paths(
+                            patch.as_str()?,
+                        ))
                     })
                     .unwrap_or_default()
             }
@@ -245,6 +255,11 @@ fn written_file_path(tool: &str, arguments: &str) -> Option<String> {
             codex_claude_compat::tools::write::WriteInput::parse(arguments)
                 .ok()
                 .map(|input| input.file_path)
+        }
+        codex_claude_compat::tools::NOTEBOOK_EDIT => {
+            codex_claude_compat::tools::notebook_edit::NotebookEditInput::parse(arguments)
+                .ok()
+                .map(|input| input.notebook_path)
         }
         _ => None,
     }

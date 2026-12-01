@@ -308,7 +308,7 @@ pub fn to_markdown(body: &str, content_type: &str) -> String {
         .build();
     let cells = header_cells_as_data_cells(body);
     converter
-        .convert(&expand_column_spans(&cells))
+        .convert(&expand_column_spans(&expand_row_spans(&cells)))
         .unwrap_or_else(|_| body.to_string())
 }
 
@@ -436,16 +436,170 @@ fn expand_column_spans(html: &str) -> Cow<'_, str> {
     Cow::Owned(rewritten)
 }
 
+/// Most rows one cell may span, as HTML caps `rowspan`.
+const MAX_ROWSPAN: usize = 65_534;
+
+/// A cell spanning rows, in the rows below its own.
+struct RowSpan {
+    /// The first column it covers.
+    column: usize,
+    /// The columns it covers.
+    columns: usize,
+    /// The rows below still to fill; `None` up to the end of its row group (`rowspan="0"`).
+    rows_left: Option<usize>,
+    /// Whether it was met in the row being read, which it does not fill.
+    new: bool,
+}
+
+/// What [`expand_row_spans`] knows of an open table.
+#[derive(Default)]
+struct OpenTable {
+    spans: Vec<RowSpan>,
+    in_row: bool,
+    column: usize,
+}
+
+/// `html` with, in each row below a cell that spans rows (`rowspan`), an empty cell for each
+/// column the spanning cell covers there, so that the cells beside it stay in their columns.
+/// The converter gives every cell of a row the next column. Columns are counted with the
+/// cells' `colspan`, and a `rowspan` of 0 reaches the end of the row group; the empty cells
+/// share [`MAX_ADDED_CELLS`] with [`expand_column_spans`]'s, which runs after this.
+fn expand_row_spans(html: &str) -> Cow<'_, str> {
+    let bytes = html.as_bytes();
+    let mut rewritten: Option<String> = None;
+    let mut copied = 0;
+    let mut tables: Vec<OpenTable> = Vec::new();
+    let mut budget = MAX_ADDED_CELLS;
+    let mut insert =
+        |at: usize, cells: usize, rewritten: &mut Option<String>, copied: &mut usize| {
+            let cells = cells.min(budget);
+            if cells == 0 {
+                return;
+            }
+            budget -= cells;
+            let out = rewritten.get_or_insert_with(|| String::with_capacity(html.len()));
+            out.push_str(&html[*copied..at]);
+            for _ in 0..cells {
+                out.push_str(EMPTY_CELL);
+            }
+            *copied = at;
+        };
+    // The empty cells for the spans that cover the columns from `table.column` on, as far as
+    // they reach without a gap (all of them at the end of a row).
+    let fill = |table: &mut OpenTable, to_end: bool| -> usize {
+        let mut cells = 0;
+        loop {
+            let next = table
+                .spans
+                .iter()
+                .filter(|span| !span.new && span.column >= table.column)
+                .min_by_key(|span| span.column);
+            match next {
+                Some(span) if span.column == table.column || to_end => {
+                    cells += span.column - table.column + span.columns;
+                    table.column = span.column + span.columns;
+                }
+                _ => return cells,
+            }
+        }
+    };
+    let end_row = |table: &mut OpenTable| {
+        for span in &mut table.spans {
+            if span.new {
+                span.new = false;
+            } else if let Some(rows) = span.rows_left.as_mut() {
+                *rows -= 1;
+            }
+        }
+        table.spans.retain(|span| span.rows_left != Some(0));
+        table.in_row = false;
+        table.column = 0;
+    };
+    let mut pos = 0;
+    while let Some(offset) = html[pos..].find('<') {
+        let start = pos + offset;
+        pos = start + 1;
+        let closing = bytes.get(start + 1) == Some(&b'/');
+        let name_start = start + 1 + usize::from(closing);
+        let name_end = bytes[name_start..]
+            .iter()
+            .position(|byte| !byte.is_ascii_alphanumeric())
+            .map_or(bytes.len(), |length| name_start + length);
+        let name = &html[name_start..name_end];
+        let is = |tag: &str| name.eq_ignore_ascii_case(tag);
+        if is("table") && !closing {
+            tables.push(OpenTable::default());
+            continue;
+        }
+        let Some(table) = tables.last_mut() else {
+            continue;
+        };
+        let ends_group = is("tbody") || is("thead") || is("tfoot") || is("table");
+        if (is("tr") || ends_group) && table.in_row {
+            let cells = fill(table, /*to_end*/ true);
+            insert(start, cells, &mut rewritten, &mut copied);
+            end_row(table);
+        }
+        if ends_group {
+            // A row group ends what spans in it.
+            table.spans.clear();
+            if is("table") && closing {
+                tables.pop();
+            }
+            continue;
+        }
+        if is("tr") && !closing {
+            table.in_row = true;
+            table.column = 0;
+            continue;
+        }
+        if is("td") && !closing {
+            table.in_row = true;
+            let cells = fill(table, /*to_end*/ false);
+            insert(start, cells, &mut rewritten, &mut copied);
+            let tag_end = html[name_end..]
+                .find('>')
+                .map_or(html.len(), |length| name_end + length);
+            let attributes = &html[name_end..tag_end];
+            let columns = column_span(attributes);
+            let rows = span_attribute(attributes, b"rowspan", MAX_ROWSPAN);
+            if rows != Some(1) {
+                table.spans.push(RowSpan {
+                    column: table.column,
+                    columns,
+                    rows_left: rows.map(|rows| rows - 1),
+                    new: true,
+                });
+            }
+            table.column += columns;
+        }
+    }
+    match rewritten {
+        Some(mut rewritten) => {
+            rewritten.push_str(&html[copied..]);
+            Cow::Owned(rewritten)
+        }
+        None => Cow::Borrowed(html),
+    }
+}
+
 /// The number of columns a cell spans, from the attributes of its start tag: its `colspan`
 /// read as HTML reads it (leading digits, 0 or none meaning 1), at most [`MAX_COLSPAN`].
 fn column_span(attributes: &str) -> usize {
+    span_attribute(attributes, b"colspan", MAX_COLSPAN).unwrap_or(1)
+}
+
+/// The value of the span attribute `name` (`colspan`, `rowspan`), read as HTML reads it:
+/// leading digits, at most `max`, 1 when absent or unreadable. `None` for 0, which a
+/// `rowspan` reads as the rest of the row group (a `colspan` of 0 is 1).
+fn span_attribute(attributes: &str, name: &[u8], max: usize) -> Option<usize> {
     let lower = attributes.to_ascii_lowercase();
     let lower = lower.as_bytes();
     let mut search = 0;
-    while let Some(offset) = find_bytes(&lower[search..], b"colspan") {
+    while let Some(offset) = find_bytes(&lower[search..], name) {
         let at = search + offset;
         search = at + 1;
-        let after_name = at + b"colspan".len();
+        let after_name = at + name.len();
         let starts_name = at == 0
             || matches!(
                 lower[at - 1],
@@ -462,7 +616,7 @@ fn column_span(attributes: &str) -> usize {
             index += 1;
         }
         if lower.get(index) != Some(&b'=') {
-            return 1;
+            return Some(1);
         }
         index += 1;
         while lower
@@ -474,6 +628,7 @@ fn column_span(attributes: &str) -> usize {
         if lower.get(index) == Some(&b'+') {
             index += 1;
         }
+        let digits_start = index;
         let mut span: usize = 0;
         while let Some(digit) = lower.get(index).filter(|byte| byte.is_ascii_digit()) {
             span = span
@@ -481,9 +636,15 @@ fn column_span(attributes: &str) -> usize {
                 .saturating_add(usize::from(digit - b'0'));
             index += 1;
         }
-        return span.clamp(1, MAX_COLSPAN);
+        if index == digits_start {
+            return Some(1);
+        }
+        if span == 0 {
+            return (name != b"rowspan").then_some(1);
+        }
+        return Some(span.min(max));
     }
-    1
+    Some(1)
 }
 
 /// Where `needle` first occurs in `haystack`.
@@ -776,6 +937,35 @@ pub struct FetchedContent {
     pub code_text: String,
     pub content: String,
     pub content_type: String,
+    /// Where binary content was also saved, and its size.
+    pub saved: Option<(String, u64)>,
+}
+
+/// Whether a `Content-Type` is binary content, which Claude Code also saves to a file:
+/// anything but `text/*`, JSON, XML, JavaScript and form data.
+pub fn is_binary_content_type(content_type: &str) -> bool {
+    let kind = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    !(kind.is_empty()
+        || kind.starts_with("text/")
+        || kind.ends_with("+json")
+        || kind == "application/json"
+        || kind.ends_with("+xml")
+        || kind == "application/xml"
+        || kind.starts_with("application/javascript")
+        || kind == "application/x-www-form-urlencoded")
+}
+
+/// Claude Code's note after the result, for binary content saved to `path`.
+pub fn binary_saved_note(content_type: &str, size: u64, path: &str) -> String {
+    format!(
+        "\n\n[Binary content ({content_type}, {}) also saved to {path}]",
+        super::format_file_size(size)
+    )
 }
 
 struct CacheEntry {

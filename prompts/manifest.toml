@@ -9,6 +9,34 @@ item = "continue_daemon_turn"
 synced = "33a086d940e7898c"
 
 [[text]]
+path = "claude-compat/builtin_agents/explore_description.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/builtin_agents.rs"
+item = "EXPLORE_DESCRIPTION"
+synced = "28feff5ed2723ff1"
+
+[[text]]
+path = "claude-compat/builtin_agents/explore_prompt.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/builtin_agents.rs"
+item = "EXPLORE_PROMPT"
+synced = "aed685951977e8a1"
+
+[[text]]
+path = "claude-compat/builtin_agents/plan_description.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/builtin_agents.rs"
+item = "PLAN_DESCRIPTION"
+synced = "6bbfd7f717bc99f3"
+
+[[text]]
+path = "claude-compat/builtin_agents/plan_prompt.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/builtin_agents.rs"
+item = "PLAN_PROMPT"
+synced = "2e117a2e22aac9f0"
+
+[[text]]
 path = "claude-compat/instructions/instructions_header.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/instructions.rs"
@@ -42,6 +70,13 @@ origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/agent.rs"
 item = "description"
 synced = "4dd466a4d3a95774"
+
+[[text]]
+path = "claude-compat/tools/agent/effort_param_description.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "EFFORT_PARAM_DESCRIPTION"
+synced = "4117fe0f225718d2"
 
 [[text]]
 path = "claude-compat/tools/agent/general_purpose_description.md"
@@ -132,224 +167,224 @@ path = "claude-compat/tools/bash/commit_and_pr_instructions.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
 item = "commit_and_pr_instructions"
-synced = "3d5027a2f562bbf3"
+synced = "39a412da2b0d28cc"
 
 [[text]]
 path = "claude-compat/tools/bash/description/always_quote_file_paths_that.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "f909cbc68d599a30"
 
 [[text]]
 path = "claude-compat/tools/bash/description/avoid_unnecessary_sleep_commands.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "74e07347ec3ed622"
 
 [[text]]
 path = "claude-compat/tools/bash/description/before_running_destructive_operations_e.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "869a65ae9bf80157"
 
 [[text]]
 path = "claude-compat/tools/bash/description/cat_head_tail_sed_awk.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "58addaa376302c5b"
 
 [[text]]
 path = "claude-compat/tools/bash/description/command_sandbox_by_default_your.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "8a777bc68f4a737a"
 
 [[text]]
 path = "claude-compat/tools/bash/description/communication_output_text_directly_not.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "0a4f76800bf6019d"
 
 [[text]]
 path = "claude-compat/tools/bash/description/content_search_use_grep_not.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "0d0ab16429f40c09"
 
 [[text]]
 path = "claude-compat/tools/bash/description/do_not_retry_failing_commands.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "1c0de30279ad84bb"
 
 [[text]]
 path = "claude-compat/tools/bash/description/do_not_sleep_between_commands.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "58c64223d1c22683"
 
 [[text]]
 path = "claude-compat/tools/bash/description/do_not_use_newlines_to.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "81b65fc746110f18"
 
 [[text]]
 path = "claude-compat/tools/bash/description/edit_files_use_edit_not.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "035945cd5b0afb1a"
 
 [[text]]
 path = "claude-compat/tools/bash/description/executes_a_given_bash_command.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "7281e1e6bb938096"
 
 [[text]]
 path = "claude-compat/tools/bash/description/file_search_use_glob_not.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "9eece9ca6b914590"
 
 [[text]]
 path = "claude-compat/tools/bash/description/find_grep_cat_head_tail.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "ddf775a66cb0b972"
 
 [[text]]
 path = "claude-compat/tools/bash/description/for_long_running_commands_use.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "a5e96ee10e71e32c"
 
 [[text]]
 path = "claude-compat/tools/bash/description/if_the_commands_are_independent.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "fdf404e9ac61a6ed"
 
 [[text]]
 path = "claude-compat/tools/bash/description/if_the_commands_depend_on.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "c80873b3307a01bc"
 
 [[text]]
 path = "claude-compat/tools/bash/description/if_you_must_sleep_keep.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "16a78954950b919b"
 
 [[text]]
 path = "claude-compat/tools/bash/description/if_your_command_will_create.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "34f5bd0cc6a9a90e"
 
 [[text]]
 path = "claude-compat/tools/bash/description/important_avoid_using_this_tool.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "1f33ef7fa2a8079c"
 
 [[text]]
 path = "claude-compat/tools/bash/description/never_skip_hooks_no_verify.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "98829a645f845af6"
 
 [[text]]
 path = "claude-compat/tools/bash/description/prefer_to_create_a_new.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "0292e78eaadd3be8"
 
 [[text]]
 path = "claude-compat/tools/bash/description/read_files_use_read_not.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "f5498e753bfcb5f2"
 
 [[text]]
 path = "claude-compat/tools/bash/description/the_working_directory_carries_over.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "37b13e175df2dd84"
 
 [[text]]
 path = "claude-compat/tools/bash/description/try_to_maintain_your_current.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "f7ec31b93902ed48"
 
 [[text]]
 path = "claude-compat/tools/bash/description/use_only_when_you_need.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "e955ed0cded94d6f"
 
 [[text]]
 path = "claude-compat/tools/bash/description/when_issuing_multiple_commands.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "52b879f8b012207a"
 
 [[text]]
 path = "claude-compat/tools/bash/description/while_the_bash_tool_can.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "26756edaed074e72"
 
 [[text]]
 path = "claude-compat/tools/bash/description/write_files_use_write_not.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "4073cb4bded92de3"
 
 [[text]]
 path = "claude-compat/tools/bash/description/you_can_use_the_run.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
+item = "description_with"
 synced = "b4cf05fcdaa09785"
 
 [[text]]
 path = "claude-compat/tools/bash/description/you_may_specify_an_optional.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description"
-synced = "c0d8ce60adb2a864"
+item = "description_with"
+synced = "2421094f86ad040f"
 
 [[text]]
 path = "claude-compat/tools/bash/description_param_description.md"
@@ -499,6 +534,27 @@ item = "QUERY_PARAM_DESCRIPTION"
 synced = "2eba1846fce06ea8"
 
 [[text]]
+path = "claude-compat/tools/mcp_resources/list_description.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/tools/mcp_resources.rs"
+item = "LIST_DESCRIPTION"
+synced = "a51a237f35f704e3"
+
+[[text]]
+path = "claude-compat/tools/mcp_resources/read_description.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/tools/mcp_resources.rs"
+item = "READ_DESCRIPTION"
+synced = "96f6ab93df09239e"
+
+[[text]]
+path = "claude-compat/tools/notebook/edit_description.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/tools/notebook_edit.rs"
+item = "DESCRIPTION"
+synced = "348e820c2a610e6c"
+
+[[text]]
 path = "claude-compat/tools/notebook/outputs_too_large.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/notebook.rs"
@@ -511,6 +567,13 @@ origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/notebook.rs"
 item = "too_large_message"
 synced = "0b881d281c9db775"
+
+[[text]]
+path = "claude-compat/tools/read/allow_large_param_description.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/tools/read.rs"
+item = "ALLOW_LARGE_PARAM_DESCRIPTION"
+synced = "5864e9d0697615e0"
 
 [[text]]
 path = "claude-compat/tools/read/description/reads_a_file_from_the.md"

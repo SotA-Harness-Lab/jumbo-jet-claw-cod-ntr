@@ -1567,6 +1567,7 @@ impl UnifiedExecProcessManager {
         inject_session_env(&mut env, context.session.session_id());
         crate::claude_env::apply_settings_env(&context.session, &mut env);
         crate::claude_env::apply_session_start_env(&context.session, &mut env);
+        crate::claude_env::add_plugin_bin_dirs(&context.step_context.turn.config, &mut env);
         inject_apply_patch_env(&mut env);
         let active_permission_profile = prepared.turn_environment.active_permission_profile();
         inject_permission_profile_env(&mut env, active_permission_profile.as_ref());

@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
@@ -23,11 +24,13 @@ use codex_protocol::protocol::HookSource;
 use codex_utils_absolute_path::AbsolutePathBuf;
 
 use super::ClaudeHooksEngine;
+use super::CommandShell;
 use super::ConfiguredHandler;
 use super::ConfiguredHandlerKind;
 use super::HandlerRunResult;
 use super::HandlerSourcePath;
 use super::HookMatcher;
+use super::OnFailure;
 use super::command_runner::run_command;
 use super::mcp_runner::run_mcp_tool;
 use crate::events::common::matches_matcher;
@@ -251,6 +254,9 @@ pub(crate) async fn execute_handlers_with_metadata<T: 'static>(
     .await
 }
 
+/// The most `prompt` and `agent` handlers of one event that run at once, as in Claude Code.
+const MAX_CONCURRENT_JUDGES: usize = 12;
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn execute_handlers_with_progress<T: 'static>(
     engine: &ClaudeHooksEngine,
@@ -268,6 +274,9 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
 ) -> Vec<ParsedHandler<T>> {
     let mut executor_handlers = Vec::new();
     let mut pending = FuturesUnordered::new();
+    // Claude Code runs at most this many `prompt` and `agent` handlers of an event at once;
+    // the others start as running ones finish, and their time limits start then.
+    let judges = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_JUDGES));
     for (configured_order, handler) in handlers.into_iter().enumerate() {
         if matches!(
             handler.source_path,
@@ -289,7 +298,12 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
             continue;
         }
         let turn_id = turn_id.clone();
+        let judges = Arc::clone(&judges);
         pending.push(async move {
+            let _judge_slot = match handler.kind {
+                ConfiguredHandlerKind::Judge { .. } => judges.acquire_owned().await.ok(),
+                _ => None,
+            };
             let result =
                 execute_handler(engine, &handler, &event_input, cwd, /*metadata*/ None).await;
             let parsed = parse(&handler, result, turn_id);
@@ -347,6 +361,63 @@ pub(crate) async fn execute_handler(
     cwd: &Path,
     metadata: Option<&Map<String, Value>>,
 ) -> HandlerRunResult {
+    let result = execute_handler_once(engine, handler, event_input, cwd, metadata).await;
+    apply_on_failure(handler, event_input, result)
+}
+
+/// A failure of a handler whose `onFailure` is `"block"` taken for its exit code 2, which
+/// blocks the action (and denies a `PermissionRequest`), as in Claude Code. A failure is a
+/// handler that could not start or run (a timeout, an HTTP error, an MCP failure), exited
+/// with a code other than 0 or 2, or printed JSON that does not parse. `Stop` and
+/// `SubagentStop` hooks, whose exit code 2 sends the model back to work, and handlers that
+/// run in the background are left as they are.
+fn apply_on_failure(
+    handler: &ConfiguredHandler,
+    event_input: &Value,
+    mut result: HandlerRunResult,
+) -> HandlerRunResult {
+    let event = event_input.get("hook_event_name").and_then(Value::as_str);
+    if handler.options.on_failure != Some(OnFailure::Block)
+        || matches!(event, Some("Stop" | "SubagentStop"))
+        || handler.execution_mode() == HookExecutionMode::Async
+    {
+        return result;
+    }
+    let Some(reason) = failure_reason(&result) else {
+        return result;
+    };
+    result.exit_code = Some(2);
+    result.error = None;
+    if result.stderr.trim().is_empty() {
+        result.stderr = reason;
+    }
+    result
+}
+
+/// Why a handler's run counts as a failure for `onFailure`; `None` when it does not.
+fn failure_reason(result: &HandlerRunResult) -> Option<String> {
+    if let Some(error) = &result.error {
+        return Some(error.clone());
+    }
+    match result.exit_code {
+        Some(0) => {
+            let stdout = result.stdout.trim();
+            (stdout.starts_with('{') && serde_json::from_str::<Value>(stdout).is_err())
+                .then(|| "the hook printed JSON that does not parse".to_string())
+        }
+        Some(2) => None,
+        Some(code) => Some(format!("the hook exited with code {code}")),
+        None => Some("the hook did not exit".to_string()),
+    }
+}
+
+async fn execute_handler_once(
+    engine: &ClaudeHooksEngine,
+    handler: &ConfiguredHandler,
+    event_input: &Value,
+    cwd: &Path,
+    metadata: Option<&Map<String, Value>>,
+) -> HandlerRunResult {
     let input = post_compact_input_for_handler(handler, &engine.claude_settings_paths, event_input);
     let event_input = input.as_ref();
     match &handler.kind {
@@ -369,8 +440,8 @@ pub(crate) async fn execute_handler(
             // Claude Code gives its `SessionStart` and `CwdChanged` hooks a file to write
             // variables into for the session's later commands.
             let env_with_file;
-            let cwd_changed = event_input.get("hook_event_name").and_then(Value::as_str)
-                == Some("CwdChanged");
+            let cwd_changed =
+                event_input.get("hook_event_name").and_then(Value::as_str) == Some("CwdChanged");
             let env = match event_input.get("session_id").and_then(Value::as_str) {
                 Some(session_id)
                     if *posix_sh
@@ -394,7 +465,26 @@ pub(crate) async fn execute_handler(
                 }
                 _ => env,
             };
-            run_command(runtime, handler, command, env, &input, cwd).await
+            // `args`: the command is the program, started without a shell with these
+            // arguments, each one as written.
+            let exec_runtime;
+            let exec_line;
+            let (runtime, command_line) = match handler.options.args.as_deref() {
+                Some([leading @ .., last]) if cfg!(unix) => {
+                    exec_runtime = engine.command_runtime.reconfigured(CommandShell {
+                        program: command.clone(),
+                        args: leading.to_vec(),
+                    });
+                    (&exec_runtime, last.as_str())
+                }
+                Some([]) if cfg!(unix) => {
+                    exec_runtime = engine.command_runtime.with_posix_sh();
+                    exec_line = format!("exec '{}'", command.replace('\'', r"'\''"));
+                    (&exec_runtime, exec_line.as_str())
+                }
+                _ => (runtime, command.as_str()),
+            };
+            run_command(runtime, handler, command_line, env, &input, cwd).await
         }
         ConfiguredHandlerKind::McpTool {
             server,
@@ -616,6 +706,7 @@ mod tests {
                 posix_sh: false,
                 env: std::collections::HashMap::new(),
             },
+            options: Default::default(),
         }
     }
 

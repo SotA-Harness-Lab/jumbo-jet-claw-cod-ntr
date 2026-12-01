@@ -33,6 +33,7 @@ use serde::Serialize;
 
 use super::ConfiguredHandler;
 use super::ConfiguredHandlerKind;
+use super::HandlerOptions;
 use super::HookListEntry;
 use super::HookListEntryHandler;
 use super::claude_settings::ClaudeHandlerKind;
@@ -275,7 +276,16 @@ pub(crate) fn discover_handlers_with_claude_settings(
                     &mut claude_only_handlers,
                     &mut warnings,
                     &mut display_order,
-                    &claude_hooks,
+                    ClaudeOnlyHooks {
+                        path: &claude_hooks.path,
+                        source: if claude_hooks.is_user {
+                            HookSource::User
+                        } else {
+                            HookSource::Project
+                        },
+                        groups: &claude_hooks.claude_only,
+                        extras: &claude_hooks.extras,
+                    },
                     &env,
                 );
             } else {
@@ -345,6 +355,7 @@ pub(crate) fn discover_handlers_with_claude_settings(
     }
     append_plugin_hook_sources(
         &mut handlers,
+        &mut claude_only_handlers,
         &mut hook_entries,
         &mut warnings,
         &mut display_order,
@@ -390,21 +401,26 @@ struct ClaudePluginHooks<'a> {
     http_policy: super::http_runner::HttpHookPolicy,
 }
 
+/// The handlers of one file for the Claude Code events Codex's own configuration does not
+/// have.
+struct ClaudeOnlyHooks<'a> {
+    path: &'a AbsolutePathBuf,
+    source: HookSource,
+    groups: &'a [(ClaudeOnlyEvent, Vec<MatcherGroup>)],
+    extras: &'a super::claude_settings::ClaudeHandlerExtras,
+}
+
 /// Admits handlers of the Claude Code events Codex's own configuration does not
 /// have. They are not listed among Codex's hooks.
 fn append_claude_only_handlers(
     claude_only_handlers: &mut Vec<ClaudeOnlyHandler>,
     warnings: &mut Vec<String>,
     display_order: &mut i64,
-    claude_hooks: &super::claude_settings::ClaudeSettingsHooks,
+    claude_hooks: ClaudeOnlyHooks<'_>,
     env: &HashMap<String, String>,
 ) {
-    let source = if claude_hooks.is_user {
-        HookSource::User
-    } else {
-        HookSource::Project
-    };
-    for (event, groups) in &claude_hooks.claude_only {
+    let source = claude_hooks.source;
+    for (event, groups) in claude_hooks.groups {
         for (group_index, group) in groups.iter().enumerate() {
             let compile = if *event == ClaudeOnlyEvent::StopFailure {
                 HookMatcher::new_narrow
@@ -523,6 +539,14 @@ fn append_claude_only_handlers(
                         source,
                         display_order: *display_order,
                         kind,
+                        options: claude_hooks
+                            .extras
+                            .options
+                            .get(&position)
+                            .map(|options| {
+                                claude_handler_options(options, env, Some(claude_hooks.extras))
+                            })
+                            .unwrap_or_default(),
                     },
                 });
                 *display_order += 1;
@@ -575,6 +599,7 @@ fn append_managed_requirement_handlers(
 #[allow(clippy::too_many_arguments)]
 fn append_plugin_hook_sources(
     handlers: &mut Vec<ConfiguredHandler>,
+    claude_only_handlers: &mut Vec<ClaudeOnlyHandler>,
     hook_entries: &mut Vec<HookListEntry>,
     warnings: &mut Vec<String>,
     display_order: &mut i64,
@@ -622,18 +647,19 @@ fn append_plugin_hook_sources(
         env.insert("PLUGIN_DATA".to_string(), plugin_data_root_value.clone());
         // For OOTB compat with existing plugins that use this env var.
         env.insert("CLAUDE_PLUGIN_DATA".to_string(), plugin_data_root_value);
-        // A Claude Code plugin's hooks file may give handlers an `if`, and have `prompt`,
-        // `agent` and `http` handlers. Hooks written into the manifest are not read for these:
-        // their position there is not the one they load with.
+        // A Claude Code plugin's hooks may give handlers an `if`, and have `prompt`, `agent`
+        // and `http` handlers, in a hooks file or inline in the manifest, whose entry the
+        // loader names `plugin.json#hooks[N]`.
+        let manifest_entry = source_relative_path
+            .strip_prefix("plugin.json#hooks[")
+            .and_then(|rest| rest.strip_suffix(']'))
+            .and_then(|index| index.parse::<usize>().ok());
         let plugin_extras = claude_plugin.map(|_| {
-            let mut extras = if source_relative_path.starts_with("plugin.json#") {
-                Default::default()
-            } else {
-                super::claude_settings::plugin_handler_extras(
-                    &source_path,
-                    &claude_plugins.http_policy,
-                )
-            };
+            let mut extras = super::claude_settings::plugin_handler_extras(
+                &source_path,
+                manifest_entry,
+                &claude_plugins.http_policy,
+            );
             // The options the user set for the plugin in Claude Code, for its hooks.
             extras.plugin = codex_claude_compat::PluginVariables::load(plugin_root.as_path());
             if let Some(plugin) = &extras.plugin {
@@ -641,6 +667,30 @@ fn append_plugin_hook_sources(
             }
             extras
         });
+        // The events Codex's plugin loader has no place for (`Notification`, `StopFailure`
+        // and the others), read from the hooks file itself, for a plugin the user enabled.
+        if let (Some(plugin), Some(extras)) = (claude_plugin, plugin_extras.as_ref())
+            && (plugin.trusted || policy.bypass_hook_trust)
+            && (manifest_entry.is_some() || !source_relative_path.starts_with("plugin.json#"))
+        {
+            let groups = super::claude_settings::plugin_claude_only_groups(
+                &source_path,
+                manifest_entry,
+                warnings,
+            );
+            append_claude_only_handlers(
+                claude_only_handlers,
+                warnings,
+                display_order,
+                ClaudeOnlyHooks {
+                    path: &source_path,
+                    source: HookSource::Plugin,
+                    groups: &groups,
+                    extras,
+                },
+                &env,
+            );
+        }
         append_hook_events(
             handlers,
             hook_entries,
@@ -1368,13 +1418,19 @@ fn append_matcher_groups(
                         HookTrustStatus::Managed | HookTrustStatus::Trusted
                     ))
             {
-                let condition = source.claude.and_then(|claude| {
-                    claude.conditions.get(&(
-                        hook_event_name_label(event_name).to_string(),
-                        group_index,
-                        handler_index,
-                    ))
-                });
+                let position = (
+                    hook_event_name_label(event_name).to_string(),
+                    group_index,
+                    handler_index,
+                );
+                let condition = source
+                    .claude
+                    .and_then(|claude| claude.conditions.get(&position));
+                let options = source
+                    .claude
+                    .and_then(|claude| claude.options.get(&position))
+                    .map(|options| claude_handler_options(options, &source.env, source.claude))
+                    .unwrap_or_default();
                 handlers.push(ConfiguredHandler {
                     builtin,
                     plugin_trust,
@@ -1395,10 +1451,38 @@ fn append_matcher_groups(
                     source: source.source,
                     display_order: *display_order,
                     kind,
+                    options,
                 });
             }
             *display_order += 1;
         }
+    }
+}
+
+/// A handler's options with the placeholders of its `args` filled in, as in its command:
+/// `${NAME}` from the hooks' environment, then a plugin's `${user_config.KEY}` (an argument
+/// naming an option without a value is left as written).
+fn claude_handler_options(
+    options: &HandlerOptions,
+    env: &HashMap<String, String>,
+    claude: Option<&super::claude_settings::ClaudeHandlerExtras>,
+) -> HandlerOptions {
+    let args = options.args.as_ref().map(|args| {
+        args.iter()
+            .map(|arg| {
+                let arg = env.iter().fold(arg.clone(), |arg, (key, value)| {
+                    arg.replace(&format!("${{{key}}}"), value)
+                });
+                match claude.and_then(|claude| claude.plugin.as_ref()) {
+                    Some(plugin) => plugin.substitute(&arg).unwrap_or(arg),
+                    None => arg,
+                }
+            })
+            .collect()
+    });
+    HandlerOptions {
+        on_failure: options.on_failure,
+        args,
     }
 }
 
@@ -1944,6 +2028,7 @@ mod tests {
                     posix_sh: false,
                     env: std::collections::HashMap::new(),
                 },
+                options: Default::default(),
             }]
         );
     }
@@ -1986,6 +2071,7 @@ mod tests {
                     posix_sh: false,
                     env: std::collections::HashMap::new(),
                 },
+                options: Default::default(),
             }]
         );
     }

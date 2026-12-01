@@ -16,6 +16,7 @@ use super::MAX_MARKDOWN_LENGTH;
 use super::column_span;
 use super::command_error_message;
 use super::description;
+use super::expand_row_spans;
 use super::fetch_command;
 use super::fetch_command_to_file;
 use super::html_text;
@@ -26,6 +27,7 @@ use super::redirect_message;
 use super::returns_content_unprocessed;
 use super::secondary_model_answer;
 use super::secondary_model_prompt;
+use super::span_attribute;
 use super::to_markdown;
 use super::truncate_markdown;
 use super::upgrade_to_https;
@@ -335,6 +337,7 @@ fn cache_expires_after_fifteen_minutes() {
         code_text: "OK".to_string(),
         content: "abc".to_string(),
         content_type: "text/plain".to_string(),
+        saved: None,
     };
     cache.insert("http://a.com/".to_string(), page.clone(), start);
     assert_eq!(
@@ -354,6 +357,7 @@ fn expired_pages_are_dropped_without_a_fetch_of_their_own() {
         code_text: "OK".to_string(),
         content: "abc".to_string(),
         content_type: "text/plain".to_string(),
+        saved: None,
     };
     cache.insert("http://a.com/".to_string(), page.clone(), start);
     let later = start + Duration::from_secs(10 * 60);
@@ -386,4 +390,86 @@ fn an_empty_answer_fails_the_call() {
         "{error}"
     );
     assert!(error.contains("curl through Bash"), "{error}");
+}
+
+#[test]
+fn cells_that_span_rows_keep_the_cells_beside_them_in_place() {
+    // A cell spanning two rows: the row below gets an empty cell in its column.
+    assert_eq!(
+        expand_row_spans(
+            "<table><tr><td rowspan=2>a</td><td>b</td></tr><tr><td>c</td></tr></table>"
+        ),
+        "<table><tr><td rowspan=2>a</td><td>b</td></tr><tr><td></td><td>c</td></tr></table>"
+    );
+    // In the middle, spanning two columns too, and without end tags.
+    assert_eq!(
+        expand_row_spans(
+            "<table><tr><td>a<td rowspan=3 colspan=2>w<td>b\
+             <tr><td>c<td>d\
+             <tr><td>e<td>f</table>"
+        ),
+        "<table><tr><td>a<td rowspan=3 colspan=2>w<td>b\
+         <tr><td>c<td></td><td></td><td>d\
+         <tr><td>e<td></td><td></td><td>f</table>"
+    );
+    // At the end of a row, and `rowspan="0"` to the end of its row group.
+    assert_eq!(
+        expand_row_spans(
+            "<table><tbody><tr><td>a</td><td rowspan=\"0\">z</td></tr><tr><td>b</td></tr>\
+             <tr><td>c</td></tr></tbody><tbody><tr><td>d</td></tr></tbody></table>"
+        ),
+        "<table><tbody><tr><td>a</td><td rowspan=\"0\">z</td></tr><tr><td>b</td><td></td></tr>\
+         <tr><td>c</td><td></td></tr></tbody><tbody><tr><td>d</td></tr></tbody></table>"
+    );
+    // A table inside a cell keeps its own rows.
+    let nested = "<table><tr><td rowspan=2>a</td><td><table><tr><td>x</td></tr>\
+                  <tr><td>y</td></tr></table></td></tr><tr><td>b</td></tr></table>";
+    assert_eq!(
+        expand_row_spans(nested),
+        "<table><tr><td rowspan=2>a</td><td><table><tr><td>x</td></tr>\
+         <tr><td>y</td></tr></table></td></tr><tr><td></td><td>b</td></tr></table>"
+    );
+    let markdown = to_markdown(
+        "<table><tr><td>k</td><td>v</td></tr><tr><td rowspan=2>x</td><td>1</td></tr>\
+         <tr><td>2</td></tr></table>",
+        "text/html",
+    );
+    assert!(markdown.ends_with("|   | 2 |"), "{markdown}");
+}
+
+#[test]
+fn row_span_is_read_as_html_reads_it() {
+    assert_eq!(span_attribute("", b"rowspan", 65_534), Some(1));
+    assert_eq!(span_attribute(" rowspan='3'", b"rowspan", 65_534), Some(3));
+    assert_eq!(span_attribute(" rowspan=0", b"rowspan", 65_534), None);
+    assert_eq!(span_attribute(" rowspan=x", b"rowspan", 65_534), Some(1));
+    assert_eq!(
+        span_attribute(" rowspan=99999999", b"rowspan", 65_534),
+        Some(65_534)
+    );
+}
+
+#[test]
+fn binary_content_is_told_apart_from_text() {
+    use super::is_binary_content_type;
+    let binary = [
+        "application/pdf",
+        "image/png; charset=x",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ];
+    let text = [
+        "",
+        "text/html; charset=utf-8",
+        "application/json",
+        "application/ld+json",
+        "application/xml",
+        "application/javascript",
+        "application/x-www-form-urlencoded",
+    ];
+    assert!(binary.iter().all(|kind| is_binary_content_type(kind)));
+    assert!(text.iter().all(|kind| !is_binary_content_type(kind)));
+    assert_eq!(
+        super::binary_saved_note("application/pdf", 2048, "/tmp/x.pdf"),
+        "\n\n[Binary content (application/pdf, 2KB) also saved to /tmp/x.pdf]"
+    );
 }

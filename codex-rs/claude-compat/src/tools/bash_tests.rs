@@ -177,3 +177,64 @@ fn cwd_trailer_records_the_directory_after_success_only() {
 fn shell_reset_message_names_the_project() {
     assert_eq!(shell_reset_message("/work"), "Shell cwd was reset to /work");
 }
+
+#[test]
+fn bash_limits_follow_claude_code_s_environment() {
+    use super::BashLimits;
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        }
+    };
+    assert_eq!(BashLimits::from_env(&env(&[])), BashLimits::default());
+    let limits = BashLimits::from_env(&env(&[
+        ("BASH_DEFAULT_TIMEOUT_MS", "900000"),
+        ("BASH_MAX_TIMEOUT_MS", "300000"),
+        ("BASH_MAX_OUTPUT_LENGTH", "999999"),
+    ]));
+    // The maximum is never below the default, and the output is capped.
+    assert_eq!(limits.default_timeout_ms, 900_000);
+    assert_eq!(limits.max_timeout_ms, 900_000);
+    assert_eq!(limits.max_output_length, Some(150_000));
+    assert_eq!(limits.timeout_ms(None), 900_000);
+    let invalid = BashLimits::from_env(&env(&[
+        ("BASH_DEFAULT_TIMEOUT_MS", "x"),
+        ("BASH_MAX_OUTPUT_LENGTH", "0"),
+    ]));
+    assert_eq!(invalid, BashLimits::default());
+}
+
+#[test]
+fn git_instructions_follow_claude_code_s_settings() {
+    use super::GitInstructions;
+    use serde_json::json;
+    let user = json!({"attribution": {"commit": "Signed-off-by: A <a@example.com>"}});
+    let project = json!({"includeGitInstructions": false});
+    let none = |_: &str| None;
+    let git = GitInstructions::from_settings(&[&user], &none);
+    assert_eq!(
+        git,
+        GitInstructions {
+            omitted: false,
+            commit_attribution: "Signed-off-by: A <a@example.com>".to_string(),
+            pr_attribution: String::new(),
+        }
+    );
+    let text = super::description_with(&[], false, &super::BashLimits::default(), &git);
+    assert!(text.contains(
+        "Create the commit with a message ending with:\n   Signed-off-by: A <a@example.com>"
+    ));
+    let omitted = GitInstructions::from_settings(&[&user, &project], &none);
+    assert!(omitted.omitted);
+    assert!(
+        !super::description_with(&[], false, &super::BashLimits::default(), &omitted)
+            .contains("# Committing changes with git")
+    );
+    let forced = GitInstructions::from_settings(&[&project], &|_| Some("0".to_string()));
+    assert!(!forced.omitted);
+    let off = GitInstructions::from_settings(&[&user, &json!({"attribution": false})], &none);
+    assert_eq!(off.commit_attribution, "");
+}

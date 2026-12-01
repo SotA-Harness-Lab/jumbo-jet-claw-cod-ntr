@@ -256,3 +256,30 @@ fn mcp_timeouts_read_milliseconds_as_parse_int_does() {
         super::McpTimeouts::default()
     );
 }
+
+#[test]
+fn stdio_servers_get_claude_code_s_variables_and_workspace_is_reserved() {
+    let claude_json = json!({
+        "mcpServers": {
+            "workspace": {"command": "w"},
+            "local": {"command": "l", "env": {"CLAUDECODE": "0"}},
+            "remote": {"type": "http", "url": "https://example.com/mcp"}
+        }
+    });
+    let mut servers = super::mcp_server_declarations(
+        Some(&claude_json),
+        &[],
+        &[],
+        Path::new("/p"),
+        /*project_trusted*/ true,
+        &|_| None,
+    );
+    super::add_stdio_server_env(&mut servers, Path::new("/p"));
+    assert_eq!(
+        serde_json::to_value(&servers).expect("json"),
+        json!({
+            "local": {"command": "l", "env": {"CLAUDECODE": "0", "CLAUDE_PROJECT_DIR": "/p"}},
+            "remote": {"type": "http", "url": "https://example.com/mcp"}
+        })
+    );
+}

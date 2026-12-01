@@ -24,10 +24,10 @@ use super::CwdChangedRequest;
 use super::ElicitationAnswer;
 use super::ElicitationHookRequest;
 use super::ElicitationResultRequest;
-use super::elicitation_answer;
 use super::NotificationRequest;
 use super::PostToolUseFailureRequest;
 use super::StopFailureRequest;
+use super::elicitation_answer;
 use super::post_tool_use_failure_context;
 use super::stop_failure_error;
 use crate::ClaudeHookSettings;
@@ -603,7 +603,9 @@ fn an_elicitation_decline_wins_and_only_exit_code_zero_answers() {
 
     assert_eq!(
         elicitation_answer(&[run_result(Some(0), accept)]),
-        Some(ElicitationAnswer::Accept(Some(json!({"username": "alice"}))))
+        Some(ElicitationAnswer::Accept(Some(
+            json!({"username": "alice"})
+        )))
     );
     assert_eq!(
         elicitation_answer(&[run_result(Some(0), accept), run_result(Some(2), "")]),
@@ -691,10 +693,9 @@ async fn new_events_get_claude_input_and_decide() {
     assert_eq!(input["hook_event_name"], "CwdChanged");
     assert_eq!(input["old_cwd"], json!(dir));
     assert_eq!(input["new_cwd"], json!(format!("{dir}/project")));
-    let env_file =
-        codex_claude_compat::read_hook_env_dir(&codex_claude_compat::hook_env_dir(
-            &session_id.to_string(),
-        ));
+    let env_file = codex_claude_compat::read_hook_env_dir(&codex_claude_compat::hook_env_dir(
+        &session_id.to_string(),
+    ));
     assert_eq!(
         env_file.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
         vec!["FROM_CWD_HOOK"]
@@ -724,7 +725,9 @@ async fn new_events_get_claude_input_and_decide() {
     };
     assert_eq!(
         engine.run_elicitation(elicitation("issue-tracker")).await,
-        Some(ElicitationAnswer::Accept(Some(json!({"project_key": "DOCS"}))))
+        Some(ElicitationAnswer::Accept(Some(
+            json!({"project_key": "DOCS"})
+        )))
     );
     let input = read_when_written(&tmp.path().join("elicitation.json")).await;
     assert_eq!(input["requested_schema"], json!({"type": "object"}));
@@ -747,4 +750,47 @@ async fn new_events_get_claude_input_and_decide() {
         read_when_written(&tmp.path().join("result.json")).await["content"],
         json!({"project_key": "WEB"})
     );
+}
+
+#[tokio::test]
+async fn args_run_without_a_shell_and_on_failure_block_blocks() {
+    let tmp = TempDir::new().expect("temp dir");
+    let out = tmp.path().join("args.txt");
+    let settings = json!({
+        "hooks": {
+            "ConfigChange": [
+                {"matcher": "user_settings", "hooks": [{
+                    "type": "command",
+                    "command": "/bin/sh",
+                    "args": ["-c", "printf '%s' \"$1\" > \"$2\"", "sh", "a'b $HOME", out],
+                }]},
+                {"matcher": "project_settings", "hooks": [
+                    {"type": "command", "command": "exit 1", "onFailure": "block"}
+                ]},
+                {"matcher": "local_settings", "hooks": [
+                    {"type": "command", "command": "exit 1"}
+                ]},
+            ],
+        }
+    });
+    fs::create_dir_all(tmp.path().join("home/.claude")).expect("create");
+    fs::create_dir_all(tmp.path().join("project")).expect("create");
+    fs::write(
+        tmp.path().join("home/.claude/settings.json"),
+        settings.to_string(),
+    )
+    .expect("write settings");
+    let engine = engine(&tmp, /*bypass_hook_trust*/ false);
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    let change = |source: &str| ConfigChangeRequest {
+        common: common(&tmp, ThreadId::new()),
+        source: source.to_string(),
+        file_path: tmp.path().join("settings.json"),
+    };
+
+    assert!(!engine.run_config_change(change("user_settings")).await);
+    assert_eq!(fs::read_to_string(&out).expect("written"), "a'b $HOME");
+    // A failing hook blocks only with `onFailure: "block"`.
+    assert!(engine.run_config_change(change("project_settings")).await);
+    assert!(!engine.run_config_change(change("local_settings")).await);
 }

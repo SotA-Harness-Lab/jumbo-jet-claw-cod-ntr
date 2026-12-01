@@ -47,6 +47,71 @@ pub(crate) fn apply_session_start_env(session: &Session, env: &mut HashMap<Strin
     }
 }
 
+/// Puts the `bin/` directories of the Claude Code plugins Codex uses in front of the command's
+/// `PATH`, as Claude Code does for its `Bash` tool while a plugin is enabled, so that the model
+/// runs their programs as bare commands.
+pub(crate) fn add_plugin_bin_dirs(
+    config: &crate::config::Config,
+    env: &mut HashMap<String, String>,
+) {
+    let mut dirs = config
+        .claude_plugins
+        .iter()
+        .map(|plugin| plugin.install_path.join("bin"))
+        .filter(|dir| dir.is_dir())
+        .collect::<Vec<_>>();
+    if dirs.is_empty() {
+        return;
+    }
+    if let Some(path) = env.get("PATH") {
+        dirs.extend(std::env::split_paths(path));
+    }
+    match std::env::join_paths(dirs) {
+        Ok(joined) => {
+            env.insert("PATH".to_string(), joined.to_string_lossy().into_owned());
+        }
+        Err(err) => tracing::warn!("plugin bin directories left off PATH: {err}"),
+    }
+}
+
+/// What the `Bash` description says about Git, from Claude Code's settings files (a
+/// project's once it is trusted) and its environment.
+pub(crate) fn claude_git_instructions(
+    config: &crate::config::Config,
+) -> codex_claude_compat::tools::bash::GitInstructions {
+    // Unit tests never read the real home directory's Claude Code settings.
+    if cfg!(test) || !codex_claude_compat::enabled() {
+        return Default::default();
+    }
+    let settings =
+        crate::config::claude_code_settings(&config.cwd, config.active_project.is_trusted())
+            .map(|(_, settings)| settings)
+            .collect::<Vec<_>>();
+    codex_claude_compat::tools::bash::GitInstructions::from_settings(
+        &settings.iter().collect::<Vec<_>>(),
+        &claude_env_lookup(config),
+    )
+}
+
+/// Looks up a variable as Claude Code sees it, for the limits its environment moves: the
+/// `env` of its settings files (a project's once it is trusted), then this process's.
+pub(crate) fn claude_env_lookup(
+    config: &crate::config::Config,
+) -> impl Fn(&str) -> Option<String> + use<> {
+    // Unit tests never read the real home directory's Claude Code settings.
+    let settings = if cfg!(test) || !codex_claude_compat::enabled() {
+        HashMap::new()
+    } else {
+        crate::config::claude_code_settings_env(&config.cwd, config.active_project.is_trusted())
+    };
+    move |name| {
+        settings
+            .get(name)
+            .cloned()
+            .or_else(|| std::env::var(name).ok())
+    }
+}
+
 /// The `env` of Claude Code's settings files when the session started, which went into the
 /// command environment policy then, and as an edit during the session left it.
 #[derive(Default)]

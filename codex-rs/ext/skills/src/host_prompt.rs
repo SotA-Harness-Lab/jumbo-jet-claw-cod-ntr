@@ -63,6 +63,8 @@ pub struct HostSkillPrompts {
     pub warnings: Vec<String>,
     /// The permission rules the skills' `allowed-tools` grant for the turn.
     pub claude_allowed_tools: Vec<String>,
+    /// The texts of the skills, whose `disallowed-tools` the turn takes away.
+    pub claude_skill_texts: Vec<String>,
 }
 
 fn normalize_host_skill_path(path: &str) -> String {
@@ -94,6 +96,7 @@ impl HostSkillsSnapshot {
             injected: Vec::with_capacity(selected_skills.len()),
             warnings: Vec::new(),
             claude_allowed_tools: Vec::new(),
+            claude_skill_texts: Vec::new(),
         };
 
         for skill in selected_skills {
@@ -105,6 +108,7 @@ impl HostSkillsSnapshot {
                         &path,
                         variables.project_dir.as_deref(),
                     ));
+                    prompts.claude_skill_texts.push(contents.clone());
                     let contents = expand_explicit_skill(
                         contents,
                         &skill.name,

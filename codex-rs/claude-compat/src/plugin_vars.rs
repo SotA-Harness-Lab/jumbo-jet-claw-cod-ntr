@@ -330,6 +330,12 @@ pub struct MappedCommand {
     pub name: String,
     /// The entry's `description`, which stands in place of the file's.
     pub description: Option<String>,
+    /// The entry's `argumentHint`, over the file's `argument-hint`.
+    pub argument_hint: Option<String>,
+    /// The entry's `model`, over the file's.
+    pub model: Option<String>,
+    /// The entry's `allowedTools`, over the file's `allowed-tools`.
+    pub allowed_tools: Option<Vec<String>>,
 }
 
 /// The entry of the `commands` map in the manifest of the plugin at `root` whose `source` is
@@ -341,14 +347,29 @@ pub fn mapped_plugin_command(root: &Path, file: &Path) -> Option<MappedCommand> 
     let file = canonical(file);
     commands.iter().find_map(|(name, entry)| {
         let source = entry.get("source")?.as_str()?;
-        (canonical(&root.join(source.trim_start_matches("./"))) == file).then(|| MappedCommand {
-            name: name.clone(),
-            description: entry
-                .get("description")
+        let text = |key: &str| {
+            entry
+                .get(key)
                 .and_then(Value::as_str)
                 .map(str::trim)
-                .filter(|description| !description.is_empty())
-                .map(str::to_string),
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+        };
+        (canonical(&root.join(source.trim_start_matches("./"))) == file).then(|| MappedCommand {
+            name: name.clone(),
+            description: text("description"),
+            argument_hint: text("argumentHint"),
+            model: text("model"),
+            allowed_tools: entry
+                .get("allowedTools")
+                .and_then(Value::as_array)
+                .map(|tools| {
+                    tools
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                }),
         })
     })
 }

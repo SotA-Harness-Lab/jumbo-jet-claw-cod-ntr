@@ -239,6 +239,15 @@ pub(crate) async fn run(engine: &ClaudeHooksEngine, request: StopRequest) -> Sto
     }
 }
 
+/// `hookSpecificOutput.additionalContext` of a `Stop` or `SubagentStop` hook's JSON output.
+fn stop_additional_context(stdout: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(stdout.trim())
+        .ok()?
+        .pointer("/hookSpecificOutput/additionalContext")?
+        .as_str()
+        .and_then(common::trimmed_non_empty)
+}
+
 fn parse_completed(
     handler: &ConfiguredHandler,
     run_result: HandlerRunResult,
@@ -312,6 +321,16 @@ fn parse_completed(
                             entries.push(HookOutputEntry {
                                 kind: HookOutputEntryKind::Feedback,
                                 text: reason,
+                            });
+                        } else if let Some(context) = stop_additional_context(&run_result.stdout) {
+                            // Claude Code's non-error feedback: the conversation goes on so the
+                            // model can act on it, under the same loop limits as a block.
+                            should_block = true;
+                            block_reason = Some(context.clone());
+                            continuation_prompt = Some(context.clone());
+                            entries.push(HookOutputEntry {
+                                kind: HookOutputEntryKind::Feedback,
+                                text: context,
                             });
                         }
                     }
@@ -495,6 +514,35 @@ mod tests {
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Blocked);
+    }
+
+    #[test]
+    fn additional_context_continues_the_conversation_as_feedback() {
+        let parsed = parse_completed(
+            &handler(),
+            run_result(
+                Some(0),
+                r#"{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"also update the changelog"}}"#,
+                "",
+            ),
+            Some("turn-1".to_string()),
+        );
+
+        assert_eq!(
+            parsed.data,
+            StopHandlerData {
+                should_stop: false,
+                stop_reason: None,
+                should_block: true,
+                block_reason: Some("also update the changelog".to_string()),
+                continuation_fragments: vec![HookPromptFragment {
+                    text: "also update the changelog".to_string(),
+                    hook_run_id: parsed.completed.run.id.clone(),
+                    metadata: codex_protocol::models::ContentItemMetadata::harness(),
+                }],
+            }
+        );
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
     }
 
     #[test]
@@ -691,6 +739,7 @@ mod tests {
                 posix_sh: false,
                 env: std::collections::HashMap::new(),
             },
+            options: Default::default(),
         }
     }
 

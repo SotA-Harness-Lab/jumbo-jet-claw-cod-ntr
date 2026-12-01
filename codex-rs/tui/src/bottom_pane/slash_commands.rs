@@ -48,7 +48,12 @@ pub(crate) fn claude_skill_frontmatter(
         return codex_claude_compat::SkillFrontmatter::default();
     }
     std::fs::read_to_string(skill.path.as_str())
-        .map(|contents| codex_claude_compat::skill_frontmatter(&contents))
+        .map(|contents| {
+            codex_claude_compat::skill_frontmatter_at(
+                &contents,
+                std::path::Path::new(skill.path.as_str()),
+            )
+        })
         .unwrap_or_default()
 }
 

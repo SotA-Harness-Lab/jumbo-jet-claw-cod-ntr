@@ -64,3 +64,12 @@ fn results_are_wrapped_like_claude_code() {
 fn description_names_the_current_month() {
     assert!(description("November 2026").contains("The current month is November 2026."));
 }
+
+#[test]
+fn the_search_cap_can_be_moved_but_not_turned_off() {
+    use super::max_searches_per_session;
+    assert_eq!(max_searches_per_session(&|_| None), 200);
+    assert_eq!(max_searches_per_session(&|_| Some("5".to_string())), 5);
+    assert_eq!(max_searches_per_session(&|_| Some("0".to_string())), 200);
+    assert_eq!(max_searches_per_session(&|_| Some("5k".to_string())), 200);
+}

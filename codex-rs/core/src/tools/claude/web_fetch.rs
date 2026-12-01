@@ -249,6 +249,12 @@ impl WebFetchHandler {
                 web_fetch::secondary_model_prompt(&page.content, &args.prompt, preapproved);
             answer_prompt(&invocation, prompt).await?
         };
+        let result = match &page.saved {
+            Some((path, size)) => {
+                result + &web_fetch::binary_saved_note(&page.content_type, *size, path)
+            }
+            None => result,
+        };
 
         let tool_response = json!({
             "bytes": page.bytes,
@@ -342,6 +348,23 @@ impl WebFetchHandler {
             if !(200..300).contains(&response.status) {
                 return Err(failed(web_fetch::status_error_message(response.status)));
             }
+            // As in Claude Code, binary content is also saved to a file, which the model can
+            // open itself; on a local executor, where the file can be read.
+            let saved = response
+                .raw
+                .as_deref()
+                .filter(|_| web_fetch::is_binary_content_type(&response.content_type))
+                .and_then(|raw| {
+                    super::mcp_resources::save_binary(
+                        raw,
+                        Some(&response.content_type),
+                        "ccn-webfetch",
+                        "webfetch",
+                    )
+                    .inspect_err(|err| tracing::warn!("binary content not saved: {err}"))
+                    .ok()
+                    .map(|path| (path, raw.len() as u64))
+                });
             let content = convert_page(response.body, response.content_type.clone()).await?;
             return Ok(Fetched::Content(FetchedContent {
                 bytes: response.bytes,
@@ -349,6 +372,7 @@ impl WebFetchHandler {
                 code_text: web_fetch::status_text(response.status).to_string(),
                 content,
                 content_type: response.content_type,
+                saved,
             }));
         }
         Err(failed(format!(
@@ -413,11 +437,14 @@ impl WebFetchHandler {
         let Some(response) = response else {
             return Err(failed(web_fetch::command_error_message(exit_code, text)));
         };
-        let body = match body {
-            None => response.body.to_string(),
-            Some(Ok(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+        let (body, raw) = match body {
+            None => (response.body.to_string(), None),
+            Some(Ok(bytes)) => (
+                String::from_utf8_lossy(&bytes).into_owned(),
+                (!environment.environment().is_remote()).then_some(bytes),
+            ),
             // curl creates no file for an empty body.
-            Some(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Some(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => (String::new(), None),
             Some(Err(_)) => return Ok(None),
         };
         Ok(Some(Response {
@@ -426,6 +453,7 @@ impl WebFetchHandler {
             redirect_url: response.redirect_url.to_string(),
             content_type: response.content_type.to_string(),
             body,
+            raw,
         }))
     }
 }
@@ -437,6 +465,8 @@ struct Response {
     redirect_url: String,
     content_type: String,
     body: String,
+    /// The body's bytes, when they came through a file on a local executor.
+    raw: Option<Vec<u8>>,
 }
 
 /// Converts a page to Markdown on a blocking thread, so that a large page does not hold up

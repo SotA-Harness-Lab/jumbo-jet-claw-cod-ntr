@@ -207,6 +207,7 @@ async fn read_agents_md(
                 sandbox,
                 config.active_project.is_trusted(),
                 local,
+                &config.workspace_roots,
                 warnings,
             )
             .await,
@@ -224,6 +225,7 @@ async fn read_agents_md(
 /// from the top of the filesystem down to `cwd`, `CLAUDE.md`, `.claude/CLAUDE.md`, the
 /// rules under `.claude/rules` that are not limited to some files, and `CLAUDE.local.md`.
 /// Unlike AGENTS.md they are not cut to the byte budget, since Claude Code never cuts them.
+#[allow(clippy::too_many_arguments)]
 async fn claude_project_entries(
     fs: &dyn ExecutorFileSystem,
     environment_id: &str,
@@ -231,6 +233,7 @@ async fn claude_project_entries(
     sandbox: Option<&FileSystemSandboxContext>,
     project_trusted: bool,
     local: bool,
+    workspace_roots: &[AbsolutePathBuf],
     warnings: &mut Vec<String>,
 ) -> Vec<InstructionEntry> {
     // An executor with other path conventions than the host's is out of reach.
@@ -277,6 +280,9 @@ async fn claude_project_entries(
                 continue;
             }
         };
+        if let Some(warning) = codex_claude_compat::large_instruction_files_warning(&files) {
+            warnings.push(warning);
+        }
         for file in files {
             let Ok(path) = AbsolutePathBuf::from_absolute_path_checked(&file.path) else {
                 continue;
@@ -291,6 +297,49 @@ async fn claude_project_entries(
                     cwd: cwd.clone(),
                 },
             });
+        }
+    }
+    // The directories added to the session (`--add-dir` and Codex's other writable roots),
+    // when Claude Code would read them.
+    if codex_claude_compat::added_directories_instructions_enabled(
+        &crate::claude_memory::process_env,
+    ) {
+        for dir in workspace_roots
+            .iter()
+            .filter(|dir| dir.as_path() != cwd_path.as_path())
+        {
+            let files = match codex_claude_compat::added_directory_instructions(
+                &source,
+                dir.as_path(),
+                home_dir.as_deref(),
+                &mut seen,
+            )
+            .await
+            {
+                Ok(files) => files,
+                Err(err) => {
+                    warnings.push(format!(
+                        "Failed to read Claude Code instructions in `{}`: {err}",
+                        dir.display()
+                    ));
+                    continue;
+                }
+            };
+            for file in files {
+                let Ok(path) = AbsolutePathBuf::from_absolute_path_checked(&file.path) else {
+                    continue;
+                };
+                entries.push(InstructionEntry {
+                    contents: codex_claude_compat::render_instruction_files(std::slice::from_ref(
+                        &file,
+                    )),
+                    provenance: InstructionProvenance::Project {
+                        source_path: PathUri::from_abs_path(&path),
+                        environment_id: environment_id.to_string(),
+                        cwd: cwd.clone(),
+                    },
+                });
+            }
         }
     }
     // Unit tests never read the real home directory's Claude Code settings; they test

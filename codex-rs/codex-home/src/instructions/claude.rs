@@ -5,12 +5,14 @@
 //!
 //! The files stay where Claude Code keeps them and are read again on every refresh, so
 //! an edit there reaches Codex at the next request without a copy to keep in sync. They
-//! are loaded and rendered as Claude Code does: `CLAUDE.md` with its `@` imports, then
-//! the rules under `rules/` that are not limited to some files.
+//! are loaded and rendered as Claude Code does: the managed `CLAUDE.md` and rules first,
+//! then the user's `CLAUDE.md` with its `@` imports, then the rules under `rules/` that are
+//! not limited to some files.
 
 use codex_claude_compat::INSTRUCTIONS_HEADER;
 use codex_claude_compat::InstructionExcludes;
 use codex_claude_compat::LocalFiles;
+use codex_claude_compat::managed_instructions;
 use codex_claude_compat::render_instruction_files;
 use codex_claude_compat::user_instructions;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -48,16 +50,34 @@ pub(super) async fn load(
         home_dir.as_deref(),
         /*project_dir*/ None,
     );
-    let files = match user_instructions(&source, claude_home.as_path(), home_dir.as_deref()).await {
+    // The managed instructions come first, and `claudeMdExcludes` does not reach them.
+    let managed_dir = codex_claude_compat::managed_dir();
+    let mut files = match managed_instructions(&LocalFiles, &managed_dir, home_dir.as_deref()).await
+    {
         Ok(files) => files,
+        Err(err) => {
+            warnings.push(format!(
+                "Failed to read Claude Code's managed instructions from `{}`: {err}",
+                managed_dir.display()
+            ));
+            Vec::new()
+        }
+    };
+    match user_instructions(&source, claude_home.as_path(), home_dir.as_deref()).await {
+        Ok(user) => files.extend(user),
         Err(err) => {
             warnings.push(format!(
                 "Failed to read Claude Code instructions from `{}`: {err}",
                 claude_home.display()
             ));
-            return None;
+            if files.is_empty() {
+                return None;
+            }
         }
-    };
+    }
+    if let Some(warning) = codex_claude_compat::large_instruction_files_warning(&files) {
+        warnings.push(warning);
+    }
     let first = files.first()?;
     let source = AbsolutePathBuf::from_absolute_path_checked(&first.path).ok()?;
     Some(ClaudeInstructions {

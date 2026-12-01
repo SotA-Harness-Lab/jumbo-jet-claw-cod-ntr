@@ -23,6 +23,8 @@ use codex_config::MatcherGroup;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::Value;
 
+use super::HandlerOptions;
+use super::OnFailure;
 use super::http_runner::HttpHook;
 use super::http_runner::HttpHookPolicy;
 use crate::events::claude_only::ClaudeOnlyEvent;
@@ -148,6 +150,8 @@ pub(crate) struct ClaudeHandlerExtras {
     pub(crate) handlers: HashMap<HandlerPosition, ClaudeHandlerSpec>,
     /// A plugin's variables, filled in in its hooks' commands before they run.
     pub(crate) plugin: Option<codex_claude_compat::PluginVariables>,
+    /// The handlers' `onFailure` and `args`.
+    pub(crate) options: HashMap<HandlerPosition, HandlerOptions>,
 }
 
 /// The hooks of one settings file.
@@ -169,6 +173,10 @@ pub(crate) fn load(
     warnings: &mut Vec<String>,
 ) -> Vec<ClaudeSettingsHooks> {
     let mut loaded = Vec::new();
+    // Claude Code's simple mode runs no hook.
+    if codex_claude_compat::simple_mode(&|name| std::env::var(name).ok()) {
+        return loaded;
+    }
     let files = settings_files(settings)
         .into_iter()
         .filter_map(|(path, is_user)| {
@@ -238,14 +246,15 @@ fn http_hook_policy<'a>(settings: impl Iterator<Item = &'a Value> + Clone) -> Ht
 /// Whether one of the settings files sets `disableAllHooks`, which in Claude Code turns off
 /// the hooks of plugins too.
 pub(crate) fn disables_all_hooks(settings: &ClaudeHookSettings) -> bool {
-    settings_files(settings).iter().any(|(path, _)| {
-        read_settings(path, &mut Vec::new()).is_some_and(|settings| {
-            settings
-                .get("disableAllHooks")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
+    codex_claude_compat::simple_mode(&|name| std::env::var(name).ok())
+        || settings_files(settings).iter().any(|(path, _)| {
+            read_settings(path, &mut Vec::new()).is_some_and(|settings| {
+                settings
+                    .get("disableAllHooks")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            })
         })
-    })
 }
 
 /// What the settings files looked like when hooks were read from them, to tell when one of
@@ -434,7 +443,35 @@ pub(crate) fn handler_extras(hooks: &Value, http_policy: &HttpHookPolicy) -> Cla
         conditions: hook_conditions(hooks),
         handlers,
         plugin: None,
+        options: handler_options(hooks),
     }
+}
+
+/// The `onFailure` and `args` of each handler that sets one. `onFailure` is read on
+/// `command`, `http` and `mcp_tool` handlers, `args` (a list of strings) on `command` ones.
+fn handler_options(hooks: &Value) -> HashMap<HandlerPosition, HandlerOptions> {
+    handlers_by_position(hooks)
+        .into_iter()
+        .filter_map(|(position, handler)| {
+            let kind = handler.get("type").and_then(Value::as_str)?;
+            let on_failure = match handler.get("onFailure").and_then(Value::as_str) {
+                _ if !matches!(kind, "command" | "http" | "mcp_tool") => None,
+                Some("block") => Some(OnFailure::Block),
+                Some("continue") => Some(OnFailure::Continue),
+                _ => None,
+            };
+            let args = (kind == "command")
+                .then(|| handler.get("args")?.as_array())
+                .flatten()
+                .and_then(|args| {
+                    args.iter()
+                        .map(|arg| arg.as_str().map(str::to_string))
+                        .collect::<Option<Vec<_>>>()
+                });
+            let options = HandlerOptions { on_failure, args };
+            (options != HandlerOptions::default()).then_some((position, options))
+        })
+        .collect()
 }
 
 /// Gives `http` handlers the type of `prompt` ones for parsing: `HookEventsToml` has no
@@ -462,14 +499,55 @@ fn stand_in_for_http(hooks: &mut Value) {
 /// `http_policy` is the settings files', which narrows them as it does theirs.
 pub(crate) fn plugin_handler_extras(
     path: &AbsolutePathBuf,
+    manifest_entry: Option<usize>,
     http_policy: &HttpHookPolicy,
 ) -> ClaudeHandlerExtras {
-    read_settings(path, &mut Vec::new())
-        .and_then(|file| {
-            file.get("hooks")
-                .map(|hooks| handler_extras(hooks, http_policy))
-        })
+    plugin_hooks_value(path, manifest_entry, &mut Vec::new())
+        .map(|hooks| handler_extras(&hooks, http_policy))
         .unwrap_or_default()
+}
+
+/// The map of events of a plugin's hooks: the `hooks` key of the hooks file at `path`, or,
+/// with `manifest_entry`, that entry of the `hooks` key of the plugin's manifest at `path`
+/// (a list of entries, or one), an inline map of events, wrapped in `hooks` or not, as
+/// Codex's plugin loader reads it.
+fn plugin_hooks_value(
+    path: &AbsolutePathBuf,
+    manifest_entry: Option<usize>,
+    warnings: &mut Vec<String>,
+) -> Option<Value> {
+    let hooks = read_settings(path, warnings)?.get("hooks")?.clone();
+    let Some(index) = manifest_entry else {
+        return Some(hooks);
+    };
+    let entry = match hooks {
+        Value::Array(entries) => entries.into_iter().nth(index)?,
+        entry if index == 0 => entry,
+        _ => return None,
+    };
+    match entry {
+        Value::Object(mut map) => Some(match map.remove("hooks") {
+            Some(inner) => inner,
+            None => Value::Object(map),
+        }),
+        _ => None,
+    }
+}
+
+/// The groups of the events Codex's own configuration does not have in a Claude Code
+/// plugin's hooks file, whose events are under its `hooks` key, read as a settings file's.
+pub(crate) fn plugin_claude_only_groups(
+    path: &AbsolutePathBuf,
+    manifest_entry: Option<usize>,
+    warnings: &mut Vec<String>,
+) -> Vec<(ClaudeOnlyEvent, Vec<MatcherGroup>)> {
+    let Some(hooks) = plugin_hooks_value(path, manifest_entry, warnings) else {
+        return Vec::new();
+    };
+    let hooks = supported_handlers(hooks, path, warnings);
+    let mut hooks = drop_malformed(hooks, path, warnings);
+    stand_in_for_http(&mut hooks);
+    claude_only_groups(&hooks, path, warnings)
 }
 
 /// `allowedHttpHookUrls` and `httpHookAllowedEnvVars` of the settings files, for the `http`

@@ -270,7 +270,8 @@ fn the_commands_map_names_a_file_s_command() {
     fs::write(
         root.join(".claude-plugin/plugin.json"),
         r#"{"name": "demo", "commands": {
-            "status": {"source": "./commands/show.md", "description": " Show the status "},
+            "status": {"source": "./commands/show.md", "description": " Show the status ",
+                "argumentHint": "[file]", "model": "haiku", "allowedTools": ["Read", "Bash(git *)"]},
             "about": {"content": "Inline."}
         }}"#,
     )
@@ -281,6 +282,9 @@ fn the_commands_map_names_a_file_s_command() {
         Some(super::MappedCommand {
             name: "status".to_string(),
             description: Some("Show the status".to_string()),
+            argument_hint: Some("[file]".to_string()),
+            model: Some("haiku".to_string()),
+            allowed_tools: Some(vec!["Read".to_string(), "Bash(git *)".to_string()]),
         })
     );
     assert_eq!(

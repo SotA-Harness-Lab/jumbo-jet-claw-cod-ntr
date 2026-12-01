@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins; load Claude Code's custom slash commands; scan skills/ beside the skills a Claude Code manifest lists; merge a Claude Code manifest's hooks and MCP servers with the default files
+// Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins; load Claude Code's custom slash commands; scan skills/ beside the skills a Claude Code manifest lists; merge a Claude Code manifest's hooks and MCP servers with the default files; a plugin that is its own skill
 // Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins; load Claude Code's custom slash commands; scan skills/ beside the skills a Claude Code manifest lists;
 // read the http hooks of a Claude Code plugin's hooks file
 
@@ -1159,6 +1159,20 @@ pub(crate) fn plugin_skill_roots(
     } else {
         manifest_paths.skills.clone()
     };
+    // A Claude Code plugin that is its own skill: its `skills` names the root (`.` or `./`,
+    // which Codex's paths leave out), or it has a SKILL.md at its root and neither `skills/`
+    // nor a `skills` key.
+    if has_claude_manifest(plugin_root) {
+        let root_skill = plugin_root.join("SKILL.md");
+        let skills = claude_manifest_entries(plugin_root.as_path(), "skills");
+        let names_root = skills
+            .iter()
+            .any(|entry| matches!(entry.as_str(), Some("." | "./")));
+        let bare = skills.is_empty() && !plugin_root.join(DEFAULT_SKILLS_DIR_NAME).is_dir();
+        if (names_root || bare) && root_skill.is_file() {
+            paths.push(root_skill);
+        }
+    }
     if manifest_format == PluginManifestFormat::Legacy {
         let migrated_command_skills = migrated_command_skills_root(plugin_root);
         if migrated_command_skills.is_dir() {

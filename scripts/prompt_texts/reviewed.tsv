@@ -14,11 +14,14 @@ codex-rs/apply-patch/src/parser.rs	918b146ca7bda5e9
 codex-rs/bwrap/src/main.rs	4bf474cae6e820e2
 codex-rs/claude-compat/src/tools/edit.rs	353e0030afe42fe3
 codex-rs/claude-compat/src/tools/edit.rs	7f4ba531adc74f16
+codex-rs/claude-compat/src/tools/read.rs	121f32ba6f8fef61
 codex-rs/claude-compat/src/tools/read.rs	28d9c72363bf19ff
+codex-rs/claude-compat/src/tools/read.rs	3bc7b944d7a08427
 codex-rs/claude-compat/src/tools/read.rs	4b0b2b8f3bb11e82
 codex-rs/claude-compat/src/tools/read.rs	a4144328432eecc7
 codex-rs/claude-compat/src/tools/read.rs	a6940fe60f61848e
 codex-rs/claude-compat/src/tools/read.rs	b02de6ad5984eade
+codex-rs/claude-compat/src/tools/web_search.rs	4014c7ea387d5ff2
 codex-rs/claude-compat/src/tools/write.rs	2a180c3dca78da0c
 codex-rs/cli/src/doctor.rs	b95a5a92346ad55f
 codex-rs/cli/src/doctor/network.rs	ac16b90eb673d235

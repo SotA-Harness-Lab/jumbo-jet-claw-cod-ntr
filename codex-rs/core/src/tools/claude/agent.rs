@@ -127,8 +127,8 @@ struct AgentArgs {
     model: Option<String>,
     #[serde(default)]
     run_in_background: bool,
-    /// Not offered to the model: the effort level of a `context: fork` skill run through
-    /// this tool, as Codex's reasoning effort.
+    /// Claude Code's effort level (`low` to `max`), offered to the model and set by a
+    /// `context: fork` skill run through this tool.
     #[serde(default)]
     effort: Option<String>,
 }
@@ -159,6 +159,16 @@ impl ToolExecutor<ToolInvocation> for AgentHandler {
             (
                 "run_in_background".to_string(),
                 JsonSchema::boolean(Some(agent::RUN_IN_BACKGROUND_PARAM_DESCRIPTION.to_string())),
+            ),
+            (
+                "effort".to_string(),
+                JsonSchema::string_enum(
+                    agent::EFFORT_LEVELS
+                        .iter()
+                        .map(|level| json!(level))
+                        .collect(),
+                    Some(agent::EFFORT_PARAM_DESCRIPTION.to_string()),
+                ),
             ),
         ]);
         ToolSpec::Function(ResponsesApiTool {
@@ -318,7 +328,29 @@ impl AgentHandler {
         ) {
             arguments.insert("model".to_string(), json!(model));
         }
-        if let Some(effort) = args.effort.as_deref() {
+        // The call's effort, else the subagent's own, else `CLAUDE_CODE_SUBAGENT_EFFORT`, the
+        // default Claude Code's environment sets for subagents; a Codex role keeps its own.
+        let takes_default = match (role, &subagent) {
+            (None, _) => true,
+            (Some(_), Some(subagent)) => subagent.effort.is_none(),
+            (Some(_), None) => false,
+        };
+        let default_effort = || {
+            takes_default
+                .then(|| {
+                    crate::claude_env::claude_env_lookup(&invocation.turn.config)(
+                        "CLAUDE_CODE_SUBAGENT_EFFORT",
+                    )
+                })
+                .flatten()
+        };
+        if let Some(effort) = args
+            .effort
+            .clone()
+            .or_else(default_effort)
+            .as_deref()
+            .and_then(codex_claude_compat::codex_effort)
+        {
             arguments.insert("reasoning_effort".to_string(), json!(effort));
         }
         let source = if self.version == MultiAgentVersion::V2 {

@@ -136,6 +136,7 @@ async fn hook_shell_startup_does_not_stop_on_controlling_terminal() {
             posix_sh: false,
             env: env.clone(),
         },
+        options: Default::default(),
     };
     let (result_sender, _result_receiver) = async_channel::unbounded();
     let runtime = CommandHookRuntime::new(
@@ -241,6 +242,7 @@ async fn cmd_shell_runs_quoted_hook_command_path() {
             posix_sh: false,
             env: env.clone(),
         },
+        options: Default::default(),
     };
     let shells = [
         CommandShell {
@@ -293,6 +295,7 @@ async fn fast_exiting_hook_preserves_stdout_when_stdin_is_not_consumed() {
             posix_sh: false,
             env: env.clone(),
         },
+        options: Default::default(),
     };
     let input_json = format!(r#"{{"padding":"{}"}}"#, "x".repeat(1024 * 1024));
     let (runtime, _result_receiver) = runtime();
@@ -380,6 +383,7 @@ async fn hook_ends_when_its_process_exits_though_a_background_child_holds_the_pi
             posix_sh: true,
             env: env.clone(),
         },
+        options: Default::default(),
     };
     let (runtime, _result_receiver) = runtime();
     let runtime = runtime.reconfigured(CommandShell {
@@ -436,6 +440,7 @@ async fn hook_runs_in_the_project_directory_once_its_cwd_is_removed() {
             posix_sh: true,
             env: env.clone(),
         },
+        options: Default::default(),
     };
     let (runtime, _result_receiver) = runtime();
     let runtime = runtime.reconfigured(CommandShell {
@@ -489,6 +494,7 @@ async fn command_hook_does_not_expose_configured_noise_auth_token() {
             posix_sh: false,
             env: env.clone(),
         },
+        options: Default::default(),
     };
     let (runtime, _result_receiver) = runtime();
 
@@ -636,6 +642,7 @@ fn write_handler(temp: &TempDir, source: &str) -> ConfiguredHandler {
             posix_sh: false,
             env: HashMap::new(),
         },
+        options: Default::default(),
     }
 }
 

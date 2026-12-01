@@ -163,6 +163,13 @@ impl EditHandler {
                 Some((raw, normalized))
             }
         };
+        // Claude Code edits a notebook's cells with `NotebookEdit` only, once the file exists
+        // and the edit is not the creation of an empty one.
+        if current.is_some() && !args.old_string.is_empty() && args.file_path.ends_with(".ipynb") {
+            return Err(rejected(
+                &codex_claude_compat::tools::notebook_edit::use_notebook_edit_message(),
+            ));
+        }
 
         let updated = edit::apply_edit(
             current.as_ref().map(|(_, normalized)| normalized.as_str()),
@@ -171,9 +178,7 @@ impl EditHandler {
             replace_all,
         )
         .map_err(|error| match error {
-            EditError::FileMissing => rejected(
-                &codex_claude_compat::tools::file_not_found_message(&target.cwd_display()),
-            ),
+            EditError::FileMissing => rejected(&target.file_not_found_message()),
             error => rejected(&error.message()),
         })?;
         let patch_text = match &current {

@@ -16,12 +16,12 @@ use std::time::Duration;
 use codex_analytics::CompactionTrigger;
 use codex_analytics::HookRunFact;
 use codex_analytics::build_track_events_context;
-use codex_hooks::InterruptRequest;
 use codex_hooks::ClaudeOnlyCommon;
 use codex_hooks::CwdChangedRequest;
 use codex_hooks::ElicitationAnswer;
 use codex_hooks::ElicitationHookRequest;
 use codex_hooks::ElicitationResultRequest;
+use codex_hooks::InterruptRequest;
 use codex_hooks::NotificationRequest;
 use codex_hooks::PermissionRequestDecision;
 use codex_hooks::PermissionRequestOutcome;
@@ -43,12 +43,12 @@ use codex_hooks::hook_execution_mode_label;
 use codex_hooks::hook_handler_type_label;
 use codex_otel::HOOK_RUN_DURATION_METRIC;
 use codex_otel::HOOK_RUN_METRIC;
+use codex_protocol::approvals::ElicitationRequest;
 use codex_protocol::items::FunctionCallOutputItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ModelInfo;
-use codex_protocol::approvals::ElicitationRequest;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
@@ -65,11 +65,11 @@ use codex_protocol::protocol::InternalSessionSource;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::WarningEvent;
+use codex_rmcp_client::ElicitationResponse;
 use codex_rollout::state_db;
 use codex_thread_store::PersistContext;
 use codex_thread_store::ReadThreadParams;
 use codex_user_input::ResolvedUserInput;
-use codex_rmcp_client::ElicitationResponse;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::Map;
 use serde_json::Value;
@@ -631,6 +631,17 @@ fn notification_for_source(
     source: &SessionSource,
     notification_type: &str,
 ) -> (String, Option<String>) {
+    // Only a prompt waits on the user; a notice is the same from a subagent.
+    if !matches!(
+        notification_type,
+        "permission_prompt"
+            | "elicitation_dialog"
+            | "elicitation_url_dialog"
+            | "idle_prompt"
+            | "agent_needs_input"
+    ) {
+        return (notification_type.to_string(), None);
+    }
     match source {
         SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
             agent_nickname,

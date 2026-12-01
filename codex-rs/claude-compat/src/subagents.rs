@@ -33,6 +33,10 @@ pub struct Subagent {
     /// `maxTurns`: how many model requests the agent may make; a value that is not a
     /// positive whole number is left out.
     pub max_turns: Option<u32>,
+    /// `autoCompactWindow`: the context, in tokens, at which the agent's conversation is
+    /// compacted; read as JavaScript's `parseInt` reads it (`200k` is 200), and left out
+    /// under Claude Code's minimum of 100,000.
+    pub auto_compact_window: Option<u64>,
     /// `skills`: the skills to preload into the agent, as written.
     pub skills: Vec<String>,
     /// `permissionMode`, as written; `None` for a plugin's agent, which Claude Code does not
@@ -46,6 +50,9 @@ pub struct Subagent {
     /// `tools` and `disallowedTools`, applied when Codex offers Claude Code's tools.
     pub tools: ToolList,
 }
+
+/// The least `autoCompactWindow` Claude Code takes.
+pub const MIN_AUTO_COMPACT_WINDOW: u64 = 100_000;
 
 /// Parses a subagent file. `None` when `name`, `description` or the body is missing, as
 /// Claude Code then ignores the file too.
@@ -149,6 +156,9 @@ fn parse_with(contents: &str, plugin_agent: Option<&PluginAgent>) -> Option<Suba
         max_turns: field("maxTurns")
             .and_then(|turns| turns.parse::<u32>().ok())
             .filter(|turns| *turns > 0),
+        auto_compact_window: field("autoCompactWindow")
+            .and_then(|window| crate::tools::bash::leading_integer(&window))
+            .filter(|window| *window >= MIN_AUTO_COMPACT_WINDOW),
         skills: frontmatter
             .get("skills")
             .map(skill_names)
@@ -220,6 +230,7 @@ mod tests {
                 effort: Some("high".to_string()),
                 model: Some("haiku".to_string()),
                 max_turns: None,
+                auto_compact_window: None,
                 skills: Vec::new(),
                 permission_mode: None,
                 mcp_servers: Vec::new(),
@@ -276,6 +287,20 @@ mod tests {
                 .permission_mode,
             Some("dontAsk".to_string())
         );
+    }
+
+    #[test]
+    fn auto_compact_window_is_read_as_claude_code_reads_it() {
+        let window = |value: &str| {
+            parse_subagent(&format!(
+                "---\nname: w\ndescription: d\nautoCompactWindow: {value}\n---\nDo x.\n"
+            ))
+            .expect("subagent")
+            .auto_compact_window
+        };
+        assert_eq!(window("200000"), Some(200_000));
+        assert_eq!(window("200k"), None);
+        assert_eq!(window("99999"), None);
     }
 
     #[test]

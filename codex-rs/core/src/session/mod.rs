@@ -259,9 +259,9 @@ pub(crate) mod file_audio;
 pub(crate) use file_audio::FileAudioDurations;
 
 mod approved_plan;
+mod claude_settings;
 mod code_mode_warning;
 mod compaction_replacement;
-mod claude_settings;
 mod config_refresh;
 pub(crate) mod context_window;
 mod daemon_recovery;
@@ -3767,6 +3767,17 @@ impl Session {
         turn_context
             .turn_metadata_state
             .mark_user_input_requested_during_turn();
+        // A subagent waiting on the user is Claude Code's `agent_needs_input` notification;
+        // the main session's question has none.
+        if matches!(turn_context.session_source, SessionSource::SubAgent(_)) {
+            crate::hook_runtime::run_notification_hooks(
+                self,
+                turn_context,
+                "agent_needs_input",
+                "Codex needs your input".to_string(),
+            )
+            .await;
+        }
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
         self.send_event(turn_context, event).await;
         rx_response.await.ok()

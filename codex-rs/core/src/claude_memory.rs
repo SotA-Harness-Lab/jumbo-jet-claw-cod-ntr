@@ -238,11 +238,9 @@ pub(crate) fn permissions_with_writable_memory_dir(
     memory_dir: &AbsolutePathBuf,
 ) -> Option<PermissionProfile> {
     let policy = with_writable_memory_dir(file_system, cwd, memory_dir)?;
-    Some(PermissionProfile::from_runtime_permissions_with_enforcement(
-        enforcement,
-        &policy,
-        network,
-    ))
+    Some(
+        PermissionProfile::from_runtime_permissions_with_enforcement(enforcement, &policy, network),
+    )
 }
 
 /// The process environment, for [`claude_auto_memory`].

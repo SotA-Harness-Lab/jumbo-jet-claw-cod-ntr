@@ -349,11 +349,8 @@ impl ClaudeHooksEngine {
     /// Runs the `CwdChanged` hooks, waiting for them: what they write to `CLAUDE_ENV_FILE`
     /// is for the next command. Their output is ignored; they cannot keep the change.
     pub(crate) async fn run_cwd_changed(&self, request: CwdChangedRequest) {
-        let handlers = self.select_claude_only(
-            ClaudeOnlyEvent::CwdChanged,
-            &[""],
-            /*tool_call*/ None,
-        );
+        let handlers =
+            self.select_claude_only(ClaudeOnlyEvent::CwdChanged, &[""], /*tool_call*/ None);
         let input = with_common(
             ClaudeOnlyEvent::CwdChanged,
             &request.common,
@@ -530,9 +527,8 @@ fn blocks(result: &HandlerRunResult) -> bool {
         return false;
     }
     result.exit_code == Some(2)
-        || json_output(result).is_some_and(|output| {
-            output.get("decision").and_then(Value::as_str) == Some("block")
-        })
+        || json_output(result)
+            .is_some_and(|output| output.get("decision").and_then(Value::as_str) == Some("block"))
 }
 
 /// The answer of `Elicitation` or `ElicitationResult` handlers: a decline from one (exit code

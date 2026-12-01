@@ -13,7 +13,9 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use pretty_assertions::assert_eq;
 
+use super::apply_skill_overrides;
 use super::files_worked_on;
+use super::nested_name_clashes;
 use super::offer_skills;
 
 fn skill(dir: &Path, name: &str, frontmatter: &str) -> SkillMetadata {
@@ -107,4 +109,57 @@ async fn files_worked_on_before_the_first_offer_count() {
     .await;
     let offered = offer_skills(&session_data, &cwd, snapshot).await;
     assert_eq!(offered.outcome().is_skill_enabled(&rust), true);
+}
+
+#[test]
+fn a_nested_skill_whose_name_clashes_is_named_by_its_directory() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cwd = tmp.path();
+    let root = skill(&cwd.join(".claude/skills"), "deploy", "");
+    let nested = skill(&cwd.join("apps/web/.claude/skills"), "deploy", "");
+    let alone = skill(&cwd.join("apps/api/.claude/skills"), "migrate", "");
+    let mut outcome = SkillLoadOutcome::default();
+    outcome.skills = vec![root, nested, alone];
+
+    assert_eq!(
+        nested_name_clashes(&outcome, cwd),
+        vec![(1, "apps/web:deploy".to_string())]
+    );
+}
+
+#[test]
+fn skill_overrides_disable_hide_or_strip_a_skill() {
+    use codex_claude_compat::SkillOverride;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path().join("skills");
+    let mut plugin = skill(&dir, "plugin-skill", "");
+    plugin.plugin_id = Some("plugin@market".to_string());
+    let mut outcome = SkillLoadOutcome::default();
+    outcome.skills = vec![
+        skill(&dir, "off", ""),
+        skill(&dir, "quiet", ""),
+        skill(&dir, "terse", ""),
+        plugin,
+    ];
+    let overrides = std::collections::HashMap::from([
+        ("off".to_string(), SkillOverride::Off),
+        ("quiet".to_string(), SkillOverride::UserInvocableOnly),
+        ("terse".to_string(), SkillOverride::NameOnly),
+        ("plugin-skill".to_string(), SkillOverride::Off),
+    ]);
+
+    apply_skill_overrides(&mut outcome, &overrides);
+
+    assert!(
+        outcome
+            .disabled_paths
+            .contains(&outcome.skills[0].path_to_skills_md)
+    );
+    assert!(!outcome.skills[1].allows_implicit_invocation());
+    assert_eq!(outcome.skills[2].description, "");
+    assert!(
+        !outcome
+            .disabled_paths
+            .contains(&outcome.skills[3].path_to_skills_md)
+    );
 }

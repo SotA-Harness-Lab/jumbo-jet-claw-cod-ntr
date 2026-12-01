@@ -1554,6 +1554,7 @@ async fn build_skills_and_plugins(
         injected: injected_host_skills,
         warnings: host_skill_warnings,
         claude_allowed_tools,
+        claude_skill_texts,
     } = skills_snapshot
         .load_skill_prompts(
             &mentioned_skills,
@@ -1576,6 +1577,9 @@ async fn build_skills_and_plugins(
             .await;
     }
     codex_skills_extension::grant_skill_tools(&turn_context.extension_data, claude_allowed_tools);
+    for contents in &claude_skill_texts {
+        codex_skills_extension::deny_skill_tools(&turn_context.extension_data, contents);
+    }
     let skill_items = fragments
         .into_iter()
         .map(ContextualUserFragment::into_boxed_response_item)

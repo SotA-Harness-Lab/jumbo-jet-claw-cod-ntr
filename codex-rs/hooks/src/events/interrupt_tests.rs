@@ -119,6 +119,7 @@ fn handler() -> ConfiguredHandler {
             posix_sh: false,
             env: std::collections::HashMap::new(),
         },
+        options: Default::default(),
     }
 }
 

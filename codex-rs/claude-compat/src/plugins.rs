@@ -240,10 +240,16 @@ fn keep_only_disabled_plugins(settings: &mut Value) {
     }
 }
 
+/// The Claude Code release whose behaviour this fork follows, the newest one
+/// `docs/claude-compat.md` was checked against ("What Claude Code was compared"); a plugin's
+/// `engines["claude-code"]` is held against it.
+pub const COMPARED_RELEASE: (u64, u64, u64) = (2, 1, 330);
+
 /// Why the plugin in `root` is incompatible with Codex, or `None` when it is not. A plugin is
 /// incompatible when it relies on a mechanism of Claude Code's that Codex does not have, so that
 /// in Codex it could misbehave or change things wrongly:
 ///
+/// - its manifest's `engines["claude-code"]` leaves out [`COMPARED_RELEASE`];
 /// - its manifest or its conventional files declare a component Codex has no counterpart for:
 ///   output styles (`outputStyles`, `output-styles/`) or channels (`channels`);
 /// - or one of its files configures Claude Code's own interface: a file under `commands/`,
@@ -273,6 +279,26 @@ pub fn incompatibility(root: &Path) -> Option<String> {
             return Some(format!(
                 "it declares {component}, which Codex does not have"
             ));
+        }
+    }
+
+    if let Some(range) = field("engines")
+        .and_then(|engines| engines.get("claude-code"))
+        .and_then(Value::as_str)
+    {
+        match crate::semver_range::satisfies(COMPARED_RELEASE, range) {
+            Some(true) => {}
+            Some(false) => {
+                let (major, minor, patch) = COMPARED_RELEASE;
+                return Some(format!(
+                    "it works on Claude Code {range}, and Codex follows Claude Code \
+                     {major}.{minor}.{patch}"
+                ));
+            }
+            None => tracing::warn!(
+                "the engines range {range:?} of the plugin in {} cannot be read",
+                root.display()
+            ),
         }
     }
 

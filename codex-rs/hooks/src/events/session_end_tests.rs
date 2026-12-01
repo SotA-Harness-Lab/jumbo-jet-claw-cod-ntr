@@ -84,5 +84,6 @@ fn handler(matcher: Option<&str>) -> ConfiguredHandler {
             posix_sh: false,
             env: HashMap::new(),
         },
+        options: Default::default(),
     }
 }

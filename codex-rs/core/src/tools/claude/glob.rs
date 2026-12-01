@@ -113,9 +113,9 @@ impl GlobHandler {
             let directory = FileTarget::resolve(&invocation, path)?;
             match directory.metadata().await? {
                 None => {
-                    return Err(rejected(&glob::directory_not_found_message(
-                        path,
-                        &directory.cwd_display(),
+                    return Err(rejected(&codex_claude_compat::tools::with_suggestion(
+                        glob::directory_not_found_message(path, &directory.cwd_display()),
+                        directory.not_found_suggestion(/*similar_name*/ false),
                     )));
                 }
                 Some(metadata) if !metadata.is_directory => {
