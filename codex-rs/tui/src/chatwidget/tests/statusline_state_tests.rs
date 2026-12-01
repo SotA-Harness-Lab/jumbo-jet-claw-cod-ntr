@@ -1,8 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: imported the version constant the tests use
+
 #![cfg(test)]
 //! Check the provider-facing values for the displayed conversation.
 
 use super::app_server::configured_thread_session;
 use super::*;
+use crate::version::CODEX_CLI_VERSION;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
