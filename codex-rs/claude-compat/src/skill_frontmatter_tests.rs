@@ -11,12 +11,13 @@ fn user_invocable(frontmatter: &str) -> bool {
 }
 
 #[test]
-fn only_a_literal_true_keeps_a_skill_user_invocable() {
+fn a_true_value_keeps_a_skill_user_invocable() {
     assert_eq!(user_invocable("name: demo"), true);
     assert_eq!(user_invocable("user-invocable: true"), true);
     assert_eq!(user_invocable("user-invocable: \"true\""), true);
     assert_eq!(user_invocable("user-invocable: false"), false);
-    assert_eq!(user_invocable("user-invocable: yes"), false);
+    assert_eq!(user_invocable("user-invocable: yes"), true);
+    assert_eq!(user_invocable("user-invocable: maybe"), false);
     assert_eq!(user_invocable("user-invocable:"), false);
     assert_eq!(
         skill_frontmatter("No frontmatter\n"),
@@ -112,4 +113,20 @@ fn allowed_tools_are_split_as_claude_code_splits_them() {
             "Bash(npm run test, npm run lint)".to_string()
         ]
     );
+}
+
+#[test]
+fn booleans_take_claude_code_s_spellings() {
+    for (value, invocable) in [
+        ("yes", true),
+        ("No", false),
+        ("ON", true),
+        ("0", false),
+        ("1", true),
+    ] {
+        let frontmatter = super::skill_frontmatter(&format!(
+            "---\nname: s\nuser-invocable: {value}\n---\nDo.\n"
+        ));
+        assert_eq!(frontmatter.user_invocable, invocable, "{value}");
+    }
 }

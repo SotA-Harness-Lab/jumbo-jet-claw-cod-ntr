@@ -543,6 +543,66 @@ pub fn binary_message(extension: &str) -> String {
     )
 }
 
+/// Decodes a file that starts with the UTF-16 little-endian byte-order mark (`FF FE`), as
+/// Claude Code reads one, chunk by chunk into UTF-8: a byte or a high surrogate left at the end
+/// of a chunk waits for the next, and what is not valid UTF-16 becomes the replacement
+/// character. The mark itself is dropped.
+#[derive(Default)]
+pub struct Utf16LeDecoder {
+    started: bool,
+    odd_byte: Option<u8>,
+    high_surrogate: Option<u16>,
+}
+
+impl Utf16LeDecoder {
+    /// Whether a file whose content begins with `start` is UTF-16 with a byte-order mark.
+    pub fn applies_to(start: &[u8]) -> bool {
+        start.starts_with(&[0xFF, 0xFE])
+    }
+
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
+        let mut bytes = self.odd_byte.take().into_iter().collect::<Vec<_>>();
+        bytes.extend_from_slice(chunk);
+        if !self.started {
+            if bytes.len() < 2 {
+                self.odd_byte = bytes.first().copied();
+                return Vec::new();
+            }
+            self.started = true;
+            bytes.drain(..2);
+        }
+        if bytes.len() % 2 == 1 {
+            self.odd_byte = bytes.pop();
+        }
+        let mut units = bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect::<Vec<_>>();
+        if let Some(high) = self.high_surrogate.take() {
+            units.insert(0, high);
+        }
+        if units
+            .last()
+            .is_some_and(|unit| (0xD800..0xDC00).contains(unit))
+        {
+            self.high_surrogate = units.pop();
+        }
+        char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect::<String>()
+            .into_bytes()
+    }
+
+    /// What is left at the end of the file.
+    pub fn finish(&mut self) -> Vec<u8> {
+        let mut text = String::new();
+        if self.high_surrogate.take().is_some() || self.odd_byte.take().is_some() {
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+        text.into_bytes()
+    }
+}
+
 #[cfg(test)]
 #[path = "read_tests.rs"]
 mod tests;

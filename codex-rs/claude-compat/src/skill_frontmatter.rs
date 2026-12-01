@@ -136,10 +136,26 @@ fn text_value(value: &serde_yaml::Value, frontmatter: &str, key: &str) -> Option
 
 /// Claude Code's reading of a boolean field: `true`, as a boolean or as a string.
 fn is_true(value: &serde_yaml::Value) -> bool {
+    frontmatter_bool(value) == Some(true)
+}
+
+/// A boolean of a skill's or plugin's frontmatter as Claude Code reads it (newer versions,
+/// 2.1.218): `true`, `yes`, `on` and `1`, or `false`, `no`, `off` and `0`, in any case, as a
+/// boolean, a number or a string. `None` for anything else.
+pub fn frontmatter_bool(value: &serde_yaml::Value) -> Option<bool> {
     match value {
-        serde_yaml::Value::Bool(flag) => *flag,
-        serde_yaml::Value::String(text) => text == "true",
-        _ => false,
+        serde_yaml::Value::Bool(flag) => Some(*flag),
+        serde_yaml::Value::Number(number) => match number.as_i64() {
+            Some(1) => Some(true),
+            Some(0) => Some(false),
+            _ => None,
+        },
+        serde_yaml::Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
+            "true" | "yes" | "on" | "1" => Some(true),
+            "false" | "no" | "off" | "0" => Some(false),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

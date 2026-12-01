@@ -51,11 +51,14 @@ pub struct Subagent {
     pub tools: ToolList,
 }
 
+/// The longest name Claude Code takes for an agent.
+const MAX_NAME_CHARS: usize = 256;
+
 /// The least `autoCompactWindow` Claude Code takes.
 pub const MIN_AUTO_COMPACT_WINDOW: u64 = 100_000;
 
-/// Parses a subagent file. `None` when `name`, `description` or the body is missing, as
-/// Claude Code then ignores the file too.
+/// Parses a subagent file. `None` when `name` or `description` is missing, or the name is not
+/// one Claude Code takes, as Claude Code then ignores the file too.
 pub fn parse_subagent(contents: &str) -> Option<Subagent> {
     parse_with(contents, /*plugin_agent*/ None)
 }
@@ -124,10 +127,8 @@ fn parse_with(contents: &str, plugin_agent: Option<&PluginAgent>) -> Option<Suba
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
     };
+    // As in Claude Code, an empty body is an agent with no instructions of its own.
     let prompt = document.body.trim();
-    if prompt.is_empty() {
-        return None;
-    }
     let (name, description, prompt) = match plugin_agent {
         Some(agent) => {
             let base = field("name").unwrap_or_else(|| agent.file_name.clone());
@@ -145,7 +146,16 @@ fn parse_with(contents: &str, plugin_agent: Option<&PluginAgent>) -> Option<Suba
                 agent.plugin.substitute_in_content(prompt),
             )
         }
-        None => (field("name")?, field("description")?, prompt.to_string()),
+        None => {
+            let name = field("name")?;
+            // Newer versions reject a name longer than 256 characters (2.1.292), and keep `:`
+            // for the namespace of a plugin's agents (2.1.218).
+            if name.chars().count() > MAX_NAME_CHARS || name.contains(':') {
+                tracing::warn!("subagent {name:?} skipped: its name is not one Claude Code takes");
+                return None;
+            }
+            (name, field("description")?, prompt.to_string())
+        }
     };
     Some(Subagent {
         name,
@@ -241,7 +251,19 @@ mod tests {
             })
         );
         assert_eq!(parse_subagent("---\nname: w\n---\nDo x."), None);
-        assert_eq!(parse_subagent("---\nname: w\ndescription: d\n---\n"), None);
+        assert_eq!(
+            parse_subagent("---\nname: w\ndescription: d\n---\n").map(|agent| agent.prompt),
+            Some(String::new())
+        );
+        assert_eq!(
+            parse_subagent("---\nname: a:b\ndescription: d\n---\nDo.\n"),
+            None
+        );
+        let long = "n".repeat(257);
+        assert_eq!(
+            parse_subagent(&format!("---\nname: {long}\ndescription: d\n---\nDo.\n")),
+            None
+        );
     }
 
     #[test]

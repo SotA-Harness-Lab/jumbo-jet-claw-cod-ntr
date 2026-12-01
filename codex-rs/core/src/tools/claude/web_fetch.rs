@@ -206,10 +206,17 @@ impl WebFetchHandler {
         let cache = WebFetchCache::of(&invocation.session);
         let page = match cache.get(&args.url) {
             Some(page) => page,
-            None => match self
-                .fetch(&invocation, web_fetch::upgrade_to_https(url.clone()))
-                .await?
-            {
+            None => match {
+                let deadline_ms = web_fetch::deadline_ms(&crate::claude_env::claude_env_lookup(
+                    &invocation.turn.config,
+                ));
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(deadline_ms),
+                    self.fetch(&invocation, web_fetch::upgrade_to_https(url.clone())),
+                )
+                .await
+                .map_err(|_| failed(web_fetch::deadline_message(deadline_ms)))??
+            } {
                 Fetched::Content(page) => {
                     cache.insert(args.url.clone(), page.clone());
                     page

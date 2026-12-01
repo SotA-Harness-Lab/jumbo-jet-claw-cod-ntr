@@ -273,6 +273,7 @@ impl BashHandler {
         // `apply_patch` command Codex intercepts has neither either, but no output chunk.
         let timed_out = !background && exit_code.is_none() && result.get("chunk_id").is_some();
         let run = bash::CommandRun {
+            command: &args.command,
             output: text,
             exit_code,
             timed_out,

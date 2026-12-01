@@ -208,6 +208,7 @@ async fn read_agents_md(
                 config.active_project.is_trusted(),
                 local,
                 &config.workspace_roots,
+                config.mod_config.claude_tools(),
                 warnings,
             )
             .await,
@@ -234,6 +235,7 @@ async fn claude_project_entries(
     project_trusted: bool,
     local: bool,
     workspace_roots: &[AbsolutePathBuf],
+    claude_tools: bool,
     warnings: &mut Vec<String>,
 ) -> Vec<InstructionEntry> {
     // An executor with other path conventions than the host's is out of reach.
@@ -259,9 +261,18 @@ async fn claude_project_entries(
         .filter(|directory| directory.parent().is_some())
         .collect::<Vec<_>>();
     directories.reverse();
+    // In a worktree nested in its repository's main checkout, the checked-in files of the
+    // directories between the two are skipped, as in Claude Code; `CLAUDE.local.md` stays.
+    let nested_worktree = codex_claude_compat::nested_worktree(&executor_files, cwd_path.as_path())
+        .await
+        .ok()
+        .flatten();
     let mut seen = std::collections::HashSet::new();
     let mut entries = Vec::new();
     for directory in directories {
+        let skip_project = nested_worktree.as_ref().is_some_and(|(worktree, main)| {
+            directory.starts_with(main) && !directory.starts_with(worktree)
+        });
         let files = match codex_claude_compat::directory_instructions(
             &source,
             directory,
@@ -280,6 +291,12 @@ async fn claude_project_entries(
                 continue;
             }
         };
+        let files = files
+            .into_iter()
+            .filter(|file| {
+                !skip_project || file.kind != codex_claude_compat::InstructionKind::Project
+            })
+            .collect::<Vec<_>>();
         if let Some(warning) = codex_claude_compat::large_instruction_files_warning(&files) {
             warnings.push(warning);
         }
@@ -357,7 +374,11 @@ async fn claude_project_entries(
         let index_path = memory.dir.join(AUTO_MEMORY_INDEX);
         // Claude Code puts the instructions in its system prompt and the index among the
         // CLAUDE.md files; Codex keeps both together, the instructions first.
-        let mut contents = memory.instructions;
+        let mut contents = if claude_tools {
+            codex_claude_compat::with_claude_tool_names(&memory.instructions)
+        } else {
+            memory.instructions
+        };
         if let Some(file) = auto_memory_index(&executor_files, &index_path).await {
             contents.push_str("\n\n");
             contents.push_str(&codex_claude_compat::render_instruction_files(

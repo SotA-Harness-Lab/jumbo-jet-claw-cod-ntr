@@ -161,7 +161,15 @@ fn reads_claude_code_frontmatter() {
         }
     );
 
-    for (value, expected) in [("\"true\"", true), ("false", false), ("yes", false)] {
+    for (value, expected) in [
+        ("\"true\"", true),
+        ("false", false),
+        ("yes", true),
+        ("On", true),
+        ("1", true),
+        ("no", false),
+        ("maybe", false),
+    ] {
         let parsed = parse_skill_frontmatter_metadata(
             &format!("---\ndescription: Demo\ndisable-model-invocation: {value}\n---\n"),
             || "demo".to_string(),

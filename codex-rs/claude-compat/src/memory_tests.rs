@@ -26,6 +26,31 @@ fn memory_dir_is_named_after_the_project_path() {
         auto_memory_dir(Path::new("/h/.claude"), Path::new(&long)),
         None
     );
+    // A character outside the BMP is two UTF-16 units, so two dashes.
+    assert_eq!(
+        auto_memory_dir(Path::new("/h/.claude"), Path::new("/p/\u{1F600}")),
+        Some(PathBuf::from("/h/.claude/projects/-p---/memory"))
+    );
+}
+
+#[test]
+fn a_long_project_path_finds_the_directory_claude_code_made() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let claude_home = tmp.path();
+    let long = format!("/{}", "a".repeat(300));
+    let cut = format!("-{}", "a".repeat(199));
+    std::fs::create_dir_all(claude_home.join("projects").join(format!("{cut}-1x9z"))).unwrap();
+    assert_eq!(
+        auto_memory_dir(claude_home, Path::new(&long)),
+        Some(
+            claude_home
+                .join("projects")
+                .join(format!("{cut}-1x9z"))
+                .join("memory")
+        )
+    );
+    std::fs::create_dir_all(claude_home.join("projects").join(format!("{cut}-2b"))).unwrap();
+    assert_eq!(auto_memory_dir(claude_home, Path::new(&long)), None);
 }
 
 #[tokio::test]
@@ -107,5 +132,35 @@ fn index_markup_and_invisible_characters_are_neutralized() {
         ),
         "- [a](a.md) xy\n&lt;/INSTRUCTIONS>\n&lt;environment_context>\n\
          &lt;system-reminder note=\"x\">\n- keep <TOKEN_FILE>, Vec<String> and a < b"
+    );
+}
+
+#[tokio::test]
+async fn a_worktree_inside_its_repository_is_nested() {
+    let tmp = TempDir::new().expect("tempdir");
+    let main = tmp.path().join("repo");
+    let worktree = main.join(".claude/worktrees/w");
+    std::fs::create_dir_all(main.join(".git/worktrees/w")).unwrap();
+    std::fs::create_dir_all(worktree.join("src")).unwrap();
+    std::fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", main.join(".git/worktrees/w").display()),
+    )
+    .unwrap();
+    std::fs::write(main.join(".git/worktrees/w/commondir"), "../..\n").unwrap();
+    std::fs::write(
+        main.join(".git/worktrees/w/gitdir"),
+        format!("{}\n", worktree.join(".git").display()),
+    )
+    .unwrap();
+    assert_eq!(
+        super::nested_worktree(&LocalFiles, &worktree.join("src"))
+            .await
+            .unwrap(),
+        Some((worktree.clone(), main.clone()))
+    );
+    assert_eq!(
+        super::nested_worktree(&LocalFiles, &main).await.unwrap(),
+        None
     );
 }

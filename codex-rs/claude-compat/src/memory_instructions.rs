@@ -193,6 +193,23 @@ pub fn auto_memory_instructions(memory_dir: &Path, env: &dyn Fn(&str) -> Option<
     text
 }
 
+/// The instructions of [`auto_memory_instructions`] for a model given Claude Code's tool set:
+/// the memory is written with the `Write` tool, and the task list is Claude Code's tasks, in
+/// Claude Code's own words.
+pub fn with_claude_tool_names(instructions: &str) -> String {
+    instructions
+        .replacen(
+            "write to it directly with the apply_patch tool",
+            "write to it directly with the Write tool",
+            1,
+        )
+        .replacen(
+            "use the update_plan tool instead of saving to memory. Its steps are great",
+            "use tasks instead of saving to memory. Tasks are great",
+            1,
+        )
+}
+
 /// `validateMemoryPath` of Claude Code: `~/` is expanded when `home_dir` is given, the path
 /// is normalized and must be absolute and not a root.
 fn validate_memory_path(raw: &str, home_dir: Option<&Path>) -> Option<PathBuf> {

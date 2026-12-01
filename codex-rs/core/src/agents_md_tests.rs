@@ -1838,6 +1838,7 @@ async fn claude_project_files_load_in_claude_code_order() {
         /*project_trusted*/ true,
         /*local*/ true,
         /*workspace_roots*/ &[],
+        /*claude_tools*/ false,
         &mut warnings,
     )
     .await;

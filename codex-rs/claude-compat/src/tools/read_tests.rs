@@ -238,3 +238,21 @@ fn allow_large_is_read_and_lifts_the_slicer_limit() {
     assert!(!large.too_long());
     assert!(large.finish().is_ok());
 }
+
+#[test]
+fn utf16_with_a_byte_order_mark_is_decoded_across_chunks() {
+    let text = "a\u{1F600}é\n";
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    assert!(super::Utf16LeDecoder::applies_to(&bytes));
+    let mut decoder = super::Utf16LeDecoder::default();
+    let mut out = Vec::new();
+    // Chunks of one byte split every unit and the surrogate pair.
+    for byte in &bytes {
+        out.extend(decoder.push(std::slice::from_ref(byte)));
+    }
+    out.extend(decoder.finish());
+    assert_eq!(String::from_utf8(out).unwrap(), text);
+}
