@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; reported language server diagnostics
 
 //! Defines the protocol for a Codex session between a client and an agent.
 //!
@@ -1563,6 +1563,10 @@ pub enum EventMsg {
     /// indicates the turn continued but the user should still be notified.
     Warning(WarningEvent),
 
+    /// What the language servers reported was added to the conversation before a request to
+    /// the model, as Claude Code's diagnostics reminder.
+    LspDiagnostics(LspDiagnosticsEvent),
+
     /// Provider-owned authentication recovery has started for the current turn.
     AuthRecoveryStarted(AuthRecoveryEvent),
 
@@ -2375,6 +2379,17 @@ impl ErrorEvent {
             .as_ref()
             .is_none_or(CodexErrorInfo::affects_turn_status)
     }
+}
+
+/// Diagnostics of language servers added to the conversation.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
+pub struct LspDiagnosticsEvent {
+    /// How many diagnostics were added.
+    pub issue_count: u32,
+    /// In how many files.
+    pub file_count: u32,
+    /// The diagnostics as the model got them, file by file.
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]

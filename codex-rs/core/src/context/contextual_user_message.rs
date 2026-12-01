@@ -18,6 +18,7 @@ use super::LegacyModelMismatchWarning;
 use super::LegacyUnifiedExecProcessLimitWarning;
 use super::RecommendedPluginsInstructions;
 use super::BackgroundCommandNotification;
+use super::LspDiagnostics;
 use super::MonitorEvent;
 use super::ScheduledPrompt;
 use super::SubagentNotification;
@@ -40,6 +41,7 @@ const CONTEXTUAL_USER_FRAGMENT_MATCHERS: &[fn(&str) -> bool] = &[
     SubagentNotification::matches_text,
     BackgroundCommandNotification::matches_text,
     MonitorEvent::matches_text,
+    LspDiagnostics::matches_text,
     ScheduledPrompt::matches_text,
     InternalModelContextFragment::matches_text,
     // compatibility for user-role recommendation messages in existing rollouts

@@ -2527,6 +2527,20 @@ class LogoutAccountResponse(BaseModel):
     )
 
 
+class LspDiagnosticsNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    file_count: Annotated[int, Field(alias="fileCount", description="In how many files.", ge=0)]
+    issue_count: Annotated[
+        int, Field(alias="issueCount", description="How many diagnostics were added.", ge=0)
+    ]
+    summary: Annotated[
+        str, Field(description="The diagnostics as the model got them, file by file.")
+    ]
+    thread_id: Annotated[str, Field(alias="threadId")]
+
+
 class ManagedHooksRequirements(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -5106,6 +5120,21 @@ class ModelSafetyBufferingUpdatedServerNotification(BaseModel):
         Field(title="Model/safetyBuffering/updatedNotificationMethod"),
     ]
     params: ModelSafetyBufferingUpdatedNotification
+
+
+class LspDiagnosticsServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[Literal["lsp/diagnostics"], Field(title="Lsp/diagnosticsNotificationMethod")]
+    params: LspDiagnosticsNotification
 
 
 class GuardianWarningServerNotification(BaseModel):
@@ -14480,6 +14509,7 @@ class ServerNotification(
         | TurnModerationMetadataServerNotification
         | ModelSafetyBufferingUpdatedServerNotification
         | WarningServerNotification
+        | LspDiagnosticsServerNotification
         | GuardianWarningServerNotification
         | DeprecationNoticeServerNotification
         | ConfigWarningServerNotification
@@ -14569,6 +14599,7 @@ class ServerNotification(
         | TurnModerationMetadataServerNotification
         | ModelSafetyBufferingUpdatedServerNotification
         | WarningServerNotification
+        | LspDiagnosticsServerNotification
         | GuardianWarningServerNotification
         | DeprecationNoticeServerNotification
         | ConfigWarningServerNotification

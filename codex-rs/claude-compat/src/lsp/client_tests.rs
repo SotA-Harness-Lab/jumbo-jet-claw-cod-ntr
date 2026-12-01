@@ -122,10 +122,8 @@ async fn the_servers_own_requests_are_answered() {
             json!({"jsonrpc": "2.0", "id": 7, "method": "client/registerCapability", "params": {}}),
         )
         .await;
-    assert_eq!(
-        server.receive().await,
-        json!({"jsonrpc": "2.0", "id": 7, "result": null})
-    );
+    // Refused as Claude Code's client refuses it, although servers make it unasked.
+    assert_eq!(server.receive().await["error"]["code"], json!(-32601));
     server
         .send(json!({"jsonrpc": "2.0", "id": 8, "method": "window/showDocument", "params": {}}))
         .await;

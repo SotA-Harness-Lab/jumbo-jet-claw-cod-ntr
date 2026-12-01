@@ -301,6 +301,14 @@ impl ChatWidget {
                     self.request_redraw();
                 }
             }
+            ServerNotification::LspDiagnostics(notification) => {
+                self.add_to_history(history_cell::LspDiagnosticsCell::new(
+                    notification.issue_count,
+                    notification.file_count,
+                    notification.summary,
+                ));
+                self.request_redraw();
+            }
             ServerNotification::GuardianWarning(notification) => {
                 if !notification
                     .message

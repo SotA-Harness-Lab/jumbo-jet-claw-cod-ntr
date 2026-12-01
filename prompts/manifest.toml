@@ -485,6 +485,20 @@ item = "TYPE_PARAM_DESCRIPTION"
 synced = "e1ce7d60879342a2"
 
 [[text]]
+path = "claude-compat/tools/lsp/description.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/tools/lsp.rs"
+item = "DESCRIPTION"
+synced = "53fd20cb6a3c3c6d"
+
+[[text]]
+path = "claude-compat/tools/lsp/query_param_description.md"
+origin = "ccn"
+source = "codex-rs/claude-compat/src/tools/lsp.rs"
+item = "QUERY_PARAM_DESCRIPTION"
+synced = "2eba1846fce06ea8"
+
+[[text]]
 path = "claude-compat/tools/notebook/outputs_too_large.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/notebook.rs"
@@ -849,6 +863,13 @@ origin = "upstream"
 source = "codex-rs/core/src/context/guardian_sender_messages.rs"
 item = "body"
 synced = "95c32e4689f7aa28"
+
+[[text]]
+path = "core/context/lsp_diagnostics/body.md"
+origin = "jjcn"
+source = "codex-rs/core/src/context/lsp_diagnostics.rs"
+item = "body"
+synced = "faa3bdceefbb9bb7"
 
 [[text]]
 path = "core/context/model_switch_instructions/body.md"

@@ -163,6 +163,8 @@ impl WriteHandler {
             apply_patch(&self.apply_patch, &invocation, patch_text).await?;
         }
         target.record_written(&invocation).await;
+        // As Claude Code's tool does once it has written: the file's language server is told.
+        super::lsp::file_edited(&invocation, &args.file_path);
 
         let (text, kind) = match &original {
             None => (write::created_message(&args.file_path), "create"),

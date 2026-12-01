@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: reported language server diagnostics
+
 use codex_app_server_protocol::DynamicToolCallOutputContentItem;
 use codex_app_server_protocol::GeneratedImageRef;
 use codex_app_server_protocol::ServerNotification;
@@ -120,6 +125,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::TurnModerationMetadata(_)
         | ServerNotification::ModelSafetyBufferingUpdated(_)
         | ServerNotification::Warning(_)
+        | ServerNotification::LspDiagnostics(_)
         | ServerNotification::GuardianWarning(_)
         | ServerNotification::DeprecationNotice(_)
         | ServerNotification::ConfigWarning(_)

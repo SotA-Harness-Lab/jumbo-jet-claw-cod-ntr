@@ -681,6 +681,9 @@ pub(crate) async fn run_turn(
             &window_id,
         )
         .await;
+        // As Claude Code gathers its attachments before each request of its loop: what the
+        // language servers reported since the last request.
+        crate::tools::claude::record_lsp_diagnostics(sess.as_ref(), turn_context.as_ref()).await;
 
         // Capture once so context, advertised tools, and tool calls share one request view.
         let step_context = match next_step_context.take() {
@@ -2733,6 +2736,7 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
         }
         EventMsg::Error(_)
         | EventMsg::Warning(_)
+        | EventMsg::LspDiagnostics(_)
         | EventMsg::AuthRecoveryStarted(_)
         | EventMsg::AuthRecoveryCompleted(_)
         | EventMsg::GuardianWarning(_)

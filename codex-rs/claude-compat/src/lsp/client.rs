@@ -29,14 +29,6 @@ use tokio::task::JoinHandle;
 const MAX_MESSAGE_BYTES: usize = 256 * 1024 * 1024;
 /// JSON-RPC's code for a method the receiver does not have.
 const METHOD_NOT_FOUND: i64 = -32601;
-/// Requests a server makes that are answered with success and nothing else, since servers
-/// make them whether or not the client announced the capability, and some stop working when
-/// they are refused.
-const ACKNOWLEDGED_REQUESTS: &[&str] = &[
-    "client/registerCapability",
-    "client/unregisterCapability",
-    "window/workDoneProgress/create",
-];
 
 /// Why a request got no result.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -278,8 +270,10 @@ async fn read_loop(
     shared.close();
 }
 
-/// The answer to a request the server makes. `workspace/configuration` gets no settings
-/// (`null` for each item asked about), as Claude Code answers it.
+/// The answer to a request the server makes, as Claude Code's client gives it:
+/// `workspace/configuration` gets no settings (`null` for each item asked about), and any
+/// other request is refused as a method the client does not have, as vscode-jsonrpc refuses a
+/// request nobody handles.
 fn answer_request(method: &str, params: Option<&Value>, id: Value) -> Value {
     if method == "workspace/configuration" {
         let items = params
@@ -287,9 +281,6 @@ fn answer_request(method: &str, params: Option<&Value>, id: Value) -> Value {
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
         return json!({"jsonrpc": "2.0", "id": id, "result": vec![Value::Null; items]});
-    }
-    if ACKNOWLEDGED_REQUESTS.contains(&method) {
-        return json!({"jsonrpc": "2.0", "id": id, "result": null});
     }
     json!({
         "jsonrpc": "2.0",

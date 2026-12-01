@@ -50,6 +50,17 @@ struct State {
 #[derive(Default)]
 pub struct Diagnostics(Mutex<State>);
 
+/// The diagnostics told to the model at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiagnosticsReport {
+    /// Claude Code's summary of them, file by file.
+    pub summary: String,
+    /// How many diagnostics it lists.
+    pub issues: usize,
+    /// In how many files.
+    pub files: usize,
+}
+
 impl Diagnostics {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.0
@@ -80,7 +91,7 @@ impl Diagnostics {
 
     /// The diagnostics not yet told, as Claude Code's summary of them, and marks them told;
     /// `None` when there is nothing new.
-    pub fn take_summary(&self) -> Option<String> {
+    pub fn take_report(&self) -> Option<DiagnosticsReport> {
         let mut state = self.state();
         let pending = std::mem::take(&mut state.pending);
         let mut files: Vec<(String, Vec<Diagnostic>)> = Vec::new();
@@ -134,7 +145,11 @@ impl Diagnostics {
             };
             state.delivered.remove(&oldest);
         }
-        Some(summary(&files))
+        Some(DiagnosticsReport {
+            summary: summary(&files),
+            issues: files.iter().map(|(_, diagnostics)| diagnostics.len()).sum(),
+            files: files.len(),
+        })
     }
 }
 

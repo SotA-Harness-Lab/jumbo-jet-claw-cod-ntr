@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: showed language server diagnostics
+
 //! Transcript/history cells for the Codex TUI.
 //!
 //! A `HistoryCell` is the unit of display in the conversation UI, representing both committed
@@ -122,6 +127,7 @@ mod search;
 mod separators;
 mod session;
 mod spoken_artifacts;
+mod lsp_diagnostics;
 mod startup_warnings;
 mod warnings;
 
@@ -144,6 +150,7 @@ pub(crate) use request_user_input::*;
 pub(crate) use search::*;
 pub(crate) use separators::*;
 pub(crate) use session::*;
+pub(crate) use lsp_diagnostics::LspDiagnosticsCell;
 pub(crate) use startup_warnings::StartupWarningsCell;
 pub(crate) use warnings::WarningEntry;
 pub(crate) use warnings::WarningHistoryCell;

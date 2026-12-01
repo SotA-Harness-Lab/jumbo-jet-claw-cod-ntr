@@ -23,6 +23,7 @@ mod manager;
 pub use client::RpcError;
 pub use config::LspServerConfig;
 pub use config::plugin_lsp_servers;
+pub use diagnostics::DiagnosticsReport;
 pub use gitignore::git_ignored_paths;
 pub use manager::LspManager;
 pub use manager::MAX_FILE_BYTES;

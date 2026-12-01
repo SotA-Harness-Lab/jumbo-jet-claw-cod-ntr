@@ -30,6 +30,7 @@ use super::client::NotificationHandler;
 use super::client::RpcError;
 use super::config::LspServerConfig;
 use super::diagnostics::Diagnostics;
+use super::diagnostics::DiagnosticsReport;
 
 /// The largest file sent to a server (Claude Code's limit).
 pub const MAX_FILE_BYTES: u64 = 10_000_000;
@@ -71,6 +72,9 @@ struct State {
     running: Option<Running>,
     /// Crashes since the server last started well.
     crashes: u32,
+    /// Whether the server once ended on its own; with `restartOnCrash` false it is then not
+    /// started again.
+    crashed: bool,
 }
 
 struct Running {
@@ -203,8 +207,46 @@ impl LspManager {
 
     /// What the servers reported that the model was not told yet, as Claude Code's summary;
     /// `None` when there is nothing new.
-    pub fn take_diagnostics(&self) -> Option<String> {
-        self.diagnostics.take_summary()
+    pub fn take_diagnostics(&self) -> Option<DiagnosticsReport> {
+        self.diagnostics.take_report()
+    }
+}
+
+impl LspManager {
+    /// Shuts the running servers down, as Claude Code does when it exits: each is asked to
+    /// (`shutdown`, then `exit`) and given its `shutdownTimeout` to answer, without a limit
+    /// when that is not set, and is then ended. A server not running is left as it is.
+    pub async fn shutdown(self: &Arc<Self>) {
+        // All at once, as Claude Code shuts its servers down.
+        let mut stopping = tokio::task::JoinSet::new();
+        for index in 0..self.servers.len() {
+            let manager = Arc::clone(self);
+            stopping.spawn(async move { manager.servers[index].shut_down().await });
+        }
+        while stopping.join_next().await.is_some() {}
+    }
+}
+
+impl Server {
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "a server's state is held while it is shut down, so that no call starts it \
+                  again meanwhile"
+    )]
+    async fn shut_down(&self) {
+        let mut state = self.state.lock().await;
+        let Some(running) = state.running.take() else {
+            return;
+        };
+        if running.connection.is_open() {
+            let _ = running
+                .connection
+                .request("shutdown", Value::Null, self.config.shutdown_timeout)
+                .await;
+            let _ = running.connection.notify("exit", Value::Null).await;
+        }
+        // Dropping it kills the process if it is still there.
+        drop(running);
     }
 }
 
@@ -223,8 +265,14 @@ impl Server {
         {
             state.running = None;
             state.crashes += 1;
+            state.crashed = true;
         }
         if state.running.is_none() {
+            if state.crashed && !self.config.restart_on_crash {
+                return Err(RequestError::Start(format!(
+                    "LSP server '{name}' crashed and is not restarted (restartOnCrash is false)"
+                )));
+            }
             if state.crashes > self.config.max_restarts {
                 return Err(RequestError::Start(format!(
                     "LSP server '{name}' exceeded max crash recovery attempts ({})",

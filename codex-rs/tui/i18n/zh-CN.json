@@ -3511,7 +3511,11 @@
     "✓ Amazon Bedrock configured": "✓ 已配置 Amazon Bedrock",
     "✓ Custom provider configured": "✓ 已配置自定义提供方",
     "✓ Google Cloud Vertex AI configured": "✓ 已配置 Google Cloud Vertex AI",
-    "✓ Signed in with your ChatGPT account": "✓ 已使用你的 ChatGPT 账户登录"
+    "✓ Signed in with your ChatGPT account": "✓ 已使用你的 ChatGPT 账户登录",
+    "Found {issues} new diagnostic issue in {files} file": "在 { $files } 个文件中发现 { $issues } 个新的诊断问题",
+    "Found {issues} new diagnostic issue in {files} files": "在 { $files } 个文件中发现 { $issues } 个新的诊断问题",
+    "Found {issues} new diagnostic issues in {files} file": "在 { $files } 个文件中发现 { $issues } 个新的诊断问题",
+    "Found {issues} new diagnostic issues in {files} files": "在 { $files } 个文件中发现 { $issues } 个新的诊断问题"
   },
   "contexts": {
     "accept-cancel-hint": {

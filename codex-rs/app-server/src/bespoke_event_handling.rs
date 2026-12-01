@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; reported language server diagnostics
 
 use crate::notification_media::without_notification_media;
 use crate::outgoing_message::ClientRequestResult;
@@ -35,6 +35,7 @@ use codex_app_server_protocol::FileChangeRequestApprovalParams;
 use codex_app_server_protocol::FileChangeRequestApprovalResponse;
 use codex_app_server_protocol::GrantedPermissionProfile as V2GrantedPermissionProfile;
 use codex_app_server_protocol::GuardianWarningNotification;
+use codex_app_server_protocol::LspDiagnosticsNotification;
 use codex_app_server_protocol::HookCompletedNotification;
 use codex_app_server_protocol::HookStartedNotification;
 use codex_app_server_protocol::ItemCompletedNotification;
@@ -306,6 +307,17 @@ pub(crate) async fn apply_bespoke_event_handling(
             };
             outgoing
                 .send_server_notification(ServerNotification::Warning(notification))
+                .await;
+        }
+        EventMsg::LspDiagnostics(event) => {
+            let notification = LspDiagnosticsNotification {
+                thread_id: conversation_id.to_string(),
+                issue_count: event.issue_count,
+                file_count: event.file_count,
+                summary: event.summary,
+            };
+            outgoing
+                .send_server_notification(ServerNotification::LspDiagnostics(notification))
                 .await;
         }
         EventMsg::GuardianWarning(warning_event) => {

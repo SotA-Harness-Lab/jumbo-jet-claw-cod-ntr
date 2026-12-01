@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "What the language servers reported was added to the conversation before a request to the model, as Claude Code's diagnostics reminder (shown there as `Found N new diagnostic issues`).",
+  "properties": {
+    "fileCount": {
+      "description": "In how many files.",
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "issueCount": {
+      "description": "How many diagnostics were added.",
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "summary": {
+      "description": "The diagnostics as the model got them, file by file.",
+      "type": "string"
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "fileCount",
+    "issueCount",
+    "summary",
+    "threadId"
+  ],
+  "title": "LspDiagnosticsNotification",
+  "type": "object"
+}

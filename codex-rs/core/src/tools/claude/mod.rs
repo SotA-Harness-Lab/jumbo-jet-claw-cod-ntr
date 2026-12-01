@@ -169,6 +169,16 @@ impl<'a> ToolSwap<'a> {
         self.registry.add(runtime);
     }
 
+    /// Adds a tool shown to the model as `exposure` says, such as one found through tool
+    /// search.
+    pub(crate) fn add_with_exposure(
+        &mut self,
+        runtime: impl CoreToolRuntime + 'static,
+        exposure: crate::tools::registry::ToolExposure,
+    ) {
+        self.registry.add_with_exposure(runtime, exposure);
+    }
+
     /// Whether the model is offered the tool `name`, such as a Claude tool registered
     /// before the swap.
     pub(crate) fn offers(&self, name: &str) -> bool {
@@ -194,22 +204,12 @@ pub(crate) async fn record_after_post_tool_use(invocation: &ToolInvocation) {
     }
 }
 
-/// Run after every tool call, once its `PostToolUse` hooks are done: tells the language
-/// servers of the files the call changed (`Write` or `Edit` with the Claude tool set on,
-/// Codex's `apply_patch` with it off), and adds to the conversation what the servers have
-/// reported since (see `lsp::after_tool_call`).
-pub(crate) async fn after_tool_call(invocation: &ToolInvocation) {
-    let edited = if !invocation.tool_name.is_default_namespace() {
+/// Run after every tool call: with the Claude tool set off, tells the language servers of
+/// the files an `apply_patch` call changed, as `Write` and `Edit` tell theirs when they write
+/// (see `lsp::after_tool_call`).
+pub(crate) fn after_tool_call(invocation: &ToolInvocation) {
+    let edited = if !invocation.tool_name.is_default_namespace() || enabled(&invocation.turn) {
         Vec::new()
-    } else if enabled(&invocation.turn) {
-        match &invocation.payload {
-            ToolPayload::Function { arguments } => {
-                written_file_path(&invocation.tool_name.name, arguments)
-                    .into_iter()
-                    .collect()
-            }
-            _ => Vec::new(),
-        }
     } else if invocation.tool_name.name == "apply_patch" {
         match &invocation.payload {
             ToolPayload::Custom { input } => codex_claude_compat::tools::patch::patched_paths(input),
@@ -227,8 +227,10 @@ pub(crate) async fn after_tool_call(invocation: &ToolInvocation) {
     } else {
         Vec::new()
     };
-    lsp::after_tool_call(invocation, &edited).await;
+    lsp::after_tool_call(invocation, &edited);
 }
+
+pub(crate) use lsp::record_diagnostics as record_lsp_diagnostics;
 
 /// The `file_path` of a `Write` or `Edit` call, from its arguments.
 fn written_file_path(tool: &str, arguments: &str) -> Option<String> {

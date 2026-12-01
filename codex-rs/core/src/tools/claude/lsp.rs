@@ -17,9 +17,9 @@
 //!
 //! As in Claude Code, the model is also told what a server reports about a file after an
 //! edit of it: `Write` and `Edit` (Codex's `apply_patch` with the Claude tool set off) tell
-//! the file's server of the edit, and what the servers
-//! have reported since is added to the conversation after the next tool call (see
-//! [`after_tool_call`]).
+//! the file's server of the edit ([`file_edited`]), and the turn loop adds what the servers
+//! have reported to the conversation before each request to the model
+//! ([`record_diagnostics`]).
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -37,9 +37,14 @@ use codex_claude_compat::tools::LSP;
 use codex_claude_compat::tools::lsp;
 use codex_claude_compat::tools::lsp::LspInput;
 use codex_claude_compat::tools::lsp::LspResult;
+use codex_protocol::openai_models::ConfigShellToolType;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::LspDiagnosticsEvent;
+use codex_protocol::protocol::SessionSource;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
+use codex_tools::ToolSearchInfo;
 use codex_tools::ToolSpec;
 use serde_json::Value;
 use serde_json::json;
@@ -52,30 +57,44 @@ use super::files::FileTarget;
 use super::output::ClaudeToolOutput;
 use super::parse_claude_arguments;
 use super::rejected;
+use crate::context::ContextualUserFragment;
+use crate::context::LspDiagnostics;
 use crate::function_tool::FunctionCallError;
+use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::registry::CoreToolRuntime;
+use crate::tools::registry::ToolExposure;
 use crate::tools::registry::ToolExecutor;
 
 /// Offers `LSP` when a plugin in use declares a language server, as Claude Code keeps the
 /// tool inactive until one is installed, with the Claude tool set on or off. It replaces no
-/// Codex tool.
+/// Codex tool. Like Claude Code's, the tool is deferred: found through tool search when the
+/// model has it, and offered directly otherwise, as Claude Code loads deferred tools when
+/// its tool search is off.
 pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
     let servers = declared_servers(turn_context);
-    if !servers.is_empty() {
-        swap.add(LspHandler { servers });
+    if servers.is_empty() {
+        return;
     }
+    let exposure = if turn_context.model_info().supports_search_tool
+        && swap.allows(codex_tools::TOOL_SEARCH_TOOL_NAME)
+    {
+        ToolExposure::Deferred
+    } else {
+        ToolExposure::Direct
+    };
+    swap.add_with_exposure(LspHandler, exposure);
 }
 
 /// The language servers of the plugins in use, read once for each set of plugins: the
 /// tools are set up for every turn, and the declarations change only with the plugins.
 fn declared_servers(turn_context: &TurnContext) -> Arc<Vec<LspServerConfig>> {
-    static DECLARED: LazyLock<Mutex<HashMap<Vec<PathBuf>, Arc<Vec<LspServerConfig>>>>> =
-        LazyLock::new(Mutex::default);
+    type Declared = HashMap<Vec<PathBuf>, Arc<Vec<LspServerConfig>>>;
+    static DECLARED: LazyLock<Mutex<Declared>> = LazyLock::new(Mutex::default);
     let roots: Vec<PathBuf> = turn_context
         .config
         .claude_plugins
@@ -102,13 +121,19 @@ fn declared_servers(turn_context: &TurnContext) -> Arc<Vec<LspServerConfig>> {
     servers
 }
 
-/// The servers running for a workspace, shared by the sessions working in it (a session and
-/// its subagents), and ended when the last of them ends.
-fn manager_for(workspace: &Path, servers: &Arc<Vec<LspServerConfig>>) -> Arc<LspManager> {
-    static MANAGERS: LazyLock<Mutex<HashMap<(PathBuf, usize), Weak<LspManager>>>> =
-        LazyLock::new(Mutex::default);
+/// The servers of a session and its subagents (one tree of agents) in a workspace, as Claude
+/// Code has one set for its process: another session in the same workspace has its own, and
+/// is not told what this one's edits brought up. They are ended when the last session of the
+/// tree lets go.
+fn manager_for(
+    tree: uuid::Uuid,
+    workspace: &Path,
+    servers: &Arc<Vec<LspServerConfig>>,
+) -> Arc<LspManager> {
+    type Managers = HashMap<(uuid::Uuid, PathBuf, usize), Weak<LspManager>>;
+    static MANAGERS: LazyLock<Mutex<Managers>> = LazyLock::new(Mutex::default);
     // The declarations are one allocation for each set of plugins (see `declared_servers`).
-    let key = (workspace.to_path_buf(), Arc::as_ptr(servers) as usize);
+    let key = (tree, workspace.to_path_buf(), Arc::as_ptr(servers) as usize);
     let mut managers = MANAGERS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -124,65 +149,111 @@ fn manager_for(workspace: &Path, servers: &Arc<Vec<LspServerConfig>>) -> Arc<Lsp
     manager
 }
 
-/// The session's hold on its workspace's servers.
+/// The session's hold on its workspace's servers. The last session to let go shuts them
+/// down, as Claude Code shuts its servers down when it exits.
 struct SessionServers(Arc<LspManager>);
 
+impl Drop for SessionServers {
+    fn drop(&mut self) {
+        // The registry of managers holds them weakly: this is the last hold.
+        if Arc::strong_count(&self.0) == 1
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let manager = Arc::clone(&self.0);
+            runtime.spawn(async move { manager.shutdown().await });
+        }
+    }
+}
+
 /// The servers of the session's working directory, held by the session from its first use
-/// of them.
-fn session_servers(
-    invocation: &ToolInvocation,
-    servers: &Arc<Vec<LspServerConfig>>,
-) -> Arc<LspManager> {
-    let workspace = invocation.turn.config.cwd.as_path();
-    let held = invocation
-        .session
+/// of them; `None` when no plugin in use declares a server.
+fn session_servers(session: &Session, turn_context: &TurnContext) -> Option<Arc<LspManager>> {
+    let servers = declared_servers(turn_context);
+    if servers.is_empty() {
+        return None;
+    }
+    let workspace = turn_context.config.cwd.as_path();
+    let tree = session.services.local_agent_runtime.tree_id();
+    let held = session
         .services
         .session_extension_data
-        .get_or_init::<SessionServers>(|| SessionServers(manager_for(workspace, servers)));
-    Arc::clone(&held.0)
+        .get_or_init::<SessionServers>(|| SessionServers(manager_for(tree, workspace, &servers)));
+    Some(Arc::clone(&held.0))
 }
 
-/// Run after every call of a Claude tool, once its `PostToolUse` hooks are done (a hook may
-/// have formatted the file). `edited` holds the files the call changed (the `file_path` of
-/// a `Write` or `Edit` call, the files of an `apply_patch` call): each file's server is told
-/// of the edit, in the background, since a server may take long to
-/// start. Then what the servers reported since the last call is added to the conversation in
-/// Claude Code's words. A report usually comes after the edit's own result has gone to the
-/// model, so the model is told of it after its next tool call, as Claude Code tells it with
-/// the next request.
-pub(super) async fn after_tool_call(invocation: &ToolInvocation, edited: &[String]) {
-    let servers = declared_servers(&invocation.turn);
-    if servers.is_empty() {
+/// Tells the language server of `file_path` that a tool changed the file: it is started if
+/// need be and sent the file as it now is, and what was told about the file before is told
+/// again if the server still reports it. Run in the background, as Claude Code does not wait
+/// for the server: a server may take long to start. `Write` and `Edit` call it as soon as
+/// they have written, before their `PostToolUse` hooks, as Claude Code's do.
+pub(super) fn file_edited(invocation: &ToolInvocation, file_path: &str) {
+    let Some(manager) = session_servers(&invocation.session, &invocation.turn) else {
+        return;
+    };
+    let Ok(target) = FileTarget::resolve(invocation, file_path) else {
+        return;
+    };
+    if target.environment.environment().is_remote() {
         return;
     }
-    let manager = session_servers(invocation, &servers);
+    let path = PathBuf::from(target.native_path());
+    tokio::spawn(async move { manager.file_edited(&path).await });
+}
+
+/// Run after every tool call: the files of an `apply_patch` call (the Claude tool set off)
+/// are told to their servers, as `Write` and `Edit` tell theirs.
+pub(super) fn after_tool_call(invocation: &ToolInvocation, edited: &[String]) {
     for file_path in edited {
-        let Ok(target) = FileTarget::resolve(invocation, file_path) else {
-            continue;
-        };
-        if target.environment.environment().is_remote() {
-            continue;
-        }
-        let path = PathBuf::from(target.native_path());
-        let manager = Arc::clone(&manager);
-        tokio::spawn(async move { manager.file_edited(&path).await });
-    }
-    if let Some(summary) = manager.take_diagnostics() {
-        let text = format!(
-            "<new-diagnostics>The following new diagnostic issues were detected:\n\n{summary}</new-diagnostics>"
-        );
-        crate::hook_runtime::record_additional_contexts(
-            &invocation.session,
-            &invocation.turn,
-            vec![codex_hooks::HookContext::harness(text)],
-        )
-        .await;
+        file_edited(invocation, file_path);
     }
 }
 
-struct LspHandler {
-    servers: Arc<Vec<LspServerConfig>>,
+/// Before each request to the model, as Claude Code gathers its attachments before each
+/// request of its loop (after a turn's input, and after each round of tool results): what the
+/// language servers reported that the model was not told yet is added to the conversation as
+/// Claude Code's diagnostics reminder. Nothing is waited for: a report that has not come yet
+/// is told before a later request. As in Claude Code, only the main session is told (a
+/// subagent's edits are reported to it), and only when the model has a shell to act on them.
+pub(crate) async fn record_diagnostics(session: &Session, turn_context: &TurnContext) {
+    if matches!(turn_context.session_source, SessionSource::SubAgent(_))
+        || matches!(
+            turn_context.model_info().shell_type,
+            ConfigShellToolType::Disabled
+        )
+    {
+        return;
+    }
+    let Some(manager) = session_servers(session, turn_context) else {
+        return;
+    };
+    let Some(report) = manager.take_diagnostics() else {
+        return;
+    };
+    let item = ContextualUserFragment::into(LspDiagnostics {
+        summary: report.summary.clone(),
+    });
+    session
+        .record_conversation_items(
+            turn_context,
+            turn_context.model_info(),
+            std::slice::from_ref(&item),
+        )
+        .await;
+    // The user is shown that the model was told, as Claude Code shows `Found N new diagnostic
+    // issues`.
+    session
+        .send_event(
+            turn_context,
+            EventMsg::LspDiagnostics(LspDiagnosticsEvent {
+                issue_count: u32::try_from(report.issues).unwrap_or(u32::MAX),
+                file_count: u32::try_from(report.files).unwrap_or(u32::MAX),
+                summary: report.summary,
+            }),
+        )
+        .await;
 }
+
+struct LspHandler;
 
 impl ToolExecutor<ToolInvocation> for LspHandler {
     fn tool_name(&self) -> ToolName {
@@ -236,6 +307,15 @@ impl ToolExecutor<ToolInvocation> for LspHandler {
         true
     }
 
+    /// What tool search finds it by: Claude Code's search hint for it.
+    fn search_info(&self) -> Option<ToolSearchInfo> {
+        ToolSearchInfo::from_spec(
+            "LSP code intelligence (definitions, references, symbols, hover)".to_string(),
+            self.spec(),
+            /*source_info*/ None,
+        )
+    }
+
     fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
     where
         ToolInvocation: 'a,
@@ -282,7 +362,9 @@ impl LspHandler {
         let _permission =
             check_permission(&invocation, LSP, PermissionInput::ReadPath(&path)).await?;
 
-        let servers = session_servers(&invocation, &self.servers);
+        let Some(servers) = session_servers(&invocation.session, &invocation.turn) else {
+            return Err(failed("No LSP server is declared by the plugins in use."));
+        };
         let cwd = target.cwd_display();
         // A server may take long to start or to answer: the user's interrupt ends the wait
         // (the request is then cancelled at the server).

@@ -66,7 +66,13 @@ pub struct LspServerConfig {
     pub workspace_folder: Option<String>,
     pub startup_timeout: Option<Duration>,
     pub request_timeout: Duration,
+    /// Whether a server that ended on its own is started again (Claude Code's default).
+    pub restart_on_crash: bool,
+    /// How often a server that ended on its own is started again before it is given up.
     pub max_restarts: u32,
+    /// How long a server may take to shut down when asked before it is killed; no limit
+    /// when `None`, as in Claude Code.
+    pub shutdown_timeout: Option<Duration>,
     /// Whether the model is told what the server reports about a file after an edit.
     pub diagnostics: bool,
 }
@@ -370,6 +376,11 @@ fn resolve(
         workspace_folder: text("workspaceFolder").map(fill).transpose()?,
         startup_timeout: millis("startupTimeout"),
         request_timeout: millis("requestTimeout").unwrap_or(DEFAULT_REQUEST_TIMEOUT),
+        restart_on_crash: settings
+            .get("restartOnCrash")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        shutdown_timeout: millis("shutdownTimeout"),
         max_restarts: settings
             .get("maxRestarts")
             .and_then(Value::as_u64)

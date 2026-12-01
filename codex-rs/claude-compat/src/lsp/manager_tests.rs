@@ -43,6 +43,8 @@ while True:
     message = read()
     if message is None:
         break
+    if message.get("method") == "exit":
+        sys.exit(0)
     method, params = message.get("method"), message.get("params") or {}
     if "id" not in message:
         document = params.get("textDocument", {})
@@ -58,6 +60,10 @@ while True:
         continue
     if method == "test/exit":
         sys.exit(3)
+    if method == "shutdown":
+        open(sys.argv[1], "w").write("shut down")
+        send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+        continue
     if method == "test/flaky":
         tries += 1
         if tries < 3:
@@ -82,7 +88,7 @@ fn python3() -> Option<PathBuf> {
 
 struct Fixture {
     dir: tempfile::TempDir,
-    manager: LspManager,
+    manager: Arc<LspManager>,
 }
 
 impl Fixture {
@@ -95,7 +101,10 @@ impl Fixture {
         let config = LspServerConfig {
             name: "plugin:p:fake".to_string(),
             command: python.to_string_lossy().into_owned(),
-            args: vec![script.to_string_lossy().into_owned()],
+            args: vec![
+                script.to_string_lossy().into_owned(),
+                dir.path().join("shutdown").to_string_lossy().into_owned(),
+            ],
             extension_to_language: BTreeMap::from([(".x".to_string(), "xlang".to_string())]),
             env: Vec::new(),
             initialization_options: json!({}),
@@ -104,9 +113,11 @@ impl Fixture {
             startup_timeout: Some(Duration::from_secs(30)),
             request_timeout: Duration::from_secs(30),
             max_restarts,
+            restart_on_crash: true,
+            shutdown_timeout: None,
             diagnostics: true,
         };
-        let manager = LspManager::new(vec![config], dir.path().to_path_buf());
+        let manager = Arc::new(LspManager::new(vec![config], dir.path().to_path_buf()));
         Self { dir, manager }
     }
 
@@ -232,6 +243,8 @@ async fn files_without_a_server_and_servers_that_are_not_installed() {
         startup_timeout: None,
         request_timeout: Duration::from_secs(1),
         max_restarts: 3,
+        restart_on_crash: true,
+        shutdown_timeout: None,
         diagnostics: true,
     };
     let manager = LspManager::new(vec![config], dir.path().to_path_buf());
@@ -274,7 +287,7 @@ async fn an_edited_file_is_sent_and_what_the_server_reports_is_kept() {
     );
     // The answer came after the report, on the same stream.
     assert_eq!(
-        fixture.manager.take_diagnostics().as_deref(),
+        fixture.manager.take_diagnostics().map(|report| report.summary).as_deref(),
         Some("a.x:\n  ⚠ [Line 1:1] seen one")
     );
     assert_eq!(fixture.manager.take_diagnostics(), None);
@@ -283,7 +296,38 @@ async fn an_edited_file_is_sent_and_what_the_server_reports_is_kept() {
     fixture.manager.file_edited(&fixture.file()).await;
     fixture.ask("test/seen").await.expect("answered");
     assert_eq!(
-        fixture.manager.take_diagnostics().as_deref(),
+        fixture.manager.take_diagnostics().map(|report| report.summary).as_deref(),
         Some("a.x:\n  ⚠ [Line 1:1] seen two, longer")
     );
+}
+
+#[tokio::test]
+async fn a_crashed_server_stays_down_without_restart_on_crash_and_shutdown_asks_first() {
+    let Some(python) = python3() else {
+        return;
+    };
+    let mut fixture = Fixture::new(&python, 3);
+    Arc::get_mut(&mut fixture.manager)
+        .expect("only holder")
+        .servers[0]
+        .config
+        .restart_on_crash = false;
+    assert!(fixture.ask("test/exit").await.is_err());
+    assert_eq!(
+        fixture.ask("test/seen").await,
+        Err(RequestError::Start(
+            "LSP server 'plugin:p:fake' crashed and is not restarted (restartOnCrash is false)"
+                .to_string()
+        ))
+    );
+
+    let fixture = Fixture::new(&python, 3);
+    assert!(fixture.ask("test/seen").await.is_ok());
+    fixture.manager.shutdown().await;
+    assert_eq!(
+        std::fs::read_to_string(fixture.dir.path().join("shutdown")).ok().as_deref(),
+        Some("shut down")
+    );
+    // Shut down, a server is started again by the next call.
+    assert!(fixture.ask("test/seen").await.is_ok());
 }

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: showed language server diagnostics
+
 //! Thread targeting helpers for app-server requests and notifications.
 
 use codex_app_server_protocol::ServerNotification;
@@ -187,6 +192,7 @@ pub(super) fn server_notification_thread_target(
         }
         ServerNotification::Warning(notification) => notification.thread_id.as_deref(),
         ServerNotification::GuardianWarning(notification) => Some(notification.thread_id.as_str()),
+        ServerNotification::LspDiagnostics(notification) => Some(notification.thread_id.as_str()),
         ServerNotification::McpServerOauthLoginCompleted(notification) => {
             match notification.thread_id.as_deref() {
                 Some(thread_id) => Some(thread_id),
