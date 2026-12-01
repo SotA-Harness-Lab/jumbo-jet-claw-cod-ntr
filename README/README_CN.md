@@ -112,6 +112,15 @@ cargo build --release -p codex-code-mode-host
 
 从源码构建的版本没有后台服务的安装包：启动 TUI 时用 `jjcn --no-daemon`。
 
+Linux 的程序包也可以在容器里编译，只需要 podman 或 docker，在 Linux 或 macOS 上都行（macOS 上要先开着引擎的虚拟机，`podman machine start`）：
+
+```shell
+scripts/build-linux-package.sh
+ln -s codex-rs/target/linux-<ARCH>/package/bin/codex ~/.local/bin/ccn
+```
+
+`<ARCH>` 是 `x86_64` 或 `aarch64`，默认取本机的；其它选项（架构、`--profile release`、编译和程序包放在哪）见 `--help`。
+
 要用 Claude Code 的工具集，新建 `~/.codex/ccn-config.toml`：
 
 ```toml

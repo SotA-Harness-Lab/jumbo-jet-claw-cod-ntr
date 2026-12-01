@@ -159,6 +159,17 @@ described in [Codex's authentication docs](https://developers.openai.com/codex/a
 
 A build from source has no background server package: start the TUI with `jjcn --no-daemon`.
 
+The Linux package can also be built in a container, with podman or docker and nothing else installed,
+from Linux or from macOS (where the engine's virtual machine has to be running, `podman machine start`):
+
+```shell
+scripts/build-linux-package.sh
+ln -s codex-rs/target/linux-<ARCH>/package/bin/codex ~/.local/bin/ccn
+```
+
+`<ARCH>` is `x86_64` or `aarch64`, the machine's by default; `--help` lists the options (the architecture,
+`--profile release`, where the build and the package go).
+
 To use Claude Code's tool set, create `~/.codex/ccn-config.toml`:
 
 ```toml

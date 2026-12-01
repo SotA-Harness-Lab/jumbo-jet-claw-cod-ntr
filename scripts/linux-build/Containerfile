@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+
+# The Linux build environment of scripts/build-linux-package.sh: the system libraries the
+# workspace links against and the Rust toolchain codex-rs/rust-toolchain.toml names,
+# installed where any user of the container can read it.
+FROM docker.io/library/ubuntu:24.04
+ARG RUST_TOOLCHAIN
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential clang libclang-dev cmake pkg-config git curl ca-certificates python3 \
+      libssl-dev libcap-dev libasound2-dev \
+    && rm -rf /var/lib/apt/lists/*
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+RUN test -n "$RUST_TOOLCHAIN" \
+    && curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal \
+         --default-toolchain "$RUST_TOOLCHAIN" -c clippy -c rustfmt -c rust-src \
+    && chmod -R a+rX /usr/local/rustup /usr/local/cargo
