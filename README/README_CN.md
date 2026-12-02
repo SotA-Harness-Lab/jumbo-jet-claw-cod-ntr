@@ -108,7 +108,7 @@ cargo build --release -p codex-code-mode-host
 
 ## 用法
 
-在项目里运行 `jjcn`。登录方式和 Codex 一样：选 **Sign in with ChatGPT**，或者按 [Codex 的登录文档](https://developers.openai.com/codex/auth#sign-in-with-an-api-key) 配置 API key。
+在项目里运行 `jjcn`。登录方式和 Codex 一样，并且和它共用同一份登录：选 **Sign in with ChatGPT**，或者按 [Authentication](../docs/authentication.md) 配置 API key。[Getting started](../docs/getting-started.md) 讲第一次运行和界面的用法。
 
 和 Claude Code 一样，会话在 TUI 里运行，关掉 TUI 就结束。`jjcn --daemon` 改为在共享的后台服务里运行（没在运行就先启动它），关掉 TUI 后工作还会继续；这需要下面编出的程序包，`jjcn agents` 列出后台服务里的会话。
 
@@ -130,12 +130,21 @@ tools = true
 
 ## 文档
 
-- [**jjcn refinements**](../docs/jjcn.md)
-- [**Claude Code compatibility**](../docs/claude-compat.md)
+文档自成一体：jjcn 从 Codex 和 ClawCod NTR 沿用的部分和它新增的部分都写在里面，不需要对照着 Codex 的官方文档看。文档正文是英文。
+
+- [**Getting started**](../docs/getting-started.md)：第一次运行、终端界面、命令行
+- [**jjcn refinements**](../docs/jjcn.md)：jjcn 对 harness 本身的改动
+- [**Permission modes**](../docs/permissions.md)：权限模式
 - [**Prompts**](../prompts/README.md)：程序发给模型的全部提示词，一个文件一段，编译时嵌入
-- [**Codex Documentation**](https://developers.openai.com/codex)
+- [**Installing & building**](../docs/install.md)：安装与构建
+- [**Authentication**](../docs/authentication.md)：登录
+- [**Configuration**](../docs/config.md) 和 [**example configuration**](../docs/example-config.md)：配置与示例
+- [**The sandbox and approvals**](../docs/sandbox.md) 和 [**command rules**](../docs/execpolicy.md)：沙箱、审批与命令规则
+- [**Non-interactive mode**](../docs/exec.md)：在脚本和 CI 里用 `jjcn exec`
+- [**Instruction files**](../docs/agents_md.md)：`AGENTS.md` 与 `CLAUDE.md`
+- [**Skills**](../docs/skills.md) 和 [**slash commands**](../docs/slash_commands.md)
+- [**Claude Code compatibility**](../docs/claude-compat.md)：Claude Code 的每项功能在这里怎么处理
 - [**Contributing**](../docs/contributing.md)
-- [**Installing & building**](../docs/install.md)
 - [**Open source fund**](../docs/open-source-fund.md)
 
 ## 免责声明

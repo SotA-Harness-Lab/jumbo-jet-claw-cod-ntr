@@ -157,8 +157,9 @@ cargo build --release -p codex-code-mode-host
 
 ## Usage
 
-Run `jjcn` in a project. It signs in like Codex: choose **Sign in with ChatGPT**, or set up an API key as
-described in [Codex's authentication docs](https://developers.openai.com/codex/auth#sign-in-with-an-api-key).
+Run `jjcn` in a project. It signs in like Codex, and shares the sign-in with it: choose **Sign in with
+ChatGPT**, or set up an API key as described in [Authentication](./docs/authentication.md).
+[Getting started](./docs/getting-started.md) walks through the first run and the interface.
 
 As in Claude Code, a session runs inside the TUI and ends when it is closed. `jjcn --daemon` runs it in a
 shared background server instead, started if it is not running, so that work goes on after the TUI is closed;
@@ -184,14 +185,25 @@ tools = true
 
 ## Docs
 
-- [**jjcn refinements**](./docs/jjcn.md)
+The documentation is complete in itself: it covers what jjcn takes over from Codex and from
+ClawCod NTR as well as what it adds, so there is no need to read their documentation beside it.
+
+- [**Getting started**](./docs/getting-started.md): the first run, the terminal interface, the
+  command line
+- [**jjcn refinements**](./docs/jjcn.md): what jjcn adds to the harness itself
 - [**Permission modes**](./docs/permissions.md)
-- [**Claude Code compatibility**](./docs/claude-compat.md)
 - [**Prompts**](./prompts/README.md): every prompt the program sends a model, one file each,
   built into the binary
-- [**Codex Documentation**](https://developers.openai.com/codex)
-- [**Contributing**](./docs/contributing.md)
 - [**Installing & building**](./docs/install.md)
+- [**Authentication**](./docs/authentication.md)
+- [**Configuration**](./docs/config.md) and an [**example configuration**](./docs/example-config.md)
+- [**The sandbox and approvals**](./docs/sandbox.md) and [**command rules**](./docs/execpolicy.md)
+- [**Non-interactive mode**](./docs/exec.md): `ccn exec` in scripts and CI
+- [**Instruction files**](./docs/agents_md.md): `AGENTS.md` and `CLAUDE.md`
+- [**Skills**](./docs/skills.md) and [**slash commands**](./docs/slash_commands.md)
+- [**Claude Code compatibility**](./docs/claude-compat.md): every Claude Code feature and how it
+  is treated here
+- [**Contributing**](./docs/contributing.md)
 - [**Open source fund**](./docs/open-source-fund.md)
 
 ## Disclaimer
