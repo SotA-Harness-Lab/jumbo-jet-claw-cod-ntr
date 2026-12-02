@@ -223,7 +223,7 @@ Press `?` in an empty input box for the list as it is on your machine.
 | Tab | Queue the message while jjcn is working |
 | Ctrl+J | New line |
 | Esc | Stop the current turn |
-| Esc Esc | Go back to an earlier message and edit it (with an empty input box). The files the agent changed since can be put back too: see [jjcn refinements](./jjcn.md#rewinding-puts-the-files-back) |
+| Esc Esc | Go back to an earlier message and edit it (with an empty input box). The files the agent changed since can be put back too: see [Rewinding](./rewind.md) |
 | Ctrl+C | Stop the current turn; quit when jjcn is idle |
 | Ctrl+D | Quit (with an empty input box) |
 | Up, Down | Go through your earlier messages |

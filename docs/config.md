@@ -898,8 +898,11 @@ haiku = "<CODEX_MODEL>"
 
 ### `[harness]`
 
-How the agent itself works. Each key is described where the feature is: the first seven in
-[jjcn refinements](./jjcn.md), and `unsandboxed_commands` in
+How the agent itself works. Each key is described where the feature is:
+`output_limit_continuations`, `continue_unfinished` and `unfinished_judge` in
+[Turns that finish their work](./turns.md); `background_on_timeout`, `spill_long_output` and
+`background_tools` in [Long-running commands and background work](./long-running-work.md);
+`file_checkpoints` in [Rewinding](./rewind.md); and `unsandboxed_commands` in
 [The sandbox and approvals](./sandbox.md#when-the-sandbox-stops-a-command).
 
 ### `[ui]`
