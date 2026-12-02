@@ -65,8 +65,9 @@ Then start a new ccn session. Rules files are read when a session starts.
 Three things decide what happens to a command:
 
 - The **sandbox** limits what a running command can touch. See [sandbox.md](./sandbox.md).
-- The **approval policy** (`approval_policy` in `config.toml`: `untrusted`, `on-request`, `never`,
-  or a granular setting) says when ccn may ask you.
+- The **approval policy** (`approval_policy` in `config.toml`: `on-request`, `never`, or a
+  granular setting; a folder marked untrusted gets `untrusted`, which cannot be set by hand)
+  says when ccn may ask you.
 - **Command rules** give an answer for specific commands, before the approval policy's general
   answer is used.
 

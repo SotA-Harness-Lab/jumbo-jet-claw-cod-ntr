@@ -106,7 +106,7 @@ cargo build --release -p codex-code-mode-host
 
 ## 用法
 
-在项目里运行 `ccn`。登录方式和 Codex 一样：选 **Sign in with ChatGPT**，或者按 [Codex 的登录文档](https://developers.openai.com/codex/auth#sign-in-with-an-api-key) 配置 API key。
+在项目里运行 `ccn`。登录方式和 Codex 一样，并且和它共用同一份登录：选 **Sign in with ChatGPT**，或者按 [Authentication](../docs/authentication.md) 配置 API key。[Getting started](../docs/getting-started.md) 讲第一次运行和界面的用法。
 
 和 Codex 一样，`ccn` 把会话放在自己的后台服务里运行，关掉 TUI 后工作还能继续；这个服务和 Codex 的分开（`~/.codex/ccn-app-server-daemon`）。后台服务要从完整的程序包安装，单个可执行文件不行，所以先打包，再把包里的入口放到 `PATH` 上：
 
@@ -137,10 +137,18 @@ tools = true
 
 ## 文档
 
-- [**Claude Code compatibility**](../docs/claude-compat.md)
-- [**Codex Documentation**](https://developers.openai.com/codex)
+文档自成一体：ClawCod NTR 从 Codex 沿用的部分和它新增的部分都写在里面，不需要对照着 Codex 的官方文档看。文档正文是英文。
+
+- [**Getting started**](../docs/getting-started.md)：第一次运行、终端界面、命令行
+- [**Installing & building**](../docs/install.md)：安装与构建
+- [**Authentication**](../docs/authentication.md)：登录
+- [**Configuration**](../docs/config.md) 和 [**example configuration**](../docs/example-config.md)：配置与示例
+- [**The sandbox and approvals**](../docs/sandbox.md) 和 [**command rules**](../docs/execpolicy.md)：沙箱、审批与命令规则
+- [**Non-interactive mode**](../docs/exec.md)：在脚本和 CI 里用 `ccn exec`
+- [**Instruction files**](../docs/agents_md.md)：`AGENTS.md` 与 `CLAUDE.md`
+- [**Skills**](../docs/skills.md) 和 [**slash commands**](../docs/slash_commands.md)
+- [**Claude Code compatibility**](../docs/claude-compat.md)：Claude Code 的每项功能在这里怎么处理
 - [**Contributing**](../docs/contributing.md)
-- [**Installing & building**](../docs/install.md)
 - [**Open source fund**](../docs/open-source-fund.md)
 
 ## 免责声明
