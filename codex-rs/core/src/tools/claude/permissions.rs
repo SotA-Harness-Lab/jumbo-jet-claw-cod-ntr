@@ -13,7 +13,8 @@
 //!   ask about runs without asking, outside the sandbox where it asks to leave it (Bash's
 //!   `dangerouslyDisableSandbox`). MCP calls skip their approval.
 //! - Ask: for a tool Codex asks about, the orchestrator asks even where Codex would not,
-//!   with the rule as the reason and no approval remembered for later calls. A tool Codex
+//!   with the rule as the reason and no approval remembered for later calls, and asks the
+//!   user, also where approvals are reviewed automatically. A tool Codex
 //!   never asks about (`Read`, `Glob`, `Grep`, `WebFetch`, MCP tools, ...) asks here, with
 //!   Codex's approval prompt. When the approval policy cannot ask (`never`), it is denied,
 //!   as Claude Code denies what it cannot ask about in a non-interactive session; in Full
@@ -645,9 +646,10 @@ pub(crate) fn apply_rule_decision(
                 Some(rejection) => ExecApprovalRequirement::Forbidden {
                     reason: format!("{reason} {rejection}"),
                 },
-                None => ExecApprovalRequirement::NeedsApproval {
+                // The rule is the user's, and so is the answer: the automatic reviewer is
+                // not asked in the user's place.
+                None => ExecApprovalRequirement::NeedsHumanApproval {
                     reason: Some(reason),
-                    proposed_execpolicy_amendment: None,
                 },
             }
         }
