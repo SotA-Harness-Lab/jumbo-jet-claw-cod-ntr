@@ -38,6 +38,9 @@ What it adds so far, each described in [jjcn refinements](./docs/jjcn.md):
   too long for the model is kept in a file it can read.
 - `Monitor` tells the model what a long-running command writes; `CronCreate`, `CronList` and
   `CronDelete` let it schedule prompts for itself.
+- Permission modes that leave the user's own rules standing: Full Access runs what was Codex's
+  caution, "Approve for me" has a model decide what leaves the sandbox, `sudo` and the GPU work
+  with the sandbox on (see [Permission modes](./docs/permissions.md)).
 - Every prompt, Codex's own included, is a file under [`prompts/`](./prompts/README.md),
   built into the program, so all of them can be read and edited in one place.
 - Rewinding to an earlier prompt can put back the files the agent's edits changed since.
@@ -182,6 +185,7 @@ tools = true
 ## Docs
 
 - [**jjcn refinements**](./docs/jjcn.md)
+- [**Permission modes**](./docs/permissions.md)
 - [**Claude Code compatibility**](./docs/claude-compat.md)
 - [**Prompts**](./prompts/README.md): every prompt the program sends a model, one file each,
   built into the binary

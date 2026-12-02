@@ -244,82 +244,14 @@ file_checkpoints = false
 
 ## Permissions: Full Access, automatic review and the sandbox
 
-Three ways to run, by how much is asked of the user:
+Described in a document of its own, [Permission modes](./permissions.md). In short:
 
-| Mode | Sandbox | Who decides what would be asked |
-| --- | --- | --- |
-| Ask for approval | on | the user |
-| Approve for me (`--approve-for-me`, or `/permissions`) | on | a reviewer model; the user after repeated denials |
-| Full Access (`--dangerously-bypass-approvals-and-sandbox`, or `/permissions`) | off | nobody: it runs |
-
-In every mode, deny rules, `forbidden` rules and hooks that block still stop a call, and what
-the user's own configuration asks about is asked of the user: a Claude Code `ask` rule, a
-hook's `ask`, a Codex `prompt` rule.
-
-### Full Access
-
-Full Access used to refuse what it could not ask about. It now runs what was Codex's own
-caution, since the user turned that off:
-
-- commands Codex calls dangerous (`rm -rf`), which were refused as "not permitted";
-- a call that asks to leave the sandbox (`sandbox_permissions: "require_escalated"`, or
-  `dangerouslyDisableSandbox` of the Claude tool set), which was refused although there is no
-  sandbox to leave.
-
-What the user's rules and hooks ask about is asked, where it used to be refused. The reviewer
-model is not consulted for it: in Full Access it would allow everything.
-
-A run nobody attends (`jjcn exec`) cannot be asked, and refuses those calls. For such runs:
-
-```sh
-jjcn exec --dangerously-approve-everything "<PROMPT>"
-```
-
-is Full Access with a yes to each of them.
-
-### Approve for me
-
-A command that stays in the sandbox runs without anyone being asked. One that has to leave it,
-or that Codex would otherwise ask about, goes to the reviewer model in place of the user. On
-top of what Codex did already:
-
-- The reviewer's model can be named. It is the provider's own review model by default
-  (`gpt-5.6-luna` with an API key, `codex-auto-review` with a ChatGPT login):
-
-  ```toml
-  # ~/.codex/config.toml
-  [auto_review]
-  model = "gpt-5.6-luna"
-  ```
-
-  With a ChatGPT login, only requests for `codex-auto-review` are marked as reviews of the
-  turn they belong to; another model's are sent as ordinary requests.
-- When the reviewer has denied too much in one turn (3 requests in a row, or 10 of the last
-  50), the turn used to be interrupted. In the terminal interface the user is now asked about
-  that request instead, and the count starts over. `jjcn exec` and subagents, which nobody
-  attends, are interrupted as before.
-- A command the sandbox denied used to fail, and the model had to send it again asking to
-  leave the sandbox. Now the retry outside the sandbox is put to the reviewer at once.
-- An allow rule, or a hook's `allow`, is the last word on a call that asks to leave the
-  sandbox: it runs outside it without asking, as in Claude Code.
-
-### What the sandbox cannot run
-
-`sudo` cannot work in the sandbox, which is made of exactly what stops it (a user namespace,
-no capabilities, no new privileges). A call that runs one of the commands listed here
-therefore asks to leave the sandbox from the start, in place of failing inside it first; the
-approval that takes is the user's, or the reviewer's under "Approve for me":
-
-```toml
-# ~/.codex/ccn-config.toml
-[harness]
-unsandboxed_commands = ["sudo", "su", "doas"]   # the default; [] turns it off
-```
-
-A command is found by its name at the start of a plain command (`cd /tmp && sudo make
-install`); a script too involved to split into plain commands is left as it is.
-
-On Linux, the sandbox's `/dev` held only the standard nodes, so CUDA and any other use of the
-GPU failed in it. The host's GPU devices (`/dev/nvidia*`, `/dev/dri`, `/dev/kfd`) are now
-bound in when the machine has them; they give no access to files or to the network.
-`CCN_SANDBOX_GPU=0` in the environment leaves them out.
+- Full Access runs what was Codex's own caution (commands it calls dangerous, calls that ask
+  to leave the sandbox) instead of refusing it, and still asks the user what the user's own
+  rules and hooks ask about. `jjcn exec --dangerously-approve-everything` answers yes to those
+  too, for runs nobody attends.
+- Under "Approve for me", the reviewer's model can be named, the user is asked once the
+  reviewer has denied too much, and a command the sandbox denied is put to the reviewer for a
+  retry outside it.
+- `sudo` asks to leave the sandbox from the start, and on Linux the host's GPU devices are
+  bound into the sandbox.
