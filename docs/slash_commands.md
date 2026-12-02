@@ -69,8 +69,9 @@ when its turn comes, so its menu, or its error message, appears after the curren
 
 Inside a side conversation (`/side`) only these commands work: `/agents`, `/copy`, `/daemon`,
 `/diff`, `/export`, `/ide`, `/mention`, `/pwd`, `/raw`, `/rename`, `/status`, `/usage` and
-`/warnings`. The popup shows the others as not available. Press Ctrl+C to return to the main
-conversation first. Skills invoked as `/<name>` keep working.
+`/warnings`. The popup leaves the others out until you type part of a name, and then shows
+them as not available. Press Ctrl+C to return to the main conversation first. Skills invoked
+as `/<name>` keep working.
 
 ## All built-in commands
 
@@ -94,7 +95,7 @@ you type its full name, unless the column says it does not exist in that case.
 | `/config` | [Appearance](#appearance-and-input) | No | Always |
 | `/copy` | [Changes and output](#changes-and-output) | Yes | Always; the command does not exist on Android |
 | `/daemon` | [Tools](#tools-and-integrations) | Yes | Always |
-| `/daybreak` | [Model and permissions](#model-mode-and-permissions) | Yes | Only when the account can use Daybreak or it is on |
+| `/daybreak` | [Model and permissions](#model-mode-and-permissions) | Yes | Only with the OpenAI provider and a ChatGPT sign-in or an API key, or when Daybreak is on |
 | `/debug-config` | [Status](#status-and-diagnostics) | Yes | Never |
 | `/debug-m-drop` | [Status](#status-and-diagnostics) | No | Never |
 | `/debug-m-update` | [Status](#status-and-diagnostics) | No | Never |
@@ -146,7 +147,7 @@ you type its full name, unless the column says it does not exist in that case.
 | `/vim` | [Appearance](#appearance-and-input) | No | Always |
 | `/voice` | [Tools](#tools-and-integrations) | Yes | Only where real-time voice is supported; otherwise it does not exist |
 | `/warnings` | [Status](#status-and-diagnostics) | Yes | Always |
-| `/worktree` | [Conversations](#conversations-and-sessions) | No | Only when `jjcn` can manage Git worktrees on this machine; otherwise it does not exist |
+| `/worktree` | [Conversations](#conversations-and-sessions) | No | Only when the session's workspace is on this machine, not a remote workspace or environment; otherwise it does not exist |
 
 The feature names in the table (`features.goals`, `features.plugins`, `features.apps`) are
 keys of the `[features]` table in `~/.codex/config.toml`; all three are on by default. See
@@ -188,9 +189,13 @@ exit    quit    :q    :q!    :wq    :wq!    /exit    /quit
 - Spaces around the word are ignored. Nothing else is: `Exit` and `exit now` are ordinary
   messages.
 - It works while a turn is running too. The word is not sent to the model and not queued
-  behind the turn. Codex has only `/exit` and `/quit`, and queues them behind a running turn.
+  behind the turn. Codex has only `/exit` and `/quit`, and Tab queues them behind a running
+  turn.
 - When nothing is running, `jjcn` quits at once. When work is still running, it asks first and
-  names what quitting would stop.
+  names what quitting would stop: the turn in progress, other sessions and subagents, side
+  conversations, background terminals. Connected to the local background server (`/daemon`),
+  it asks only when a turn is running, and offers a menu: cancel the turn, leave it running in
+  the background, or stop it and quit. Connected to a remote server, it quits at once.
 - In shell mode (a line that starts with `!`) the words are not read as exit words.
 - These words also work with `CCN_CLAUDE_COMPAT=0`.
 
@@ -220,7 +225,8 @@ Details of the arguments:
   [execpolicy.md](./execpolicy.md).
 - `/goal` without arguments opens the goal menu. `/goal <OBJECTIVE>` sets the goal, and asks
   before it replaces an existing one. `edit` opens the goal in an editor, `pause` and `resume`
-  stop and continue work on it, and `clear` removes it.
+  stop and continue work on it, and `clear` removes it. The name also works with more than
+  one `o`, such as `/gooal`.
 
 ### Speed tier commands
 
@@ -243,7 +249,7 @@ tiers has none.
 | `/skills` | none | Opens a menu with two entries: list the skills (the same list `$` opens), or enable and disable skills. |
 | `/import` | none | Copies set-up, the current project and recent conversations from Claude Code or Cursor into Codex's own configuration. |
 | `/cd` | `[<DIRECTORY>]` | Changes the working directory of the session. Without an argument it goes to your home directory. |
-| `/pwd`, `/cwd` | none | Prints the working directory. |
+| `/pwd`, `/cwd` | none | Prints the working directory. With text after the name it prints `Usage: /pwd` instead. |
 
 Notes:
 
@@ -294,7 +300,7 @@ them is treated is in [claude-compat.md](./claude-compat.md).
 | `/keymap` | `[debug]` | Opens the picker to change keyboard shortcuts. `debug` shows the shortcuts in effect. |
 | `/vim` | none | Turns Vim mode of the input on or off. |
 | `/tui` | none | Chooses how the interface starts next time: Scrollback (the terminal's own copy, paste and scrollback) or Fullscreen. It applies after a restart. |
-| `/pets` (`/pet`) | `[<PET_ID> \| off]` | Opens the picker for the terminal pet. With a pet's id it selects that pet. `off` hides it; `disable`, `hide` and `none` do the same. |
+| `/pets` (`/pet`) | `[<PET_ID> \| off]` | Opens the picker for the terminal pet. With a pet's id it selects that pet. `off` hides it; `disable`, `disabled`, `hide`, `hidden` and `none` do the same. |
 | `/presets` | none | Opens the numbered slots that hold prompts or slash commands you want to reuse, to run, save, edit or delete one. |
 
 The item ids for `/statusline` and `/title` are the ones their set-up views show. `--clear`
@@ -325,7 +331,8 @@ This part is what `jjcn` adds to Codex. In Codex a skill is attached with `$<nam
 - This works for every skill `jjcn` lists: Claude Code's skills (`~/.claude/skills`, a
   project's `.claude/skills`, plugins) and Codex's own. See [skills.md](./skills.md).
 - The popup lists skills after the built-in commands, and only once you have typed at least
-  one character after `/`. Enter or Tab on a skill completes its name so that you can type
+  one character after `/`. A skill whose name is equal to what you typed still comes first.
+  Enter or Tab on a skill completes its name so that you can type
   arguments. Enter on a complete name sends the line.
 - The line is sent to the model as you typed it, with the skill attached. `jjcn` fills the
   arguments into the skill's text (`$ARGUMENTS`, `$0`, `$1`, named arguments) as Claude Code
@@ -378,6 +385,17 @@ later chapters.
 Older versions of Codex read prompt files from `~/.codex/prompts` and offered them as slash
 commands. This build has no such feature. Use a skill, a file in `.claude/commands`, or a slot
 of `/presets` instead.
+
+## Things that are easy to miss
+
+- A message of several lines whose first line is only a command without arguments (`/status`,
+  then more lines) runs the command, and the other lines are lost.
+- A command that cannot run during a turn is also refused while a code review is running.
+- `/statusline <ITEMS>` and `/title <ITEMS>` with arguments change the running session only. The
+  set-up views that open without arguments save to your `config.toml`, as do `/theme` and
+  `/keymap` (`tui.status_line`, `tui.terminal_title`, `tui.theme`, `tui.keymap`).
+- `/hooks` lists Claude Code's hooks too, beside Codex's own.
+- `/usage` needs a ChatGPT sign-in; without one it says so.
 
 ## Other prefixes in the input
 

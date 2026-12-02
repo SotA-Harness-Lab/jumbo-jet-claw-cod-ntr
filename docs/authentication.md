@@ -58,16 +58,16 @@ What happens:
 1. Any login that is already stored is removed first, and its tokens are revoked.
 2. jjcn starts a small server on this machine at `http://localhost:1455` and opens your browser at the
    sign-in page. It also prints the address, so you can open it yourself if no browser appears.
-3. You sign in in the browser. The browser sends the result back to `localhost:1455`.
+3. You sign in in the browser. The browser sends the result back to `127.0.0.1:1455`.
 4. jjcn stores the tokens and prints `Successfully logged in`.
 
 If port 1455 is in use, jjcn first asks an older sign-in server on that port to stop, tries again for
 about two seconds, and then uses port 1457. The line `Starting local login server on
 http://localhost:<PORT>` shows the port that was taken.
 
-While you work, jjcn renews the tokens by itself: when the access token is within 5 minutes of its end,
-or when the last renewal is more than 8 days old. You do not sign in again unless the renewal is
-refused (see [Common problems](#common-problems)).
+While you work, jjcn renews the tokens by itself when the access token is within 5 minutes of its end.
+When jjcn cannot read the end from the token, it renews once the last renewal is more than 8 days old.
+You do not sign in again unless the renewal is refused (see [Common problems](#common-problems)).
 
 ## Sign in with an API key
 
@@ -91,8 +91,8 @@ Details:
 - Run without a pipe, the command stops with a message that it expects the key on standard input.
 - The older form `jjcn login --api-key <API_KEY>` is no longer accepted. It stops with a message that
   points to `--with-api-key`.
-- Setting `OPENAI_API_KEY` in the environment does not sign you in by itself. The interactive program
-  only uses that variable to fill in the key field of the sign-in screen.
+- Setting `OPENAI_API_KEY` in the environment does not sign you in by itself. For signing in, the
+  interactive program only uses that variable to fill in the key field of the sign-in screen.
 
 ## Signing in from the sign-in screen
 
@@ -100,8 +100,8 @@ When `jjcn` starts and no login is stored, it offers:
 
 1. **Sign in with ChatGPT**: the browser flow described above.
 2. **Sign in with Device Code**: the one-time code flow described below.
-3. **Sign in another way**: opens **Use an OpenAI API key**, where you paste or type the key. If
-   `OPENAI_API_KEY` is set, the field is filled in with it, and you can replace it.
+3. **Sign in another way**: shows a second list. Choose **Use an OpenAI API key** there, then paste
+   or type the key. If `OPENAI_API_KEY` is set, the field is filled in with it, and you can replace it.
 
 A choice that an administrator has turned off is missing or marked as disabled.
 
@@ -122,8 +122,8 @@ The interactive program (`jjcn` without a subcommand) and its background server 
 
 ## Access tokens
 
-Besides an API key, jjcn accepts a Codex access token, which stands for a ChatGPT workspace account
-without a browser sign-in. It counts as a ChatGPT login.
+Besides an API key, jjcn accepts a Codex access token: a personal access token (it starts with `at-`)
+or an agent identity token. It needs no browser sign-in, and it counts as a ChatGPT login.
 
 ```shell
 printenv CODEX_ACCESS_TOKEN | jjcn login --with-access-token
@@ -148,8 +148,8 @@ jjcn login status
 | `Not logged in` | 1 |
 | `Error checking login status: <reason>` | 1 |
 
-A key of 13 characters or fewer is shown as `***` only. The command reports the stored login; it does
-not look at `CODEX_API_KEY`.
+A key of 13 characters or fewer is shown as `***` only. The command reports the stored login, or the
+token in `CODEX_ACCESS_TOKEN` when that variable is set; it does not look at `CODEX_API_KEY`.
 
 A script can test the exit status:
 
@@ -163,9 +163,10 @@ jjcn login status || jjcn login --device-auth
 jjcn logout
 ```
 
-This revokes the tokens of a ChatGPT login and removes the stored login, from the file and from the
-operating system's credential store. It prints `Successfully logged out`, or `Not logged in` when there
-was nothing to remove. Inside the interactive program, `/logout` signs out as well.
+This revokes the tokens of a ChatGPT login and removes the stored login: from the file and, with
+`keyring` or `auto`, also from the operating system's credential store. It prints
+`Successfully logged out`, or `Not logged in` when there was nothing to remove. Inside the interactive
+program, `/logout` signs out as well.
 
 To switch to another ChatGPT account, run `jjcn login` or `jjcn login --device-auth` again: the old login
 is removed before the new one starts. To switch between a ChatGPT account and an API key, sign in the
@@ -191,6 +192,9 @@ cli_auth_credentials_store = "keyring"
 | `keyring` | The operating system's credential store. Signing in fails when the store cannot be used |
 | `auto` | The credential store when it works, otherwise `auth.json` |
 | `ephemeral` | In memory only. Nothing is saved, so a login does not outlast the process that made it |
+
+A build from source has the version `0.0.0`, and such a build treats `keyring` and `auto` in
+`config.toml` as `file`.
 
 `auth.json` holds the API key or the tokens as plain text. Treat it like a password: do not commit it,
 paste it into an issue or a chat, or put it in a container image that others can pull.
@@ -232,8 +236,8 @@ browser on any device, sign in, and type the code. The code is valid for 15 minu
 prints `Successfully logged in` when it is done. In the interactive program, the same flow is
 **Sign in with Device Code**.
 
-This way of signing in can be turned off for an account or a workspace. OpenAI's documentation says it
-is turned on in ChatGPT's security settings for a personal account, and by an administrator in the
+OpenAI's documentation says that this way of signing in must be turned on for an account or a
+workspace: in ChatGPT's security settings for a personal account, and by an administrator in the
 workspace permissions for a workspace. If it is off, use one of the next two ways.
 
 ### 2. Forward the sign-in port over ssh
@@ -318,8 +322,9 @@ forced_chatgpt_workspace_id = "<WORKSPACE_ID>"
 ```
 
 - `forced_login_method` is `"chatgpt"` or `"api"`. With `"chatgpt"`, `jjcn login --with-api-key` stops
-  with `API key login is disabled. Use ChatGPT login instead.`; with `"api"`, the ChatGPT ways stop with
-  `ChatGPT login is disabled. Use API key login instead.`
+  with `API key login is disabled. Use ChatGPT login instead.`; with `"api"`, `jjcn login` and
+  `jjcn login --device-auth` stop with `ChatGPT login is disabled. Use API key login instead.`, and
+  `jjcn login --with-access-token` stops with `Access token login is disabled. Use API key login instead.`
 - `forced_chatgpt_workspace_id` limits a ChatGPT login to one workspace, or to several when written as
   a list: `["<WORKSPACE_ID_1>", "<WORKSPACE_ID_2>"]`. One string with commas in it is refused. An API
   key login is not affected by this key.
@@ -349,9 +354,24 @@ Where both files restrict the same thing, a way of signing in must pass both, an
 in both lists. If nothing is left that a user could sign in with, jjcn stops with
 `authentication requirements do not permit any usable login method`.
 
+## Things that are easy to miss
+
+- `CODEX_ACCESS_TOKEN` is read by every part of jjcn, the interactive program and the background
+  server included, and it comes before the stored login. Unset it when you mean to use the
+  stored login.
+- `CODEX_API_KEY` is read by `jjcn exec`, `jjcn review`, `jjcn mcp`, `jjcn plugin` and `jjcn doctor`,
+  not by the interactive program.
+- With `forced_login_method = "chatgpt"`, `CODEX_API_KEY` is ignored without a message. With
+  `"api"`, `CODEX_ACCESS_TOKEN` is ignored the same way.
+- When the store is `keyring` or `auto`, jjcn deletes `auth.json` once the login is written to the
+  operating system's credential store. To copy a login to another machine, copy `auth.json`
+  before you change the store.
+- `jjcn logout` ends with status 0 also when it prints `Not logged in`. `jjcn login status` prints
+  to standard error.
+
 ## Common problems
 
-**The browser does not open, or the page cannot reach `localhost:1455`.** You are probably on a remote
+**The browser does not open, or the page cannot reach `127.0.0.1:1455`.** You are probably on a remote
 machine. Use `jjcn login --device-auth`, or one of the other ways under
 [A machine without a browser](#a-machine-without-a-browser).
 
@@ -359,8 +379,8 @@ machine. Use `jjcn login --device-auth`, or one of the other ways under
 (`ss -ltnp | grep -E ':145[57]'` on Linux, `lsof -iTCP:1455 -sTCP:LISTEN` on macOS), stop it, and run
 `jjcn login` again.
 
-**`device code login is not enabled for this Codex server`.** The one-time code flow is turned off for
-your account or workspace. See [A one-time code](#1-a-one-time-code).
+**`device code login is not enabled for this Codex server`.** The sign-in server answered that it does
+not offer the one-time code flow. See [A one-time code](#1-a-one-time-code).
 
 **`device auth timed out after 15 minutes`.** The code was not entered in time. Run
 `jjcn login --device-auth` again for a new code.
@@ -386,8 +406,8 @@ whole when it saves, and refuses a file it may not write or one that has several
 file writable (`chmod 600 ~/.codex/auth.json`), or remove the extra link. A symbolic link is fine: the
 file it points to is the one replaced.
 
-**TLS errors when signing in.** See [Behind a company proxy](#behind-a-company-proxy). The error text
-also says how the certificate file must look.
+**TLS errors when signing in.** See [Behind a company proxy](#behind-a-company-proxy). When jjcn cannot
+use the certificate file, the error text says how the file must look.
 
 **You need more detail.** `jjcn login` appends a log to `codex-login.log` in the log directory, which is
 `log` under `CODEX_HOME` (`~/.codex/log/codex-login.log`) unless `log_dir` in `config.toml` names

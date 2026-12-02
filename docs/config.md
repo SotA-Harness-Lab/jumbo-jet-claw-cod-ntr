@@ -51,8 +51,9 @@ keys.
 
 1. Legacy managed configuration set by an administrator: macOS managed preferences, then
    `/etc/codex/managed_config.toml`.
-2. The command line: dedicated flags such as `--model`, and `-c key=value`. When a dedicated flag
-   and `-c` set the same setting, the dedicated flag wins.
+2. The command line: dedicated flags such as `--model`, and `-c key=value`. When `--model`,
+   `--sandbox`, `--ask-for-approval` or `--search` sets the same setting as `-c`, the flag wins.
+   `--model` also wins over a `model` set by the managed configuration of item 1.
 3. Project files, `.codex/config.toml`. `jjcn` looks in every directory from the project root down
    to the working directory. The file closest to the working directory wins.
 4. The profile file, `~/.codex/<PROFILE_NAME>.config.toml`, when `--profile` is given.
@@ -80,8 +81,8 @@ Notes on project files:
   them in your own `~/.codex/config.toml`. Some keys under `[features]` and
   `[shell_environment_policy]` are ignored in a project file in the same way.
 
-A key that `jjcn` does not know is ignored with a warning. Pass `--strict-config` to make an unknown
-key an error instead.
+A key that `jjcn` does not know is ignored with a warning. An unknown key under `[tui]` is ignored
+without a warning. Pass `--strict-config` to make an unknown key an error instead.
 
 ## Changing a setting for one run
 
@@ -133,7 +134,7 @@ model_reasoning_effort = "medium"
 | `model_verbosity` | `low`, `medium`, `high` | How long the answers are, for models that support it. |
 | `review_model` | A model name | The model that `/review` uses. |
 | `service_tier` | For example `default`, `priority`, `flex` | The service tier requested for new turns. |
-| `model_context_window` | Tokens | The size of the model's context window, when the program does not know it. |
+| `model_context_window` | Tokens | The size of the model's context window, in place of the size the program knows. It cannot go above the model's maximum. |
 | `model_auto_compact_token_limit` | Tokens | The conversation is compacted when it uses more than this. |
 
 In `jjcn`: when `config.toml` sets no `model_reasoning_effort`, `jjcn` takes the default effort from
@@ -205,8 +206,9 @@ Related keys:
   login shell.
 - `default_permissions` and `[permissions.<PROFILE_NAME>]`: named permission profiles, a newer
   way to describe file and network access together. The built-in names are `:read-only`,
-  `:workspace` and `:danger-full-access`. A file that has a `[permissions]` table must also set
-  `default_permissions`. Use either `sandbox_mode` or `default_permissions`, not both.
+  `:workspace` and `:danger-full-access`. A configuration that has a `[permissions]` table and
+  no `sandbox_mode` must also set `default_permissions`. Use either `sandbox_mode` or
+  `default_permissions`, not both.
 - Rules that allow, ask for or forbid single commands are in
   [Execution policy](./execpolicy.md).
 
@@ -391,7 +393,7 @@ notification_condition = "unfocused"
 
 | Key | Default | Values |
 | --- | --- | --- |
-| `tui.notifications` | `true` | `true`, `false`, or a list of the kinds you want: `agent-turn-complete`, `approval-requested`, `plan-mode-prompt`. |
+| `tui.notifications` | `true` | `true`, `false`, or a list of the kinds you want: `agent-turn-complete`, `approval-requested`, `plan-mode-prompt`, `async-question`. |
 | `tui.notification_method` | `auto` | `auto`, `osc9`, `osc777`, `bel`. |
 | `tui.notification_condition` | `unfocused` | `unfocused` notifies only while the terminal is not in focus. `always` notifies every time. |
 
@@ -500,7 +502,7 @@ web_search = "cached"
 | Value | Meaning |
 | --- | --- |
 | `cached` | The default. Results come from a search index kept by the provider. |
-| `indexed` | Pages may be fetched only when the search index allows the request. |
+| `indexed` | Results are fetched from the web, but only from pages that are in the search index. |
 | `live` | Results are fetched from the web. `--search` selects this for one run. |
 | `disabled` | The model has no web search tool. |
 
@@ -617,7 +619,8 @@ The events are `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `
 `PermissionRequest`, `PreModelRequest`, `PostModelRequest`, `PreCompact`, `PostCompact`, `Stop`,
 `SubagentStart`, `SubagentStop` and `Interrupt`. Each event holds a list of groups. A group has an
 optional `matcher` and a list `hooks` of handlers. A `command` handler has `command`, `timeout`
-(seconds, default `600`), `async` (default `false`) and `statusMessage`.
+(seconds, default `600`; for `SessionEnd` and `Interrupt` the default is `1` and the most is `3`),
+`async` (default `false`) and `statusMessage`.
 
 `[hooks.state]` is written by the program. It records which hooks you turned off and which you
 trusted. The feature flag `features.hooks` (default `true`) turns all hooks off when `false`.
@@ -872,7 +875,8 @@ enable = []
 that tool names in Claude Code's hooks and permission rules match. It is off by default.
 
 `[claude.plugins]` `enable` is for a Claude Code plugin that `jjcn` turned off at startup because
-it looks like it configures Claude Code's own interface. The startup warning names the plugin and
+it relies on something of Claude Code's that `jjcn` does not have, for example because it looks
+like it configures Claude Code's own interface. The startup warning names the plugin and
 the id to add. `enable` does not help when the plugin's install path is gone or the plugin has no
 readable manifest.
 
@@ -894,7 +898,8 @@ haiku = "<CODEX_MODEL>"
   `claude-haiku-4-5`. Letter case does not matter.
 - `default` is for a hook handler that names no model.
 - When no entry fits, the name is ignored. A hook is then judged by the session's own model, and
-  a subagent runs on its parent's model.
+  a subagent runs on its parent's model. The one exception is the `model` of an `Agent` tool
+  call: it is passed on as it is.
 
 ### `[harness]`
 
@@ -927,6 +932,22 @@ ChatGPT account. So the version that is reported comes from this section:
 Set `override` only when you need one fixed version. Do not edit `upstream`.
 [Claude Code compatibility](./claude-compat.md#the-forks-own-settings-ccn-configtoml) has the full
 rules, and more on each section of this file.
+
+## Things that are easy to miss
+
+- A `config.toml` that is not valid TOML stops `jjcn`, for your own file and for a trusted
+  project's. Only `ccn-config.toml` falls back to its defaults.
+- `--enable` and `--disable` lose to a `-c features.<FEATURE>=...` written after a subcommand
+  such as `exec`.
+- `--profile` is an error with some subcommands, for example `jjcn features list`.
+- `default_permissions = ":workspace"`, set by you, ignores `[sandbox_workspace_write]`. Those
+  keys apply only while the sandbox is chosen by `sandbox_mode` or left to the default.
+- A relative path given with `-c` is taken from the working directory, not from `CODEX_HOME`.
+- In a project marked `untrusted`, `jjcn` asks about every command that no rule allows and about
+  every file edit, whatever the default approval policy is elsewhere.
+- Only the exact value `0` of `CCN_CLAUDE_COMPAT` turns the compatibility off.
+- Typing mistakes in the names under `[agents]`, `[apps]` and `[plugins]` are probably not
+  reported as unknown keys, because those tables take names of your own.
 
 ## Environment variables
 
