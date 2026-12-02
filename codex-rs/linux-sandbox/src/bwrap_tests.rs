@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test of the GPU device binds
+
 //! Verify bubblewrap arguments enforce filesystem, namespace, and network policies.
 
 use super::*;
@@ -1642,4 +1647,40 @@ fn synthetic_mount_target_paths(args: &BwrapArgs) -> Vec<PathBuf> {
         .iter()
         .map(|target| target.path().to_path_buf())
         .collect()
+}
+
+#[test]
+fn gpu_device_nodes_are_found_by_name_and_bound_as_devices() {
+    let dev = TempDir::new().expect("temp dir");
+    for name in ["null", "nvidia0", "nvidiactl", "nvidia-uvm", "sda", "kfd"] {
+        std::fs::write(dev.path().join(name), "").expect("device stand-in");
+    }
+    for name in ["dri", "nvidia-caps", "shm"] {
+        std::fs::create_dir(dev.path().join(name)).expect("device directory stand-in");
+    }
+
+    let nodes = gpu_device_nodes(dev.path());
+    assert_eq!(
+        nodes,
+        [
+            "dri",
+            "kfd",
+            "nvidia-caps",
+            "nvidia-uvm",
+            "nvidia0",
+            "nvidiactl"
+        ]
+        .map(|name| dev.path().join(name))
+        .to_vec()
+    );
+
+    let dri = path_to_string(&dev.path().join("dri"));
+    assert_eq!(
+        gpu_device_bind_args_for(&nodes[..1]),
+        vec!["--dev-bind-try".to_string(), dri.clone(), dri]
+    );
+    assert_eq!(
+        gpu_device_nodes(&dev.path().join("missing")),
+        Vec::<PathBuf>::new()
+    );
 }

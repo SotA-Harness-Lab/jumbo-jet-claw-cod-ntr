@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: bind the host's GPU device nodes into the sandbox
+
 //! Bubblewrap-based filesystem sandboxing for Linux.
 //!
 //! This module mirrors the semantics used by the macOS Seatbelt sandbox:
@@ -280,6 +285,7 @@ fn create_bwrap_flags_full_filesystem(command: Vec<String>, options: BwrapOption
         "--unshare-user".to_string(),
         "--unshare-ipc".to_string(),
     ];
+    args.extend(gpu_device_bind_args());
     if !options.inherit_pid_namespace {
         args.push("--unshare-pid".to_string());
     }
@@ -383,6 +389,52 @@ fn create_bwrap_flags(
         preserved_files,
         synthetic_mount_targets,
     })
+}
+
+/// The environment variable that, set to `0`, keeps the host's GPU out of the sandbox.
+const SANDBOX_GPU_ENV_VAR: &str = "CCN_SANDBOX_GPU";
+
+/// The host's GPU device nodes under `dev`: NVIDIA's (`nvidia0`, `nvidiactl`, `nvidia-uvm`,
+/// `nvidia-caps`, ...), the kernel's graphics devices (`dri`) and AMD's compute device
+/// (`kfd`), in name order.
+fn gpu_device_nodes(dev: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dev) else {
+        return Vec::new();
+    };
+    let mut nodes: Vec<PathBuf> = entries
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("nvidia") || name == "dri" || name == "kfd")
+        })
+        .map(|entry| entry.path())
+        .collect();
+    nodes.sort();
+    nodes
+}
+
+/// Device binds that add the host's GPU to the minimal `/dev` of `--dev /dev`, which holds
+/// only the standard nodes: without them CUDA and every other use of the GPU fails in the
+/// sandbox. They give no access to files or to the network. `CCN_SANDBOX_GPU=0` leaves them
+/// out. They have to follow every `--dev /dev`, which hides what was bound there before.
+fn gpu_device_bind_args() -> Vec<String> {
+    // Unit tests compare whole argument lists, which must not depend on the host's devices.
+    if cfg!(test) || std::env::var_os(SANDBOX_GPU_ENV_VAR).is_some_and(|value| value == "0") {
+        return Vec::new();
+    }
+    gpu_device_bind_args_for(&gpu_device_nodes(Path::new("/dev")))
+}
+
+fn gpu_device_bind_args_for(nodes: &[PathBuf]) -> Vec<String> {
+    nodes
+        .iter()
+        .flat_map(|node| {
+            let node = path_to_string(node);
+            ["--dev-bind-try".to_string(), node.clone(), node]
+        })
+        .collect()
 }
 
 /// Build the bubblewrap filesystem mounts for a given filesystem policy.
@@ -571,6 +623,7 @@ fn create_filesystem_args(
 
         args
     };
+    args.extend(gpu_device_bind_args());
     if args[0] == "--ro-bind" {
         append_daemon_socket_masks(&mut args, Path::new("/"), &daemon_directories)?;
     }
@@ -648,6 +701,7 @@ fn create_filesystem_args(
                     "/dev/shm".to_string(),
                     "/dev/shm".to_string(),
                 ]);
+                bwrap_args.args.extend(gpu_device_bind_args());
             }
             append_daemon_socket_masks(&mut bwrap_args.args, mount_root, &daemon_directories)?;
         }
