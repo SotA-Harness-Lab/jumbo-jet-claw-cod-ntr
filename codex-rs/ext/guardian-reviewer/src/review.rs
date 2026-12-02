@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: ask the user once the reviewer has denied too much, where a person attends
+
 //! Owns synchronous review orchestration, reporting and outcome accounting.
 //! The host binds the original action, captures evidence and enforces authorization.
 //! Async approvals can return while cancelled attempts finish under the parent's task tracker.
@@ -81,6 +86,9 @@ pub trait ReviewHost: Clone + Send + Sync + 'static {
         warning: EventMsg,
         error: ErrorEvent,
     ) -> impl Future<Output = ()> + Send;
+    /// Whether a person attends the session, to be asked once the reviewer has denied too
+    /// much; where nobody does, the turn is interrupted.
+    fn asks_user_at_denial_limit(&self) -> impl Future<Output = bool> + Send;
 }
 
 impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
@@ -228,6 +236,16 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                             /*inc*/ 1,
                             &[],
                         );
+                        if !self.require_guardian && self.host.asks_user_at_denial_limit().await {
+                            // The person decides this action, and the count starts over.
+                            ReviewDenials::clear_turn(self.thread_store, &turn_id).await;
+                            self.host
+                                .emit(EventMsg::GuardianWarning(WarningEvent {
+                                    message: crate::reporting::asking_user_instead(&message),
+                                }))
+                                .await;
+                            return None;
+                        }
                         self.host
                             .interrupt(
                                 &turn_id,

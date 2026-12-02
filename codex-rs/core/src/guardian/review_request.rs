@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: say whether a person attends, for the reviewer's denial limit
+
 //! Binds an immutable action and root lifetime to fresh per-attempt authorization evidence.
 //! The extension chooses effects; this adapter supplies evidence, validation and publication.
 
@@ -344,5 +349,14 @@ impl ReviewHost for super::super::runtime::ReviewRuntime {
         self.session
             .interrupt_turn_with_warning(turn_id, warning, error)
             .await;
+    }
+
+    async fn asks_user_at_denial_limit(&self) -> bool {
+        // A person attends the terminal interface; `exec`, subagents and internal sessions
+        // have nobody to ask.
+        matches!(
+            self.context.turn().session_source,
+            codex_protocol::protocol::SessionSource::Cli
+        )
     }
 }

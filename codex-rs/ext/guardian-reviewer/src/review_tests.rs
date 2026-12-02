@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the test host answers the new host question
+
 //! Exercises async approval and authorization at the host boundary while cleanup is gated.
 
 use super::*;
@@ -112,6 +117,9 @@ impl ReviewHost for GatedHost {
     async fn interrupt(&self, _: &str, _: EventMsg, _: ErrorEvent) {
         panic!("cached approval must not interrupt the parent");
     }
+    async fn asks_user_at_denial_limit(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -217,4 +225,181 @@ async fn async_approval_revalidates_without_waiting_for_tracked_cleanup(state: A
     runtime.tasks.wait().await;
     assert!(host.cleaned.load(Ordering::SeqCst));
     assert!(!host.evidence_recorded.load(Ordering::SeqCst));
+}
+
+/// A host whose reviewer denies every request, in a turn that is being serviced.
+#[derive(Clone)]
+struct DenyingHost {
+    model: Arc<ModelInfo>,
+    asks_user: bool,
+    interrupted: Arc<AtomicBool>,
+}
+
+impl ReviewHost for DenyingHost {
+    type Prepared = ();
+    type Evidence = ();
+
+    fn permissions(&self) -> Option<codex_guardian_context::PermissionContext> {
+        None
+    }
+    async fn servicing_turn(&self) -> Option<(String, Arc<ModelInfo>)> {
+        Some(("turn".to_string(), Arc::clone(&self.model)))
+    }
+    fn validate_action(&self) -> Result<(&str, Option<&str>), ReviewDecision> {
+        Ok(("turn", Some("call")))
+    }
+    async fn prepare(
+        &self,
+        approval_id: &str,
+        reason: GuardianReviewReason,
+        _: ReviewDeadline,
+        _: &CancellationToken,
+    ) -> Result<((), ReviewReport), ReviewDecision> {
+        Ok((
+            (),
+            ReviewReport::new(ReviewMetadata {
+                thread_id: "thread".into(),
+                turn_id: "turn".into(),
+                review_id: approval_id.into(),
+                target_item_id: Some("call".into()),
+                plugin_id: None,
+                script_path: None,
+                approval_request_source: GuardianApprovalRequestSource::MainTurn,
+                reviewed_action: GuardianReviewedAction::RequestPermissions {},
+                action: Some(GuardianAssessmentAction::RequestPermissions {
+                    reason: None,
+                    permissions: Default::default(),
+                }),
+                review_reason: reason,
+                timeout: Some(crate::REVIEW_TIMEOUT),
+                model_context: ModelInvocationContext {
+                    model_slug: "test".into(),
+                    reasoning_effort: None,
+                },
+            }),
+        ))
+    }
+    async fn attempt(
+        &self,
+        _: &(),
+        _: ReviewDeadline,
+        _: &CancellationToken,
+    ) -> (
+        GuardianReviewOutcome,
+        GuardianReviewAnalyticsResult,
+        Option<()>,
+    ) {
+        (
+            GuardianReviewOutcome::Completed(
+                crate::parse_guardian_assessment(r#"{"outcome":"deny"}"#).unwrap(),
+            ),
+            GuardianReviewAnalyticsResult::without_session(),
+            None,
+        )
+    }
+    async fn cached_approval_is_current(&self, _: &()) -> bool {
+        true
+    }
+    async fn emit(&self, _: EventMsg) {}
+    async fn record_evidence(&self, _: &(), _: (), _: &GuardianAssessmentEvent) {}
+    async fn interrupt(&self, _: &str, _: EventMsg, _: ErrorEvent) {
+        self.interrupted.store(true, Ordering::SeqCst);
+    }
+    async fn asks_user_at_denial_limit(&self) -> bool {
+        self.asks_user
+    }
+}
+
+#[test_case::test_case(true; "a person attends")]
+#[test_case::test_case(false; "nobody attends")]
+#[tokio::test]
+async fn the_denial_limit_asks_the_user_or_interrupts_the_turn(asks_user: bool) {
+    let model: ModelInfo = serde_json::from_value(json!({
+        "slug":"test", "display_name":"test", "supported_reasoning_levels":[],
+        "shell_type":"unified_exec", "visibility":"list", "supported_in_api":true,
+        "priority":0, "support_verbosity":false,
+        "truncation_policy":{"mode":"bytes","limit":10000}, "experimental_supported_tools":[]
+    }))
+    .unwrap();
+    let host = DenyingHost {
+        model: Arc::new(model.clone()),
+        asks_user,
+        interrupted: Arc::new(AtomicBool::new(/*v*/ false)),
+    };
+    let thread_id = ThreadId::new();
+    let store = ExtensionData::new(thread_id.to_string());
+    let telemetry = SessionTelemetry::new(
+        thread_id,
+        "test",
+        "test",
+        /*account_id*/ None,
+        /*account_email*/ None,
+        /*auth_mode*/ None,
+        "test".into(),
+        /*log_user_prompts*/ false,
+        "test".into(),
+        SessionSource::Exec,
+    );
+    let analytics = AnalyticsEventsClient::disabled();
+    let action = json!({});
+    let request = ReviewRequest {
+        serving_assessment: None,
+        host: host.clone(),
+        approval_id: "approval",
+        tool_call_id: Some("call"),
+        action: Some(&action),
+        thread_id,
+        thread_store: &store,
+        turn_store: &store,
+        category: GuardianScope::Permissions,
+        approval_policy: AskForApproval::OnRequest,
+        approvals_reviewer: ApprovalsReviewer::AutoReview,
+        require_guardian: false,
+        require_synchronous_review: false,
+        model_requires_review: false,
+        async_enabled: false,
+        retried: false,
+        escalated_exec: false,
+        full_access: false,
+        cancellation: CancellationToken::new(),
+        timeout: Some(crate::REVIEW_TIMEOUT),
+        model: &model,
+        telemetry: &telemetry,
+        log_assessments: false,
+        analytics: &analytics,
+        metrics: None,
+    };
+
+    // The first two denials are the reviewer's own; the third reaches the limit.
+    for _ in 0..2 {
+        let decision = request
+            .review(GuardianReviewReason::Policy, /*async_approval*/ None)
+            .await;
+        assert!(
+            matches!(decision, Some(ReviewDecision::Denied { .. })),
+            "{decision:?}"
+        );
+    }
+    let at_the_limit = request
+        .review(GuardianReviewReason::Policy, /*async_approval*/ None)
+        .await;
+    if asks_user {
+        // No decision hands the action to the user's own prompt.
+        assert_eq!(at_the_limit, None);
+        assert!(!host.interrupted.load(Ordering::SeqCst));
+        // The count starts over.
+        let after = request
+            .review(GuardianReviewReason::Policy, /*async_approval*/ None)
+            .await;
+        assert!(
+            matches!(after, Some(ReviewDecision::Denied { .. })),
+            "{after:?}"
+        );
+    } else {
+        assert!(
+            matches!(at_the_limit, Some(ReviewDecision::Denied { .. })),
+            "{at_the_limit:?}"
+        );
+        assert!(host.interrupted.load(Ordering::SeqCst));
+    }
 }

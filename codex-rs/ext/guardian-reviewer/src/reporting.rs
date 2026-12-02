@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the denial limit's warning when the user is asked instead
+
 //! Owns review reporting and the per-thread denial window. The host publishes
 //! events and enforces interruption only on the still-active owning turn.
 //! Internal accounting runs even when no client event is available. Review
@@ -178,6 +183,15 @@ impl ReviewDenials {
                 ))
             }
         }
+    }
+}
+
+/// The denial limit's warning for a session whose user is asked about the action instead of
+/// having the turn interrupted.
+pub(crate) fn asking_user_instead(interrupting: &str) -> String {
+    match interrupting.strip_suffix("interrupting the turn.") {
+        Some(counts) => format!("{counts}asking you instead."),
+        None => interrupting.to_string(),
     }
 }
 
