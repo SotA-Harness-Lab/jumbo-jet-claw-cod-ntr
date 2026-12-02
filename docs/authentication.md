@@ -1,3 +1,394 @@
 # Authentication
 
-For information about Codex CLI authentication, see [this documentation](https://developers.openai.com/codex/auth).
+ccn signs in the way Codex does: with a ChatGPT account or with an OpenAI API key. This page says how
+to sign in, where the login is kept, how to sign in on a machine without a browser, and what an
+administrator can force.
+
+Three things are worth knowing first:
+
+- **Claude Code's login is not used.** ccn reads Claude Code's configuration files, but it talks to the
+  model providers Codex talks to. An Anthropic key, a claude.ai login and settings such as
+  `apiKeyHelper` or `forceLoginMethod` are not read. See the row "Credentials and the provider" in the
+  chapter "Incompatible" of [Claude Code compatibility](./claude-compat.md).
+- **ccn shares its login with Codex.** Both keep it under `CODEX_HOME` (`~/.codex` when the variable is
+  not set). If you are already signed in with Codex on this machine, ccn is signed in too, and signing
+  out in one signs out the other.
+- **The program's own messages say `codex`.** Some hints that ccn prints still name the command
+  `codex` (for example ``Use `codex login --device-auth` instead``). Type `ccn` in its place.
+
+## Quick start
+
+| You have | Do this |
+| --- | --- |
+| A ChatGPT plan, and a browser on this machine | `ccn login` |
+| A ChatGPT plan, no browser on this machine (ssh, container) | `ccn login --device-auth` |
+| An OpenAI API key | `printenv OPENAI_API_KEY \| ccn login --with-api-key` |
+| A script that runs `ccn exec` | set `CODEX_API_KEY` for that command |
+
+Then check the result:
+
+```shell
+ccn login status
+```
+
+You can also start `ccn` without signing in first. When no login is stored, it shows a sign-in screen
+with the same choices; see [Signing in from the sign-in screen](#signing-in-from-the-sign-in-screen).
+
+## Which way to choose
+
+| | ChatGPT account | API key |
+| --- | --- | --- |
+| Who pays | Usage is part of the ChatGPT plan (the sign-in screen names Plus, Pro, Business and Enterprise) | The API account pays for what is used |
+| How to sign in | Browser, or a one-time code typed on another device | The key, piped into `ccn login --with-api-key` |
+| What is stored | Tokens that ccn renews by itself | The key itself |
+| Good for | Daily interactive work | Scripts and CI, or when you have no plan |
+
+An API key is not checked when it is saved. `ccn login --with-api-key` prints
+`API key saved. Authentication is checked when you send a request.`, so a wrong key shows only at the
+first request.
+
+## Sign in with a ChatGPT account
+
+```shell
+ccn login
+```
+
+What happens:
+
+1. Any login that is already stored is removed first, and its tokens are revoked.
+2. ccn starts a small server on this machine at `http://localhost:1455` and opens your browser at the
+   sign-in page. It also prints the address, so you can open it yourself if no browser appears.
+3. You sign in in the browser. The browser sends the result back to `localhost:1455`.
+4. ccn stores the tokens and prints `Successfully logged in`.
+
+If port 1455 is in use, ccn first asks an older sign-in server on that port to stop, tries again for
+about two seconds, and then uses port 1457. The line `Starting local login server on
+http://localhost:<PORT>` shows the port that was taken.
+
+While you work, ccn renews the tokens by itself: when the access token is within 5 minutes of its end,
+or when the last renewal is more than 8 days old. You do not sign in again unless the renewal is
+refused (see [Common problems](#common-problems)).
+
+## Sign in with an API key
+
+The key is read from standard input, so it never appears in the command line or in the shell history:
+
+```shell
+printenv OPENAI_API_KEY | ccn login --with-api-key
+```
+
+This works when the variable `OPENAI_API_KEY` already holds the key. To read it from a file or a
+password manager, pipe that in the same way:
+
+```shell
+ccn login --with-api-key < <API_KEY_FILE>
+<COMMAND_THAT_PRINTS_THE_KEY> | ccn login --with-api-key
+```
+
+Details:
+
+- Spaces and line breaks around the key are removed.
+- Run without a pipe, the command stops with a message that it expects the key on standard input.
+- The older form `ccn login --api-key <API_KEY>` is no longer accepted. It stops with a message that
+  points to `--with-api-key`.
+- Setting `OPENAI_API_KEY` in the environment does not sign you in by itself. The interactive program
+  only uses that variable to fill in the key field of the sign-in screen.
+
+## Signing in from the sign-in screen
+
+When `ccn` starts and no login is stored, it offers:
+
+1. **Sign in with ChatGPT**: the browser flow described above.
+2. **Sign in with Device Code**: the one-time code flow described below.
+3. **Sign in another way**: opens **Use an OpenAI API key**, where you paste or type the key. If
+   `OPENAI_API_KEY` is set, the field is filled in with it, and you can replace it.
+
+A choice that an administrator has turned off is missing or marked as disabled.
+
+## A key for one command: `CODEX_API_KEY`
+
+`ccn exec` reads the environment variable `CODEX_API_KEY`. When it is set and not empty, that key is
+used for the run, before any stored login, and nothing is written to disk:
+
+```shell
+CODEX_API_KEY="$(<COMMAND_THAT_PRINTS_THE_KEY>)" ccn exec "<PROMPT>"
+```
+
+In CI, set `CODEX_API_KEY` from the CI system's secret store instead of writing it in the script.
+
+The interactive program (`ccn` without a subcommand) and its background server do not read
+`CODEX_API_KEY`. For them, sign in with `ccn login`. See [Non-interactive mode](./exec.md) for
+`ccn exec` itself.
+
+## Access tokens
+
+Besides an API key, ccn accepts a Codex access token, which stands for a ChatGPT workspace account
+without a browser sign-in. It counts as a ChatGPT login.
+
+```shell
+printenv CODEX_ACCESS_TOKEN | ccn login --with-access-token
+```
+
+- `--with-access-token` reads the token from standard input and stores it, like `--with-api-key`.
+  The two options cannot be used together.
+- Without storing anything, set the environment variable `CODEX_ACCESS_TOKEN`. ccn reads it when it
+  looks for a login, and it comes before a stored login.
+
+## Check the status
+
+```shell
+ccn login status
+```
+
+| Output | Exit status |
+| --- | --- |
+| `Logged in using ChatGPT` | 0 |
+| `API key configured - <first 8 characters>***<last 5 characters>` | 0 |
+| `Logged in using access token` or `Logged in using personal access token` | 0 |
+| `Not logged in` | 1 |
+| `Error checking login status: <reason>` | 1 |
+
+A key of 13 characters or fewer is shown as `***` only. The command reports the stored login; it does
+not look at `CODEX_API_KEY`.
+
+A script can test the exit status:
+
+```shell
+ccn login status || ccn login --device-auth
+```
+
+## Sign out and switch accounts
+
+```shell
+ccn logout
+```
+
+This revokes the tokens of a ChatGPT login and removes the stored login, from the file and from the
+operating system's credential store. It prints `Successfully logged out`, or `Not logged in` when there
+was nothing to remove. Inside the interactive program, `/logout` signs out as well.
+
+To switch to another ChatGPT account, run `ccn login` or `ccn login --device-auth` again: the old login
+is removed before the new one starts. To switch between a ChatGPT account and an API key, sign in the
+other way; the new login replaces the stored one.
+
+`ccn logout` does not change environment variables. If `CODEX_API_KEY` or `CODEX_ACCESS_TOKEN` is set,
+unset it as well.
+
+## Where the login is kept
+
+The login is kept under `CODEX_HOME`, which is `~/.codex` unless you set the environment variable
+`CODEX_HOME` to another directory. That directory must exist.
+
+`cli_auth_credentials_store` in `~/.codex/config.toml` chooses the place:
+
+```toml
+cli_auth_credentials_store = "keyring"
+```
+
+| Value | Where the login is kept |
+| --- | --- |
+| `file` (default) | `auth.json` under `CODEX_HOME`. On Unix the file is created readable by its owner only (mode 0600) |
+| `keyring` | The operating system's credential store. Signing in fails when the store cannot be used |
+| `auto` | The credential store when it works, otherwise `auth.json` |
+| `ephemeral` | In memory only. Nothing is saved, so a login does not outlast the process that made it |
+
+`auth.json` holds the API key or the tokens as plain text. Treat it like a password: do not commit it,
+paste it into an issue or a chat, or put it in a container image that others can pull.
+
+After you change `cli_auth_credentials_store`, sign in again so that the login is written to the new
+place.
+
+To keep two logins apart, for example a work account and a personal one, give each its own directory:
+
+```shell
+mkdir -p <OTHER_CODEX_HOME>
+CODEX_HOME=<OTHER_CODEX_HOME> ccn login
+CODEX_HOME=<OTHER_CODEX_HOME> ccn
+```
+
+`CODEX_HOME` also holds `config.toml` and `ccn-config.toml`, so such a directory has its own settings.
+
+## The background server
+
+ccn runs its sessions in a background server of its own (see "Usage" in the
+[README](../README.md)). The server uses the same `CODEX_HOME` and the same
+`cli_auth_credentials_store` as the command line, so it works with the same stored login. When you sign
+in from the sign-in screen, the request goes to the server, which stores the login and loads it at
+once.
+
+## A machine without a browser
+
+On a server reached over ssh, or in a container, the browser on that machine cannot be used. There are
+three ways; try them in this order.
+
+### 1. A one-time code
+
+```shell
+ccn login --device-auth
+```
+
+ccn prints a link (`https://auth.openai.com/codex/device`) and a one-time code. Open the link in a
+browser on any device, sign in, and type the code. The code is valid for 15 minutes; ccn waits and
+prints `Successfully logged in` when it is done. In the interactive program, the same flow is
+**Sign in with Device Code**.
+
+This way of signing in can be turned off for an account or a workspace. OpenAI's documentation says it
+is turned on in ChatGPT's security settings for a personal account, and by an administrator in the
+workspace permissions for a workspace. If it is off, use one of the next two ways.
+
+### 2. Forward the sign-in port over ssh
+
+The browser flow needs your browser to reach port 1455 on the machine where ccn runs. ssh can carry
+that port:
+
+```shell
+ssh -L 1455:localhost:1455 <USER>@<HOST>
+```
+
+In that ssh session, run `ccn login`, and copy the printed address into the browser on your own
+machine. After you sign in, the browser's answer goes through the ssh connection to ccn. If
+ccn reports that it started on port 1457, forward 1457 instead.
+
+### 3. Copy the login from another machine
+
+Sign in on a machine that has a browser, then copy the file. This needs `file` storage (the default) on
+both machines:
+
+```shell
+ccn login
+ssh <USER>@<HOST> 'mkdir -p ~/.codex && umask 077 && cat > ~/.codex/auth.json' < ~/.codex/auth.json
+```
+
+For a container:
+
+```shell
+CONTAINER_HOME=$(docker exec <CONTAINER> printenv HOME)
+docker exec <CONTAINER> mkdir -p "$CONTAINER_HOME/.codex"
+docker cp ~/.codex/auth.json <CONTAINER>:"$CONTAINER_HOME/.codex/auth.json"
+```
+
+The copy is a full login: whoever can read it can use your account.
+
+## Behind a company proxy
+
+If your network replaces TLS certificates, give ccn the company's root certificates before you sign in.
+Set `CODEX_CA_CERTIFICATE` to a PEM file with one or more certificates:
+
+```shell
+export CODEX_CA_CERTIFICATE=<CA_BUNDLE_PEM>
+ccn login
+```
+
+When `CODEX_CA_CERTIFICATE` is not set, ccn uses `SSL_CERT_FILE`. The same file is used for signing in,
+for the requests to the model and for WebSocket connections.
+
+## Another model provider
+
+A provider other than OpenAI is set up in `config.toml`, under `[model_providers.<ID>]`, and chosen
+with `model_provider = "<ID>"`. How ccn authenticates to it depends on the provider's settings:
+
+| Setting of the provider | What ccn sends |
+| --- | --- |
+| `env_key = "<VARIABLE_NAME>"` | The key found in that environment variable. No sign-in screen is shown |
+| `requires_openai_auth = true` | Your ChatGPT or API key login, as for OpenAI. Useful for a proxy in front of OpenAI |
+| `[model_providers.<ID>.auth]` | A token printed by a command that you name |
+| none of these, and no other credential setting | Nothing. This fits a model that runs on your own machine |
+
+`requires_openai_auth` is `false` unless you set it. With `env_key`, the key stays in the environment:
+ccn does not store it, and `ccn login` and `ccn logout` do not touch it. A small example:
+
+```toml
+model_provider = "<ID>"
+
+[model_providers.<ID>]
+name = "<DISPLAY_NAME>"
+base_url = "<BASE_URL>"
+env_key = "<VARIABLE_NAME>"
+```
+
+The other provider settings are described in [Configuration](./config.md).
+
+## Settings an administrator can force
+
+Two keys in `config.toml` restrict how a user may sign in:
+
+```toml
+forced_login_method = "chatgpt"
+forced_chatgpt_workspace_id = "<WORKSPACE_ID>"
+```
+
+- `forced_login_method` is `"chatgpt"` or `"api"`. With `"chatgpt"`, `ccn login --with-api-key` stops
+  with `API key login is disabled. Use ChatGPT login instead.`; with `"api"`, the ChatGPT ways stop with
+  `ChatGPT login is disabled. Use API key login instead.`
+- `forced_chatgpt_workspace_id` limits a ChatGPT login to one workspace, or to several when written as
+  a list: `["<WORKSPACE_ID_1>", "<WORKSPACE_ID_2>"]`. One string with commas in it is refused. An API
+  key login is not affected by this key.
+
+When the stored login does not fit these keys, `ccn` and `ccn exec` remove it at the start, report
+why and stop, for example
+`ChatGPT login is required, but an API key is currently being used. Logging out.`
+
+A user can edit their own `config.toml`, so to really force a setting, put it in the system's
+requirements file, `/etc/codex/requirements.toml`, which users cannot override. Its keys have other
+names:
+
+```toml
+allowed_login_methods = ["chatgpt"]
+allowed_chatgpt_workspaces = ["<WORKSPACE_ID>"]
+cli_auth_credentials_store = "keyring"
+```
+
+| Key in `requirements.toml` | Effect |
+| --- | --- |
+| `allowed_login_methods` | The list of ways allowed: `"chatgpt"`, `"api"` or both |
+| `allowed_chatgpt_workspaces` | The workspaces a ChatGPT login may belong to |
+| `cli_auth_credentials_store` | Where the login is kept, with the values of the table above |
+| `chatgpt_base_url` | The address used for requests to ChatGPT |
+
+Where both files restrict the same thing, a way of signing in must pass both, and a workspace must be
+in both lists. If nothing is left that a user could sign in with, ccn stops with
+`authentication requirements do not permit any usable login method`.
+
+## Common problems
+
+**The browser does not open, or the page cannot reach `localhost:1455`.** You are probably on a remote
+machine. Use `ccn login --device-auth`, or one of the other ways under
+[A machine without a browser](#a-machine-without-a-browser).
+
+**`Port 127.0.0.1:1457 is already in use`.** Ports 1455 and 1457 are both taken. Find what holds them
+(`ss -ltnp | grep -E ':145[57]'` on Linux, `lsof -iTCP:1455 -sTCP:LISTEN` on macOS), stop it, and run
+`ccn login` again.
+
+**`device code login is not enabled for this Codex server`.** The one-time code flow is turned off for
+your account or workspace. See [A one-time code](#1-a-one-time-code).
+
+**`device auth timed out after 15 minutes`.** The code was not entered in time. Run
+`ccn login --device-auth` again for a new code.
+
+**`Your access token could not be refreshed ... Please log out and sign in again.`** The stored tokens
+can no longer be renewed: they ran out, were revoked, or were used from another copy of the login
+(for example an `auth.json` copied to a second machine that renewed first). Run `ccn logout`, then
+`ccn login`.
+
+**The API key was saved, but requests fail.** The key is checked only when a request is sent. Run
+`ccn login status` to see which key is stored (its first 8 and last 5 characters), and sign in again
+with the right one.
+
+**`ccn exec` uses another account than the interactive program.** `CODEX_API_KEY` is set in the
+environment, and `ccn exec` prefers it to the stored login. Unset it, or keep it only on the commands
+that need it.
+
+**Signing in fails with `keyring`.** The operating system's credential store cannot be used, which is
+common on a server without a desktop session. Set `cli_auth_credentials_store = "auto"` or `"file"`.
+
+**`credential file is read-only`, or a message about hard-linked files.** ccn replaces `auth.json` as a
+whole when it saves, and refuses a file it may not write or one that has several hard links. Make the
+file writable (`chmod 600 ~/.codex/auth.json`), or remove the extra link. A symbolic link is fine: the
+file it points to is the one replaced.
+
+**TLS errors when signing in.** See [Behind a company proxy](#behind-a-company-proxy). The error text
+also says how the certificate file must look.
+
+**You need more detail.** `ccn login` appends a log to `codex-login.log` in the log directory, which is
+`log` under `CODEX_HOME` (`~/.codex/log/codex-login.log`) unless `log_dir` in `config.toml` names
+another one. Read it, or attach it to a bug report after checking that it holds nothing private.

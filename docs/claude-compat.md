@@ -161,11 +161,11 @@ between the CLI and the background server keep the build's own.
 | `~/.claude/projects/<project>/memory/` | Claude Code's instructions for writing memories and the `MEMORY.md` index, as project instructions, last; the directory is writable in the sandbox | When project instructions are loaded |
 | Rules with `paths:`, and the instruction files of directories below the working directory | Shown to the model once a file they cover is worked on | At once |
 | `hooks` in `~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json` (in the working directory and at the repository's root) | Hooks, beside Codex's own | At the next prompt or tool call |
-| `env` in the same files | Added to the environment of the commands Codex runs | At the next session |
+| `env` in the same files | Added to the environment of the commands Codex runs | At the next prompt or tool call |
 | `effortLevel` in the same files | The default reasoning effort, when Codex's own configuration sets none | At the next session |
 | `language` in `~/.claude/settings.json` and a trusted project's settings | The language of replies, when Codex's own developer prompt sets none | At the next session |
 | `claudeMdExcludes` in the same files | Instruction files, rules and imports the globs cover are not read | When instructions are loaded |
-| Bash rules in `permissions` of `~/.claude/settings.json` | Command rules (execpolicy), while the Claude tool set is off | At the next session |
+| Bash rules in `permissions` of `~/.claude/settings.json` | Command rules (execpolicy), while the Claude tool set is off | At the next prompt or tool call |
 | `permissions.allow`, `ask`, `deny` of the three settings files | Checked by the Claude tool set before each call, while it is on | At the next tool call |
 | `permissions.denyInsteadOfPrompting` of `~/.claude/settings.json` | The Claude tool set denies a call its own `ask` rule would prompt for | At the next tool call |
 | `~/.claude/agents/**/*.md`, `.claude/agents/**/*.md` | Agent roles | Description at the next session, instructions at each spawn |

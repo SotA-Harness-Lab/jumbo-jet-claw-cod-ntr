@@ -149,8 +149,9 @@ cargo build --release -p codex-code-mode-host
 
 ## Usage
 
-Run `ccn` in a project. It signs in like Codex: choose **Sign in with ChatGPT**, or set up an API key as
-described in [Codex's authentication docs](https://developers.openai.com/codex/auth#sign-in-with-an-api-key).
+Run `ccn` in a project. It signs in like Codex, and shares the sign-in with it: choose **Sign in with
+ChatGPT**, or set up an API key as described in [Authentication](./docs/authentication.md).
+[Getting started](./docs/getting-started.md) walks through the first run and the interface.
 
 Like Codex, `ccn` runs its sessions in a background server of its own, so that work goes on after the TUI
 is closed; it is kept apart from Codex's (`~/.codex/ccn-app-server-daemon`). The server installs from a
@@ -190,10 +191,21 @@ tools = true
 
 ## Docs
 
-- [**Claude Code compatibility**](./docs/claude-compat.md)
-- [**Codex Documentation**](https://developers.openai.com/codex)
-- [**Contributing**](./docs/contributing.md)
+The documentation is complete in itself: it covers what ClawCod NTR takes over from Codex as well
+as what it adds, so there is no need to read Codex's own documentation beside it.
+
+- [**Getting started**](./docs/getting-started.md): the first run, the terminal interface, the
+  command line
 - [**Installing & building**](./docs/install.md)
+- [**Authentication**](./docs/authentication.md)
+- [**Configuration**](./docs/config.md) and an [**example configuration**](./docs/example-config.md)
+- [**The sandbox and approvals**](./docs/sandbox.md) and [**command rules**](./docs/execpolicy.md)
+- [**Non-interactive mode**](./docs/exec.md): `ccn exec` in scripts and CI
+- [**Instruction files**](./docs/agents_md.md): `AGENTS.md` and `CLAUDE.md`
+- [**Skills**](./docs/skills.md) and [**slash commands**](./docs/slash_commands.md)
+- [**Claude Code compatibility**](./docs/claude-compat.md): every Claude Code feature and how it
+  is treated here
+- [**Contributing**](./docs/contributing.md)
 - [**Open source fund**](./docs/open-source-fund.md)
 
 ## Disclaimer
