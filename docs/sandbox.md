@@ -453,17 +453,21 @@ the rules before it runs:
 | A rule says | What jjcn does |
 | --- | --- |
 | `deny` | The tool does not run. The model gets Claude Code's denial message. |
-| `allow` | A `Bash`, `Write` or `Edit` call that jjcn would ask about runs without asking. It runs in the sandbox, or outside it when the call asks to leave it (`dangerouslyDisableSandbox`). An MCP tool call skips its approval. |
+| `allow` | A `Bash`, `Write` or `Edit` call that jjcn would ask about runs without asking. It runs in the sandbox. When the call asks to leave the sandbox (`dangerouslyDisableSandbox`), a rule of your own `~/.claude/settings.json` allows that too; a rule of the project's files does not, and you are asked. An MCP tool call skips its approval. |
 | `ask` | jjcn asks you, also where it would not ask otherwise and also under automatic review or Full Access, and gives the rule as the reason. The answer is not remembered for later calls. |
 | nothing | jjcn decides as for Codex's own tools. |
 
 Three points matter for safety:
 
-- An `allow` rule is the last word on leaving the sandbox too, as in Claude Code: a call it covers
-  that asks to run without the sandbox (`dangerouslyDisableSandbox`) does so without asking. A
-  command that Codex forbids stays forbidden. Keep in mind that `.claude` is not among the
+- An `allow` rule of your own settings file (`~/.claude/settings.json`) is the last word on
+  leaving the sandbox too, as in Claude Code: a call it covers that asks to run without the
+  sandbox (`dangerouslyDisableSandbox`) does so without asking. An `allow` rule of a project's
+  files (`.claude/settings.json`, `.claude/settings.local.json`), the `allowed-tools` of a skill
+  and a hook's `allow` only skip the question for a call that stays in the sandbox. The reason:
+  `.claude` is not among the
   [protected paths](#paths-that-stay-read-only-inside-a-writable-directory), so a sandboxed
-  command can write to a project's `.claude/settings.json`.
+  command can write those files, and must not be able to let itself out. A command that Codex
+  forbids stays forbidden.
 - An `ask` rule needs someone to ask. With a sandbox and `approval_policy = "never"`, or `granular`
   with `rules = false`, the call is denied. In a run nobody attends (`jjcn exec`) it is denied
   too, unless `--dangerously-approve-everything` is given.
@@ -488,7 +492,8 @@ rule, so the command also runs without the sandbox.
 A `PreToolUse` hook can return `permissionDecision`. jjcn treats it like a rule, for any tool and
 with the Claude tool set on or off:
 
-- `allow`: like an `allow` rule. The call runs without asking.
+- `allow`: like an `allow` rule of a project's files. The call runs without asking, in the
+  sandbox; a request to leave the sandbox is still asked about.
 - `ask`: like an `ask` rule. jjcn shows its approval prompt.
 - `deny`: the call does not run.
 

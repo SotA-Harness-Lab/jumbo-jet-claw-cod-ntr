@@ -30,7 +30,7 @@ In the order in which it is decided:
 | A deny rule, a `forbidden` rule or a hook that blocks covers it | stopped | stopped | stopped |
 | A Claude Code `ask` rule or a hook's `ask` covers it | the user is asked | the user is asked | the user is asked |
 | A Codex `prompt` rule covers it | the user is asked | the reviewer decides | the user is asked |
-| An allow rule or a hook's `allow` covers it | runs, outside the sandbox if it asks to leave it | the same | runs |
+| An allow rule or a hook's `allow` covers it | runs in the sandbox; outside it, if it asks to leave it, only for a rule of your own `~/.claude/settings.json` | the same | runs |
 | It stays inside the sandbox | runs | runs | runs |
 | It asks to leave the sandbox, writes outside the writable directories, or Codex calls it dangerous (`rm -rf`) | the user is asked | the reviewer decides | runs |
 | The sandbox denied it | fails; the model may send it again asking to leave the sandbox | the reviewer decides a retry outside the sandbox | (no sandbox) |

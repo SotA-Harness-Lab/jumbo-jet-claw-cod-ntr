@@ -514,9 +514,10 @@ What to know about these rules:
 **Tool set on: the Claude tools apply the rules themselves.** The rules of all three settings
 files are then matched the way Claude Code matches them, for every tool, before each call. The
 conversion above is not loaded. Your own `.rules` files still apply to the commands the `Bash`
-tool runs. A Claude Code `allow` rule in this mode settles the question; the command runs in the
-sandbox, unless the call itself asks to leave it (`dangerouslyDisableSandbox`), which the rule
-then allows too.
+tool runs. A Claude Code `allow` rule in this mode settles the question, and the command runs in the
+sandbox. When the call itself asks to leave the sandbox (`dangerouslyDisableSandbox`), only a
+rule of your own `~/.claude/settings.json` allows that as well; see
+[sandbox.md](./sandbox.md#claude-code-permission-rules-and-hooks).
 
 The exact treatment of each kind of rule in both modes is in
 [claude-compat.md](./claude-compat.md): the row "`permissions`, with the Claude tool set off" under
