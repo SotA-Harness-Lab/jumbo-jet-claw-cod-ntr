@@ -51,8 +51,9 @@ Save as `~/.codex/config.toml`. The same keys work in a profile file
 # When ccn asks before it acts: "on-request" or "never".
 approval_policy = "on-request"
 
-# Or decide for each kind of request. true = ask you, false = reject.
-# approval_policy = { granular = { sandbox_approval = true, rules = true, mcp_elicitations = true, request_permissions = false, skill_approval = false } }
+# Or decide for each kind of request. true = ask you, false = reject. Put this
+# value in place of "on-request" in the line above:
+#   { granular = { sandbox_approval = true, rules = true, mcp_elicitations = true, request_permissions = false, skill_approval = false } }
 
 # Who reviews an approval request: "user" or "auto_review".
 # approvals_reviewer = "user"
@@ -156,7 +157,7 @@ persistence = "save-all"
 # The terminal interface.
 [tui]
 # true, false, or a list: "agent-turn-complete", "approval-requested",
-# "plan-mode-prompt".
+# "plan-mode-prompt", "async-question".
 notifications = true
 # "auto", "osc9", "osc777", "bel".
 notification_method = "auto"

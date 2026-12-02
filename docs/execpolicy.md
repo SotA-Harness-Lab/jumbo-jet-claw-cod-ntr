@@ -261,8 +261,8 @@ network_rule(
 
 From these rules ccn builds two lists of hosts for the proxy, an allowed one and a denied one. A
 later rule for a host replaces an earlier one for the same host. The lists are made per host: the
-protocol is checked for spelling but does not split the lists. A rule with `"prompt"` adds the host
-to neither list. A managed network policy can leave allowed hosts from rules files out; denied
+protocol is checked for spelling but does not split the lists. A rule with `"prompt"` changes
+neither list: it does not take out a host that an earlier rule put in. A managed network policy can leave allowed hosts from rules files out; denied
 hosts always apply.
 
 ## Which decision wins
@@ -318,7 +318,13 @@ Your rules for `git`, `rm` and so on do not match that single command, because i
 The built-in dangerous list (next section) is stricter: it also looks inside scripts that cannot
 be split.
 
-A command that is not a shell call at all is matched as it is, word by word.
+One case adds a check. The model can ask for another shell than your own. If the program found for
+it is neither your configured shell nor a file directly in `/bin` or `/usr/bin` (for example
+`/opt/homebrew/bin/bash`), ccn also checks the path of that shell alone, as a command of one word,
+beside the commands of the script. Unless a rule matches that one word, the call is decided by the
+approval policy (under `untrusted` it always asks), and `allow` rules for the commands inside do
+not take the call out of the sandbox. `prompt` and `forbidden` rules for the commands inside still
+count.
 
 ## The built-in dangerous list
 
@@ -335,9 +341,12 @@ The check also finds such an `rm`:
 
 It does not find an `rm` whose name comes from a variable (`cmd=rm; $cmd -rf <DIR>`).
 
-What it changes: a command on the list is never run silently. ccn asks, and under
-`approval_policy = "never"` it refuses with "rm -f style commands are not permitted. Use a safer
-approach".
+What it changes: the approval policy never lets a command on the list run silently. ccn asks, and
+under `approval_policy = "never"` it refuses with "rm -f style commands are not permitted. Use a
+safer approach". Two things take this question away, as they take away the question of a `prompt`
+rule: a `PreToolUse` hook that answers `allow` for the call, and, with Claude Code's tool set on,
+a Claude Code `allow` rule that matches the command (see
+[Claude Code's Bash rules](#claude-codes-bash-rules-ccn-only)).
 
 The list is used only for commands **no rule matches**. An `allow` rule with the pattern
 `["rm"]` therefore lets `rm -rf <DIR>` run without a question. Do not write one.
@@ -379,20 +388,25 @@ sandbox. Read the prefix in the option before you choose it.
 
 Where the prefix comes from: when the model asks to run a command outside the sandbox, it can
 propose a prefix. Otherwise the prefix is the full command, or the part of the line, that needed
-approval. ccn does not show the option when:
+approval. ccn does not show the option when a `prompt` rule caused the question, since an added
+`allow` rule would not remove it.
 
-- a `prompt` rule caused the question, since an added `allow` rule would not remove it;
+ccn drops the model's proposed prefix, and offers the command that needed approval as the prefix
+instead, when:
+
+- a rule already matches a command of the line;
 - the proposed prefix would not make every command of the line allowed;
-- the model's proposed prefix is one that is too broad. ccn has a fixed list of these: shells
+- the proposed prefix is exactly one that is too broad. ccn has a fixed list of these: shells
   and interpreters with or without their "run this code" option (`bash`, `bash -lc`, `sh -c`,
   `zsh`, `python3`, `python3 -c`, `node -e`, `perl`, `ruby`, `osascript`, and others), and `env`,
   `sudo`, `git`, `rm`, `npm run`, `pnpm run`, `yarn run`, `bun run`.
 
-The other option, "Yes, and don't ask again for this command in this session", writes nothing to
-disk and ends with the session.
+This list is used only for the model's proposal. The prefix that ccn offers instead is the command
+as it was written, so for a command of one word such as `python3` the option would store a rule
+for `["python3"]`.
 
-Approving or denying a host permanently in a network prompt appends a `network_rule(...)` line to
-the same file.
+Choosing "Yes, and allow this host in the future" in a network prompt appends a
+`network_rule(...)` line to the same file.
 
 **To remove a rule**, open `$CODEX_HOME/rules/default.rules` in an editor, delete the line, and
 start a new session. There is no command for it.
@@ -421,8 +435,8 @@ The output is JSON. `matchedRules` lists every rule that matched, each with the 
 match came through a `host_executable` name. `decision` is the strictest of them. When nothing
 matches, the output is `{"matchedRules":[]}` with no `decision`.
 
-Loading the files also runs every `match` and `not_match` example, so the command fails with the
-file and line when an example is wrong or the syntax is broken.
+Loading the files also runs every `match` and `not_match` example, so the command fails and names
+the file when an example is wrong or the syntax is broken.
 
 What the command does **not** do, compared with a session:
 
@@ -441,6 +455,27 @@ and of the project's `.codex/rules/` are not loaded for that run, and the one-ti
 only) the rules taken from Claude Code's settings still apply. The option cannot be combined with
 a remote app server. The interactive `ccn` has no such option. See [exec.md](./exec.md) for
 non-interactive runs in general.
+
+## Limits you should know
+
+Rules are matched on the words of a command, and that has consequences for safety:
+
+- **Only the start of a command is compared.** A rule for `git push` does not meet
+  `sudo git push`, `env <NAME>=<VALUE> git push`, `command git push` or `git -C <DIR> push`. A
+  `forbidden` rule can be passed that way, and an `allow` rule does not cover those forms.
+- **An `allow` rule runs the command outside the sandbox.** Write one only for a command you
+  would run yourself without looking.
+- **An `allow` rule for `bash`, `zsh` or `sh` allows every script that cannot be split** into
+  plain commands: such a script is matched as one call of the shell. It then runs without a
+  question, outside the sandbox, and the built-in dangerous list is not applied. Do not write one.
+- **The dangerous list is short.** It does not see a forced `rm` behind `xargs`, `find -exec`,
+  `find -delete`, `command`, `exec`, `nohup`, `time` or `eval`, in a `dash -c` or `fish -c`
+  script, or in a script with a syntax error.
+- **A rules file or directory that cannot be read stops the session.** Only a file that does not
+  parse is skipped with a warning.
+- Every `.codex/rules/` directory between the project root and the working directory is read,
+  not only the root's.
+- `ccn execpolicy` is not listed by `ccn --help`.
 
 ## Managed rules
 
@@ -490,15 +525,22 @@ What to know about these rules:
 - They behave like rules you wrote yourself. They are combined with your `.rules` files, the
   strictest match wins, and an imported `allow` rule runs its commands outside the sandbox like
   any other `allow` rule.
+- A rule without `*` is a prefix here too. `Bash(git status)` allows only `git status` in Claude
+  Code; here it becomes the pattern `["git", "status"]`, which also allows
+  `git status <ANYTHING>`.
 - Matching is by whole words. `Bash(git push --force*)` becomes `["git", "push", "--force"]`,
   which matches `--force` but not `--force-with-lease`. In Claude Code the same rule matches both.
 - Entries that are skipped: rules for other tools (`Read(...)`, `Edit(...)`), a bare `Bash`, and
   any entry that, after the ending is dropped, still contains a `*`, a backslash, a quote
   character, a backtick or one of `$ | & ; < > ( )`, such as `Bash(curl * | sh)`.
 - Some `allow` entries are skipped on purpose, because a prefix cannot check the rest of the
-  command: prefixes that name `find` or a program that runs another command, or that end in such
-  a program (`Bash(xargs *)`, `Bash(timeout 30 *)`). The same entries under `ask` or `deny` are
-  taken.
+  command: prefixes whose command is `find` or one of `watch`, `ionice`, `chrt`, `setsid`,
+  `taskset`, `strace`, `ltrace`, `script`, `flock`, `unshare`, `nsenter`, `sandbox-exec`, and
+  prefixes that are only a wrapper with no command after it (`Bash(xargs *)`, `Bash(nice *)`,
+  `Bash(timeout 30 *)`, `Bash(sudo -u build env *)`). The same entries under `ask` or `deny` are
+  taken. A wrapper with a command after it is taken (`Bash(nice make *)` becomes
+  `["nice", "make"]`), and so is an `allow` entry for a shell or an interpreter, such as
+  `Bash(bash *)` or `Bash(python3 *)`.
 - Only the user's file is read. `.claude/settings.json` and `.claude/settings.local.json` of the
   project are not used for command rules.
 - They are not written to any `.rules` file, and `ccn execpolicy check` does not see them. To
@@ -510,9 +552,12 @@ What to know about these rules:
 
 **Tool set on: the Claude tools apply the rules themselves.** The rules of all three settings
 files are then matched the way Claude Code matches them, for every tool, before each call. The
-conversion above is not loaded. Your own `.rules` files still apply to the commands the `Bash`
-tool runs. One difference matters here: a Claude Code `allow` rule in this mode settles only the
-question, and the command still runs in the sandbox.
+conversion above is not loaded. Your own `.rules` files are still checked for the commands the
+`Bash` tool runs: a `forbidden` rule still refuses, and an `allow` rule still runs the command
+without a question and outside the sandbox. But a Claude Code `allow` rule that matches the
+command takes away the question that a `prompt` rule or the built-in dangerous list would ask,
+unless the command asks to leave the sandbox. One difference matters here: a Claude Code `allow`
+rule in this mode settles only the question, and the command still runs in the sandbox.
 
 The exact treatment of each kind of rule in both modes is in
 [claude-compat.md](./claude-compat.md): the row "`permissions`, with the Claude tool set off" under

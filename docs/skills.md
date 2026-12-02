@@ -58,8 +58,11 @@ The model can also pick the skill by itself when a request matches the descripti
 "record this fix in the changelog". For that reason the description should say what the skill
 does and when to use it.
 
-A running session picks up a new or changed skill when a `.md` file, a folder or a skill
-directory changes. If a skill does not appear, start a new session.
+A running session reloads its skills when a `.md` file or a folder changes inside a skill
+directory, or the directory itself changes. Changes are collected for up to 10 seconds, and the
+next message uses the new skills. A change to another file alone (such as `agents/openai.yaml`),
+anything in a folder whose name starts with a dot, in `__pycache__` or in `node_modules`, and a
+plugin's skills do not cause a reload. If a skill does not appear, start a new session.
 
 ## Where skills are found
 
@@ -90,9 +93,13 @@ Notes:
 - `$CODEX_HOME/skills` is the older place for a user's Codex skills. It is still read, and the
   built-in `skill-creator` and `skill-installer` write there. For skills you write by hand,
   `~/.agents/skills` works the same way.
+- Project trust does not decide whether the project rows are read: `.agents/skills`,
+  `.claude/skills`, `.claude/commands` and the `skills` folder of a project's `.codex` are loaded
+  in an untrusted project too.
 - With the Claude Code rows on, ccn also finds the `.claude/skills` of directories below the
-  working directory, in a trusted project, once a tool call works on a file there, and the
-  `.claude/skills` of directories added with `--add-dir`. See
+  working directory, unless the project is marked untrusted, once a tool call works on a file
+  there, and the `.claude/skills` of directories added with `--add-dir`. The TUI's `/` and `$`
+  lists do not show these skills; a typed `$<SKILL_NAME>` and the `Skill` tool find them. See
   [What is read](./claude-compat.md#what-is-read) and the skills table of the compatibility page.
 
 ### What counts as a skill inside a directory
@@ -119,9 +126,12 @@ how the skill is invoked:
 
 - The `Skill` tool takes the first enabled skill of that name in this order, so a project skill
   comes before a user skill.
-- `$<SKILL_NAME>` typed as plain text, for example in `ccn exec`, attaches no skill when two
-  enabled skills have that name. In the TUI, choose the skill from the `$` list instead, which
-  attaches it by its path.
+- In the TUI, `/<SKILL_NAME>` and a typed `$<SKILL_NAME>` take the first enabled skill of that
+  name in this order. When that first skill says `user-invocable: false`, `/<SKILL_NAME>` runs
+  no skill. To attach another skill of the name, choose it from the `$` list, which attaches it
+  by its path.
+- `$<SKILL_NAME>` in the prompt of `ccn exec` attaches no skill when two enabled skills have
+  that name.
 - A built-in slash command wins over a skill of the same name: `/<SKILL_NAME>` then runs the
   command. `$<SKILL_NAME>` still attaches the skill.
 - A skill found later in a nested `.claude/skills` whose name is already taken is named by its
@@ -161,6 +171,10 @@ How strictly the frontmatter is read depends on where the skill is:
 | No frontmatter at all | The skill is not loaded | Loaded |
 | No `name` | The folder's name is used | The same (a command is always named after its file) |
 | No `description` | The first non-empty line of the body is used, without `#` marks, cut to 100 characters. The skill is not loaded when the body is empty too | The same; with an empty body the description is `Skill`, or `Custom command` for a command |
+
+When a file cannot be loaded (no frontmatter in a Codex skill, invalid YAML, a name that is too
+long), the TUI shows a warning with the file's path and the reason, at the start and again when a
+reload finds a new error. A built-in skill that fails is not reported.
 
 For both kinds:
 
@@ -232,7 +246,7 @@ dependencies:
 | `interface.default_prompt` | A prompt that uses the skill, at most 1,024 characters, for clients that offer one. |
 | `policy.allow_implicit_invocation` | `false` keeps the skill out of the model's hands, like `disable-model-invocation: true`. When this key is present it decides, whatever the frontmatter says. Default: `true`. |
 | `policy.products` | A list of `codex`, `chatgpt`, `atlas`. A skill whose list does not name `codex` is not loaded. An empty or missing list means no limit. |
-| `dependencies.tools` | Tools the skill needs. Each entry needs `type` and `value`; `description`, `transport` (`streamable_http` when left out, or `stdio`), `url`, `command` and `oauth.callbackPort` are optional. An entry without `type` or `value` is dropped. |
+| `dependencies.tools` | Tools the skill needs. Each entry needs `type` and `value`; `description`, `transport` (`streamable_http` when left out, or `stdio`), `url`, `command` and `oauth.callbackPort` are optional. An entry without `type` or `value` is dropped. When you invoke the skill with `/` or `$` in the TUI and an entry of type `mcp` (with its `url`, or its `command` for `stdio`) is not among your MCP servers, ccn asks `Install MCP servers?`. `Install` adds the server to the user's `config.toml` and starts its login where it has one. With the approval policy `never`, ccn does not ask: it installs the server when the session has full write access to the disk, and skips it otherwise. Nothing is asked or installed in `ccn exec`, for a skill the model picks by itself, or with `skill_mcp_dependency_install = false` under `[features]`. |
 
 A commands file has no `agents/openai.yaml`.
 
@@ -320,9 +334,12 @@ frontmatter or `policy.allow_implicit_invocation: false` in `agents/openai.yaml`
 
 ### Long skills
 
-If ccn warns ``Skill `<SKILL_NAME>` exceeded the main prompt context limit and was truncated.``,
-the skill's text was cut at 8,000 bytes when it was attached to your message. Keep `SKILL.md`
-short, and move detail into files beside it that the instructions tell the model to read.
+A skill that you invoke with `/` or `$` is attached whole, whatever its length, in the TUI and in
+`ccn exec`. The one exception is a skill of a plugin in the Agent Plugins format (a plugin with
+`plugin.json` at its root): its text is cut at 8,000 bytes after the placeholders are filled, and
+ccn warns ``Skill `<SKILL_NAME>` exceeded the main prompt context limit and was truncated.``
+A long `SKILL.md` still fills the context, so keep it short, and move detail into files beside it
+that the instructions tell the model to read.
 
 ## Listing, enabling and disabling
 
@@ -332,8 +349,9 @@ short, and move detail into files beside it that the instructions tell the model
 
 - **List skills** opens the same list as typing `$`.
 - **Enable/Disable Skills** shows every skill with a checkbox. Type to search, press Space or
-  Enter to switch one, Esc to close. Each change is saved at once to `config.toml` as a
-  `[[skills.config]]` entry with the skill's path.
+  Enter to switch one, Esc to close. Each change is saved at once to `config.toml`: disabling
+  a skill adds a `[[skills.config]]` entry with the skill's path, and enabling it removes that
+  entry. A skill disabled by a `name` entry cannot be enabled here.
 
 A disabled skill is not shown to the model, not listed for `/` or `$`, and not found by the
 `Skill` tool.
@@ -367,7 +385,7 @@ Other keys of the `[skills]` table:
 | `skills.max_context_tokens` | 5% of the model's context window | The most tokens the list of skills may take. A value above 100,000 counts as 100,000. When the context window is not known and the key is not set, the limit is 8,000 characters. |
 
 When the list does not fit the limit, ccn shortens or removes descriptions and may leave skills
-out of the model's list. It then shows a warning that starts with
+out of the model's list. When skills are left out, it shows a warning that starts with
 `Exceeded skills context budget`. A skill left out of the list can still be invoked by you.
 
 See [Configuration](./config.md) for where `config.toml` is and how its layers work.
@@ -377,6 +395,23 @@ See [Configuration](./config.md) for where `config.toml` is and how its layers w
 `skillOverrides` in Claude Code's settings files is applied to skills that do not come from a
 plugin: `"off"` disables a skill, `"user-invocable-only"` keeps the model from invoking it, and
 `"name-only"` lists it without its description.
+
+## Things that are easy to miss
+
+- A skill with `paths`, or one set to `"off"` in Claude Code's `skillOverrides`, still shows in
+  the `/` and `$` lists of the interface. Choosing it sends your message without the skill, and
+  nothing says so.
+- A `[[skills.config]]` entry without `enabled` makes the whole `[skills]` table of that file
+  invalid: every entry in it is ignored, with only a line in the log.
+- Skill names are compared with upper and lower case kept apart, for `/`, `$` and the `Skill`
+  tool.
+- `$PATH`, `$HOME`, `$USER`, `$SHELL`, `$PWD`, `$TMPDIR`, `$TEMP`, `$TMP`, `$LANG`, `$TERM` and
+  `$XDG_CONFIG_HOME` are never taken as skills, so a skill with such a name cannot be invoked
+  with `$`.
+- A `SKILL.md` that is itself a symbolic link to a file is not found. A linked folder is.
+- A description longer than 1,024 characters is cut in the list the model gets.
+- An error anywhere in `agents/openai.yaml`, or a value in `policy.products` that ccn does not
+  know, drops that whole file without a message, `allow_implicit_invocation: false` included.
 
 ## Built-in skills
 
@@ -388,7 +423,7 @@ start. That folder is replaced when the program's copy changes, so do not edit i
 | `skill-creator` | Writes a new skill or changes one. It creates the folder under `$CODEX_HOME/skills` unless you name another place. Invoke it with `$skill-creator` and a description of the skill you want. |
 | `skill-installer` | Lists and installs skills from the `openai/skills` repository on GitHub, or from another GitHub repository or path that you name, into `$CODEX_HOME/skills/<SKILL_NAME>`. It stops when that folder already exists. It needs network access. Invoke it with `$skill-installer`. |
 | `imagegen` | Generates or edits bitmap images. |
-| `openai-docs` | Answers questions from OpenAI's documentation. |
+| `openai-docs` | Answers questions about how Codex and ChatGPT Work behave, and helps with a first OpenAI API integration. |
 | `review-agent` | Reviews a code change. The model does not pick it by itself. |
 
 These skills come from Codex and their text speaks of Codex. Claude Code's own bundled skills

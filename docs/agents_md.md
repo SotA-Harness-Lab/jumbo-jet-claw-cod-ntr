@@ -30,9 +30,9 @@ Put an `AGENTS.md` (or a `CLAUDE.md`) in the top directory of the project:
 ```
 
 Start `ccn` in the project. The file is read at the start of the session. Inside a session,
-`/init` asks the model to write a first `AGENTS.md` for the repository. It does not change an
-`AGENTS.md` that already exists in the working directory. There is no command that writes a
-`CLAUDE.md`.
+`/init` asks the model to write a first `AGENTS.md` for the repository. The request tells the
+model to leave an `AGENTS.md` that already exists in the working directory as it is. There is
+no command that writes a `CLAUDE.md`.
 
 The rest of this page is for when one file is not enough.
 
@@ -54,8 +54,9 @@ shows at once. They are read in this order:
    `AGENTS.override.md` that is empty or holds only whitespace is passed over, and `AGENTS.md`
    is used.
 2. Managed instructions of Claude Code, when an administrator installed them:
-   `/etc/claude-code/CLAUDE.md` and the rule files under `/etc/claude-code/.claude/rules/`
-   (on macOS, the same under `/Library/Application Support/ClaudeCode`).
+   `/etc/claude-code/CLAUDE.md` and the rule files without `paths:` under
+   `/etc/claude-code/.claude/rules/` (on macOS, the same under
+   `/Library/Application Support/ClaudeCode`).
 3. `~/.claude/CLAUDE.md`.
 4. The rule files under `~/.claude/rules/` that have no `paths:` (see
    [Rule files](#rule-files)).
@@ -80,7 +81,8 @@ no project root is found, only the working directory is searched.
 
 **`CLAUDE.md` files** are looked for in each directory from the top of the filesystem down to
 the working directory. This is wider than for `AGENTS.md`: a `CLAUDE.md` above the project root
-is read too. In each directory, all of these are read, in this order:
+is read too. The root directory `/` itself is not searched. In each directory, all of these are
+read, in this order:
 
 1. `CLAUDE.md`
 2. `.claude/CLAUDE.md`
@@ -148,8 +150,8 @@ file they cover:
 `sed -n` and similar), a `grep` or `rg` of that single file, a patch that adds, changes or
 moves to it, and, with the Claude tool set, `Read`, `Write` or `Edit`. Each file is shown once
 in a session, and again after the conversation was compacted. A file shown this way is cut
-after 40,000 characters, with a line that says so. The file must lie inside the working
-directory, and the session must run on this machine.
+after 40,000 characters, with a line that says so. A rule with `paths:` matches only files
+inside the directory its patterns are relative to. The session must run on this machine.
 
 `AGENTS.md` has no such mechanism: an `AGENTS.md` in a directory below the working directory is
 not read. To use it, start `ccn` in that directory.
@@ -160,11 +162,12 @@ A `CLAUDE.md`, a `CLAUDE.local.md` or a rule file without `paths:` can pull in o
 with `@` and a path:
 
 ```markdown
-The release steps are in @docs/release.md and the API rules in @./api/RULES.md.
+The release steps are in @docs/release.md and the API rules in @./api/RULES.md
 ```
 
 - The forms are `@<path>` and `@./<path>` (relative to the file that holds the line),
-  `@~/<path>` (from your home directory) and `@/<absolute path>`.
+  `@~/<path>` (from your home directory) and `@/<absolute path>`. The path runs to the next
+  space or the end of the line, so do not put a full stop or a comma right after it.
 - The imported file is shown as its own section, after the file that names it.
 - An imported file may import further files, up to 4 files down the chain. Deeper imports are
   ignored. A file is shown only once, even when several files import it.
@@ -185,7 +188,7 @@ All files become one block of instructions, in this order:
 2. the project's `AGENTS.md` files, from the project root down to the working directory;
 3. the project's Claude Code files, from the top of the filesystem down to the working
    directory;
-4. the auto memory of the project, when there is one (see [Auto memory](#auto-memory)).
+4. the auto memory of the project, unless it is turned off (see [Auto memory](#auto-memory)).
 
 When two instructions disagree, the model usually follows the later one. So the file nearest to
 the working directory has the last word within its family, and Claude Code files come after
@@ -243,8 +246,9 @@ pattern, `*` does not cross a `/`; use `**` for that.
 ```
 
 Patterns in `~/.claude/settings.json` apply everywhere. Patterns in a project's
-`.claude/settings.json` and `.claude/settings.local.json` (those of the working directory)
-apply to the project's files, and only when the project is trusted. Managed instructions cannot
+`.claude/settings.json` and `.claude/settings.local.json` (those of the working directory, and
+the `settings.local.json` at the root of the Git repository) apply to the project's files, and
+only when the project is trusted. Managed instructions cannot
 be excluded.
 
 Two more cases, both explained in [claude-compat.md](./claude-compat.md), section "Fully
@@ -279,9 +283,9 @@ trust_level = "untrusted"
 - `/status` in a session has a row `Agents.md` that lists the instruction files in use, Claude
   Code's project files too. From your files for all projects it names only one: the `AGENTS.md`
   of the Codex home directory, or the first Claude Code file when there is no such `AGENTS.md`.
-- `ccn debug prompt-input "<PROMPT>"` prints, as JSON, everything the model would be sent for
-  that prompt, without sending the prompt to the model. Search the output for `Contents of` or
-  for a sentence from your file.
+- `ccn debug prompt-input "<PROMPT>"` prints, as JSON, the list of messages the model would be
+  sent for that prompt, without sending the prompt to the model. Search the output for
+  `Contents of` or for a sentence from your file. Files that are shown later are not in it.
 - Warnings at the start of a session tell you about a file that was cut, skipped or too large.
 
 There is no `/memory` command as in Claude Code. `/memories` is about Codex's own memories, a
@@ -318,6 +322,20 @@ only during a turn; nothing is collected in the background. Setting
 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off. For the directory's exact name, how to move
 it and when it is writable in the sandbox, see the "Auto memory" sections of
 [claude-compat.md](./claude-compat.md).
+
+## Things that are easy to miss
+
+- A file that is shown later (a rule with `paths:`, a subdirectory's file) and is larger than the
+  context that is left is not shown at all. The model gets a line that starts with `Not shown:`,
+  and the file counts as shown until the conversation is compacted.
+- A patch sent through the shell does not count as working on a file. Only the `apply_patch`
+  tool, the Claude tools `Read`, `Edit` and `Write`, and the read commands listed above do.
+- A rule whose `paths:` is empty is shown always, like a rule without `paths:`. Rule folders are
+  followed 16 levels deep at most. A rule file that is empty once its frontmatter and comments
+  are taken out is left out.
+- `project_doc_max_bytes = 0` turns off the files loaded at the start, not the files shown
+  later.
+- Started in `/`, ccn reads no Claude Code project file at all.
 
 ## Advice
 
