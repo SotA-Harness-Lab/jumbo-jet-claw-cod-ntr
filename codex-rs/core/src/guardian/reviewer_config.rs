@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the reviewer model can be named in the settings
+
 //! Resolves reviewer models and adds policy context and live network state to reviewer configuration.
 //! Both prewarming and reviews finish this setup before context preparation and reuse checks.
 //! A missing default reviewer gets one shared catalog refresh per parent session.
@@ -197,6 +202,18 @@ async fn resolve_catalog_review_model(
     reasoning_effort: Option<&ReasoningEffort>,
     default_review_model_id: &str,
 ) -> (codex_guardian_reviewer::ReviewModel, Option<CatalogModel>) {
+    // The model the user named for reviews is taken as a catalog override is.
+    let named_parent_model;
+    let parent_model = match &config.guardian_review_model {
+        Some(model) => {
+            named_parent_model = ModelInfo {
+                auto_review_model_override: Some(model.clone()),
+                ..parent_model.clone()
+            };
+            &named_parent_model
+        }
+        None => parent_model,
+    };
     // Keep a successful refresh even if writing it to the disk cache failed.
     let models_manager = &session.services.models_manager;
     let mut catalog = models_manager

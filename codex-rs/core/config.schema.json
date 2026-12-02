@@ -442,6 +442,10 @@
           "description": "Experimental replacement for the history-retrieval instructions when history tools and Apps are enabled. Omitted or blank values use the built-in prompt.",
           "type": "string"
         },
+        "model": {
+          "description": "The model that reviews approval requests. Defaults to the provider's own review model (`gpt-5.6-luna` with an API key, `codex-auto-review` with a ChatGPT login, whose requests alone the service takes as reviews), then to the session's model.",
+          "type": "string"
+        },
         "policy": {
           "description": "Additional policy instructions inserted into the guardian prompt.",
           "type": "string"

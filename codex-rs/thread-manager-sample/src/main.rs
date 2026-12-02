@@ -288,6 +288,7 @@ async fn new_config(
         guardian_async_elastic_budget: None,
         guardian_conversation_history_prompt: None,
         guardian_conversation_history_max_output_tokens: None,
+        guardian_review_model: None,
         guardian_circuit_break_action: Default::default(),
         guardian_review_timeout: Some(std::time::Duration::from_secs(90)),
         include_permissions_instructions: false,

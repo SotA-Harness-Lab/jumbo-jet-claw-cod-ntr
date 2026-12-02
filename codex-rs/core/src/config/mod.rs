@@ -789,6 +789,9 @@ pub struct Config {
     /// preserves stricter parent tool limits.
     pub guardian_conversation_history_max_output_tokens: Option<NonZeroUsize>,
 
+    /// The model that reviews approval requests, when the user named one.
+    pub guardian_review_model: Option<String>,
+
     /// Include a structured error when Guardian's circuit breaker interrupts a turn.
     pub guardian_circuit_break_action: CircuitBreakAction,
 
@@ -5075,6 +5078,13 @@ impl Config {
                 .map_or(Some(codex_guardian_reviewer::REVIEW_TIMEOUT), |timeout_ms| {
                     (timeout_ms != 0).then(|| Duration::from_millis(u64::from(timeout_ms)))
                 }),
+            guardian_review_model: cfg
+                .auto_review
+                .as_ref()
+                .and_then(|auto_review| auto_review.model.as_deref())
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+                .map(str::to_string),
             guardian_circuit_break_action: cfg
                 .auto_review
                 .as_ref()

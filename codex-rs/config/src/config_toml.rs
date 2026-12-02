@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added the reviewer model setting
+
 //! Schema-heavy configuration TOML types used by Codex.
 
 use std::collections::BTreeMap;
@@ -607,6 +612,10 @@ pub struct AutoReviewToml {
     /// Strict mode writes structured errors that older clients may not
     /// recognize when reading shared history. Defaults to `default`.
     pub circuit_break_action: Option<CircuitBreakAction>,
+    /// The model that reviews approval requests. Defaults to the provider's own review model
+    /// (`gpt-5.6-luna` with an API key, `codex-auto-review` with a ChatGPT login, whose requests
+    /// alone the service takes as reviews), then to the session's model.
+    pub model: Option<String>,
     /// Additional policy instructions inserted into the guardian prompt.
     pub policy: Option<String>,
     /// Experimental replacement for the history-retrieval instructions when history tools

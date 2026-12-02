@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tests of the reviewer model setting
+
 use super::prompt::GuardianTranscriptHistory;
 use super::*;
 use crate::config::Config;
@@ -1415,6 +1420,24 @@ async fn guardian_request_model_for_auto_review(
     String,
     codex_analytics::GuardianReviewAnalyticsResult,
 )> {
+    guardian_request_model_for_configured_auto_review(
+        auto_review_model_override,
+        /*configured_review_model*/ None,
+        catalog,
+    )
+    .await
+}
+
+async fn guardian_request_model_for_configured_auto_review(
+    auto_review_model_override: Option<String>,
+    configured_review_model: Option<String>,
+    catalog: GuardianTestCatalog,
+) -> anyhow::Result<(
+    String,
+    String,
+    String,
+    codex_analytics::GuardianReviewAnalyticsResult,
+)> {
     let server = start_mock_server().await;
     let guardian_assessment = serde_json::json!({
         "outcome": "allow",
@@ -1461,6 +1484,10 @@ async fn guardian_request_model_for_auto_review(
                 .models_manager = Arc::new(models_manager);
             crate::guardian::test_host::install(&session, &turn.config);
         }
+    }
+    if let Some(model) = configured_review_model {
+        let turn = Arc::get_mut(&mut turn).expect("turn should be unique");
+        Arc::make_mut(&mut turn.config).guardian_review_model = Some(model);
     }
     update_turn_settings_for_test(
         Arc::get_mut(&mut turn).expect("turn should be unique"),
@@ -1590,6 +1617,29 @@ async fn guardian_review_uses_preferred_review_model_without_model_catalog_overr
     assert_eq!(
         analytics_result.guardian_model_provider_id.as_deref(),
         Some(OPENAI_PROVIDER_ID)
+    );
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guardian_review_uses_the_model_named_in_the_settings() -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let configured_model = "guardian-review-model-from-settings".to_string();
+    let (request_model, parent_model, _, analytics_result) =
+        guardian_request_model_for_configured_auto_review(
+            Some("guardian-review-model-override".to_string()),
+            Some(configured_model.clone()),
+            GuardianTestCatalog::Explicit,
+        )
+        .await?;
+
+    assert_eq!(request_model, configured_model);
+    assert_ne!(request_model, parent_model);
+    assert_eq!(
+        analytics_result.guardian_review_model_override.as_deref(),
+        Some(configured_model.as_str())
     );
 
     Ok(())
