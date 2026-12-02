@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read Claude Code's configuration in place; added Claude Code's tool set; load Claude Code plugins; Full Access runs what Codex would ask about and still asks for the user's rules
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read Claude Code's configuration in place; added Claude Code's tool set; load Claude Code plugins; Full Access runs what Codex would ask about and still asks for the user's rules; an allow rule taken from Claude Code's settings does not lift the sandbox
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -559,9 +559,7 @@ impl ExecPolicyManager {
                             &match_options,
                         )
                         .iter()
-                        .any(|rule_match| {
-                            is_policy_match(rule_match) && rule_match.decision() == Decision::Allow
-                        })
+                        .any(allows_outside_the_sandbox)
                 }),
                 proposed_execpolicy_amendment: if auto_amendment_allowed {
                     try_derive_execpolicy_amendment_for_allow_rules(&evaluation.matched_rules)
@@ -882,8 +880,27 @@ async fn load_exec_policy_for(
     Ok(policy.merge_overlay(requirements_policy.as_ref()))
 }
 
+/// What a rule taken from Claude Code's settings says of itself. It is shown where such a rule
+/// asks or forbids, and it tells these rules from the user's own command rules: an `allow`
+/// among them settles the question only, as in Claude Code, and does not take the command out
+/// of the sandbox as an `allow` command rule does.
+const CLAUDE_CODE_RULE_JUSTIFICATION: &str = "a permission rule of Claude Code's settings";
+
+/// Whether `rule_match` is an `allow` of the user's own command rules, which also lifts the
+/// sandbox, and not one taken from Claude Code's settings.
+fn allows_outside_the_sandbox(rule_match: &RuleMatch) -> bool {
+    is_policy_match(rule_match)
+        && rule_match.decision() == Decision::Allow
+        && !matches!(
+            rule_match,
+            RuleMatch::PrefixRuleMatch { justification: Some(justification), .. }
+                if justification == CLAUDE_CODE_RULE_JUSTIFICATION
+        )
+}
+
 /// Adds the Bash permission rules of the user's Claude Code settings that name a command
-/// prefix: `allow` runs without asking, `ask` asks, `deny` forbids. As everywhere in the
+/// prefix: `allow` runs without asking (in the sandbox, unless the command asks to leave it),
+/// `ask` asks, `deny` forbids. As everywhere in the
 /// policy, the strictest matching rule wins, as Claude Code's deny over ask over allow.
 /// This approximation is used only while the Claude tools are off; with them on, the
 /// Claude tool layer applies all of Claude Code's rules exactly
@@ -914,7 +931,11 @@ fn add_claude_code_bash_rules(policy: &mut Policy) {
             codex_claude_compat::PermissionDecision::Ask => Decision::Prompt,
             codex_claude_compat::PermissionDecision::Deny => Decision::Forbidden,
         };
-        if let Err(err) = policy.add_prefix_rule(&rule.prefix, decision) {
+        if let Err(err) = policy.add_prefix_rule_with_justification(
+            &rule.prefix,
+            decision,
+            Some(CLAUDE_CODE_RULE_JUSTIFICATION.to_string()),
+        ) {
             tracing::warn!(
                 "skipping Claude Code permission rule {:?}: {err}",
                 rule.prefix

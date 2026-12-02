@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: a prefix rule added by the program can carry a justification
+
 use crate::decision::Decision;
 use crate::error::Error;
 use crate::error::Result;
@@ -143,6 +148,17 @@ impl Policy {
     }
 
     pub fn add_prefix_rule(&mut self, prefix: &[String], decision: Decision) -> Result<()> {
+        self.add_prefix_rule_with_justification(prefix, decision, /*justification*/ None)
+    }
+
+    /// Adds a prefix rule that carries `justification`, which is shown where the rule asks or
+    /// forbids and tells where a rule came from.
+    pub fn add_prefix_rule_with_justification(
+        &mut self,
+        prefix: &[String],
+        decision: Decision,
+        justification: Option<String>,
+    ) -> Result<()> {
         let (first_token, rest) = prefix
             .split_first()
             .ok_or_else(|| Error::InvalidPattern("prefix cannot be empty".to_string()))?;
@@ -158,7 +174,7 @@ impl Policy {
                     .into(),
             },
             decision,
-            justification: None,
+            justification,
         });
 
         self.rules_by_program.insert(first_token.clone(), rule);

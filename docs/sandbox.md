@@ -484,8 +484,10 @@ Only the `Bash` rules of your own `~/.claude/settings.json` that name a command 
 Each becomes a [command rule](./execpolicy.md): `allow` runs without asking, `ask` asks, `deny`
 forbids.
 
-Note the difference from the case above: here an `allow` rule behaves like every other command
-rule, so the command also runs without the sandbox.
+As in the case above, such an `allow` rule settles the question only: the command runs in the
+sandbox, and leaves it only when the call itself asks to, which the rule then allows without a
+question. This is unlike an `allow` rule of your own `.rules` files, which lifts the sandbox by
+itself.
 
 ### A `PreToolUse` hook's decision
 
