@@ -523,8 +523,10 @@ end is dropped first. So `Bash(git status)`, `Bash(git diff*)`, `Bash(gh pr *)` 
 What to know about these rules:
 
 - They behave like rules you wrote yourself. They are combined with your `.rules` files, the
-  strictest match wins, and an imported `allow` rule runs its commands outside the sandbox like
-  any other `allow` rule.
+  strictest match wins. One thing differs: an imported `allow` rule settles the question only, as
+  in Claude Code. The command still runs in the sandbox, and leaves it only when the call itself
+  asks to (which the rule then allows without a question). An `allow` rule of your own `.rules`
+  files lifts the sandbox by itself.
 - A rule without `*` is a prefix here too. `Bash(git status)` allows only `git status` in Claude
   Code; here it becomes the pattern `["git", "status"]`, which also allows
   `git status <ANYTHING>`.
