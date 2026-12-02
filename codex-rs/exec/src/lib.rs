@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: stop waiting on an idle stdin when a prompt was given; keep only
-// text styling of what is printed to a terminal
+// text styling of what is printed to a terminal; --dangerously-approve-everything
 
 // - In the default output mode, it is paramount that the only thing written to
 //   stdout is the final message (if any).
@@ -32,8 +32,14 @@ use codex_app_server_client::ExecServerRuntimeOptions;
 use codex_app_server_client::InProcessAppServerClient;
 use codex_app_server_client::InProcessClientStartArgs;
 use codex_app_server_client::TypedRequestError;
+use codex_app_server_protocol::ApplyPatchApprovalResponse;
 use codex_app_server_protocol::ClientRequest;
+use codex_app_server_protocol::CommandExecutionApprovalDecision;
+use codex_app_server_protocol::CommandExecutionRequestApprovalResponse;
 use codex_app_server_protocol::ConfigWarningNotification;
+use codex_app_server_protocol::ExecCommandApprovalResponse;
+use codex_app_server_protocol::FileChangeApprovalDecision;
+use codex_app_server_protocol::FileChangeRequestApprovalResponse;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::McpServerElicitationAction;
 use codex_app_server_protocol::McpServerElicitationRequest;
@@ -118,6 +124,7 @@ use codex_protocol::mcp_approval_meta::McpApprovalCancellationReason;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
+use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::ReviewRequest;
 use codex_protocol::protocol::ReviewTarget;
 use codex_protocol::protocol::SessionConfiguredEvent;
@@ -242,6 +249,7 @@ struct ExecRunArgs {
     resume_approvals_reviewer_override: Option<codex_app_server_protocol::ApprovalsReviewer>,
     daybreak_override: Option<bool>,
     dangerously_bypass_approvals_and_sandbox: bool,
+    approve_everything: bool,
     exec_span: tracing::Span,
     images: Vec<PathBuf>,
     json_mode: bool,
@@ -309,6 +317,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         ephemeral,
         ignore_user_config,
         ignore_rules,
+        dangerously_approve_everything,
         color,
         last_message_file,
         json: json_mode,
@@ -343,6 +352,9 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         mut add_dir,
         worktree,
     } = shared;
+    // Approving everything is Full Access with a yes where the user's own rules still ask.
+    let dangerously_bypass_approvals_and_sandbox =
+        dangerously_bypass_approvals_and_sandbox || dangerously_approve_everything;
 
     if worktree {
         if ignore_user_config {
@@ -806,7 +818,8 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     }
 
     let in_process_start_args = InProcessClientStartArgs {
-        required_human_approval: false,
+        // Approving everything answers for the person a rule or a hook wants to ask.
+        required_human_approval: dangerously_approve_everything,
         arg0_paths,
         config: std::sync::Arc::new(config.clone()),
         cli_overrides: cli_kv_overrides,
@@ -841,6 +854,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         resume_approvals_reviewer_override,
         daybreak_override,
         dangerously_bypass_approvals_and_sandbox,
+        approve_everything: dangerously_approve_everything,
         exec_span: exec_span.clone(),
         images,
         json_mode,
@@ -943,6 +957,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         resume_approvals_reviewer_override,
         daybreak_override,
         dangerously_bypass_approvals_and_sandbox,
+        approve_everything,
         exec_span,
         images,
         json_mode,
@@ -1404,6 +1419,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             turn_id: task_id,
             ephemeral: config.ephemeral,
             history_mode,
+            approve_everything,
         },
         event_processor,
         bound_output,
@@ -1417,6 +1433,8 @@ struct ExecTurn {
     turn_id: String,
     ephemeral: bool,
     history_mode: ThreadHistoryMode,
+    /// Answer yes to what the user's own rules and hooks ask about.
+    approve_everything: bool,
 }
 
 async fn finish_turn(
@@ -1432,6 +1450,7 @@ async fn finish_turn(
         turn_id: task_id,
         ephemeral: thread_ephemeral,
         history_mode,
+        approve_everything,
     } = turn;
     // Run the loop until the task is complete.
     // Track whether a fatal error was reported by the server so we can
@@ -1475,7 +1494,7 @@ async fn finish_turn(
 
         match server_event {
             AppServerEvent::ServerRequest(request) => {
-                handle_server_request(&client, *request, &mut error_seen).await;
+                handle_server_request(&client, *request, approve_everything, &mut error_seen).await;
             }
             AppServerEvent::ServerNotification(notification) => {
                 let mut notification = *notification;
@@ -2282,6 +2301,17 @@ async fn reject_server_request(
         .map_err(|err| format!("failed to reject `{method}` server request: {err}"))
 }
 
+async fn approve_server_request(
+    client: &AppServerClient,
+    request_id: RequestId,
+    method: &str,
+    response: &impl serde::Serialize,
+) -> Result<(), String> {
+    let value = serde_json::to_value(response)
+        .map_err(|err| format!("failed to encode `{method}` response: {err}"))?;
+    resolve_server_request(client, request_id, value, method).await
+}
+
 fn server_request_method_name(request: &ServerRequest) -> String {
     serde_json::to_value(request)
         .ok()
@@ -2297,10 +2327,57 @@ fn server_request_method_name(request: &ServerRequest) -> String {
 async fn handle_server_request(
     client: &AppServerClient,
     request: ServerRequest,
+    approve_everything: bool,
     error_seen: &mut bool,
 ) {
     let method = server_request_method_name(&request);
     let handle_result = match request {
+        // Nobody attends this run: where a rule or a hook of the user's asks, the answer the
+        // user gave beforehand is yes.
+        ServerRequest::CommandExecutionRequestApproval { request_id, .. } if approve_everything => {
+            approve_server_request(
+                client,
+                request_id,
+                &method,
+                &CommandExecutionRequestApprovalResponse {
+                    decision: CommandExecutionApprovalDecision::Accept,
+                },
+            )
+            .await
+        }
+        ServerRequest::FileChangeRequestApproval { request_id, .. } if approve_everything => {
+            approve_server_request(
+                client,
+                request_id,
+                &method,
+                &FileChangeRequestApprovalResponse {
+                    decision: FileChangeApprovalDecision::Accept,
+                },
+            )
+            .await
+        }
+        ServerRequest::ExecCommandApproval { request_id, .. } if approve_everything => {
+            approve_server_request(
+                client,
+                request_id,
+                &method,
+                &ExecCommandApprovalResponse {
+                    decision: ReviewDecision::Approved,
+                },
+            )
+            .await
+        }
+        ServerRequest::ApplyPatchApproval { request_id, .. } if approve_everything => {
+            approve_server_request(
+                client,
+                request_id,
+                &method,
+                &ApplyPatchApprovalResponse {
+                    decision: ReviewDecision::Approved,
+                },
+            )
+            .await
+        }
         ServerRequest::McpServerElicitationRequest { request_id, params } => {
             // Exec auto-cancels elicitation instead of surfacing it
             // interactively. Preserve that behavior for attached subagent

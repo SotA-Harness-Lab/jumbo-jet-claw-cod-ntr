@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added --dangerously-approve-everything
+
 use clap::Args;
 use clap::FromArgMatches;
 use clap::Parser;
@@ -71,6 +76,16 @@ pub struct Cli {
     /// Do not load user or project execpolicy `.rules` files.
     #[arg(long = "ignore-rules", global = true, default_value_t = false)]
     pub ignore_rules: bool,
+
+    /// Skip the sandbox and every confirmation, and answer yes where a rule or a hook of your
+    /// own asks before a call, since nobody attends this run to be asked.
+    /// EXTREMELY DANGEROUS. Implies --dangerously-bypass-approvals-and-sandbox.
+    #[arg(
+        long = "dangerously-approve-everything",
+        global = true,
+        default_value_t = false
+    )]
+    pub dangerously_approve_everything: bool,
 
     /// Path to a JSON Schema file describing the model's final response shape.
     #[arg(long = "output-schema", value_name = "FILE", global = true)]

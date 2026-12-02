@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added --dangerously-approve-everything
+
 //! Execute a noninteractive turn on an existing app server, using its configuration and credentials.
 
 use super::*;
@@ -24,6 +29,7 @@ pub(super) async fn run(cli: Cli, endpoint: RemoteAppServerEndpoint) -> anyhow::
             && cli.sandbox_mode.is_none()
             && !cli.auto_review
             && !cli.dangerously_bypass_approvals_and_sandbox
+            && !cli.dangerously_approve_everything
             && !cli.bypass_hook_trust
             && cli.cwd.is_none()
             && !cli.worktree
@@ -139,6 +145,7 @@ pub(super) async fn run(cli: Cli, endpoint: RemoteAppServerEndpoint) -> anyhow::
             turn_id: response.turn.id,
             ephemeral: thread.ephemeral,
             history_mode: thread.history_mode,
+            approve_everything: false,
         },
         processor,
         bound_output,

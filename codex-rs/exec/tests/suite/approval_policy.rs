@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; tests of
+// --dangerously-approve-everything
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -79,6 +80,62 @@ async fn exec_bypass_preserves_never_for_auto_review_config() -> anyhow::Result<
         stderr.contains("approval: never"),
         "stderr missing bypass approval mode: {stderr}"
     );
+
+    Ok(())
+}
+
+/// Runs, with `flag`, a command that a `prompt` rule of the user's asks about, and returns
+/// what the model was told about it.
+async fn run_exec_with_prompt_rule(flag: &str) -> anyhow::Result<String> {
+    let test = test_codex_exec();
+    let rules = test.home_path().join("rules");
+    std::fs::create_dir_all(&rules)?;
+    std::fs::write(
+        rules.join("ask.rules"),
+        r#"prefix_rule(pattern=["echo"], decision="prompt")"#,
+    )?;
+
+    let server = responses::start_mock_server().await;
+    let args = serde_json::json!({ "cmd": "echo asked-and-ran", "login": false }).to_string();
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            responses::sse(vec![
+                responses::ev_function_call("call", "exec_command", &args),
+                responses::ev_completed("response-1"),
+            ]),
+            responses::sse(vec![
+                responses::ev_assistant_message("message", "done"),
+                responses::ev_completed("response-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    let output = test
+        .cmd_with_server(&server)
+        .arg("--skip-git-repo-check")
+        .arg(flag)
+        .arg("run it")
+        .output()?;
+    let told = mock
+        .function_call_output_text("call")
+        .unwrap_or_else(|| panic!("no tool output: {output:?}"));
+    Ok(told)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exec_approve_everything_says_yes_to_a_rule_that_asks() -> anyhow::Result<()> {
+    let told = run_exec_with_prompt_rule("--dangerously-approve-everything").await?;
+    assert!(told.contains("asked-and-ran"), "{told}");
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exec_bypass_cannot_answer_a_rule_that_asks() -> anyhow::Result<()> {
+    let told = run_exec_with_prompt_rule("--dangerously-bypass-approvals-and-sandbox").await?;
+    assert!(!told.contains("asked-and-ran"), "{told}");
 
     Ok(())
 }
