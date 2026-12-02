@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep a command running past its timeout and its long output on disk,
 // record where a Claude Bash command ends up, run a Claude Bash command under zsh without `=` expansion,
-// and take a request to leave the sandbox in Full Access
+// take a request to leave the sandbox in Full Access, and have listed commands leave it from the start
 
 //! Resolves exec arguments against the selected environment and effective turn permissions.
 //! The live handler emits its skill event between parsing and preparation.
@@ -147,6 +147,50 @@ pub(crate) struct ParsedExecCommand<'a> {
     sandbox_permissions: SandboxPermissions,
 }
 
+/// A command the sandbox cannot run at all (`sudo`; `[harness] unsandboxed_commands`) asks to
+/// leave it from the start, where the session can ask: the approval that takes is the
+/// reviewer's or the user's. A script too involved to split into plain commands is left as
+/// it is, and so is a session that cannot ask, which would only refuse the request.
+fn leave_sandbox_for_listed_command(
+    step: &StepContext,
+    script: &str,
+    sandbox_permissions: SandboxPermissions,
+) -> SandboxPermissions {
+    if sandbox_permissions.requests_sandbox_override()
+        || prompt_is_rejected_by_policy(
+            step.settings.approval_policy(),
+            /*prompt_is_rule*/ false,
+        )
+        .is_some()
+    {
+        return sandbox_permissions;
+    }
+    let listed = step.turn.config.mod_config.harness.unsandboxed_commands();
+    if listed.is_empty() {
+        return sandbox_permissions;
+    }
+    if script_runs_listed_command(script, &listed) {
+        SandboxPermissions::RequireEscalated
+    } else {
+        sandbox_permissions
+    }
+}
+
+/// Whether one of the plain commands `script` consists of runs a program in `listed`, by the
+/// program's name without its directory.
+fn script_runs_listed_command(script: &str, listed: &[String]) -> bool {
+    let Some(commands) = codex_shell_command::bash::parse_shell_script_into_commands(script) else {
+        return false;
+    };
+    commands.iter().any(|command| {
+        command
+            .first()
+            .and_then(|program| Path::new(program).file_name())
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| listed.iter().any(|listed| listed == name))
+    })
+}
+
 impl<'a> ParsedExecCommand<'a> {
     /// Resolve this call's workdir and arguments using the executor selected by the caller.
     pub(crate) fn parse(
@@ -204,6 +248,8 @@ impl<'a> ParsedExecCommand<'a> {
         }
         let sandbox_permissions =
             resolve_sandbox_permissions(args.sandbox_permissions, args.justification.as_deref())?;
+        let sandbox_permissions =
+            leave_sandbox_for_listed_command(step, &args.cmd, sandbox_permissions);
         Ok(Self {
             session,
             step,
@@ -342,5 +388,24 @@ impl<'a> ParsedExecCommand<'a> {
             cwd_report: None,
             zsh_prelude: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod listed_command_tests {
+    use super::script_runs_listed_command;
+
+    #[test]
+    fn a_listed_command_is_found_by_its_name_anywhere_in_a_plain_script() {
+        let listed = vec!["sudo".to_string()];
+        assert!(script_runs_listed_command("sudo apt-get update", &listed));
+        assert!(script_runs_listed_command("/usr/bin/sudo -n true", &listed));
+        assert!(script_runs_listed_command(
+            "cd /tmp && sudo make install",
+            &listed
+        ));
+        assert!(!script_runs_listed_command("echo sudo", &listed));
+        assert!(!script_runs_listed_command("sudoedit /etc/hosts", &listed));
+        assert!(!script_runs_listed_command("sudo true", &[]));
     }
 }

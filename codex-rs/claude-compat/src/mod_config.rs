@@ -25,6 +25,7 @@
 //! file_checkpoints = true            # keep what edits replace, to put files back on a rewind
 //! continue_unfinished = 3            # how often a turn that stopped before its work was done goes on
 //! unfinished_judge = true            # a model reads the last answer to tell whether work was left
+//! unsandboxed_commands = ["sudo"]    # commands that ask to leave the sandbox from the start
 //!
 //! [version]                          # the Codex version reported to the service
 //! override = "0.171.0"               # set by the user: reported as it is, never updated
@@ -96,6 +97,24 @@ pub struct HarnessModConfig {
     /// it stopped with work left that it could have done itself. On when left out; nothing
     /// is judged while `continue_unfinished` is `0`.
     pub unfinished_judge: Option<bool>,
+    /// `unsandboxed_commands`: the commands that cannot work in the sandbox at all. A call
+    /// that runs one of them asks to leave the sandbox from the start, in place of failing
+    /// inside it first; the approval that takes is the user's, or the reviewer's where
+    /// approvals are reviewed automatically. `sudo`, `su` and `doas` when left out; an empty
+    /// list turns it off.
+    pub unsandboxed_commands: Option<Vec<String>>,
+}
+
+impl HarnessModConfig {
+    /// The commands that ask to leave the sandbox from the start.
+    pub fn unsandboxed_commands(&self) -> Vec<String> {
+        self.unsandboxed_commands.clone().unwrap_or_else(|| {
+            ["sudo", "su", "doas"]
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        })
+    }
 }
 
 /// `[version]` of `ccn-config.toml`: the Codex version this program reports to the service, in

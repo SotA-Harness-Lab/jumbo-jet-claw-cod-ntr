@@ -203,3 +203,15 @@ fn the_reported_version_is_the_override_and_else_the_upstream() {
 
     assert_eq!(VersionModConfig::default().reported(), None);
 }
+
+#[test]
+fn the_commands_that_leave_the_sandbox_default_to_the_ones_that_gain_privileges() {
+    assert_eq!(
+        ModConfig::default().harness.unsandboxed_commands(),
+        vec!["sudo", "su", "doas"]
+    );
+    let config = ModConfig::parse("[harness]\nunsandboxed_commands = [\"docker\"]\n").unwrap();
+    assert_eq!(config.harness.unsandboxed_commands(), vec!["docker"]);
+    let config = ModConfig::parse("[harness]\nunsandboxed_commands = []\n").unwrap();
+    assert!(config.harness.unsandboxed_commands().is_empty());
+}
