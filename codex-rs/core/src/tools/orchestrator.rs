@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added Claude Code's tool set; Full Access still
-// asks what the user's rules and hooks ask about
+// asks what the user's rules and hooks ask about; the automatic reviewer decides a retry outside the sandbox
 
 //! Coordinates tool approval, sandbox selection, and retries after sandbox denial.
 //! Guardian approval applies to the reviewed authority; escalating a sandboxed
@@ -462,7 +462,12 @@ impl ToolOrchestrator {
                 // Under `Never` or `OnRequest`, do not retry without sandbox;
                 // surface a concise sandbox denial that preserves the
                 // original output.
-                if !tool.wants_no_sandbox_approval(approval_policy) {
+                // Where approvals are reviewed automatically, the reviewer decides the retry
+                // outside the sandbox, and nobody is interrupted for it.
+                let reviewer_decides_retry = matches!(approval_policy, AskForApproval::OnRequest)
+                    && tool_ctx.step_context.settings.approvals_reviewer()
+                        == codex_protocol::config_types::ApprovalsReviewer::AutoReview;
+                if !tool.wants_no_sandbox_approval(approval_policy) && !reviewer_decides_retry {
                     let allow_on_request_network_prompt =
                         matches!(approval_policy, AskForApproval::OnRequest)
                             && network_approval_context.is_some()
