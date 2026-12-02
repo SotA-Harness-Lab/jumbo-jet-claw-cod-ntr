@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read Claude Code's configuration in place; added Claude Code's tool set; load Claude Code plugins
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read Claude Code's configuration in place; added Claude Code's tool set; load Claude Code plugins; Full Access runs what Codex would ask about and still asks for the user's rules
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -227,6 +227,17 @@ fn is_policy_match(rule_match: &RuleMatch) -> bool {
 /// `prompt_is_rule` distinguishes policy-rule prompts from sandbox/escalation
 /// prompts so granular `rules` and `sandbox_approval` settings are honored
 /// independently. When both are present, policy-rule prompts take precedence.
+/// Full Access for one command: nothing is asked and its environment has no sandbox.
+/// There, what Codex itself would ask about runs, where any other session that cannot ask
+/// refuses it; what a rule or a hook of the user's asks about is still asked.
+pub(crate) fn has_full_access(
+    approval_policy: AskForApproval,
+    permission_profile: &PermissionProfile,
+) -> bool {
+    approval_policy == AskForApproval::Never
+        && matches!(permission_profile, PermissionProfile::Disabled)
+}
+
 pub(crate) fn prompt_is_rejected_by_policy(
     approval_policy: AskForApproval,
     prompt_is_rule: bool,
@@ -496,6 +507,16 @@ impl ExecPolicyManager {
                     prompt_is_rejected_by_policy(approval_policy, prompt_is_rule)
                 };
                 match rejection {
+                    // In Full Access a rule that asks still asks, and asks a person: it is
+                    // the user's own, where the asking Full Access drops is Codex's.
+                    Some(_)
+                        if prompt_is_rule
+                            && has_full_access(approval_policy, &permission_profile) =>
+                    {
+                        ExecApprovalRequirement::NeedsHumanApproval {
+                            reason: derive_prompt_reason(command, &evaluation),
+                        }
+                    }
                     Some(reason) if prompt_is_rule => ExecApprovalRequirement::Forbidden {
                         reason: reason.to_string(),
                     },
@@ -992,6 +1013,10 @@ fn render_decision_for_unmatched_command_for_platform(
     if dangerous_command_match.is_some() || windows_managed_fs_restrictions_without_sandbox_backend
     {
         return match approval_policy {
+            // Full Access runs what Codex itself would have asked about.
+            AskForApproval::Never if has_full_access(approval_policy, permission_profile) => {
+                Decision::Allow
+            }
             AskForApproval::Never => Decision::Forbidden,
             AskForApproval::OnRequest
             | AskForApproval::UnlessTrusted

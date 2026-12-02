@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added Claude Code's tool set; Full Access still
+// asks what the user's rules and hooks ask about
 
 //! Coordinates tool approval, sandbox selection, and retries after sandbox denial.
 //! Guardian approval applies to the reviewed authority; escalating a sandboxed
@@ -174,6 +175,7 @@ impl ToolOrchestrator {
             &tool_ctx.session,
             &tool_ctx.call_id,
             approval_policy,
+            crate::exec_policy::has_full_access(approval_policy, permission_profile),
             tool.sandbox_permissions(req),
             requirement,
         );

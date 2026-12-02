@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: Full Access still asks a person what the user's rules and hooks ask about
+
 //! Central approval policy-stage execution and reviewer routing.
 //! Managed human checkpoints cannot be satisfied by hooks, automated review, or reusable approvals.
 
@@ -525,10 +530,21 @@ impl ApprovalResolution {
 impl Session {
     async fn check_approval_requirement(&self, ctx: &ApprovalContext) -> Result<(), ToolError> {
         if ctx.requires_human_approval() {
-            if let Some(reason) = prompt_is_rejected_by_policy(
+            // In Full Access, what a rule or a hook of the user's asks about is still asked.
+            let full_access = ctx.review_context.environments().has_full_access(
                 ctx.review_context.approval_policy,
-                /*prompt_is_rule*/ true,
-            ) {
+                &ctx.review_context
+                    .turn()
+                    .config
+                    .permissions
+                    .effective_permission_profile(),
+            );
+            if !full_access
+                && let Some(reason) = prompt_is_rejected_by_policy(
+                    ctx.review_context.approval_policy,
+                    /*prompt_is_rule*/ true,
+                )
+            {
                 return Err(ToolError::Rejected(reason.to_string()));
             }
             let config = self.get_config().await;

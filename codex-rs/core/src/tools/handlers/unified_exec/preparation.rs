@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep a command running past its timeout and its long output on disk,
-// record where a Claude Bash command ends up, and run a Claude Bash command under zsh without `=` expansion
+// record where a Claude Bash command ends up, run a Claude Bash command under zsh without `=` expansion,
+// and take a request to leave the sandbox in Full Access
 
 //! Resolves exec arguments against the selected environment and effective turn permissions.
 //! The live handler emits its skill event between parsing and preparation.
@@ -288,6 +289,11 @@ impl<'a> ParsedExecCommand<'a> {
         let approval_policy = step.settings.approval_policy();
         if permissions.sandbox_permissions.requests_sandbox_override()
             && !permissions.permissions_preapproved
+            // Full Access has no sandbox to leave.
+            && !crate::exec_policy::has_full_access(
+                approval_policy,
+                turn_environment.permission_profile(),
+            )
             && prompt_is_rejected_by_policy(approval_policy, /*prompt_is_rule*/ false).is_some()
         {
             return Err(FunctionCallError::RespondToModel(format!(

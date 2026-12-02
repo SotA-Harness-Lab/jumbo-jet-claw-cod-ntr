@@ -1172,7 +1172,10 @@ async fn exec_approval_requirement_respects_approval_policy() {
             policy_src: Some(r#"prefix_rule(pattern=["rm"], decision="prompt")"#.to_string()),
             command: vec!["rm".to_string()],
             approval_policy: AskForApproval::Never,
-            permission_profile: PermissionProfile::Disabled,
+            // A session that cannot ask and is not in Full Access.
+            permission_profile: PermissionProfile::External {
+                network: NetworkSandboxPolicy::Restricted,
+            },
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -2367,6 +2370,60 @@ async fn dangerous_command_forbidden_in_external_sandbox_when_policy_matches() {
     .await;
 }
 
+#[tokio::test]
+async fn full_access_runs_a_dangerous_command_without_asking() {
+    let requirement = exec_approval_requirement_for_command(ExecApprovalRequirementScenario {
+        policy_src: None,
+        command: vec_str(&["rm", "-rf", "/tmp/nonexistent"]),
+        approval_policy: AskForApproval::Never,
+        permission_profile: PermissionProfile::Disabled,
+        sandbox_permissions: SandboxPermissions::UseDefault,
+        prefix_rule: None,
+    })
+    .await;
+    assert!(
+        matches!(requirement, ExecApprovalRequirement::Skip { .. }),
+        "{requirement:?}"
+    );
+}
+
+#[tokio::test]
+async fn full_access_still_asks_a_person_what_a_rule_asks_about() {
+    let requirement = exec_approval_requirement_for_command(ExecApprovalRequirementScenario {
+        policy_src: Some("prefix_rule(pattern=['rm'], decision='prompt')".to_string()),
+        command: vec_str(&["rm", "-rf", "/tmp/nonexistent"]),
+        approval_policy: AskForApproval::Never,
+        permission_profile: PermissionProfile::Disabled,
+        sandbox_permissions: SandboxPermissions::RequireEscalated,
+        prefix_rule: None,
+    })
+    .await;
+    assert!(
+        matches!(
+            requirement,
+            ExecApprovalRequirement::NeedsHumanApproval { .. }
+        ),
+        "{requirement:?}"
+    );
+}
+
+#[tokio::test]
+async fn full_access_keeps_what_a_rule_forbids() {
+    let requirement = exec_approval_requirement_for_command(ExecApprovalRequirementScenario {
+        policy_src: Some("prefix_rule(pattern=['rm'], decision='forbidden')".to_string()),
+        command: vec_str(&["rm", "-rf", "/tmp/nonexistent"]),
+        approval_policy: AskForApproval::Never,
+        permission_profile: PermissionProfile::Disabled,
+        sandbox_permissions: SandboxPermissions::UseDefault,
+        prefix_rule: None,
+    })
+    .await;
+    assert!(
+        matches!(requirement, ExecApprovalRequirement::Forbidden { .. }),
+        "{requirement:?}"
+    );
+}
+
 struct ExecApprovalRequirementScenario {
     /// Source for the Starlark `.rules` file.
     policy_src: Option<String>,
@@ -2634,7 +2691,10 @@ async fn windows_powershell_policy_classifies_only_independent_literal_commands(
                         ExecApprovalRequest {
                             command: &command,
                             approval_policy: AskForApproval::Never,
-                            permission_profile: PermissionProfile::Disabled,
+                            // Not Full Access, which would run what is forbidden here.
+                            permission_profile: PermissionProfile::External {
+                                network: NetworkSandboxPolicy::Restricted,
+                            },
                             environment_policy: None,
                             windows_sandbox_level: WindowsSandboxLevel::Disabled,
                             sandbox_permissions: SandboxPermissions::UseDefault,

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; Full Access takes a request
+// to leave the sandbox
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -578,7 +579,7 @@ async fn namespaced_custom_tool_call_preserves_namespace_through_dispatch_and_re
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_command_escalated_permissions_rejected_then_ok() -> Result<()> {
+async fn exec_command_escalated_permissions_run_in_full_access() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -599,7 +600,7 @@ async fn exec_command_escalated_permissions_rejected_then_ok() -> Result<()> {
     .await?;
 
     let command = "echo shell ok";
-    let call_id_blocked = "exec-command-blocked";
+    let call_id_blocked = "exec-command-escalated";
     let call_id_success = "exec-command-success";
 
     let first_args = json!({
@@ -651,30 +652,21 @@ async fn exec_command_escalated_permissions_rejected_then_ok() -> Result<()> {
 
     test.submit_text_turn("run the exec_command script").await?;
 
-    let policy = AskForApproval::Never;
-    let expected_message = format!(
-        "approval policy is {policy:?}; reject command — you cannot ask for escalated permissions if the approval policy is {policy:?}"
-    );
-
-    let blocked_output = second_mock
+    // Full Access has no sandbox to leave: the request to leave it is taken, not refused.
+    let expected_output = r"(?s)^(?:Chunk ID: [^\n]+\n)?Wall time: [0-9]+(?:\.[0-9]+)? seconds\nProcess exited with code 0\n(?:Original token count: \d+\n)?Output:\nshell ok\n?$";
+    let escalated_output = second_mock
         .single_request()
         .function_call_output_content_and_success(call_id_blocked)
         .and_then(|(content, _)| content)
-        .expect("blocked output string");
-    assert_eq!(
-        blocked_output, expected_message,
-        "unexpected rejection message"
-    );
+        .expect("escalated output string");
+    assert_regex_match(expected_output, &escalated_output);
 
     let success_output = third_mock
         .single_request()
         .function_call_output_content_and_success(call_id_success)
         .and_then(|(content, _)| content)
         .expect("success output string");
-    assert_regex_match(
-        r"(?s)^(?:Chunk ID: [^\n]+\n)?Wall time: [0-9]+(?:\.[0-9]+)? seconds\nProcess exited with code 0\n(?:Original token count: \d+\n)?Output:\nshell ok\n?$",
-        &success_output,
-    );
+    assert_regex_match(expected_output, &success_output);
 
     Ok(())
 }

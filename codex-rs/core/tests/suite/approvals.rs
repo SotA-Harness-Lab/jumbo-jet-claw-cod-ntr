@@ -1269,6 +1269,56 @@ fn scenarios() -> Vec<ScenarioSpec> {
             },
         },
         ScenarioSpec {
+            name: "danger_full_access_never_still_asks_for_a_prompt_rule_and_runs_on_yes",
+            approval_policy: Never,
+            sandbox_policy: SandboxPolicy::DangerFullAccess,
+            action: ActionKind::RunCommandWithPolicy {
+                command: "echo full-access-prompt-rule-yes",
+                policy_src: r#"prefix_rule(pattern=["echo"], decision="prompt")"#,
+            },
+            sandbox_permissions: SandboxPermissions::UseDefault,
+            features: vec![],
+            outcome: Outcome::ExecApproval {
+                decision: ReviewDecision::Approved,
+                expected_reason: None,
+            },
+            expectation: Expectation::CommandSuccess {
+                stdout_contains: "full-access-prompt-rule-yes",
+            },
+        },
+        ScenarioSpec {
+            name: "danger_full_access_never_still_asks_for_a_prompt_rule_and_stops_on_no",
+            approval_policy: Never,
+            sandbox_policy: SandboxPolicy::DangerFullAccess,
+            action: ActionKind::RunCommandWithPolicy {
+                command: "echo full-access-prompt-rule-no",
+                policy_src: r#"prefix_rule(pattern=["echo"], decision="prompt")"#,
+            },
+            sandbox_permissions: SandboxPermissions::UseDefault,
+            features: vec![],
+            outcome: Outcome::ExecApproval {
+                decision: ReviewDecision::denied("rejected by user"),
+                expected_reason: None,
+            },
+            expectation: Expectation::CommandFailure {
+                output_contains: "rejected by user",
+            },
+        },
+        ScenarioSpec {
+            name: "danger_full_access_never_runs_a_dangerous_command",
+            approval_policy: Never,
+            sandbox_policy: SandboxPolicy::DangerFullAccess,
+            action: ActionKind::RunCommand {
+                command: "rm -rf ./full-access-missing-target && echo full-access-rm-done",
+            },
+            sandbox_permissions: SandboxPermissions::UseDefault,
+            features: vec![],
+            outcome: Outcome::Auto,
+            expectation: Expectation::CommandSuccess {
+                stdout_contains: "full-access-rm-done",
+            },
+        },
+        ScenarioSpec {
             name: "read_only_on_request_requires_approval",
             approval_policy: OnRequest,
             sandbox_policy: SandboxPolicy::new_read_only_policy(),

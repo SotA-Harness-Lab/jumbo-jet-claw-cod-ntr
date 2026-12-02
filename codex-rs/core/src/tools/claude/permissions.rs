@@ -10,12 +10,15 @@
 //! - Deny: the tool is not run; the model gets Claude Code's denial.
 //! - Allow: the call is recorded, and when Codex's orchestrator decides the call's approval
 //!   (`exec_command` for `Bash`, `apply_patch` for `Write` and `Edit`), a call Codex would
-//!   ask about runs without asking, still in the sandbox. MCP calls skip their approval.
+//!   ask about runs without asking, outside the sandbox where it asks to leave it (Bash's
+//!   `dangerouslyDisableSandbox`). MCP calls skip their approval.
 //! - Ask: for a tool Codex asks about, the orchestrator asks even where Codex would not,
 //!   with the rule as the reason and no approval remembered for later calls. A tool Codex
 //!   never asks about (`Read`, `Glob`, `Grep`, `WebFetch`, MCP tools, ...) asks here, with
 //!   Codex's approval prompt. When the approval policy cannot ask (`never`), it is denied,
-//!   as Claude Code denies what it cannot ask about in a non-interactive session.
+//!   as Claude Code denies what it cannot ask about in a non-interactive session; in Full
+//!   Access (`never` with no sandbox) it is still asked, as in Claude Code's
+//!   `bypassPermissions`.
 //! - No rule: Codex decides as for its own tools.
 //!
 //! A Claude tool calls [`check_permission`] before it delegates, and keeps the returned
@@ -467,6 +470,18 @@ async fn rule_paths(
     paths
 }
 
+/// Whether the call runs in Full Access (Codex asks nothing, no sandbox anywhere), where
+/// what a rule or a hook asks about is still asked instead of refused.
+fn full_access(invocation: &ToolInvocation) -> bool {
+    let turn = &invocation.step_context.turn;
+    GuardianReviewContext::from(&invocation.step_context)
+        .environments()
+        .has_full_access(
+            invocation.step_context.settings.approval_policy(),
+            &turn.config.permissions.effective_permission_profile(),
+        )
+}
+
 /// Asks the user about a call of a tool Codex has no approval step for, with Codex's
 /// command approval prompt showing the tool and its input.
 async fn ask_user(
@@ -477,11 +492,12 @@ async fn ask_user(
     cwd: PathUri,
     environment_id: Option<String>,
 ) -> Result<(), FunctionCallError> {
-    if prompt_is_rejected_by_policy(
-        invocation.step_context.settings.approval_policy(),
-        /*prompt_is_rule*/ true,
-    )
-    .is_some()
+    if !full_access(invocation)
+        && prompt_is_rejected_by_policy(
+            invocation.step_context.settings.approval_policy(),
+            /*prompt_is_rule*/ true,
+        )
+        .is_some()
     {
         return Err(failed(format!(
             "Permission to use {tool} has been denied: a Claude Code permission rule asks \
@@ -591,13 +607,15 @@ pub(crate) async fn apply_hook_permission(
 }
 
 /// Codex's approval requirement for a call, after the Claude Code rule recorded for it:
-/// an allow rule runs without asking what Codex would ask about (in the sandbox; a request
-/// to leave the sandbox, a managed rule that wants a person, and a forbidden command keep
-/// Codex's requirement), an ask rule asks even where Codex would not.
+/// an allow rule runs without asking what Codex would ask about, outside the sandbox where
+/// the call asks to leave it, as in Claude Code (a managed rule that wants a person and a
+/// forbidden command keep Codex's requirement), an ask rule asks even where Codex would not,
+/// in Full Access too.
 pub(crate) fn apply_rule_decision(
     session: &Session,
     call_id: &str,
     approval_policy: AskForApproval,
+    full_access: bool,
     sandbox_permissions: SandboxPermissions,
     requirement: ExecApprovalRequirement,
 ) -> ExecApprovalRequirement {
@@ -610,13 +628,18 @@ pub(crate) fn apply_rule_decision(
         (
             RuleDecision::Allow | RuleDecision::Approved,
             ExecApprovalRequirement::NeedsApproval { .. },
-        ) if !sandbox_permissions.requires_escalated_permissions() => {
-            ExecApprovalRequirement::Skip {
-                bypass_sandbox: false,
-                proposed_execpolicy_amendment: None,
+        ) => ExecApprovalRequirement::Skip {
+            // The rule is the last word on a request to leave the sandbox too.
+            bypass_sandbox: sandbox_permissions.requires_escalated_permissions(),
+            proposed_execpolicy_amendment: None,
+        },
+        (RuleDecision::Allow | RuleDecision::Approved, requirement) => requirement,
+        // Full Access still asks, and asks a person.
+        (RuleDecision::Ask { reason }, _) if full_access => {
+            ExecApprovalRequirement::NeedsHumanApproval {
+                reason: Some(reason),
             }
         }
-        (RuleDecision::Allow | RuleDecision::Approved, requirement) => requirement,
         (RuleDecision::Ask { reason }, _) => {
             match prompt_is_rejected_by_policy(approval_policy, /*prompt_is_rule*/ true) {
                 Some(rejection) => ExecApprovalRequirement::Forbidden {
