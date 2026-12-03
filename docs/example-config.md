@@ -221,9 +221,9 @@ show_tooltips = true
 # max_concurrent_threads_per_session = 4
 # default_subagent_model = "<MODEL>"
 
-# Usage data sent to OpenAI.
+# Usage data sent to OpenAI: off unless turned on here.
 # [analytics]
-# enabled = false
+# enabled = true
 
 # Feedback uploads from /feedback.
 # [feedback]

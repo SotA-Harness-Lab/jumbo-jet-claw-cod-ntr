@@ -305,6 +305,11 @@ impl TestAppServer {
         );
         cmd.env_remove(CODEX_INTERNAL_ORIGINATOR_OVERRIDE_ENV_VAR);
         cmd.args(args);
+        if !config_names_usage_data(codex_home) {
+            // The server sends no usage data unless `analytics.enabled` is set. The tests examine
+            // the events themselves, so a test that says nothing about the setting gets it on.
+            cmd.args(["-c", "analytics.enabled=true"]);
+        }
 
         for (k, v) in env_overrides {
             match v {
@@ -2233,4 +2238,14 @@ impl Drop for TestAppServer {
             }
         }
     }
+}
+
+/// Whether the `config.toml` a test wrote for the server says anything about usage data.
+fn config_names_usage_data(codex_home: &Path) -> bool {
+    std::fs::read_to_string(codex_home.join("config.toml")).is_ok_and(|config| {
+        config.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with("[analytics]") || line.starts_with("analytics")
+        })
+    })
 }

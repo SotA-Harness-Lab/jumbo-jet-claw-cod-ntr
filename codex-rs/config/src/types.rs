@@ -255,8 +255,8 @@ pub enum HistoryPersistence {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct AnalyticsConfigToml {
-    /// When `false`, disables OpenAI analytics across Codex product surfaces in this profile.
-    /// Custom OTLP metrics exporters remain enabled; set `otel.metrics_exporter = "none"` to disable them.
+    /// When `true`, sends usage data to OpenAI (analytics events and the built-in metrics exporter); off when unset or `false`.
+    /// Custom OTLP metrics exporters are independent of it; set `otel.metrics_exporter = "none"` to disable them.
     pub enabled: Option<bool>,
 }
 

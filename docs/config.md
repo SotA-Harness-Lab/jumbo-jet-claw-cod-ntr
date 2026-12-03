@@ -639,14 +639,14 @@ says how each is treated.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `analytics.enabled` | depends on the client | `false` turns off the usage data sent to OpenAI. |
+| `analytics.enabled` | `false` | `true` sends usage data to OpenAI: analytics events and the built-in metrics. |
 | `feedback.enabled` | `true` | `false` turns off sending feedback with `/feedback`. |
 | `check_for_update_on_startup` | `true` | `false` stops the check for a new version at startup. |
 | `[otel]` | no export | Export of logs, traces and metrics with OpenTelemetry. |
 
 ```toml
 [analytics]
-enabled = false
+enabled = true
 
 [otel]
 environment = "<ENVIRONMENT_NAME>"
@@ -657,7 +657,7 @@ log_user_prompt = false
 `otel.exporter`, `otel.trace_exporter` and `otel.metrics_exporter` each take `"none"`, an
 `otlp-http` table (`endpoint` and `protocol` required; `headers` and `tls` optional) or an
 `otlp-grpc` table (`endpoint` required). `otel.metrics_exporter` also accepts `"statsig"`, its
-default, which follows `analytics.enabled`. `otel.environment` is `dev` when not set. The
+default, which sends metrics only while `analytics.enabled` is `true`. `otel.environment` is `dev` when not set. The
 remaining `[otel]` keys are in the reference below.
 
 ## Reference: keys of `config.toml`
@@ -790,7 +790,7 @@ model, the provider or the platform.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `analytics` | table | not set | `enabled`: `false` turns off usage data. |
+| `analytics` | table | not set | `enabled`: `true` sends usage data to OpenAI (default `false`). |
 | `feedback` | table | `enabled = true` | `enabled`: `false` turns off feedback uploads. |
 | `otel` | table | no export | `environment` (default `dev`), `exporter`, `trace_exporter`, `metrics_exporter` (default `statsig`), `log_user_prompt`, `log_agent_responses` (default `false`), `log_guardian_assessments` (default `false`), `log_sse_deltas` (default `true`), `tool_result.max_bytes` (default `2048`), `headers_helper`, `headers_helper_refresh_interval_ms` (default 29 minutes), `span_attributes`, `tracestate`. |
 
