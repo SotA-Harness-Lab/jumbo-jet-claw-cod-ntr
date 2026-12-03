@@ -23,6 +23,6 @@ impl SandboxUninstallCommand {
         }
         // WINDOWS-REMNANT
         #[cfg(not(target_os = "windows"))]
-        anyhow::bail!("`codex sandbox uninstall` is only supported on Windows")
+        anyhow::bail!("`ccn sandbox uninstall` is only supported on Windows")
     }
 }

@@ -485,7 +485,7 @@ impl BedrockState {
             }
             BedrockView::EnvironmentInstructions => {
                 lines.push(
-                    tr!("  Export AWS credentials, then run `codex --no-daemon` in that shell.")
+                    tr!("  Export AWS credentials, then run `ccn --no-daemon` in that shell.")
                         .into(),
                 );
                 lines.push("".into());

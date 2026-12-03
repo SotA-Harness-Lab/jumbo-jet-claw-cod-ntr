@@ -25,7 +25,7 @@ fn codex_help(bencher: Bencher) {
         let output = Command::new(&codex)
             .arg("--help")
             .output()
-            .expect("codex --help should run");
-        assert!(output.status.success(), "codex --help should succeed");
+            .expect("ccn --help should run");
+        assert!(output.status.success(), "ccn --help should succeed");
     });
 }

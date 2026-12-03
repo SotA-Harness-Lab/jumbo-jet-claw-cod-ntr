@@ -64,7 +64,7 @@ use super::push_path_detail;
 
 // WINDOWS-REMNANT
 #[cfg(target_os = "windows")]
-const WINDOWS_SETUP_REMEDIATION: &str = "run codex sandbox setup --elevated --user <end-user> --codex-home <authoritative-home> from an elevated shell";
+const WINDOWS_SETUP_REMEDIATION: &str = "run ccn sandbox setup --elevated --user <end-user> --codex-home <authoritative-home> from an elevated shell";
 
 pub(super) fn sandbox_check(config: &Config, arg0_paths: &Arg0DispatchPaths) -> DoctorCheck {
     let mut details = Vec::new();

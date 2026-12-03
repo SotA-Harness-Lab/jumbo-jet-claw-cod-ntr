@@ -13,8 +13,6 @@ Three things are worth knowing first:
 - **ccn shares its login with Codex.** Both keep it under `CODEX_HOME` (`~/.codex` when the variable is
   not set). If you are already signed in with Codex on this machine, ccn is signed in too, and signing
   out in one signs out the other.
-- **The program's own messages say `codex`.** Some hints that ccn prints still name the command
-  `codex` (for example ``Use `codex login --device-auth` instead``). Type `ccn` in its place.
 
 ## Quick start
 

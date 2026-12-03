@@ -22,7 +22,7 @@ use codex_protocol::ThreadId;
 
 fn ephemeral_thread_goal_error_message() -> &'static str {
     tr!(
-        "Goals need a saved session. This session is temporary.\nRun `codex` to start a saved session, or `codex resume` / `/resume` to reopen one."
+        "Goals need a saved session. This session is temporary.\nRun `ccn` to start a saved session, or `ccn resume` / `/resume` to reopen one."
     )
 }
 
