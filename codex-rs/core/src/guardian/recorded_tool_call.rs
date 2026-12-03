@@ -11,6 +11,7 @@ use std::sync::Arc;
 use codex_features::Feature;
 use codex_guardian_reviewer::GuardianReviewError;
 use codex_guardian_reviewer::ReviewDeadline;
+use codex_protocol::claude_tools;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 use codex_protocol::models::ResponseItem;
@@ -60,8 +61,14 @@ pub(crate) async fn review_tool_call(
             && !call_id.trim().is_empty()
             && matches!(status.as_deref(), None | Some("completed")) =>
         {
-            matches!(name.as_str(), "exec_command" | "request_permissions")
-                && ToolName::new(namespace.clone(), name).is_default_namespace()
+            // The history holds the model's call under the name of the tool it was offered:
+            // a Claude Code tool is reviewed as the Codex tool it stands for.
+            let tool = ToolName::new(namespace.clone(), name);
+            tool.is_default_namespace()
+                && matches!(
+                    claude_tools::codex_name(&tool),
+                    "exec_command" | "apply_patch" | "request_permissions"
+                )
         }
         ResponseItem::CustomToolCall {
             call_id,
@@ -78,7 +85,7 @@ pub(crate) async fn review_tool_call(
         }
         _ => {
             return Err(CodexErr::InvalidRequest(
-                "expected a completed plaintext exec_command, apply_patch, request_permissions, or MCP call with a nonempty call ID".into(),
+                "expected a completed plaintext Bash, Write, Edit, NotebookEdit, exec_command, apply_patch, request_permissions, or MCP call with a nonempty call ID".into(),
             ));
         }
     };
@@ -106,7 +113,7 @@ pub(crate) async fn review_tool_call(
             .map_err(tool_error)?
             .ok_or_else(|| {
                 CodexErr::InvalidRequest(
-                    "expected an exec_command, apply_patch, request_permissions, or MCP call"
+                    "expected a Bash, Write, Edit, NotebookEdit, exec_command, apply_patch, request_permissions, or MCP call"
                         .into(),
                 )
             })?;
@@ -149,6 +156,26 @@ pub(crate) async fn review_tool_call(
                 PreToolUseError::Cancelled(_) => CodexErr::TurnAborted,
             })?;
         let step = &invocation.step_context;
+        // A Claude Code tool is prepared as the runtime it delegates to prepares the
+        // payload the tool would hand it.
+        let codex_tool = claude_tools::codex_name(&invocation.tool_name);
+        let delegated_payload =
+            if advertised_mcp_tool.is_some() || codex_tool == invocation.tool_name.name {
+                None
+            } else {
+                let payload = tool
+                    .runtime
+                    .delegated_payload(&invocation)
+                    .await
+                    .map_err(tool_error)?
+                    .ok_or_else(|| {
+                        CodexErr::InvalidRequest(format!(
+                            "direct review cannot prepare a {} call",
+                            invocation.tool_name.name
+                        ))
+                    })?;
+                Some(payload)
+            };
         let (requirement, action) = if let Some(tool_info) = advertised_mcp_tool {
             let prepared = mcp_tool_call::recorded::prepare_approval_action(&invocation, tool_info)
                 .await
@@ -161,7 +188,10 @@ pub(crate) async fn review_tool_call(
             };
             (None, action)
         } else {
-            match (invocation.tool_name.name.as_str(), &invocation.payload) {
+            match (
+                codex_tool,
+                delegated_payload.as_ref().unwrap_or(&invocation.payload),
+            ) {
                 ("exec_command", ToolPayload::Function { arguments }) => {
                     let args: ToolEnvironmentArgs =
                         parse_arguments(arguments).map_err(tool_error)?;

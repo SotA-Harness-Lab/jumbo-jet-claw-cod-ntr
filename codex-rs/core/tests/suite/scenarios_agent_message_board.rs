@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises board tools through the runtime, including resume and native mailbox notifications.
 
 use anyhow::Context;
@@ -69,6 +74,23 @@ fn tool(call: &str, name: &str, arguments: Value) -> String {
         ev_function_call_with_namespace(call, "collaboration", name, &arguments.to_string()),
         ev_completed(call),
     ])
+}
+
+/// The path of the worker `spawn_worker` starts.
+const WORKER_PATH: &str = "/root/worker";
+
+/// An `Agent` call that starts the worker `worker` in the background.
+fn spawn_worker_call(call: &str) -> Value {
+    responses::ev_function_call(
+        call,
+        "Agent",
+        &json!({"description":"worker","name":"worker","prompt":"Say ready.","run_in_background":true})
+            .to_string(),
+    )
+}
+
+fn spawn_worker(call: &str) -> String {
+    sse(vec![spawn_worker_call(call), ev_completed(call)])
 }
 
 fn done() -> String {
@@ -276,19 +298,8 @@ async fn board_is_shared_with_children_and_queues_idle_notices(
     .await;
     root.submit_turn("Create the design channel and subscribe.")
         .await?;
-    responses::mount_sse_sequence(
-        &server,
-        vec![
-            tool(
-                "spawn-worker",
-                "spawn_agent",
-                json!({"task_name":"worker","message":"Say ready.","fork_turns":"none"}),
-            ),
-            done(),
-            done(),
-        ],
-    )
-    .await;
+    responses::mount_sse_sequence(&server, vec![spawn_worker("spawn-worker"), done(), done()])
+        .await;
     root.submit_turn("Spawn a worker and finish your turn.")
         .await?;
     let child_id = root
@@ -325,7 +336,7 @@ async fn board_is_shared_with_children_and_queues_idle_notices(
         .expect("child post result");
     let post: Value =
         serde_json::from_str(&output).with_context(|| format!("child post result: {output}"))?;
-    assert_eq!(post["author"], "/root/worker");
+    assert_eq!(post["author"], WORKER_PATH);
     assert!(matches!(
         root.codex.agent_status().await,
         codex_protocol::protocol::AgentStatus::Completed(_)
@@ -385,7 +396,7 @@ async fn board_is_shared_with_children_and_queues_idle_notices(
     let result: Value =
         serde_json::from_str(&output).with_context(|| format!("resumed read result: {output}"))?;
     assert_eq!(result["text"], "Worker's durable decision.");
-    assert_eq!(result["author"], "/root/worker");
+    assert_eq!(result["author"], WORKER_PATH);
     Ok(())
 }
 
@@ -426,11 +437,7 @@ async fn board_notifications_do_not_reopen_a_final_answer(
             "create_channel",
             json!({"channel_name":"design"}),
         )),
-        response(tool(
-            "spawn",
-            "spawn_agent",
-            json!({"task_name":"worker","message":"Say ready.","fork_turns":"none"}),
-        )),
+        response(spawn_worker("spawn-worker")),
         response(done()),
         response(done()),
         vec![
@@ -528,7 +535,7 @@ async fn board_notifications_do_not_reopen_a_final_answer(
         .find(|item| item["type"] == "function_call_output" && item["call_id"] == "worker-post")
         .context("child post result")?;
     let post: PostMetadata = serde_json::from_str(post["output"].as_str().context("post output")?)?;
-    assert_eq!(post.author.as_str(), "/root/worker");
+    assert_eq!(post.author.as_str(), WORKER_PATH);
     release_final.send(()).expect("release root response");
     wait_for_event(&root.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
@@ -654,13 +661,7 @@ async fn board_unsubscribe_survives_post_and_resume_until_resubscribed(
         vec![
             StreamingSseChunk {
                 gate: None,
-                body: sse(vec![ev_function_call_with_namespace(
-                    "spawn-worker",
-                    "collaboration",
-                    "spawn_agent",
-                    &json!({"task_name":"worker","message":"Say ready.","fork_turns":"none"})
-                        .to_string(),
-                )]),
+                body: sse(vec![spawn_worker_call("spawn-worker")]),
             },
             StreamingSseChunk {
                 // Dispatch wait only after spawn, while keeping the completion in this batch.
@@ -802,7 +803,7 @@ async fn board_unsubscribe_survives_post_and_resume_until_resubscribed(
             .context("child post output")?;
         let reply: PostMetadata =
             serde_json::from_str(output["output"].as_str().context("child post result")?)?;
-        assert_eq!(reply.author.as_str(), "/root/worker");
+        assert_eq!(reply.author.as_str(), WORKER_PATH);
         release.send(()).expect("release active recipient");
         wait_for_event(&resumed.codex, |event| {
             matches!(event, EventMsg::TurnComplete(_))
@@ -826,7 +827,7 @@ async fn board_unsubscribe_survives_post_and_resume_until_resubscribed(
                 .iter()
                 .filter(|item| {
                     item["type"] == "agent_message"
-                        && item["author"] == "/root/worker"
+                        && item["author"] == WORKER_PATH
                         && item["content"]
                             .to_string()
                             .contains("Message Type: FINAL_ANSWER")
@@ -853,10 +854,10 @@ async fn board_unsubscribe_survives_post_and_resume_until_resubscribed(
             .collect::<Vec<_>>();
         let expected = if subscribed {
             vec![(
-                json!("/root/worker"),
+                json!(WORKER_PATH),
                 json!("/root"),
                 json!([{"type":"input_text","text":format!(
-                    "Message Type: CHANNEL_POST\nSender: /root/worker\nChannel: design\nMessage ID: {}\nThread ID: {}\nPayload:\nReply while {phase}.",
+                    "Message Type: CHANNEL_POST\nSender: {WORKER_PATH}\nChannel: design\nMessage ID: {}\nThread ID: {}\nPayload:\nReply while {phase}.",
                     reply.message_id, reply.thread_id,
                 )}]),
             )]
@@ -875,13 +876,13 @@ async fn board_unsubscribe_survives_post_and_resume_until_resubscribed(
                 "{name}",
             );
         }
-        for name in [
-            "spawn_agent",
-            "wait_agent",
-            "interrupt_agent",
-            "list_agents",
-            "post",
-        ] {
+        assert!(
+            request["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == "Agent")),
+            "Agent"
+        );
+        for name in ["wait_agent", "interrupt_agent", "list_agents", "post"] {
             assert!(
                 responses::namespace_child_tool(&request, "collaboration", name).is_some(),
                 "{name}"

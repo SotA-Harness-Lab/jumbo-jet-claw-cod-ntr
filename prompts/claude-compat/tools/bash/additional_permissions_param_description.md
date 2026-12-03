@@ -1,0 +1,1 @@
+Filesystem or network access this command needs beyond the sandbox's, while it stays sandboxed: a narrower request than `dangerouslyDisableSandbox`, which it cannot be combined with.

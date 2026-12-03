@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Context;
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
@@ -807,8 +812,8 @@ async fn guardian_review_returns_the_injected_call_id_when_policy_skips_review()
         .send_thread_inject_items_request(ThreadInjectItemsParams {
             thread_id: thread.id.clone(),
             items: vec![json!({
-                "type": "function_call", "name": "exec_command", "call_id": "recorded",
-                "arguments": r#"{"cmd":"git init guardian-skipped"}"#,
+                "type": "function_call", "name": "Bash", "call_id": "recorded",
+                "arguments": r#"{"command":"git init guardian-skipped"}"#,
             })],
         })
         .await?;

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: enrol a reopened child for the saved Daybreak choice as a spawned one
+
 use super::residency::is_v2_resident_session_source;
 use super::spawn_guard::PendingSpawn;
 use super::spawn_guard::SpawnOwner;
@@ -806,35 +811,15 @@ impl LocalAgentControl {
                 // Carry the saved choice. The child resolves it for its own model and account.
                 cyber_access_program = None;
             }
-            if config.features.enabled(Feature::DaybreakProgramPropagation)
-                && let Some(enrollment) = parent
-                    .thread_extension_data()
-                    .get::<helper_daybreak::Enrollment>()
-                && parent
-                    .session
-                    .get_config()
-                    .await
-                    .features
-                    .enabled(Feature::DaybreakProgramPropagation)
+            if let Some(enrollment) =
+                helper_daybreak::native_helper_enrollment(&parent, &config).await
             {
                 start_options
                     .thread_extension_init
                     .insert(helper_daybreak::Enrollment::NativeHelper);
                 if let Some(turn) = turn {
-                    let propagate_program = spawn_owner.is_some()
-                        && turn.config.model_provider_id
-                            == codex_model_provider_info::OPENAI_PROVIDER_ID
-                        && codex_model_provider::provider_uses_first_party_auth_path(
-                            turn.provider.info(),
-                        )
-                        && config.model_provider_id
-                            == codex_model_provider_info::OPENAI_PROVIDER_ID
-                        && config
-                            .model_provider
-                            .supports_cyber_access_programs(&config.model_provider_id)
-                        && codex_model_provider::provider_uses_first_party_auth_path(
-                            &config.model_provider,
-                        );
+                    let propagate_program =
+                        helper_daybreak::propagates_program(spawn_owner.as_ref(), &turn, &config);
                     if propagate_program
                         && options.cyber_access_program_source == SpawnProgramSource::ParentTurn
                     {
@@ -1074,18 +1059,41 @@ impl LocalAgentControl {
     }
 
     /// Resume an existing agent thread from a recorded rollout file.
+    #[cfg(test)]
     pub(crate) async fn resume_agent_from_rollout(
         &self,
         config: Config,
         thread_id: ThreadId,
         session_source: SessionSource,
     ) -> CodexResult<ThreadId> {
+        Box::pin(self.resume_agent_from_rollout_for_turn(
+            config,
+            thread_id,
+            session_source,
+            /*parent_turn_id*/ None,
+        ))
+        .await
+    }
+
+    /// Resume an existing agent thread on behalf of `parent_turn_id`, the turn of the
+    /// parent which reopens it. The saved Daybreak choice of that turn follows the agent.
+    pub(crate) async fn resume_agent_from_rollout_for_turn(
+        &self,
+        config: Config,
+        thread_id: ThreadId,
+        session_source: SessionSource,
+        parent_turn_id: Option<&str>,
+    ) -> CodexResult<ThreadId> {
         let _membership = self.runtime.admit_start()?;
         let root_depth = thread_spawn_depth(&session_source).unwrap_or(0);
-        let (resumed_thread_id, resumed_multi_agent_version) = Box::pin(
-            self.resume_single_agent_from_rollout(config.clone(), thread_id, session_source),
-        )
-        .await?;
+        let (resumed_thread_id, resumed_multi_agent_version) =
+            Box::pin(self.resume_single_agent_from_rollout(
+                config.clone(),
+                thread_id,
+                session_source,
+                parent_turn_id,
+            ))
+            .await?;
         let state = self.runtime.upgrade()?;
         if config.multi_agent_version_from_features() == MultiAgentVersion::V2
             || resumed_multi_agent_version == MultiAgentVersion::V2
@@ -1131,6 +1139,7 @@ impl LocalAgentControl {
                         config.clone(),
                         child_thread_id,
                         child_session_source,
+                        /*parent_turn_id*/ None,
                     ))
                     .await
                     {
@@ -1155,6 +1164,7 @@ impl LocalAgentControl {
         config: Config,
         thread_id: ThreadId,
         session_source: SessionSource,
+        parent_turn_id: Option<&str>,
     ) -> CodexResult<(ThreadId, MultiAgentVersion)> {
         let state = self.runtime.upgrade()?;
         let stored_thread = state
@@ -1172,6 +1182,7 @@ impl LocalAgentControl {
             .map_err(|err| CodexErr::InvalidRequest(format!("invalid stored agent path: {err}")))?;
         let resumed_agent_nickname = stored_thread.agent_nickname.clone();
         let resumed_agent_role = stored_thread.agent_role.clone();
+        let recorded_spawner_id = stored_thread.source.parent_thread_id();
         let history =
             load_agent_model_context(&state, thread_id, stored_thread.history_mode).await?;
         let initial_history = InitialHistory::Resumed(ResumedHistory {
@@ -1227,6 +1238,34 @@ impl LocalAgentControl {
             },
             None => Default::default(),
         };
+        // Only the live parent recorded as the spawner of this thread can enroll it, and
+        // only for the agents a native spawn starts under multi-agent v1. Any other
+        // reopened thread stays unenrolled.
+        let reopened_enrollment = match session_source.parent_thread_id() {
+            Some(parent_thread_id)
+                if multi_agent_version != MultiAgentVersion::V2
+                    && recorded_spawner_id == Some(parent_thread_id) =>
+            {
+                match state.get_thread(parent_thread_id).await {
+                    Ok(parent) => {
+                        let parent_turn = match parent_turn_id {
+                            Some(id) => parent.session.turn_context_for_sub_id(id).await,
+                            None => None,
+                        };
+                        helper_daybreak::ReopenedEnrollment::resolve(
+                            &parent,
+                            parent_turn.as_deref(),
+                            &config,
+                        )
+                        .await
+                        .map_err(CodexErr::InvalidRequest)?
+                        .map(|enrollment| (parent, enrollment))
+                    }
+                    Err(_) => None,
+                }
+            }
+            _ => None,
+        };
         let resumed_thread = state
             .resume_thread_with_history_with_source(ResumeThreadWithHistoryOptions {
                 config: config.clone(),
@@ -1243,6 +1282,9 @@ impl LocalAgentControl {
                 client_mcp_extensions: None,
             })
             .await?;
+        if let Some((parent, enrollment)) = reopened_enrollment {
+            enrollment.apply(&parent, &resumed_thread.thread);
+        }
         let mut agent_metadata = agent_metadata;
         agent_metadata.agent_id = Some(resumed_thread.thread_id);
         reservation.commit(agent_metadata.clone());

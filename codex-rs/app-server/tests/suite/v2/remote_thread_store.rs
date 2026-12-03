@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! Regression coverage for app-server thread operations backed by a non-local
 //! `ThreadStore`.
@@ -800,6 +800,11 @@ fn assert_no_local_persistence_artifacts(codex_home: &Path) -> Result<()> {
     #[cfg(windows)]
     entries.remove(".sandbox");
     entries.remove("shell_snapshots");
+    // Loading the configuration writes the built-in subagent files to `ccn/claude-agents`,
+    // which is not thread persistence either.
+    entries.remove("ccn");
+    // The test server's own settings file, written before the server starts.
+    entries.remove(app_test_support::MOD_CONFIG_FILE);
     assert_eq!(
         entries,
         BTreeSet::from([

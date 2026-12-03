@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Result;
 use base64::Engine;
@@ -9,10 +9,6 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_protocol::protocol::TurnEnvironmentRequests;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
-use core_test_support::responses::ev_apply_patch_exec_command_call_via_heredoc;
-use core_test_support::responses::ev_exec_command_call;
-use core_test_support::test_codex::ApplyPatchModelOutput;
 use pretty_assertions::assert_eq;
 use std::fs;
 use std::path::PathBuf;
@@ -59,10 +55,13 @@ use core_test_support::TestTargetOs;
 use core_test_support::assert_regex_match;
 use core_test_support::is_wine_exec_test_environment;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_exec_command_call_with_args;
-use core_test_support::responses::ev_function_call;
+use core_test_support::responses::ev_edit_call;
+use core_test_support::responses::ev_read_call;
 use core_test_support::responses::ev_response_created;
+use core_test_support::responses::ev_write_call;
 use core_test_support::responses::mount_function_call_agent_response;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
@@ -236,20 +235,140 @@ fn create_file_symlink(_source: &std::path::Path, _link: &std::path::Path) -> st
     ))
 }
 
+/// A `Bash` call whose command hands `patch` to `apply_patch` in a heredoc. The shell tool
+/// applies such a command itself as a patch instead of running it, so this is the form in
+/// which the model sends patch text.
+fn ev_apply_patch_bash_call(call_id: &str, patch: &str) -> serde_json::Value {
+    ev_bash_call(call_id, &format!("apply_patch <<'EOF'\n{patch}\nEOF\n"))
+}
+
+/// The absolute path of `rel` in the workspace, as the model names a file to `Read`, `Write`
+/// and `Edit`.
+pub fn workspace_file(harness: &TestCodexHarness, rel: &str) -> Result<String> {
+    Ok(harness
+        .test()
+        .workspace_path_uri(rel)?
+        .inferred_native_path_string())
+}
+
+/// The absolute path of `rel` under the session's working directory, for a test that sets
+/// `config.cwd` itself: the workspace of the test environment stays where it was.
+fn cwd_file(harness: &TestCodexHarness, rel: &str) -> String {
+    harness.path(rel).to_string_lossy().into_owned()
+}
+
+/// One model response that makes the tool call `call`.
+fn tool_call_response(response_id: &str, call: serde_json::Value) -> String {
+    sse(vec![
+        ev_response_created(response_id),
+        call,
+        ev_completed(response_id),
+    ])
+}
+
+/// The model's last response of a turn: the message `assistant_msg`.
+fn final_response(assistant_msg: &str) -> String {
+    sse(vec![
+        ev_assistant_message("msg-1", assistant_msg),
+        ev_completed("resp-done"),
+    ])
+}
+
+/// The responses of a turn in which the model makes `calls` one after another, then answers
+/// with `assistant_msg`.
+fn tool_call_responses(calls: Vec<serde_json::Value>, assistant_msg: &str) -> Vec<String> {
+    let mut responses: Vec<String> = calls
+        .into_iter()
+        .enumerate()
+        .map(|(index, call)| tool_call_response(&format!("resp-{}", index + 1), call))
+        .collect();
+    responses.push(final_response(assistant_msg));
+    responses
+}
+
+/// Mounts a turn in which the model makes `calls` one after another, then answers.
+pub async fn mount_tool_calls(
+    harness: &TestCodexHarness,
+    calls: Vec<serde_json::Value>,
+    assistant_msg: &str,
+) {
+    mount_sse_sequence(harness.server(), tool_call_responses(calls, assistant_msg)).await;
+}
+
+/// Mounts a turn in which the model sends `patch` through `Bash`, as an `apply_patch`
+/// heredoc, under `call_id`.
 pub async fn mount_apply_patch(
     harness: &TestCodexHarness,
     call_id: &str,
     patch: &str,
     assistant_msg: &str,
 ) {
-    mount_sse_sequence(
-        harness.server(),
-        apply_patch_responses(
-            call_id,
-            patch,
-            assistant_msg,
-            ev_apply_patch_custom_tool_call,
-        ),
+    mount_tool_calls(
+        harness,
+        vec![ev_apply_patch_bash_call(call_id, patch)],
+        assistant_msg,
+    )
+    .await;
+}
+
+/// Mounts a turn in which the model writes `content` to the workspace file `rel` with `Write`
+/// under `call_id`.
+pub async fn mount_write(
+    harness: &TestCodexHarness,
+    call_id: &str,
+    rel: &str,
+    content: &str,
+    assistant_msg: &str,
+) -> Result<()> {
+    let file = workspace_file(harness, rel)?;
+    mount_tool_calls(
+        harness,
+        vec![ev_write_call(call_id, &file, content)],
+        assistant_msg,
+    )
+    .await;
+    Ok(())
+}
+
+/// Mounts a turn in which the model reads the workspace file `rel` with `Read`, then replaces
+/// `old_string` by `new_string` in it with `Edit` under `call_id`.
+pub async fn mount_read_then_edit(
+    harness: &TestCodexHarness,
+    call_id: &str,
+    rel: &str,
+    old_string: &str,
+    new_string: &str,
+    assistant_msg: &str,
+) -> Result<()> {
+    let file = workspace_file(harness, rel)?;
+    mount_read_then_edit_file(
+        harness,
+        call_id,
+        &file,
+        old_string,
+        new_string,
+        assistant_msg,
+    )
+    .await;
+    Ok(())
+}
+
+/// As [`mount_read_then_edit`], for the file at the absolute path `file`.
+async fn mount_read_then_edit_file(
+    harness: &TestCodexHarness,
+    call_id: &str,
+    file: &str,
+    old_string: &str,
+    new_string: &str,
+    assistant_msg: &str,
+) {
+    mount_tool_calls(
+        harness,
+        vec![
+            ev_read_call(&format!("{call_id}-read"), file),
+            ev_edit_call(call_id, file, old_string, new_string),
+        ],
+        assistant_msg,
     )
     .await;
 }
@@ -270,8 +389,8 @@ async fn mxc_config_routes_command_and_patch_to_the_windows_executor() -> Result
     let exec_response = mount_function_call_agent_response(
         harness.server(),
         "mxc-exec",
-        &json!({"cmd": "Write-Output should-not-run"}).to_string(),
-        "exec_command",
+        &json!({"command": "Write-Output should-not-run"}).to_string(),
+        "Bash",
     )
     .await;
     harness
@@ -280,13 +399,14 @@ async fn mxc_config_routes_command_and_patch_to_the_windows_executor() -> Result
             PermissionProfile::workspace_write(),
         )
         .await?;
-    mount_apply_patch(
+    mount_write(
         &harness,
         "mxc-patch",
-        "*** Begin Patch\n*** Add File: should-not-exist.txt\n+blocked\n*** End Patch",
+        "should-not-exist.txt",
+        "blocked\n",
         "done",
     )
-    .await;
+    .await?;
     harness
         .submit_with_permission_profile(
             "exercise MXC patch routing",
@@ -299,10 +419,10 @@ async fn mxc_config_routes_command_and_patch_to_the_windows_executor() -> Result
         exec_output.contains("native MXC is unavailable"),
         "expected MXC unavailability error, got: {exec_output:?}"
     );
-    let patch_output = harness.apply_patch_output("mxc-patch").await;
+    let patch_output = harness.function_call_stdout("mxc-patch").await;
     assert!(
         patch_output.contains("Failed to write file"),
-        "expected apply_patch failure, got: {patch_output:?}"
+        "expected the write to fail, got: {patch_output:?}"
     );
     let metadata: serde_json::Value = serde_json::from_str(
         &exec_response
@@ -316,103 +436,66 @@ async fn mxc_config_routes_command_and_patch_to_the_windows_executor() -> Result
     Ok(())
 }
 
-async fn mount_apply_patch_model_output(
-    harness: &TestCodexHarness,
-    call_id: &str,
-    patch: &str,
-    assistant_msg: &str,
-    model_output: ApplyPatchModelOutput,
-) {
-    let apply_patch_call = match model_output {
-        ApplyPatchModelOutput::ExecCommandViaHeredoc => {
-            ev_apply_patch_exec_command_call_via_heredoc
-        }
-    };
-
-    mount_sse_sequence(
-        harness.server(),
-        apply_patch_responses(call_id, patch, assistant_msg, apply_patch_call),
-    )
-    .await;
+/// How a test of line endings changes the file.
+#[derive(Clone, Copy)]
+enum CrLfUpdate {
+    /// An `Edit` call, after the file is read.
+    Edit,
+    /// Patch text in a `Bash` heredoc.
+    PatchHeredoc,
 }
 
-fn apply_patch_responses(
-    call_id: &str,
-    patch: &str,
-    assistant_msg: &str,
-    apply_patch_call: fn(&str, &str) -> serde_json::Value,
-) -> Vec<String> {
-    vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            apply_patch_call(call_id, patch),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", assistant_msg),
-            ev_completed("resp-2"),
-        ]),
-    ]
-}
-
-async fn assert_apply_patch_crlf_update(model_output: CrLfApplyPatchModelOutput) -> Result<()> {
+async fn assert_apply_patch_crlf_update(update: CrLfUpdate) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
     let call_id = "apply-patch-crlf";
     let file_name = "crlf.txt";
     harness.write_file(file_name, "before\r\n").await?;
-    let patch = format!(
-        "*** Begin Patch\n*** Update File: {file_name}\n@@\n-before\n+after\n*** End Patch\n"
-    );
-    match model_output {
-        CrLfApplyPatchModelOutput::CustomTool => {
-            mount_apply_patch(&harness, call_id, &patch, "apply_patch done").await;
-        }
-        CrLfApplyPatchModelOutput::ExecCommandViaHeredoc => {
-            mount_apply_patch_model_output(
+    match update {
+        CrLfUpdate::Edit => {
+            mount_read_then_edit(
                 &harness,
                 call_id,
-                &patch,
+                file_name,
+                "before",
+                "after",
                 "apply_patch done",
-                ApplyPatchModelOutput::ExecCommandViaHeredoc,
             )
-            .await;
+            .await?;
+        }
+        CrLfUpdate::PatchHeredoc => {
+            let patch = format!(
+                "*** Begin Patch\n*** Update File: {file_name}\n@@\n-before\n+after\n*** End Patch\n"
+            );
+            mount_apply_patch(&harness, call_id, &patch, "apply_patch done").await;
         }
     }
 
     harness
         .test()
-        .submit_turn_with_permission_profile(
-            "update the CRLF file with apply_patch",
-            PermissionProfile::Disabled,
-        )
+        .submit_turn_with_permission_profile("update the CRLF file", PermissionProfile::Disabled)
         .await?;
 
     assert_eq!(harness.read_file_text(file_name).await?, "after\r\n");
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum CrLfApplyPatchModelOutput {
-    CustomTool,
-    ExecCommandViaHeredoc,
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_preserves_crlf_by_default() -> Result<()> {
-    assert_apply_patch_crlf_update(CrLfApplyPatchModelOutput::CustomTool).await
+    assert_apply_patch_crlf_update(CrLfUpdate::Edit).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_shell_heredoc_preserves_crlf_by_default() -> Result<()> {
     skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
-    assert_apply_patch_crlf_update(CrLfApplyPatchModelOutput::ExecCommandViaHeredoc).await
+    assert_apply_patch_crlf_update(CrLfUpdate::PatchHeredoc).await
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_uses_codex_self_exe_with_linux_sandbox_helper_alias() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -435,7 +518,7 @@ async fn apply_patch_cli_uses_codex_self_exe_with_linux_sandbox_helper_alias() -
 
     harness.submit("please apply helper alias patch").await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     assert_regex_match(
         r"(?s)^Exit code: 0.*Success\. Updated the following files:\nA helper-alias\.txt\n?$",
         &out,
@@ -447,6 +530,7 @@ async fn apply_patch_cli_uses_codex_self_exe_with_linux_sandbox_helper_alias() -
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn applied_patch_leaves_a_checkpoint_to_rewind_to() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| {
@@ -458,10 +542,34 @@ async fn applied_patch_leaves_a_checkpoint_to_rewind_to() -> Result<()> {
     harness.write_file("modify.txt", "line1\nline2\n").await?;
     harness.write_file("delete.txt", "obsolete\n").await?;
 
-    let patch = "*** Begin Patch\n*** Add File: nested/new.txt\n+created\n*** Delete File: delete.txt\n*** Update File: modify.txt\n@@\n-line2\n+changed\n*** End Patch";
-    mount_apply_patch(&harness, "apply-checkpoint", patch, "done").await;
-    harness.submit("please apply the patch").await?;
-    assert_eq!(harness.read_file_text("modify.txt").await?, "line1\nchanged\n");
+    // A file created with `Write`, one changed with `Edit`, and one deleted by patch text
+    // in a `Bash` heredoc: the one checkpoint of the turn holds all three.
+    let modified = workspace_file(&harness, "modify.txt")?;
+    mount_tool_calls(
+        &harness,
+        vec![
+            ev_write_call(
+                "checkpoint-write",
+                &workspace_file(&harness, "nested/new.txt")?,
+                "created\n",
+            ),
+            ev_read_call("checkpoint-read", &modified),
+            ev_edit_call("checkpoint-edit", &modified, "line2", "changed"),
+            ev_apply_patch_bash_call(
+                "checkpoint-delete",
+                "*** Begin Patch\n*** Delete File: delete.txt\n*** End Patch",
+            ),
+        ],
+        "done",
+    )
+    .await;
+    harness.submit("please change the files").await?;
+    assert_eq!(harness.read_file_text("nested/new.txt").await?, "created\n");
+    assert!(!harness.path_exists("delete.txt").await?);
+    assert_eq!(
+        harness.read_file_text("modify.txt").await?,
+        "line1\nchanged\n"
+    );
 
     // One checkpoint, of the one turn: its place gives the thread and the turn.
     let history = harness.test().codex_home_path().join("file-history");
@@ -501,7 +609,10 @@ async fn applied_patch_leaves_a_checkpoint_to_rewind_to() -> Result<()> {
     assert_eq!(plan.incomplete, false);
 
     assert_eq!(codex_claude_compat::file_history::restore(&plan).len(), 0);
-    assert_eq!(harness.read_file_text("modify.txt").await?, "line1\nline2\n");
+    assert_eq!(
+        harness.read_file_text("modify.txt").await?,
+        "line1\nline2\n"
+    );
     assert_eq!(harness.read_file_text("delete.txt").await?, "obsolete\n");
     let created = plan
         .files
@@ -516,6 +627,7 @@ async fn applied_patch_leaves_a_checkpoint_to_rewind_to() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_multiple_operations_integration() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
@@ -531,7 +643,7 @@ async fn apply_patch_cli_multiple_operations_integration() -> Result<()> {
 
     harness.submit("please apply multi-ops patch").await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
 
     let expected = r"(?s)^Exit code: 0
 Wall time: [0-9]+(?:\.[0-9]+)? seconds
@@ -555,6 +667,7 @@ D delete.txt
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_preserves_distinct_updated_paths() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -569,7 +682,7 @@ async fn apply_patch_cli_preserves_distinct_updated_paths() -> Result<()> {
 
     assert_regex_match(
         r"(?s)^Exit code: 0.*Success\. Updated the following files:\nM first\.txt\nM second\.txt\n?$",
-        &harness.apply_patch_output(call_id).await,
+        &harness.function_call_stdout(call_id).await,
     );
     assert_eq!(harness.read_file_text("first.txt").await?, "first after\n");
     assert_eq!(
@@ -582,6 +695,7 @@ async fn apply_patch_cli_preserves_distinct_updated_paths() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_rejects_duplicate_resolved_paths() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -593,7 +707,7 @@ async fn apply_patch_cli_rejects_duplicate_resolved_paths() -> Result<()> {
 
     harness.submit("please apply both updates").await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     assert!(
         out.contains("apply_patch verification failed"),
         "expected verification failure: {out}"
@@ -609,6 +723,7 @@ async fn apply_patch_cli_rejects_duplicate_resolved_paths() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_multiple_chunks() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -632,6 +747,7 @@ async fn apply_patch_cli_multiple_chunks() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_moves_file_to_new_directory() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -662,11 +778,18 @@ async fn apply_patch_cli_updates_file_appends_trailing_newline() -> Result<()> {
         .write_file("no_newline.txt", "no newline at end")
         .await?;
 
-    let patch = "*** Begin Patch\n*** Update File: no_newline.txt\n@@\n-no newline at end\n+first line\n+second line\n*** End Patch";
     let call_id = "apply-append-nl";
-    mount_apply_patch(&harness, call_id, patch, "ok").await;
+    mount_read_then_edit(
+        &harness,
+        call_id,
+        "no_newline.txt",
+        "no newline at end",
+        "first line\nsecond line",
+        "ok",
+    )
+    .await?;
 
-    harness.submit("apply newline patch").await?;
+    harness.submit("replace the line by two").await?;
 
     let contents = harness.read_file_text("no_newline.txt").await?;
     assert!(contents.ends_with('\n'));
@@ -676,6 +799,7 @@ async fn apply_patch_cli_updates_file_appends_trailing_newline() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_insert_only_hunk_modifies_file() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -699,6 +823,7 @@ async fn apply_patch_cli_insert_only_hunk_modifies_file() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_move_overwrites_existing_destination() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -724,6 +849,7 @@ async fn apply_patch_cli_move_overwrites_existing_destination() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_move_without_content_change_has_no_turn_diff() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -757,6 +883,7 @@ async fn apply_patch_cli_move_without_content_change_has_no_turn_diff() -> Resul
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_add_overwrites_existing_file() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -778,6 +905,7 @@ async fn apply_patch_cli_add_overwrites_existing_file() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_rejects_invalid_hunk_header() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -788,7 +916,7 @@ async fn apply_patch_cli_rejects_invalid_hunk_header() -> Result<()> {
 
     harness.submit("apply invalid header patch").await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
 
     assert!(
         out.contains("apply_patch verification failed"),
@@ -803,6 +931,7 @@ async fn apply_patch_cli_rejects_invalid_hunk_header() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_reports_missing_context() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -816,7 +945,7 @@ async fn apply_patch_cli_reports_missing_context() -> Result<()> {
 
     harness.submit("apply missing context patch").await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
 
     assert!(
         out.contains("apply_patch verification failed"),
@@ -832,6 +961,7 @@ async fn apply_patch_cli_reports_missing_context() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_reports_missing_target_file() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -842,7 +972,7 @@ async fn apply_patch_cli_reports_missing_target_file() -> Result<()> {
 
     harness.submit("attempt to update a missing file").await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     assert!(
         out.contains("apply_patch verification failed"),
         "expected verification failure message"
@@ -861,6 +991,7 @@ async fn apply_patch_cli_reports_missing_target_file() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_delete_missing_file_reports_error() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -871,7 +1002,7 @@ async fn apply_patch_cli_delete_missing_file_reports_error() -> Result<()> {
 
     harness.submit("attempt to delete missing file").await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
 
     assert!(
         out.contains("apply_patch verification failed"),
@@ -891,6 +1022,7 @@ async fn apply_patch_cli_delete_missing_file_reports_error() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_rejects_empty_patch() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -901,7 +1033,7 @@ async fn apply_patch_cli_rejects_empty_patch() -> Result<()> {
 
     harness.submit("apply empty patch").await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     assert!(
         out.contains("patch rejected: empty patch"),
         "expected rejection for empty patch: {out}"
@@ -911,6 +1043,7 @@ async fn apply_patch_cli_rejects_empty_patch() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_delete_directory_reports_verification_error() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -923,7 +1056,7 @@ async fn apply_patch_cli_delete_directory_reports_verification_error() -> Result
 
     harness.submit("delete a directory via apply_patch").await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     assert!(out.contains("apply_patch verification failed"));
     assert!(out.contains("Failed to read"));
     Ok(())
@@ -946,18 +1079,18 @@ async fn apply_patch_cli_rejects_path_traversal_outside_workspace() -> Result<()
         .join("escape.txt");
     harness.remove_abs_path(&escape_path).await?;
 
-    let patch = "*** Begin Patch\n*** Add File: ../escape.txt\n+outside\n*** End Patch";
+    // A file beside the workspace, outside it.
     let call_id = "apply-path-traversal";
-    mount_apply_patch(&harness, call_id, patch, "fail").await;
+    mount_write(&harness, call_id, "../escape.txt", "outside\n", "fail").await?;
 
     harness
         .submit_with_permission_profile(
-            "attempt to escape workspace via apply_patch",
+            "attempt to escape workspace with a write",
             restrictive_workspace_write_profile(),
         )
         .await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     assert!(
         out.contains(
             "patch rejected: writing outside of the project; rejected by user approval settings"
@@ -974,6 +1107,7 @@ async fn apply_patch_cli_rejects_path_traversal_outside_workspace() -> Result<()
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn intercepted_apply_patch_verification_uses_local_sandbox() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
     skip_if_remote!(Ok(()), "symlink setup needs local filesystem link creation");
 
@@ -993,14 +1127,7 @@ async fn intercepted_apply_patch_verification_uses_local_sandbox() -> Result<()>
 *** End Patch"#
     );
     let call_id = "apply-sandboxed-read";
-    mount_apply_patch_model_output(
-        &harness,
-        call_id,
-        &patch,
-        "fail",
-        ApplyPatchModelOutput::ExecCommandViaHeredoc,
-    )
-    .await;
+    mount_apply_patch(&harness, call_id, &patch, "fail").await;
 
     harness
         .submit_with_permission_profile(
@@ -1085,13 +1212,15 @@ async fn intercepted_apply_patch_updates_absolute_target_after_turn_cwd_is_remov
         ..test.executor_environment().selection().clone()
     };
 
+    // `Bash` starts each command in the turn's working directory, which the first command
+    // removes, so every command names the workspace itself.
     let workdir = workspace.inferred_native_path_string();
     let allowed_patch = format!(
-        "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: {}\n@@\n-original\n+changed\n*** End Patch\nEOF\n",
+        "cd '{workdir}' && apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: {}\n@@\n-original\n+changed\n*** End Patch\nEOF\n",
         allowed_target.inferred_native_path_string(),
     );
     let denied_patch = format!(
-        "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: {}\n@@\n-private\n+changed\n*** End Patch\nEOF\n",
+        "cd '{workdir}' && apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: {}\n@@\n-private\n+changed\n*** End Patch\nEOF\n",
         denied_target.inferred_native_path_string(),
     );
     let responses = mount_sse_sequence(
@@ -1099,26 +1228,17 @@ async fn intercepted_apply_patch_updates_absolute_target_after_turn_cwd_is_remov
         vec![
             sse(vec![
                 ev_response_created("resp-remove"),
-                ev_exec_command_call_with_args(
-                    "remove-cwd",
-                    &json!({"cmd": "rmdir policy-cwd", "workdir": workdir, "login": false}),
-                ),
+                ev_bash_call("remove-cwd", &format!("cd '{workdir}' && rmdir policy-cwd")),
                 ev_completed("resp-remove"),
             ]),
             sse(vec![
                 ev_response_created("resp-allowed"),
-                ev_exec_command_call_with_args(
-                    "patch-allowed",
-                    &json!({"cmd": allowed_patch, "workdir": workdir, "login": false}),
-                ),
+                ev_bash_call("patch-allowed", &allowed_patch),
                 ev_completed("resp-allowed"),
             ]),
             sse(vec![
                 ev_response_created("resp-denied"),
-                ev_exec_command_call_with_args(
-                    "patch-denied",
-                    &json!({"cmd": denied_patch, "workdir": workdir, "login": false}),
-                ),
+                ev_bash_call("patch-denied", &denied_patch),
                 ev_completed("resp-denied"),
             ]),
             sse(vec![
@@ -1203,9 +1323,15 @@ async fn escalated_patch_rejects_symlink_swapped_after_approval_request() -> Res
     .await?;
     let test = harness.test();
     let call_id = "apply-patch-approval-swap";
-    let patch =
-        "*** Begin Patch\n*** Update File: file.txt\n@@\n-original\n+changed\n*** End Patch";
-    mount_apply_patch(&harness, call_id, patch, "done").await;
+    mount_read_then_edit_file(
+        &harness,
+        call_id,
+        &cwd_file(&harness, "file.txt"),
+        "original",
+        "changed",
+        "done",
+    )
+    .await;
     let (sandbox_policy, permission_profile) = turn_permission_fields(
         restrictive_workspace_write_profile(),
         test.config.cwd.as_path(),
@@ -1213,7 +1339,7 @@ async fn escalated_patch_rejects_symlink_swapped_after_approval_request() -> Res
     test.codex
         .start_or_steer_turn(
             TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "apply the patch".to_string(),
+                text: "edit the file".to_string(),
                 text_elements: Vec::new(),
             }])
             .with_thread_settings(ThreadSettingsOverrides {
@@ -1250,7 +1376,7 @@ async fn escalated_patch_rejects_symlink_swapped_after_approval_request() -> Res
     })
     .await;
 
-    let output = harness.apply_patch_output(call_id).await;
+    let output = harness.function_call_stdout(call_id).await;
     assert_eq!(fs::read_to_string(&outside)?, "original\n", "{output:?}");
     assert!(fs::symlink_metadata(&target)?.is_symlink());
     assert!(
@@ -1303,25 +1429,25 @@ async fn apply_patch_cli_does_not_write_through_symlink_escape_outside_workspace
         Err(error) => return Err(error.into()),
     }
 
-    let patch = format!(
-        r#"*** Begin Patch
-*** Update File: {link_rel}
-@@
--original outside content
-+pwned
-*** End Patch"#
-    );
     let call_id = "apply-symlink-escape";
-    mount_apply_patch(&harness, call_id, &patch, "fail").await;
+    mount_read_then_edit_file(
+        &harness,
+        call_id,
+        &cwd_file(&harness, link_rel),
+        "original outside content",
+        "pwned",
+        "fail",
+    )
+    .await;
 
     harness
         .submit_with_permission_profile(
-            "attempt to escape workspace via apply_patch link",
+            "attempt to escape workspace through a link",
             workspace_write_with_read_only_root(outside_dir.clone()),
         )
         .await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     assert_eq!(
         std::fs::read_to_string(&outside_file)?,
         original_contents,
@@ -1335,6 +1461,7 @@ async fn apply_patch_cli_does_not_write_through_symlink_escape_outside_workspace
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_does_not_widen_permissions_for_workspace_directory_target() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
     skip_if_remote!(
         Ok(()),
@@ -1383,7 +1510,7 @@ async fn apply_patch_cli_does_not_widen_permissions_for_workspace_directory_targ
         )
         .await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     assert_eq!(
         std::fs::read_to_string(&outside_file)?,
         original_contents,
@@ -1430,25 +1557,25 @@ async fn apply_patch_cli_preserves_existing_hard_link_outside_workspace() -> Res
     let link_path = harness.path(link_rel);
     std::fs::hard_link(&outside_file, &link_path)?;
 
-    let patch = format!(
-        r#"*** Begin Patch
-*** Update File: {link_rel}
-@@
--original outside content
-+updated through existing hard link
-*** End Patch"#
-    );
     let call_id = "apply-hard-link";
-    mount_apply_patch(&harness, call_id, &patch, "ok").await;
+    mount_read_then_edit_file(
+        &harness,
+        call_id,
+        &cwd_file(&harness, link_rel),
+        "original outside content",
+        "updated through existing hard link",
+        "ok",
+    )
+    .await;
 
     harness
         .submit_with_permission_profile(
-            "update existing hard link via apply_patch",
+            "update existing hard link",
             workspace_write_with_read_only_root(outside_dir.clone()),
         )
         .await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     // WINDOWS-REMNANT
     if cfg!(windows) {
         assert!(
@@ -1476,9 +1603,13 @@ async fn apply_patch_cli_preserves_existing_hard_link_outside_workspace() -> Res
         return Ok(());
     }
 
-    assert!(
-        out.contains("Success. Updated the following files:"),
-        "apply_patch should intentionally allow updates through existing hard links; tool output: {out}"
+    assert_eq!(
+        out,
+        format!(
+            "The file {} has been updated successfully.",
+            cwd_file(&harness, link_rel)
+        ),
+        "an edit should intentionally go through an existing hard link"
     );
     assert_eq!(
         std::fs::read_to_string(&outside_file)?,
@@ -1503,6 +1634,7 @@ async fn apply_patch_cli_preserves_existing_hard_link_outside_workspace() -> Res
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_rejects_move_path_traversal_outside_workspace() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     // TODO(anp): Remove after apply-patch fixtures use target-native paths.
     skip_if_target_windows!(Ok(()), "asserts POSIX workspace traversal behavior");
     skip_if_no_network!(Ok(()));
@@ -1531,7 +1663,7 @@ async fn apply_patch_cli_rejects_move_path_traversal_outside_workspace() -> Resu
         )
         .await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     assert!(
         out.contains(
             "patch rejected: writing outside of the project; rejected by user approval settings"
@@ -1548,6 +1680,7 @@ async fn apply_patch_cli_rejects_move_path_traversal_outside_workspace() -> Resu
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_verification_failure_has_no_side_effects() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -1583,7 +1716,7 @@ async fn apply_patch_exec_command_heredoc_with_cd_updates_relative_workdir() -> 
     let bodies = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_exec_command_call(call_id, script),
+            ev_bash_call(call_id, script),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -1598,7 +1731,7 @@ async fn apply_patch_exec_command_heredoc_with_cd_updates_relative_workdir() -> 
     let out = harness.function_call_stdout(call_id).await;
     assert!(
         out.contains("Success."),
-        "expected successful apply_patch invocation via exec_command: {out}"
+        "expected successful apply_patch invocation via Bash: {out}"
     );
     assert_eq!(harness.read_file_text("sub/in_sub.txt").await?, "after\n");
     Ok(())
@@ -1609,7 +1742,7 @@ async fn apply_patch_cli_can_use_exec_command_output_as_patch_input() -> Result<
     skip_if_no_network!(Ok(()));
     skip_if_remote!(
         Ok(()),
-        "exec_command output producer runs in the test runner, not in the remote apply_patch workspace",
+        "the command's output producer runs in the test runner, not in the remote workspace",
     );
 
     let harness =
@@ -1622,12 +1755,11 @@ async fn apply_patch_cli_can_use_exec_command_output_as_patch_input() -> Result<
     let read_call_id = "read-source";
     let apply_call_id = "apply-from-read";
 
+    // `Bash` gives the model the command's output as it is, without its last line break.
     fn stdout_from_shell_output(output: &str) -> String {
-        let normalized = output.replace("\r\n", "\n").replace('\r', "\n");
-        normalized
-            .split_once("Output:\n")
-            .map(|x| x.1)
-            .unwrap_or("")
+        output
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
             .trim_end_matches('\n')
             .to_string()
     }
@@ -1651,6 +1783,7 @@ async fn apply_patch_cli_can_use_exec_command_output_as_patch_input() -> Result<
         num_calls: AtomicI32,
         read_call_id: String,
         apply_call_id: String,
+        target_path: String,
     }
 
     impl Respond for DynamicApplyFromRead {
@@ -1676,13 +1809,9 @@ async fn apply_patch_cli_can_use_exec_command_output_as_patch_input() -> Result<
                     } else {
                         "cat source.txt".to_string()
                     };
-                    let args = json!({
-                        "cmd": command,
-                        "login": false,
-                    });
                     let body = sse(vec![
                         ev_response_created("resp-1"),
-                        ev_exec_command_call_with_args(&self.read_call_id, &args),
+                        ev_bash_call(&self.read_call_id, &command),
                         ev_completed("resp-1"),
                     ]);
                     ResponseTemplate::new(200)
@@ -1694,18 +1823,11 @@ async fn apply_patch_cli_can_use_exec_command_output_as_patch_input() -> Result<
                         request.body_json().expect("request body should be json");
                     let read_output = function_call_output_text(&body_json, &self.read_call_id);
                     let stdout = stdout_from_shell_output(&read_output);
-                    let patch_lines = stdout
-                        .lines()
-                        .map(|line| format!("+{line}"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    let patch = format!(
-                        "*** Begin Patch\n*** Add File: target.txt\n{patch_lines}\n*** End Patch"
-                    );
+                    let content = format!("{stdout}\n");
 
                     let body = sse(vec![
                         ev_response_created("resp-2"),
-                        ev_apply_patch_custom_tool_call(&self.apply_call_id, &patch),
+                        ev_write_call(&self.apply_call_id, &self.target_path, &content),
                         ev_completed("resp-2"),
                     ]);
                     ResponseTemplate::new(200)
@@ -1730,6 +1852,7 @@ async fn apply_patch_cli_can_use_exec_command_output_as_patch_input() -> Result<
         num_calls: AtomicI32::new(0),
         read_call_id: read_call_id.to_string(),
         apply_call_id: apply_call_id.to_string(),
+        target_path: workspace_file(&harness, "target.txt")?,
     };
     Mock::given(method("POST"))
         .and(path_regex(".*/responses$"))
@@ -1739,116 +1862,12 @@ async fn apply_patch_cli_can_use_exec_command_output_as_patch_input() -> Result<
         .await;
 
     harness
-        .submit("read source.txt, then apply it to target.txt")
+        .submit("read source.txt, then write it to target.txt")
         .await?;
 
     let target_contents = harness.read_file_text("target.txt").await?;
     assert_eq!(target_contents, source_contents);
 
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn apply_patch_custom_tool_streaming_emits_updated_changes() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let harness = apply_patch_harness_with(|builder| {
-        builder.with_config(|config| {
-            config
-                .features
-                .enable(Feature::ApplyPatchStreamingEvents)
-                .expect("enable apply_patch streaming events");
-        })
-    })
-    .await?;
-    let test = harness.test();
-    let codex = test.codex.clone();
-    let call_id = "apply-patch-streaming";
-    let patch = "*** Begin Patch\n*** Add File: streamed.txt\n+hello\n+world\n*** End Patch";
-    mount_sse_sequence(
-        harness.server(),
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                json!({
-                    "type": "response.output_item.added",
-                    "item": {
-                        "type": "custom_tool_call",
-                        "call_id": call_id,
-                        "name": "apply_patch",
-                        "input": "",
-                    }
-                }),
-                json!({
-                    "type": "response.custom_tool_call_input.delta",
-                    "call_id": call_id,
-                    "delta": "*** Begin Patch\n",
-                }),
-                json!({
-                    "type": "response.custom_tool_call_input.delta",
-                    "call_id": call_id,
-                    "delta": "*** Add File: streamed.txt\n+hello",
-                }),
-                json!({
-                    "type": "response.custom_tool_call_input.delta",
-                    "call_id": call_id,
-                    "delta": "\n+world\n*** End Patch",
-                }),
-                ev_apply_patch_custom_tool_call(call_id, patch),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
-
-    submit_without_wait(&harness, "create streamed file").await?;
-
-    let mut updates = Vec::new();
-    wait_for_event(&codex, |event| match event {
-        EventMsg::PatchApplyUpdated(update) => {
-            updates.push(update.clone());
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
-
-    assert_eq!(
-        updates
-            .iter()
-            .map(|update| update.call_id.as_str())
-            .collect::<Vec<_>>(),
-        vec![call_id, call_id]
-    );
-    assert_eq!(
-        updates
-            .first()
-            .expect("first update")
-            .changes
-            .get(&std::path::PathBuf::from("streamed.txt")),
-        Some(&codex_protocol::protocol::FileChange::Add {
-            content: String::new(),
-        })
-    );
-    assert_eq!(
-        updates
-            .last()
-            .expect("last update")
-            .changes
-            .get(&std::path::PathBuf::from("streamed.txt")),
-        Some(&codex_protocol::protocol::FileChange::Add {
-            content: "hello\nworld\n".to_string(),
-        })
-    );
-    assert_eq!(
-        harness.read_file_text("streamed.txt").await?,
-        "hello\nworld\n"
-    );
     Ok(())
 }
 
@@ -1867,11 +1886,10 @@ async fn apply_patch_exec_command_heredoc_with_cd_emits_turn_diff() -> Result<()
 
     let script = "cd sub && apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: in_sub.txt\n@@\n-before\n+after\n*** End Patch\nEOF\n";
     let call_id = "shell-heredoc-cd";
-    let args = json!({ "cmd": script, "yield_time_ms": 30_000 });
     let bodies = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, script),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -1970,8 +1988,15 @@ async fn apply_patch_turn_diff_paths_stay_repo_relative_when_session_cwd_is_nest
         .expect("nested cwd should have parent");
 
     let call_id = "apply-nested-cwd-repo-relative";
-    let patch = "*** Begin Patch\n*** Update File: ../repo.txt\n@@\n-before\n+after\n*** End Patch";
-    mount_apply_patch(&harness, call_id, patch, "updated repo-relative path").await;
+    mount_read_then_edit_file(
+        &harness,
+        call_id,
+        &repo_root.join("repo.txt").as_path().to_string_lossy(),
+        "before",
+        "after",
+        "updated repo-relative path",
+    )
+    .await;
 
     submit_without_wait(&harness, "update file outside nested cwd but inside repo").await?;
 
@@ -2067,8 +2092,15 @@ async fn apply_patch_turn_diff_skips_git_root_when_feature_is_enabled(
         })
         .await?
         .thread;
-    let patch = "*** Begin Patch\n*** Update File: work.txt\n@@\n-before\n+after\n*** End Patch";
-    mount_apply_patch(&harness, "apply-work-diff-root", patch, "updated work file").await;
+    mount_read_then_edit_file(
+        &harness,
+        "apply-work-diff-root",
+        &cwd_file(&harness, "work.txt"),
+        "before",
+        "after",
+        "updated work file",
+    )
+    .await;
 
     codex
         .start_or_steer_turn(
@@ -2117,11 +2149,10 @@ async fn apply_patch_exec_command_failure_propagates_error_and_skips_diff() -> R
 
     let script = "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: invalid.txt\n@@\n-nope\n+changed\n*** End Patch\nEOF\n";
     let call_id = "shell-apply-failure";
-    let args = json!({ "cmd": script, "yield_time_ms": 5_000 });
     let bodies = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, script),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -2174,14 +2205,7 @@ async fn apply_patch_shell_accepts_lenient_heredoc_wrapped_patch() -> Result<()>
     let patch_inner =
         format!("*** Begin Patch\n*** Add File: {file_name}\n+lenient\n*** End Patch\n");
     let call_id = "apply-lenient";
-    mount_apply_patch_model_output(
-        &harness,
-        call_id,
-        patch_inner.as_str(),
-        "ok",
-        ApplyPatchModelOutput::ExecCommandViaHeredoc,
-    )
-    .await;
+    mount_apply_patch(&harness, call_id, patch_inner.as_str(), "ok").await;
 
     harness.submit("apply lenient heredoc patch").await?;
 
@@ -2204,6 +2228,7 @@ async fn apply_patch_shell_accepts_lenient_heredoc_wrapped_patch() -> Result<()>
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_end_of_file_anchor() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -2221,6 +2246,7 @@ async fn apply_patch_cli_end_of_file_anchor() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_missing_second_chunk_context_rejected() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -2235,7 +2261,7 @@ async fn apply_patch_cli_missing_second_chunk_context_rejected() -> Result<()> {
 
     harness.submit("apply missing context second chunk").await?;
 
-    let out = harness.apply_patch_output(call_id).await;
+    let out = harness.function_call_stdout(call_id).await;
     assert!(out.contains("apply_patch verification failed"));
     assert!(
         out.contains("Failed to find expected lines in"),
@@ -2259,8 +2285,7 @@ async fn apply_patch_emits_turn_diff_event_with_unified_diff() -> Result<()> {
 
     let call_id = "apply-diff-event";
     let file = "udiff.txt";
-    let patch = format!("*** Begin Patch\n*** Add File: {file}\n+hello\n*** End Patch\n");
-    mount_apply_patch(&harness, call_id, patch.as_str(), "ok").await;
+    mount_write(&harness, call_id, file, "hello\n", "ok").await?;
 
     submit_without_wait(&harness, "emit diff").await?;
 
@@ -2294,8 +2319,7 @@ async fn apply_patch_turn_diff_emits_portable_paths_for_remote_cwd() -> Result<(
 
     let call_id = "apply-foreign-windows-diff";
     let file = "nested/foreign.txt";
-    let patch = format!("*** Begin Patch\n*** Add File: {file}\n+hello\n*** End Patch");
-    mount_apply_patch(&harness, call_id, &patch, "ok").await;
+    mount_write(&harness, call_id, file, "hello\n", "ok").await?;
 
     submit_without_wait(&harness, "emit diff for a foreign Windows cwd").await?;
 
@@ -2384,23 +2408,32 @@ async fn apply_patch_turn_diff_tracks_local_and_remote_environment_paths() -> Re
         )
         .await?;
 
-    let local_patch = format!(
-        "*** Begin Patch\n*** Environment ID: {LOCAL_ENVIRONMENT_ID}\n*** Add File: {file_name}\n+local\n*** End Patch"
-    );
-    let remote_patch = format!(
-        "*** Begin Patch\n*** Environment ID: {REMOTE_ENVIRONMENT_ID}\n*** Add File: {file_name}\n+remote\n*** End Patch"
-    );
+    // The same path in both environments; each `Write` call names its environment.
+    let file_path = shared_cwd_uri
+        .join(file_name)?
+        .inferred_native_path_string();
+    let write_in = |call_id: &str, environment_id: &str, content: &str| {
+        ev_claude_tool_call(
+            call_id,
+            "Write",
+            &json!({
+                "file_path": file_path,
+                "content": content,
+                "environment_id": environment_id,
+            }),
+        )
+    };
     mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-local"),
-                ev_apply_patch_custom_tool_call("call-local", &local_patch),
+                write_in("call-local", LOCAL_ENVIRONMENT_ID, "local\n"),
                 ev_completed("resp-local"),
             ]),
             sse(vec![
                 ev_response_created("resp-remote"),
-                ev_apply_patch_custom_tool_call("call-remote", &remote_patch),
+                write_in("call-remote", REMOTE_ENVIRONMENT_ID, "remote\n"),
                 ev_completed("resp-remote"),
             ]),
             sse(vec![
@@ -2427,7 +2460,7 @@ async fn apply_patch_turn_diff_tracks_local_and_remote_environment_paths() -> Re
     test.codex
         .start_or_steer_turn(
             TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "apply matching patches to local and remote environments".into(),
+                text: "write matching files in the local and remote environments".into(),
                 text_elements: Vec::new(),
             }])
             .with_thread_settings(ThreadSettingsOverrides {
@@ -2522,27 +2555,22 @@ async fn apply_patch_aggregates_diff_across_multiple_tool_calls() -> Result<()> 
 
     let call1 = "agg-1";
     let call2 = "agg-2";
-    let patch1 = "*** Begin Patch\n*** Add File: agg/a.txt\n+v1\n*** End Patch";
-    let patch2 = "*** Begin Patch\n*** Update File: agg/a.txt\n@@\n-v1\n+v2\n*** Add File: agg/b.txt\n+B\n*** End Patch";
+    let call3 = "agg-3";
+    let file_a = workspace_file(&harness, "agg/a.txt")?;
+    let file_b = workspace_file(&harness, "agg/b.txt")?;
 
-    let s1 = sse(vec![
-        ev_response_created("resp-1"),
-        ev_apply_patch_custom_tool_call(call1, patch1),
-        ev_completed("resp-1"),
-    ]);
-    let s2 = sse(vec![
-        ev_response_created("resp-2"),
-        ev_apply_patch_custom_tool_call(call2, patch2),
-        ev_completed("resp-2"),
-    ]);
-    let mut continue_sampling = ev_completed("resp-3");
+    // The session knows a file it wrote, so the edit needs no read first.
+    let s1 = tool_call_response("resp-1", ev_write_call(call1, &file_a, "v1\n"));
+    let s2 = tool_call_response("resp-2", ev_edit_call(call2, &file_a, "v1", "v2"));
+    let s3 = tool_call_response("resp-3", ev_write_call(call3, &file_b, "B\n"));
+    let mut continue_sampling = ev_completed("resp-4");
     continue_sampling["response"]["end_turn"] = json!(false);
-    let s3 = sse(vec![ev_response_created("resp-3"), continue_sampling]);
-    let s4 = sse(vec![
+    let s4 = sse(vec![ev_response_created("resp-4"), continue_sampling]);
+    let s5 = sse(vec![
         ev_assistant_message("msg-1", "ok"),
-        ev_completed("resp-4"),
+        ev_completed("resp-5"),
     ]);
-    mount_sse_sequence(harness.server(), vec![s1, s2, s3, s4]).await;
+    mount_sse_sequence(harness.server(), vec![s1, s2, s3, s4, s5]).await;
 
     submit_without_wait(&harness, "aggregate diffs").await?;
 
@@ -2558,10 +2586,17 @@ async fn apply_patch_aggregates_diff_across_multiple_tool_calls() -> Result<()> 
     })
     .await;
 
-    let [(false, first), (false, diff), (true, final_diff)] = diffs.as_slice() else {
-        anyhow::bail!("expected both patch updates and one final snapshot, got {diffs:?}");
+    let [
+        (false, first),
+        (false, second),
+        (false, diff),
+        (true, final_diff),
+    ] = diffs.as_slice()
+    else {
+        anyhow::bail!("expected the three file updates and one final snapshot, got {diffs:?}");
     };
     assert!(first.contains("+v1\n"));
+    assert!(second.contains("+v2\n"), "diff missing the edit: {second}");
     assert_eq!(final_diff, diff);
     assert!(diff.contains("agg/a.txt"), "diff missing agg/a.txt: {diff}");
     assert!(diff.contains("agg/b.txt"), "diff missing agg/b.txt: {diff}");
@@ -2572,6 +2607,7 @@ async fn apply_patch_aggregates_diff_across_multiple_tool_calls() -> Result<()> 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_aggregates_diff_preserves_success_after_failure() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -2580,27 +2616,23 @@ async fn apply_patch_aggregates_diff_preserves_success_after_failure() -> Result
 
     let call_success = "agg-success";
     let call_failure = "agg-failure";
-    let patch_success = "*** Begin Patch\n*** Add File: partial/success.txt\n+ok\n*** End Patch";
+    // The second change is patch text whose context is not in the file: `Edit` refuses such
+    // a change before it becomes a patch, so the patch goes through a `Bash` heredoc.
     let patch_failure =
         "*** Begin Patch\n*** Update File: partial/success.txt\n@@\n-missing\n+new\n*** End Patch";
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_apply_patch_custom_tool_call(call_success, patch_success),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_apply_patch_custom_tool_call(call_failure, patch_failure),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "failed"),
-            ev_completed("resp-3"),
-        ]),
-    ];
-    mount_sse_sequence(harness.server(), responses).await;
+    mount_tool_calls(
+        &harness,
+        vec![
+            ev_write_call(
+                call_success,
+                &workspace_file(&harness, "partial/success.txt")?,
+                "ok\n",
+            ),
+            ev_apply_patch_bash_call(call_failure, patch_failure),
+        ],
+        "failed",
+    )
+    .await;
 
     submit_without_wait(&harness, "apply patch twice with failure").await?;
 
@@ -2629,7 +2661,7 @@ async fn apply_patch_aggregates_diff_preserves_success_after_failure() -> Result
         "diff should include contents from successful patch: {diff}"
     );
 
-    let failure_out = harness.custom_tool_call_output(call_failure).await;
+    let failure_out = harness.function_call_stdout(call_failure).await;
     assert!(
         failure_out.contains("apply_patch verification failed"),
         "expected verification failure output: {failure_out}"
@@ -2645,6 +2677,7 @@ async fn apply_patch_aggregates_diff_preserves_success_after_failure() -> Result
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_clears_aggregated_diff_after_inexact_delta() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| {
@@ -2666,26 +2699,22 @@ async fn apply_patch_clears_aggregated_diff_after_inexact_delta() -> Result<()> 
 
     let call_success = "agg-success";
     let call_inexact = "agg-inexact";
-    let patch_success = "*** Begin Patch\n*** Add File: partial/success.txt\n+ok\n*** End Patch";
+    // `Write` does not replace a file that is not UTF-8 text, so the file is replaced by
+    // patch text in a `Bash` heredoc.
     let patch_inexact = "*** Begin Patch\n*** Add File: binary.dat\n+text\n*** End Patch";
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_apply_patch_custom_tool_call(call_success, patch_success),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_apply_patch_custom_tool_call(call_inexact, patch_inexact),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-3"),
-        ]),
-    ];
-    mount_sse_sequence(harness.server(), responses).await;
+    mount_tool_calls(
+        &harness,
+        vec![
+            ev_write_call(
+                call_success,
+                &workspace_file(&harness, "partial/success.txt")?,
+                "ok\n",
+            ),
+            ev_apply_patch_bash_call(call_inexact, patch_inexact),
+        ],
+        "done",
+    )
+    .await;
 
     submit_without_wait(&harness, "apply patch twice with inexact delta").await?;
 
@@ -2716,6 +2745,7 @@ async fn apply_patch_clears_aggregated_diff_after_inexact_delta() -> Result<()> 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_change_context_disambiguates_target() -> Result<()> {
+    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;

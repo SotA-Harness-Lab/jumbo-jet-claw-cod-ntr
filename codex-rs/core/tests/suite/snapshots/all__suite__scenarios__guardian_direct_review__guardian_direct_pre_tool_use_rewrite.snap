@@ -6,8 +6,8 @@ Scenario: Direct Guardian review applies the PreToolUse rewrite before checking 
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=bbdbc99401a1afb0):
-        - namespace/functions; hash=42a1e6648ccef1f0
+00:additional_tools/developer (1; hash=c6506734fadf92a6):
+        - namespace/functions; hash=d7873983e38e806e
           - custom/exec
           - function/wait
 01:message/developer:
@@ -21,7 +21,7 @@ Scenario: Direct Guardian review applies the PreToolUse rewrite before checking 
 
     [02] >>> TRANSCRIPT START
 
-    [03] [1] tool exec_command call: {"cmd":"git init guardian-original"}
+    [03] [1] tool Bash call: {"command":"git init guardian-original"}
 
     [04] >>> TRANSCRIPT END
 

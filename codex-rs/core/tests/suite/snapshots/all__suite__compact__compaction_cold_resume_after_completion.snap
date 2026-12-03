@@ -63,8 +63,8 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
     <MULTI_AGENT_MODE>
 04:message/user:
     function call limit push
-05:function_call/request_user_input:{"questions":[{"header":"Next","id":"next","options":[{"description":"Continue.","label":"Yes"},{"description":"Stop.","label":"No"}],"question":"Continue?"}]}
-06:function_call_output:{"answers":{"next":{"answers":["Yes"]}}}
+05:function_call/AskUserQuestion:{"questions":[{"header":"Next","multiSelect":false,"options":[{"description":"Continue.","label":"Yes"},...ion":"Stop.","label":"No"}],"question":"Continue?"}]} [hash=e97dbe553343eb39]
+06:function_call_output:User has answered your questions: "Continue?"="Yes". You can now continue with the user's answers in mind.
 07:message/user:
     <SUMMARIZATION_PROMPT>
 

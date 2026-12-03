@@ -208,7 +208,7 @@ async fn read_agents_md(
                 config.active_project.is_trusted(),
                 local,
                 &config.workspace_roots,
-                config.mod_config.claude_tools(),
+                /*claude_tools*/ true,
                 warnings,
             )
             .await,

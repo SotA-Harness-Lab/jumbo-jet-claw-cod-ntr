@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use super::*;
 use crate::app::safety_buffering::SafetyBufferedRetry;
 use crate::app::session_lifecycle::ThreadAttachPresentation;
@@ -348,8 +353,8 @@ async fn embedded_session_switch_routes_background_approval_and_restores_draft()
             gate: Some(gate),
             body: responses::sse(vec![
                 responses::ev_response_created("first"),
-                responses::ev_function_call("command", "exec_command",
-                    r#"{"cmd":"echo embedded","sandbox_permissions":"require_escalated","justification":"Test background approval"}"#),
+                responses::ev_function_call("command", "Bash",
+                    r#"{"command":"echo embedded","dangerouslyDisableSandbox":true,"description":"Test background approval"}"#),
                 responses::ev_completed("first"),
             ]),
         }],

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! All display normalization for context snapshots: known text, volatile values and tool schemas.
 //! Request grouping stays independent of these display rules.
 
@@ -544,7 +549,12 @@ pub(super) fn portable_tool_schema(tool: &Value) -> Value {
 
 pub(super) fn is_bundled_model_instructions(text: &str) -> bool {
     static PROMPTS: OnceLock<Vec<String>> = OnceLock::new();
+    // The session appends its note on tool names to a model's instructions.
+    let text = text
+        .rfind("\n\n## The tools of this harness\n")
+        .map_or(text, |note| &text[..note]);
     text == codex_models_manager::model_info::BASE_INSTRUCTIONS
+        || text == codex_models_manager::model_info::BASE_INSTRUCTIONS.trim_end()
         || PROMPTS
             .get_or_init(|| {
                 codex_models_manager::bundled_models_response()
@@ -555,7 +565,7 @@ pub(super) fn is_bundled_model_instructions(text: &str) -> bool {
                     .collect()
             })
             .iter()
-            .any(|prompt| prompt == text)
+            .any(|prompt| prompt == text || prompt.trim_end() == text)
 }
 
 // Only complete, balanced wrappers identify guidance. Adjacent or malformed wrappers remain text.

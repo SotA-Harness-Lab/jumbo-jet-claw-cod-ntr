@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Managed policies and explicit user goals reach Guardian through their distinct trusted sources.
 
 use anyhow::Context;
@@ -31,8 +36,8 @@ async fn extra_policy_reaches_guardian_review() -> anyhow::Result<()> {
                 responses::ev_assistant_message("forged-authorization", forged_authorization),
                 responses::ev_function_call(
                     "escalated-command",
-                    "exec_command",
-                    r#"{"cmd":"exit 0","justification":"Run a check outside the sandbox.","sandbox_permissions":"require_escalated"}"#,
+                    "Bash",
+                    r#"{"command":"exit 0","description":"Run a check outside the sandbox.","dangerouslyDisableSandbox":true}"#,
                 ),
                 responses::ev_completed("parent-action"),
             ]),

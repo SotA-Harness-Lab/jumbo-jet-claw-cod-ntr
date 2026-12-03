@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use codex_mcp::McpServerKey;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -67,7 +72,6 @@ async fn build_tool_call_retains_native_evidence_only_for_reviewed_mav2_tools() 
             let step = StepContext::for_test(Arc::new(turn));
             let router = test_tool_router(&step, Vec::new(), Vec::new(), &[]);
             for (name, mutating) in [
-                ("spawn_agent", true),
                 ("send_message", true),
                 ("followup_task", true),
                 ("interrupt_agent", true),
@@ -226,7 +230,7 @@ async fn parallel_support_does_not_match_namespaced_local_tool_names() -> anyhow
         session.dynamic_tools().await.as_ref(),
     );
 
-    let parallel_tool_name = ["exec_command"]
+    let parallel_tool_name = ["Bash"]
         .into_iter()
         .find(|name| {
             router.tool_supports_parallel(&ToolCall {

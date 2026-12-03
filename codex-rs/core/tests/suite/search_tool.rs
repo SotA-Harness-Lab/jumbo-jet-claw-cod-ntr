@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 #![allow(clippy::unwrap_used)]
 
 use anyhow::Result;
@@ -848,7 +853,7 @@ async fn tool_search_returns_deferred_v1_multi_agent_tools() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let call_id = "tool-search-spawn-agent";
+    let call_id = "tool-search-wait-agent";
     let mock = mount_sse_sequence(
         &server,
         vec![
@@ -857,7 +862,7 @@ async fn tool_search_returns_deferred_v1_multi_agent_tools() -> Result<()> {
                 ev_tool_search_call(
                     call_id,
                     &json!({
-                        "query": "spawn agent",
+                        "query": "wait agent final status",
                         "limit": 1,
                     }),
                 ),
@@ -875,7 +880,7 @@ async fn tool_search_returns_deferred_v1_multi_agent_tools() -> Result<()> {
     let mut builder = test_codex().with_config(configure_search_capable_model);
     let test = builder.build_with_auto_env(&server).await?;
     test.submit_turn_with_approval_and_permission_profile(
-        "Find the spawn agent tool",
+        "Find the wait agent tool",
         AskForApproval::Never,
         PermissionProfile::Disabled,
     )
@@ -892,6 +897,12 @@ async fn tool_search_returns_deferred_v1_multi_agent_tools() -> Result<()> {
             .any(|name| name == TOOL_SEARCH_TOOL_NAME),
         "first request should advertise tool_search: {first_request_tools:?}"
     );
+    // `Agent` stands for `spawn_agent` and is offered directly; the other v1 multi-agent
+    // tools are found through search.
+    assert!(
+        first_request_tools.iter().any(|name| name == "Agent"),
+        "first request should advertise Agent: {first_request_tools:?}"
+    );
     for tool_name in [
         "spawn_agent",
         "send_input",
@@ -905,19 +916,17 @@ async fn tool_search_returns_deferred_v1_multi_agent_tools() -> Result<()> {
         );
     }
     assert!(
-        !first_request_body
-            .to_string()
-            .contains("### When to delegate vs. do the subtask yourself"),
-        "deferred v1 multi-agent guidance should stay out of initial developer context"
+        namespace_child_tool(&first_request_body, "multi_agent_v1", "wait_agent").is_none(),
+        "deferred v1 multi-agent tools should stay out of the initial tools"
     );
 
     let tools = tool_search_output_tools(&requests[1], call_id);
     assert!(
         !tools.iter().any(|tool| {
             tool.get("type").and_then(Value::as_str) == Some("function")
-                && tool.get("name").and_then(Value::as_str) == Some("spawn_agent")
+                && tool.get("name").and_then(Value::as_str) == Some("wait_agent")
         }),
-        "spawn_agent should be returned as a namespace child, not a flat function: {tools:?}"
+        "wait_agent should be returned as a namespace child, not a flat function: {tools:?}"
     );
     assert!(
         tools.iter().any(|tool| {
@@ -927,21 +936,21 @@ async fn tool_search_returns_deferred_v1_multi_agent_tools() -> Result<()> {
         "expected tool_search to return multi_agent_v1 namespace: {tools:?}"
     );
     let output = tool_search_output_item(&requests[1], call_id);
-    let spawn_agent = namespace_child_tool(&output, "multi_agent_v1", "spawn_agent")
-        .expect("tool_search should return multi_agent_v1.spawn_agent");
+    let wait_agent = namespace_child_tool(&output, "multi_agent_v1", "wait_agent")
+        .expect("tool_search should return multi_agent_v1.wait_agent");
     assert_eq!(
-        spawn_agent.get("defer_loading").and_then(Value::as_bool),
+        wait_agent.get("defer_loading").and_then(Value::as_bool),
         Some(true)
     );
-    let description = spawn_agent
+    assert!(
+        namespace_child_tool(&output, "multi_agent_v1", "spawn_agent").is_none(),
+        "spawn_agent is not offered, so tool_search should not return it"
+    );
+    let description = wait_agent
         .get("description")
         .and_then(Value::as_str)
-        .expect("spawn_agent description should be present");
-    assert!(description.contains(
-        "Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work."
-    ));
-    assert!(description.contains("### Designing delegated subtasks"));
-    assert!(description.contains("### When to delegate vs. do the subtask yourself"));
+        .expect("wait_agent description should be present");
+    assert!(description.contains("Wait for agents to reach a final status."));
 
     Ok(())
 }

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Spawn reports captured child settings even when the runtime leaves the manager during startup.
 
 use super::*;
@@ -32,7 +37,7 @@ impl TurnLifecycleContributor for RemoveChildOnTurnStart {
             }
 
             // V1 spawn awaits this callback before accepting the child's initial input, so
-            // the manager lookup is guaranteed to fail before the spawn tool reports settings.
+            // the manager lookup is guaranteed to fail before the spawn reports settings.
             let child = manager
                 .upgrade()
                 .expect("test manager is alive")
@@ -60,17 +65,17 @@ async fn spawn_reports_effective_settings_after_child_runtime_is_removed() -> Re
         vec![
             sse(vec![
                 ev_response_created("parent-spawn"),
-                ev_function_call_with_namespace(
+                ev_claude_tool_call(
                     SPAWN_CALL_ID,
-                    MULTI_AGENT_V1_NAMESPACE,
-                    "spawn_agent",
+                    "Agent",
                     &json!({
-                        "message": CHILD_PROMPT,
-                        "agent_type": "custom",
+                        "description": "child",
+                        "prompt": CHILD_PROMPT,
+                        "run_in_background": true,
+                        "subagent_type": "custom",
                         "model": REQUESTED_MODEL,
-                        "reasoning_effort": REQUESTED_REASONING_EFFORT,
-                    })
-                    .to_string(),
+                        "effort": REQUESTED_REASONING_EFFORT,
+                    }),
                 ),
                 ev_completed("parent-spawn"),
             ]),
@@ -174,9 +179,16 @@ async fn spawn_reports_effective_settings_after_child_runtime_is_removed() -> Re
         .iter()
         .find_map(|request| request.function_call_output_text(SPAWN_CALL_ID))
         .expect("parent receives successful spawn output");
+    // `Agent` answers a background start with the agent's id and, under multi-agent v1,
+    // with how to give the agent more work once it is closed; the nickname is in the spawn
+    // item above.
     assert_eq!(
-        serde_json::from_str::<Value>(&output)?,
-        json!({ "agent_id": child_id.to_string(), "nickname": "Captured" }),
+        output,
+        format!(
+            "{}{}",
+            codex_claude_compat::tools::agent::async_launched_text(&child_id.to_string()),
+            codex_claude_compat::tools::agent::ASYNC_LAUNCHED_CLOSED_NOTE,
+        ),
     );
     Ok(())
 }

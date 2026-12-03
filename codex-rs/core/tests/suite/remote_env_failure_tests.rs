@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Environment startup failures reach the model, and transient failures can recover next turn.
 use super::*;
 use codex_protocol::protocol::TurnEnvironmentRequest;
@@ -203,18 +208,13 @@ async fn unchanged_next_turn_recovers_from_transient_environment_startup_failure
     });
 
     let server = start_mock_server().await;
-    let arguments = json!({
-        "cmd": format!("echo recovered > {MARKER}"),
-        "login": false,
-        "yield_time_ms": 10_000,
-        "environment_id": REMOTE_ENVIRONMENT_ID,
-    })
-    .to_string();
+    // The turn has one environment, so the call names none.
+    let command = format!("echo recovered > {MARKER}");
     let response_mock = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
-                ev_function_call(FIRST_CALL_ID, "exec_command", &arguments),
+                ev_bash_call(FIRST_CALL_ID, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -222,7 +222,7 @@ async fn unchanged_next_turn_recovers_from_transient_environment_startup_failure
                 ev_completed("resp-2"),
             ]),
             sse(vec![
-                ev_function_call(SECOND_CALL_ID, "exec_command", &arguments),
+                ev_bash_call(SECOND_CALL_ID, &command),
                 ev_completed("resp-3"),
             ]),
             sse(vec![
@@ -273,9 +273,9 @@ async fn unchanged_next_turn_recovers_from_transient_environment_startup_failure
     let second_output = response_mock
         .function_call_output_text(SECOND_CALL_ID)
         .context("model should receive the recovered command result")?;
-    assert!(
-        second_output.contains("Process exited with code 0"),
-        "the unchanged next turn should execute successfully: {second_output}"
+    assert_eq!(
+        second_output, "(Bash completed with no output)",
+        "the unchanged next turn should execute successfully"
     );
     assert!(fs::metadata(marker_path)?.len() > 0);
     assert_eq!(test.codex.environment_selections().await, selections);

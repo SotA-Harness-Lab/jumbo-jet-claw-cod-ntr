@@ -3,19 +3,27 @@
 
 use pretty_assertions::assert_eq;
 
+use super::BackgroundRuns;
+use super::BashInput;
+use super::BashLimits;
 use super::CommandRun;
 use super::DEFAULT_TIMEOUT_MS;
+use super::GitInstructions;
 use super::MAX_TIMEOUT_MS;
 use super::background_cwd_note;
 use super::background_message;
+use super::background_message_with_output;
 use super::backgrounds_on_timeout;
 use super::changes_directory;
 use super::cwd_trailer;
 use super::description;
+use super::description_for;
+use super::description_with;
 use super::format_result;
 use super::moved_to_background_message;
 use super::recorded_cwd;
 use super::shell_reset_message;
+use super::stdin_closed_message;
 use super::strip_empty_lines;
 use super::timeout_ms;
 
@@ -252,4 +260,120 @@ fn some_programs_exit_with_1_as_a_result() {
     assert!(exit_code_is_failure("cd /missing && rg needle .", 1));
     assert!(exit_code_is_failure("ls missing", 1));
     assert!(exit_code_is_failure("grep x f | wc -l", 1));
+}
+
+#[test]
+fn a_background_start_shows_what_the_command_wrote_so_far() {
+    assert_eq!(
+        background_message_with_output("7", "\n"),
+        background_message("7")
+    );
+    assert_eq!(
+        background_message_with_output("7", "\nREADY\nlistening on 8080\n\n"),
+        format!(
+            "{}\nOutput so far:\nREADY\nlistening on 8080",
+            background_message("7")
+        )
+    );
+}
+
+#[test]
+fn the_structured_parameters_are_read_and_checked() {
+    let input = BashInput::parse(serde_json::json!({
+        "command": "python3",
+        "interactive": "true",
+        "prefix_rule": ["git", "pull"],
+        "additional_permissions": { "network": { "enabled": true } },
+    }))
+    .expect("valid input");
+    assert_eq!(input.interactive, Some(true));
+    assert_eq!(
+        input.prefix_rule,
+        Some(vec!["git".to_string(), "pull".to_string()])
+    );
+    assert_eq!(
+        input.additional_permissions,
+        Some(serde_json::json!({ "network": { "enabled": true } }))
+    );
+
+    let plain = BashInput::parse(serde_json::json!({
+        "command": "ls",
+        "prefix_rule": null,
+        "additional_permissions": null,
+    }))
+    .expect("valid input");
+    assert_eq!(plain.interactive, None);
+    assert_eq!(plain.prefix_rule, None);
+    assert_eq!(plain.additional_permissions, None);
+
+    assert_eq!(
+        BashInput::parse(serde_json::json!({
+            "command": "ls",
+            "prefix_rule": "git pull",
+            "additional_permissions": true,
+        })),
+        Err(
+            "InputValidationError: Bash failed due to the following issues:\n\
+             The parameter `prefix_rule` type is expected as `array` of `string`\n\
+             The parameter `additional_permissions` type is expected as `object`"
+                .to_string()
+        )
+    );
+    let Err(message) = BashInput::parse(serde_json::json!({ "prefix_rule": ["git", 1] })) else {
+        panic!("a missing command and a rule that is not words are refused");
+    };
+    assert!(
+        message.contains("The required parameter `command` is missing"),
+        "{message}"
+    );
+    assert!(
+        message.ends_with("The parameter `prefix_rule` type is expected as `array` of `string`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn the_description_tells_of_a_terminal_only_where_one_is_offered() {
+    let limits = BashLimits::default();
+    let git = GitInstructions::default();
+    let background = description_with(&[], true, &limits, &git);
+    let runs = |offered, interactive| {
+        description_for(
+            &[],
+            BackgroundRuns {
+                offered,
+                interactive,
+            },
+            &limits,
+            &git,
+        )
+    };
+    assert_eq!(runs(true, false), background);
+    assert_eq!(
+        runs(false, true),
+        description_with(&[], false, &limits, &git)
+    );
+    let interactive = runs(true, true);
+    assert!(interactive.len() > background.len());
+    let instruction = interactive
+        .find(" - You can use the `interactive` parameter")
+        .expect("the instruction on `interactive`");
+    assert!(
+        interactive
+            .find(" - You can use the `run_in_background` parameter")
+            .is_some_and(|background| background < instruction)
+    );
+}
+
+#[test]
+fn the_refusal_of_input_names_what_the_model_has() {
+    let plain = stdin_closed_message(false);
+    assert!(!plain.contains("exec_command"), "{plain}");
+    assert!(!plain.contains("interactive"), "{plain}");
+    let offered = stdin_closed_message(true);
+    assert!(offered.starts_with(&plain), "{offered}");
+    assert!(
+        offered.ends_with("start it again with Bash and `interactive: true`."),
+        "{offered}"
+    );
 }

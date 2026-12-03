@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_thread_store::ThreadStoreError;
@@ -1245,12 +1245,12 @@ mod thread_processor_behavior_tests {
             vec![
                 responses::sse_completed("first"),
                 responses::sse(vec![
-                    responses::ev_exec_command_call_with_args(
+                    responses::ev_bash_call_with_args(
                         "command",
                         &json!({
-                            "cmd": "echo approval-delivered",
-                            "sandbox_permissions": "require_escalated",
-                            "justification": "test approval"
+                            "command": "echo approval-delivered",
+                            "dangerouslyDisableSandbox": true,
+                            "description": "test approval"
                         }),
                     ),
                     responses::ev_completed("command-request"),

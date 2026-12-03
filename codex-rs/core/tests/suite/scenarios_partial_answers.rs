@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Partial answers retain their phase in live events and subsequent model requests.
 
 use super::super::guardian_retained_context::ForkTestLifecycle;
@@ -144,15 +149,16 @@ async fn partial_answers_survive_forked_child_requests(
             sse(vec![
                 if code_mode {
                     ev_custom_tool_call("spawn-worker", "exec",
-                        r#"text(await tools.collaboration__spawn_agent({task_name: "worker", message: "Check both inherited results.", fork_turns: "all"}));"#)
-                } else { ev_function_call_with_namespace(
+                        r#"text(await tools.Agent({description: "worker", name: "worker", subagent_type: "fork", prompt: "Check both inherited results.", run_in_background: true}));"#)
+                } else { responses::ev_function_call(
                     "spawn-worker",
-                    "collaboration",
-                    "spawn_agent",
+                    "Agent",
                     &json!({
-                        "task_name": "worker",
-                        "message": "Check both inherited results.",
-                        "fork_turns": "all",
+                        "description": "worker",
+                        "name": "worker",
+                        "subagent_type": "fork",
+                        "prompt": "Check both inherited results.",
+                        "run_in_background": true,
                     })
                     .to_string(),
                 ) },
@@ -238,11 +244,10 @@ async fn partial_answers_survive_forked_child_requests(
         if preserve_fork_prefix {
             // Keep the child active until the parent is idle, making completion mail deterministic.
             sse(vec![
-                ev_function_call_with_namespace(
+                responses::ev_function_call(
                     "child-pause",
-                    "functions",
-                    "update_plan",
-                    r#"{"plan":[{"step":"Check results","status":"in_progress"}]}"#,
+                    "TodoWrite",
+                    r#"{"todos":[{"content":"Check results","status":"in_progress","activeForm":"Checking results"}]}"#,
                 ),
                 ev_completed("child-pause"),
             ])
@@ -327,7 +332,7 @@ async fn partial_answers_survive_forked_child_requests(
                 requests[2]
                     .custom_tool_call_output("spawn-worker")
                     .to_string()
-                    .contains("/root/worker")
+                    .contains("agentId: /root/worker")
             );
         } else {
             insta::assert_snapshot!(

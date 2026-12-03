@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 #![allow(clippy::unwrap_used)]
 #![cfg(target_os = "macos")]
 
@@ -22,11 +27,12 @@ use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::user_input::UserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
+use core_test_support::responses::ev_write_call;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
@@ -38,7 +44,6 @@ use core_test_support::test_codex::test_codex;
 use core_test_support::test_codex::turn_permission_fields;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
-use regex_lite::Regex;
 use serde_json::Value;
 use serde_json::json;
 use std::fs;
@@ -62,23 +67,6 @@ fn request_permissions_tool_event(
     Ok(ev_function_call(call_id, "request_permissions", &args_str))
 }
 
-fn exec_command_event(call_id: &str, command: &str) -> Result<Value> {
-    let args = json!({
-        "cmd": command,
-        "yield_time_ms": 1_000_u64,
-    });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "exec_command", &args_str))
-}
-
-fn build_add_file_patch(patch_path: &Path, content: &str) -> String {
-    format!(
-        "*** Begin Patch\n*** Add File: {}\n+{}\n*** End Patch\n",
-        patch_path.display(),
-        content
-    )
-}
-
 fn workspace_write_excluding_tmp() -> PermissionProfile {
     PermissionProfile::workspace_write_with(
         &[],
@@ -98,34 +86,16 @@ fn requested_directory_write_permissions(path: &Path) -> RequestPermissionProfil
     }
 }
 
-fn parse_result(item: &Value) -> (Option<i64>, String) {
-    let output_str = item
-        .get("output")
-        .and_then(Value::as_str)
-        .expect("shell output payload");
-    match serde_json::from_str::<Value>(output_str) {
-        Ok(parsed) => {
-            let exit_code = parsed["metadata"]["exit_code"].as_i64();
-            let stdout = parsed["output"].as_str().unwrap_or_default().to_string();
-            (exit_code, stdout)
-        }
-        Err(_) => {
-            let structured = Regex::new(r"(?s)^Exit code:\s*(-?\d+).*?Output:\n(.*)$").unwrap();
-            let regex =
-                Regex::new(r"(?s)^.*?Process exited with code (\d+)\n.*?Output:\n(.*)$").unwrap();
-            if let Some(captures) = structured.captures(output_str) {
-                let exit_code = captures.get(1).unwrap().as_str().parse::<i64>().unwrap();
-                let output = captures.get(2).unwrap().as_str();
-                (Some(exit_code), output.to_string())
-            } else if let Some(captures) = regex.captures(output_str) {
-                let exit_code = captures.get(1).unwrap().as_str().parse::<i64>().unwrap();
-                let output = captures.get(2).unwrap().as_str();
-                (Some(exit_code), output.to_string())
-            } else {
-                (None, output_str.to_string())
-            }
+/// Reads what a `Bash` call told the model: a failed command's exit code (`Exit code N` on
+/// the first line) with the output after it, or the output alone.
+fn parse_result(output: &str) -> (Option<i64>, String) {
+    if let Some(rest) = output.strip_prefix("Exit code ") {
+        let (code, stdout) = rest.split_once('\n').unwrap_or((rest, ""));
+        if let Ok(exit_code) = code.trim().parse::<i64>() {
+            return (Some(exit_code), stdout.to_string());
         }
     }
+    (None, output.to_string())
 }
 
 async fn submit_turn(
@@ -247,7 +217,7 @@ async fn approved_folder_write_request_permissions_unblocks_later_exec_without_s
             ]),
             sse(vec![
                 ev_response_created("resp-request-permissions-2"),
-                exec_command_event("exec-call", &command)?,
+                ev_bash_call("exec-call", &command),
                 ev_completed("resp-request-permissions-2"),
             ]),
             sse(vec![
@@ -307,11 +277,10 @@ async fn approved_folder_write_request_permissions_unblocks_later_exec_without_s
 
     let exec_output = responses
         .function_call_output_text("exec-call")
-        .map(|output| json!({ "output": output }))
         .expect("expected exec-call output");
     let (exit_code, stdout) = parse_result(&exec_output);
-    assert!(exit_code.is_none() || exit_code == Some(0));
-    assert!(stdout.contains("folder-grant-ok"));
+    assert_eq!(exit_code, None, "{stdout}");
+    assert_eq!(stdout.trim(), "folder-grant-ok");
     assert!(
         requested_file.exists(),
         "touch command should create the file"
@@ -325,16 +294,16 @@ async fn approved_folder_write_request_permissions_unblocks_later_exec_without_s
 #[test_case(true ; "with_strict_auto_review")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[cfg(target_os = "macos")]
-async fn approved_folder_write_request_permissions_unblocks_later_apply_patch(
+async fn approved_folder_write_request_permissions_unblocks_later_write(
     strict_auto_review: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
 
-    apply_patch_after_request_permissions(strict_auto_review).await
+    write_after_request_permissions(strict_auto_review).await
 }
 
-async fn apply_patch_after_request_permissions(strict_auto_review: bool) -> Result<()> {
+async fn write_after_request_permissions(strict_auto_review: bool) -> Result<()> {
     let server = start_mock_server().await;
     let approval_policy = AskForApproval::OnRequest;
     let permission_profile = workspace_write_excluding_tmp();
@@ -372,7 +341,8 @@ async fn apply_patch_after_request_permissions(strict_auto_review: bool) -> Resu
     let requested_permissions = requested_directory_write_permissions(requested_dir.path());
     let normalized_requested_permissions =
         requested_directory_write_permissions(requested_dir.path());
-    let patch = build_add_file_patch(&requested_file, patch_content);
+    let requested_file_path = requested_file.to_string_lossy().to_string();
+    let written_content = format!("{patch_content}\n");
 
     let response_prefix = if strict_auto_review {
         "resp-strict-request-permissions-patch"
@@ -391,7 +361,7 @@ async fn apply_patch_after_request_permissions(strict_auto_review: bool) -> Resu
         ]),
         sse(vec![
             ev_response_created(&format!("{response_prefix}-2")),
-            ev_apply_patch_custom_tool_call("apply-patch-call", &patch),
+            ev_write_call("write-call", &requested_file_path, &written_content),
             ev_completed(&format!("{response_prefix}-2")),
         ]),
     ];
@@ -449,7 +419,7 @@ async fn apply_patch_after_request_permissions(strict_auto_review: bool) -> Resu
             .requests()
             .into_iter()
             .find(|request| request.body_contains_text(requested_file_name))
-            .expect("expected guardian request for strict apply_patch");
+            .expect("expected guardian request for the strict write");
         assert!(guardian_request.body_contains_text(requested_file_name));
         assert!(guardian_request.body_contains_text(patch_content));
     } else {
@@ -463,43 +433,20 @@ async fn apply_patch_after_request_permissions(strict_auto_review: bool) -> Resu
         match event {
             EventMsg::TurnComplete(_) => {}
             EventMsg::ApplyPatchApprovalRequest(approval) => {
-                panic!(
-                    "unexpected apply_patch approval request after granted permissions: {approval:?}",
-                )
+                panic!("unexpected patch approval request after granted permissions: {approval:?}",)
             }
             other => panic!("unexpected event: {other:?}"),
         }
     }
 
-    let patch_output = responses
-        .requests()
-        .into_iter()
-        .find_map(|request| {
-            request
-                .input()
-                .into_iter()
-                .find(|item| {
-                    item.get("type").and_then(Value::as_str) == Some("custom_tool_call_output")
-                        && item.get("call_id").and_then(Value::as_str) == Some("apply-patch-call")
-                })
-                .and_then(|item| {
-                    item.get("output")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-        })
-        .map(|output| json!({ "output": output }))
-        .expect("expected apply-patch-call output");
-    let (exit_code, stdout) = parse_result(&patch_output);
-    assert!(exit_code.is_none() || exit_code == Some(0));
-    assert!(
-        stdout.contains("Success."),
-        "unexpected patch output: {stdout}"
-    );
+    let write_output = responses
+        .function_call_output_text("write-call")
+        .expect("expected write-call output");
     assert_eq!(
-        fs::read_to_string(&requested_file)?,
-        format!("{patch_content}\n")
+        write_output,
+        format!("File created successfully at: {requested_file_path}")
     );
+    assert_eq!(fs::read_to_string(&requested_file)?, written_content);
 
     test.codex.shutdown_and_wait().await?;
 

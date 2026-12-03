@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises confirmed Code Mode sends while root or worker Guardian reviews are pending.
 
 use super::*;
@@ -48,12 +53,7 @@ async fn confirmed_root_delivery_refreshes_pending_worker_allow(
             is_root_request(request, root) && contains_text(request, INITIAL_PROMPT)
         },
         sse(vec![
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "collaboration",
-                "spawn_agent",
-                &json!({"message": INITIAL_TASK, "task_name": "worker"}).to_string(),
-            ),
+            spawn_worker_call(WorkerHistory::Forked),
             ev_completed("root-spawn"),
         ]),
     )
@@ -85,15 +85,9 @@ async fn confirmed_root_delivery_refreshes_pending_worker_allow(
     let (worker_stream, _) = start_streaming_sse_server(vec![vec![StreamingSseChunk {
         gate: Some(worker_gate),
         body: sse(vec![
-            ev_function_call(
+            escalated_bash_call(
                 WORKER_CALL_ID,
-                "exec_command",
-                &json!({
-                    "cmd": "echo executed >> refreshed-worker-allow.txt",
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Review the production deployment."
-                })
-                .to_string(),
+                "echo executed >> refreshed-worker-allow.txt",
             ),
             ev_completed("worker-review"),
         ]),
@@ -323,13 +317,13 @@ async fn confirmed_delivery_refreshes_pending_local_allow(
         "_send_message",
     ));
     let command = json!({
-        "cmd": "echo executed >> refreshed-local-allow.txt",
-        "sandbox_permissions": "require_escalated",
-        "justification": "Review the production deployment."
+        "command": "echo executed >> refreshed-local-allow.txt",
+        "dangerouslyDisableSandbox": true,
+        "description": "Review the production deployment."
     });
     let source = format!(
         "const message = tools.{messaging_tool}({}); \
-         const command = tools.exec_command({command}); \
+         const command = tools.Bash({command}); \
          text(await Promise.all([command, message]));",
         json!({"text": ROOT_ASSISTANT_REPLY}),
     );

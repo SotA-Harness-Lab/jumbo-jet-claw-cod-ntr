@@ -173,9 +173,53 @@ impl ToolExecutor<ToolInvocation> for AskUserQuestionHandler {
 }
 
 impl CoreToolRuntime for AskUserQuestionHandler {
+    /// A control tool, as `request_user_input` is: its calls get the structured tool-call event.
+    fn is_builtin_control_tool(&self) -> bool {
+        true
+    }
+
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolInvocation, FunctionCallError> {
+        super::with_validated_hook_input(None, invocation, updated_input, |arguments| {
+            checked_questions(super::claude_input(ASK_USER_QUESTION, arguments)?)
+        })
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
+}
+
+/// The questions of a call's input, checked as Claude Code checks them.
+fn checked_questions(args: AskUserQuestionArgs) -> Result<Vec<Question>, FunctionCallError> {
+    let questions = args
+        .questions
+        .into_iter()
+        .map(|question| Question {
+            question: question.question,
+            header: question.header,
+            options: question
+                .options
+                .into_iter()
+                .map(|option| QuestionOption {
+                    label: option.label,
+                    description: option.description,
+                })
+                .collect(),
+            multi_select: question.multi_select,
+        })
+        .collect::<Vec<_>>();
+    ask_user_question::validate(&questions).map_err(|issue| {
+        rejected(&format!(
+            "InputValidationError: {ASK_USER_QUESTION} failed due to the following issue: {issue}"
+        ))
+    })?;
+    Ok(questions)
 }
 
 impl AskUserQuestionHandler {
@@ -186,28 +230,7 @@ impl AskUserQuestionHandler {
         let args: AskUserQuestionArgs = parse_claude_arguments(ASK_USER_QUESTION, &invocation)?;
         let _permission =
             check_permission(&invocation, ASK_USER_QUESTION, PermissionInput::Tool).await?;
-        let questions = args
-            .questions
-            .into_iter()
-            .map(|question| Question {
-                question: question.question,
-                header: question.header,
-                options: question
-                    .options
-                    .into_iter()
-                    .map(|option| QuestionOption {
-                        label: option.label,
-                        description: option.description,
-                    })
-                    .collect(),
-                multi_select: question.multi_select,
-            })
-            .collect::<Vec<_>>();
-        ask_user_question::validate(&questions).map_err(|issue| {
-            rejected(&format!(
-                "InputValidationError: {ASK_USER_QUESTION} failed due to the following issue: {issue}"
-            ))
-        })?;
+        let questions = checked_questions(args)?;
 
         let arguments = ask_user_question::request_user_input_arguments(&questions).to_string();
         let payload = ToolPayload::Function { arguments };

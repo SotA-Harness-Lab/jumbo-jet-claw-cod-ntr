@@ -16,21 +16,21 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=ddc1f237b3cabaee):
-        - namespace/functions; hash=a1243ae7ec163900
+00:additional_tools/developer (3; hash=a59cf8b4814a991e):
+        - namespace/functions; hash=5f6b0991e931d93d
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
           - function/new_context
+          - function/AskUserQuestion
+          - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=2c8d6295978dbe63
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]
@@ -41,14 +41,14 @@ Settings:
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 155 LINES; ~4935 TOKENS; hash=5573869716192298>
+    <OMITTED 168 LINES; ~5238 TOKENS; hash=5a3dbc2861272188>
+    - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
+    - `update_plan`: `TodoWrite`.
+    - `view_image`: `Read`, which shows images too.
+    - `request_user_input`: `AskUserQuestion`.
+    - `spawn_agent`: `Agent`.
 
-    - Skill naming: If a plugin contributes skills, those skill entries are prefixed with plugin_name: in the Skills list.
-    - MCP naming: Plugin-provided MCP tools keep standard MCP identifiers such as mcp__server__tool; use tool provenance to tell which plugin they come from.
-    - Trigger rules: If the user explicitly names a plugin, prefer capabilities associated with that plugin for that turn.
-    - Relationship to capabilities: Plugins are not invoked directly. Use their underlying skills, MCP tools, and app tools to help solve the task.
-    - Relevance: Determine what a plugin can help with from explicit user mention or from the plugin-associa..., MCP tools, and apps exposed elsewhere in this turn. [hash=620459a4e7b590f0]
-    - Missing/blocked: If the user requests a plugin that does not have relevant callable capabilities for t..., say so briefly and continue with the best fallback. [hash=746b0469a8f6cb3e]
+    Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
 
 02:message/developer[2]:
     [01] <permissions instructions>

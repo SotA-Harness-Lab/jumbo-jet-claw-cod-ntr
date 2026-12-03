@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Context;
 use anyhow::Result;
@@ -20,11 +20,11 @@ use codex_utils_path_uri::PathUri;
 use core_test_support::PathExt;
 use core_test_support::TestTargetOs;
 use core_test_support::responses::ResponseMock;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
+use core_test_support::responses::ev_write_call;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
@@ -32,7 +32,6 @@ use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::test_codex;
 use core_test_support::test_target_os;
-use serde_json::json;
 use test_case::test_case;
 use wiremock::MockServer;
 
@@ -80,38 +79,44 @@ fn sibling_workspace_root_name(cwd: &AbsolutePathBuf, suffix: &str) -> String {
     format!("{cwd_name}-{suffix}")
 }
 
-fn command_arguments(path: &str, contents: &str) -> Result<String> {
-    let (shell, command) = match test_target_os() {
+/// The command that writes `contents` to `path`, a path relative to the workspace or an
+/// absolute one.
+fn write_command(path: &str, contents: &str) -> String {
+    match test_target_os() {
         TestTargetOs::Linux | TestTargetOs::MacOs => {
-            ("bash", format!("printf %s '{contents}' > '{path}'"))
+            format!("printf %s '{contents}' > '{path}'")
         }
-        TestTargetOs::Windows => ("cmd", format!("echo {contents}>{path}")),
-    };
-    Ok(serde_json::to_string(&json!({
-        "cmd": command,
-        "shell": shell,
-        "login": false,
-    }))?)
+        TestTargetOs::Windows => format!("echo {contents}>{path}"),
+    }
 }
 
-async fn mount_patch_and_command_calls(
+/// Mounts a turn in which the model writes `file_contents` to the file `file_path` with
+/// `Write`, then writes `command_contents` to `command_path` with a `Bash` command.
+async fn mount_write_and_command_calls(
     server: &MockServer,
-    patch: &str,
+    file_path: &PathUri,
+    file_contents: &str,
     command_path: &str,
     command_contents: &str,
 ) -> Result<ResponseMock> {
-    let command_arguments = command_arguments(command_path, command_contents)?;
     Ok(mount_sse_sequence(
         server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_apply_patch_custom_tool_call(PATCH_CALL_ID, patch),
+                ev_write_call(
+                    PATCH_CALL_ID,
+                    &file_path.inferred_native_path_string(),
+                    file_contents,
+                ),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
                 ev_response_created("resp-2"),
-                ev_function_call(COMMAND_CALL_ID, "exec_command", &command_arguments),
+                ev_bash_call(
+                    COMMAND_CALL_ID,
+                    &write_command(command_path, command_contents),
+                ),
                 ev_completed("resp-2"),
             ]),
             sse(vec![
@@ -169,13 +174,11 @@ async fn workspace_roots_allow_file_and_command_writes() -> Result<()> {
     let cwd = PathUri::from_abs_path(&test.config.cwd);
     let patch_path = cwd.join("workspace-root-patch.txt")?;
     let command_path = cwd.join("workspace-root-command.txt")?;
-    let patch = format!(
-        "*** Begin Patch\n*** Add File: workspace-root-patch.txt\n+{PATCH_CONTENTS}\n*** End Patch\n"
-    );
 
-    let response_mock = mount_patch_and_command_calls(
+    let response_mock = mount_write_and_command_calls(
         &server,
-        &patch,
+        &patch_path,
+        &format!("{PATCH_CONTENTS}\n"),
         "workspace-root-command.txt",
         COMMAND_CONTENTS,
     )
@@ -185,10 +188,17 @@ async fn workspace_roots_allow_file_and_command_writes() -> Result<()> {
     let request = response_mock
         .last_request()
         .context("model should receive both workspace-root tool results")?;
-    let (_, patch_success) = request
-        .custom_tool_call_output_content_and_success(PATCH_CALL_ID)
-        .context("patch result should be present")?;
+    let (patch_output, patch_success) = request
+        .function_call_output_content_and_success(PATCH_CALL_ID)
+        .context("write result should be present")?;
     assert_ne!(patch_success, Some(false));
+    assert_eq!(
+        patch_output,
+        Some(format!(
+            "File created successfully at: {}",
+            patch_path.inferred_native_path_string()
+        ))
+    );
 
     let (_, command_success) = request
         .function_call_output_content_and_success(COMMAND_CALL_ID)
@@ -297,12 +307,11 @@ async fn workspace_roots_allow_file_and_command_writes_in_secondary_root(
             )
             .await?;
     }
-    let patch = format!(
-        "*** Begin Patch\n*** Add File: ../{secondary_root_name}/secondary-root-patch.txt\n+secondary root\n*** End Patch\n"
-    );
-    let response_mock = mount_patch_and_command_calls(
+    let patched_file = secondary_root.join("secondary-root-patch.txt")?;
+    let response_mock = mount_write_and_command_calls(
         &server,
-        &patch,
+        &patched_file,
+        "secondary root\n",
         &format!("../{secondary_root_name}/secondary-root-command.txt"),
         COMMAND_CONTENTS,
     )
@@ -312,10 +321,10 @@ async fn workspace_roots_allow_file_and_command_writes_in_secondary_root(
 
     let request = response_mock
         .last_request()
-        .context("model should receive the apply_patch and command results")?;
+        .context("model should receive the write and command results")?;
     let (patch_output, patch_success) = request
-        .custom_tool_call_output_content_and_success(PATCH_CALL_ID)
-        .context("patch result should be present")?;
+        .function_call_output_content_and_success(PATCH_CALL_ID)
+        .context("write result should be present")?;
     assert_ne!(patch_success, Some(false), "{patch_output:?}");
     assert!(
         !patch_output
@@ -323,7 +332,6 @@ async fn workspace_roots_allow_file_and_command_writes_in_secondary_root(
             .is_some_and(|output| output.contains("patch rejected")),
         "{patch_output:?}"
     );
-    let patched_file = secondary_root.join("secondary-root-patch.txt")?;
     assert_eq!(read_file(&test, &patched_file).await?, "secondary root\n");
     let (_, command_success) = request
         .function_call_output_content_and_success(COMMAND_CALL_ID)
@@ -376,19 +384,22 @@ async fn workspace_roots_allow_patches_but_protect_metadata_directories() -> Res
             .await?;
     }
 
-    let allowed_patch = format!(
-        "*** Begin Patch\n*** Add File: workspace-root-allowed-patch.txt\n+{PATCH_CONTENTS}\n*** End Patch\n"
-    );
     let mut patch_calls = vec![
         ev_response_created("resp-1"),
-        ev_apply_patch_custom_tool_call(PATCH_CALL_ID, &allowed_patch),
+        ev_write_call(
+            PATCH_CALL_ID,
+            &allowed_path.inferred_native_path_string(),
+            &format!("{PATCH_CONTENTS}\n"),
+        ),
     ];
     for directory in PROTECTED_METADATA_DIRECTORIES {
         let call_id = format!("workspace-root-protected-{directory}");
-        let patch = format!(
-            "*** Begin Patch\n*** Add File: {directory}/protected.txt\n+metadata write\n*** End Patch\n"
-        );
-        patch_calls.push(ev_apply_patch_custom_tool_call(&call_id, &patch));
+        let protected_path = cwd.join(directory)?.join("protected.txt")?;
+        patch_calls.push(ev_write_call(
+            &call_id,
+            &protected_path.inferred_native_path_string(),
+            "metadata write\n",
+        ));
     }
     patch_calls.push(ev_completed("resp-1"));
     let response_mock = mount_sse_sequence(
@@ -404,14 +415,14 @@ async fn workspace_roots_allow_patches_but_protect_metadata_directories() -> Res
     )
     .await;
 
-    submit_workspace_turn(&test, "patch the workspace and protected metadata").await?;
+    submit_workspace_turn(&test, "write in the workspace and protected metadata").await?;
 
     let request = response_mock
         .last_request()
-        .context("model should receive every workspace-root patch result")?;
+        .context("model should receive every workspace-root write result")?;
     let (_, patch_success) = request
-        .custom_tool_call_output_content_and_success(PATCH_CALL_ID)
-        .context("workspace patch result should be present")?;
+        .function_call_output_content_and_success(PATCH_CALL_ID)
+        .context("workspace write result should be present")?;
     assert_ne!(patch_success, Some(false));
     assert_eq!(
         read_file(&test, &allowed_path).await?,
@@ -421,14 +432,14 @@ async fn workspace_roots_allow_patches_but_protect_metadata_directories() -> Res
     for directory in PROTECTED_METADATA_DIRECTORIES {
         let call_id = format!("workspace-root-protected-{directory}");
         let (output, success) = request
-            .custom_tool_call_output_content_and_success(&call_id)
-            .with_context(|| format!("{directory} patch result should be present"))?;
+            .function_call_output_content_and_success(&call_id)
+            .with_context(|| format!("{directory} write result should be present"))?;
         assert_ne!(success, Some(true));
         assert!(
             output
                 .as_deref()
                 .is_some_and(|output| output.contains("outside of the project")),
-            "{directory} patch should be denied, got {output:?}"
+            "{directory} write should be denied, got {output:?}"
         );
         let protected_path = cwd.join(directory)?.join("protected.txt")?;
         let error = test
@@ -456,34 +467,30 @@ async fn workspace_roots_deny_file_and_command_writes_outside_roots() -> Result<
     let test = workspace_roots_test(&server).await?;
     let patch_path = outside_workspace_path(&test, "outside-patch.txt")?;
     let command_path = outside_workspace_path(&test, "outside-command.txt")?;
-    let patch_relative_path = format!(
-        "../{}",
-        patch_path
-            .basename()
-            .context("outside patch path should have a file name")?
-    );
     let command_path_display = command_path.inferred_native_path_string();
-    let patch = format!(
-        "*** Begin Patch\n*** Add File: {patch_relative_path}\n+{PATCH_CONTENTS}\n*** End Patch\n"
-    );
 
-    let response_mock =
-        mount_patch_and_command_calls(&server, &patch, &command_path_display, COMMAND_CONTENTS)
-            .await?;
+    let response_mock = mount_write_and_command_calls(
+        &server,
+        &patch_path,
+        &format!("{PATCH_CONTENTS}\n"),
+        &command_path_display,
+        COMMAND_CONTENTS,
+    )
+    .await?;
     submit_workspace_turn(&test, "try to write files outside the workspace roots").await?;
 
     let request = response_mock
         .last_request()
         .context("model should receive both denied tool results")?;
     let (patch_output, patch_success) = request
-        .custom_tool_call_output_content_and_success(PATCH_CALL_ID)
-        .context("denied patch result should be present")?;
+        .function_call_output_content_and_success(PATCH_CALL_ID)
+        .context("denied write result should be present")?;
     assert_ne!(patch_success, Some(true));
     assert!(
         patch_output
             .as_deref()
             .is_some_and(|output| output.contains("outside of the project")),
-        "patch should be denied outside the workspace roots, got {patch_output:?}"
+        "write should be denied outside the workspace roots, got {patch_output:?}"
     );
 
     let (command_output, _) = request

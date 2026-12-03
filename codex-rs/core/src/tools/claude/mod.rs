@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 
-//! Claude Code's tool set, offered to the model in place of Codex's own tools when
-//! `[claude] tools = true` in `$CODEX_HOME/ccn-config.toml` (see `docs/claude-compat.md`, "Claude tool
-//! set").
+//! Claude Code's tool set, the tools the model is offered in place of the Codex tools they
+//! stand for (see `docs/claude-compat.md`, "Claude tool set").
 //!
 //! The Claude tools are a translation layer, not a second implementation: each one takes
 //! Claude Code's parameters, turns them into a call of the Codex tool runtime it stands in
@@ -19,6 +18,7 @@ mod agent;
 mod ask_user_question;
 mod bash;
 mod edit;
+mod environment;
 mod file_state;
 mod files;
 mod glob;
@@ -45,6 +45,10 @@ use std::sync::Arc;
 
 use codex_tools::ToolName;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use environment::EnvironmentSelector;
 
 use crate::function_tool::FunctionCallError;
 use crate::session::turn_context::TurnContext;
@@ -70,12 +74,6 @@ pub(crate) use subagent_tools::restrict_to_skill_tools;
 pub(crate) use subagent_tools::restrict_to_subagent_tools;
 pub(crate) use subagent_tools::subagent_max_turns;
 
-/// Whether the model is offered Claude Code's tools instead of Codex's: `[claude] tools = true`
-/// in `$CODEX_HOME/ccn-config.toml`, and `CCN_CLAUDE_COMPAT` is not `0`.
-pub(crate) fn enabled(turn_context: &TurnContext) -> bool {
-    turn_context.config.mod_config.claude_tools()
-}
-
 /// Names of the Claude Code tools offered next to each other, for descriptions that refer
 /// to one another. A tool is listed once its file installs it.
 pub(crate) const OFFERED_TOOLS: &[&str] = &[
@@ -98,34 +96,41 @@ pub(crate) const OFFERED_TOOLS: &[&str] = &[
 /// `Bash` is registered by `add_shell_tools` itself, which owns the shell options.
 /// `LSP` replaces no Codex tool and needs none of the others, so it is offered beside
 /// Codex's own tools too, whenever a plugin in use declares a language server.
-pub(crate) fn replace_codex_tools(turn_context: &TurnContext, registry: &mut ToolRegistry) {
-    let mut swap = ToolSwap::new(registry);
-    if !enabled(turn_context) {
-        lsp::install(&mut swap, turn_context);
+/// `multi_environment` is whether the turn has several environments: the tools that work in
+/// one then take an `environment_id` (see `environment`).
+pub(crate) fn replace_codex_tools(
+    turn_context: &TurnContext,
+    registry: &mut ToolRegistry,
+    multi_environment: bool,
+) {
+    // A turn whose settings leave it no core tool at all (a thread started only to answer
+    // from a transcript, with every tool switched off) gets none of Claude Code's either:
+    // several of them build a runtime of their own when the Codex tool is missing.
+    if registry.is_empty() {
         return;
     }
-    read::install(&mut swap);
-    write::install(&mut swap);
-    edit::install(&mut swap);
-    notebook_edit::install(&mut swap);
+    let environment = EnvironmentSelector::new(multi_environment);
+    let mut swap = ToolSwap::new(registry);
+    read::install(&mut swap, environment);
+    write::install(&mut swap, environment);
+    edit::install(&mut swap, environment);
+    notebook_edit::install(&mut swap, environment);
     mcp_resources::install(&mut swap);
-    glob::install(&mut swap);
-    grep::install(&mut swap);
-    web_fetch::install(&mut swap);
+    glob::install(&mut swap, environment);
+    grep::install(&mut swap, environment);
+    web_fetch::install(&mut swap, environment);
     todo_write::install(&mut swap);
     ask_user_question::install(&mut swap);
     agent::install(&mut swap, turn_context);
     skill::install(&mut swap);
-    lsp::install(&mut swap, turn_context);
+    lsp::install(&mut swap, turn_context, environment);
 }
 
 /// Replaces Codex's standalone search (`web.run`) by `WebSearch`. Extension tools, that
 /// search among them, join the registry after the core tools, so this runs once they are
 /// in; the hosted `web_search` tool is executed by the model provider and stays as it is.
-pub(crate) fn replace_codex_search(turn_context: &TurnContext, registry: &mut ToolRegistry) {
-    if enabled(turn_context) {
-        web_search::install(registry);
-    }
+pub(crate) fn replace_codex_search(registry: &mut ToolRegistry) {
+    web_search::install(registry);
 }
 
 /// Takes Codex tools out of what the model is offered, keeping their runtimes for the
@@ -197,7 +202,7 @@ impl<'a> ToolSwap<'a> {
 /// once they have run: a hook that formats the file it was given (prettier, rustfmt, black)
 /// does not make the next edit of it refused as changed since read, as in Claude Code.
 pub(crate) async fn record_after_post_tool_use(invocation: &ToolInvocation) {
-    if !enabled(&invocation.turn) || !invocation.tool_name.is_default_namespace() {
+    if !invocation.tool_name.is_default_namespace() {
         return;
     }
     let ToolPayload::Function { arguments } = &invocation.payload else {
@@ -211,41 +216,13 @@ pub(crate) async fn record_after_post_tool_use(invocation: &ToolInvocation) {
     }
 }
 
-/// Run after every tool call: with the Claude tool set off, tells the language servers of
-/// the files an `apply_patch` call changed, as `Write` and `Edit` tell theirs when they write
-/// (see `lsp::after_tool_call`).
-pub(crate) fn after_tool_call(invocation: &ToolInvocation) {
-    let edited = if !invocation.tool_name.is_default_namespace() || enabled(&invocation.turn) {
-        Vec::new()
-    } else if invocation.tool_name.name == "apply_patch" {
-        match &invocation.payload {
-            ToolPayload::Custom { input } => {
-                codex_claude_compat::tools::patch::patched_paths(input)
-            }
-            ToolPayload::Function { arguments } => {
-                serde_json::from_str::<serde_json::Value>(arguments)
-                    .ok()
-                    .and_then(|arguments| {
-                        let patch = arguments.get("input").or_else(|| arguments.get("patch"))?;
-                        Some(codex_claude_compat::tools::patch::patched_paths(
-                            patch.as_str()?,
-                        ))
-                    })
-                    .unwrap_or_default()
-            }
-            _ => Vec::new(),
-        }
-    } else {
-        Vec::new()
-    };
-    lsp::after_tool_call(invocation, &edited);
-}
-
 pub(crate) use lsp::record_diagnostics as record_lsp_diagnostics;
 
 /// The `file_path` of a `Write` or `Edit` call, from its arguments.
 fn written_file_path(tool: &str, arguments: &str) -> Option<String> {
-    let arguments = serde_json::from_str::<serde_json::Value>(arguments).ok()?;
+    let arguments = environment::without_environment_id(
+        serde_json::from_str::<serde_json::Value>(arguments).ok()?,
+    );
     match tool {
         codex_claude_compat::tools::EDIT => {
             codex_claude_compat::tools::edit::EditInput::parse(arguments)
@@ -280,11 +257,45 @@ where
             "{tool} received an unsupported payload"
         )));
     };
-    serde_json::from_str(arguments).map_err(|err| {
-        FunctionCallError::RespondToModel(codex_claude_compat::tools::tool_use_error(&format!(
-            "InputValidationError: {tool} failed due to the following issue: {err}"
-        )))
-    })
+    serde_json::from_str(arguments).map_err(|err| invalid_input(tool, &err))
+}
+
+/// Reads a Claude tool's input that is JSON already (what a hook rewrote a call's to), as
+/// [`parse_claude_arguments`] reads a call's.
+pub(crate) fn claude_input<T>(tool: &str, input: Value) -> Result<T, FunctionCallError>
+where
+    T: DeserializeOwned,
+{
+    serde_json::from_value(input).map_err(|err| invalid_input(tool, &err))
+}
+
+/// Claude Code's report of an input `tool` cannot read.
+fn invalid_input(tool: &str, err: &serde_json::Error) -> FunctionCallError {
+    FunctionCallError::RespondToModel(codex_claude_compat::tools::tool_use_error(&format!(
+        "InputValidationError: {tool} failed due to the following issue: {err}"
+    )))
+}
+
+/// Takes the input a `PreToolUse` hook rewrote a Claude tool's call to only when the tool
+/// can run it: `validate` reads the rewritten input as the tool reads a call's, so that a
+/// rewrite the tool cannot take stops the call before the tool is said to have started.
+/// `environment` is the selector of a tool that works in one environment, which the hook
+/// cannot change (see [`EnvironmentSelector::hook_rewrite_arguments`]); `validate` then
+/// gets the input without `environment_id`.
+pub(crate) fn with_validated_hook_input<T>(
+    environment: Option<EnvironmentSelector>,
+    invocation: ToolInvocation,
+    updated_input: Value,
+    validate: impl FnOnce(Value) -> Result<T, FunctionCallError>,
+) -> Result<ToolInvocation, FunctionCallError> {
+    let arguments = match environment {
+        Some(environment) => {
+            environment.hook_rewrite_arguments(&invocation, updated_input.clone())?
+        }
+        None => updated_input.clone(),
+    };
+    validate(arguments)?;
+    crate::tools::registry::with_updated_function_input(invocation, updated_input)
 }
 
 /// A refusal Claude Code makes before running the tool.

@@ -5,9 +5,6 @@
 //! holds only upstream Codex's settings.
 //!
 //! ```toml
-//! [claude]
-//! tools = true                       # Claude Code's tool set in place of Codex's
-//!
 //! [claude.plugins]
 //! enable = ["claude-hud@claude-hud"] # Claude Code plugins used even when found incompatible
 //!
@@ -214,8 +211,6 @@ pub struct UiModConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct ClaudeModConfig {
-    /// `tools`: offer the model Claude Code's tool set in place of Codex's. Off by default.
-    pub tools: bool,
     /// `[claude.plugins]`: which of Claude Code's plugins are used.
     pub plugins: ClaudePluginsModConfig,
 }
@@ -283,12 +278,6 @@ impl ModConfig {
                 )),
             ),
         }
-    }
-
-    /// Whether the model is offered Claude Code's tool set: `[claude] tools = true`, and
-    /// `CCN_CLAUDE_COMPAT` is not `0`.
-    pub fn claude_tools(&self) -> bool {
-        self.claude.tools && crate::enabled()
     }
 }
 

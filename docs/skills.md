@@ -89,7 +89,6 @@ Notes:
   the `project_root_markers` of `config.toml` (`.git` by default). When no marker is found, only
   the working directory is searched.
 - `~/.claude` is the directory named by `CLAUDE_CONFIG_DIR` when that variable is set.
-- With `CCN_CLAUDE_COMPAT=0`, the Claude Code rows are not read.
 - `$CODEX_HOME/skills` is the older place for a user's Codex skills. It is still read, and the
   built-in `skill-creator` and `skill-installer` write there. For skills you write by hand,
   `~/.agents/skills` works the same way.
@@ -186,9 +185,8 @@ For both kinds:
 
 ### Frontmatter fields
 
-Every field below works in a skill of either kind, as long as the Claude Code compatibility is on
-(it is unless `CCN_CLAUDE_COMPAT=0`). "Claude tool set" means the setting described in
-[Claude tool set](./claude-compat.md#claude-tool-set).
+Every field below works in a skill of either kind. The tools that the fields name are those of
+the [Claude tool set](./claude-compat.md#claude-tool-set).
 
 | Field | What it does in jjcn |
 | --- | --- |
@@ -201,9 +199,9 @@ Every field below works in a skill of either kind, as long as the Claude Code co
 | `disable-model-invocation` | With `true`, the skill is not offered to the model and the `Skill` tool refuses it. You can still invoke it. An explicit `policy.allow_implicit_invocation` in `agents/openai.yaml` wins over this field. |
 | `user-invocable` | With any value other than true, the skill is left out of the slash popup and `/<SKILL_NAME>` is an unknown command. The model can still use it, and `$<SKILL_NAME>` still attaches it. |
 | `paths` | Globs relative to the working directory, as a list or a comma-separated string. The skill stays out of the model's list, the `Skill` tool and `$<SKILL_NAME>` until a tool call works on a file one of the globs covers; then it is offered for the rest of the session. The slash popup lists the skill from the start. |
-| `allowed-tools` | Permission rules such as `Read` or `Bash(git add *)`, as a list or a string split at spaces and commas outside parentheses. With the Claude tool set on, the tools they cover run without asking for the rest of the turn that invokes the skill. Deny and ask rules still win. With the Claude tool set off, the field has no effect. |
-| `disallowed-tools` | With the Claude tool set on, the tools it names are taken away from the model, from the next request until your next message. No effect with the tool set off. |
-| `context` | With the value `fork`, a skill that the model invokes through the `Skill` tool runs in a subagent, and the subagent's answer is the result. This needs the Claude tool set and the `Agent` tool. A skill that you invoke with `/` or `$` runs in the main conversation all the same. |
+| `allowed-tools` | Permission rules such as `Read` or `Bash(git add *)`, as a list or a string split at spaces and commas outside parentheses. The tools they cover run without asking for the rest of the turn that invokes the skill. Deny and ask rules still win. |
+| `disallowed-tools` | The tools it names are taken away from the model, from the next request until your next message. |
+| `context` | With the value `fork`, a skill that the model invokes through the `Skill` tool runs in a subagent, and the subagent's answer is the result. This needs the `Agent` tool. A skill that you invoke with `/` or `$` runs in the main conversation all the same. |
 | `agent` | The subagent type for a `context: fork` skill. Without it, `general-purpose`. |
 | `model` | For a `context: fork` skill: a Claude model name, mapped to a Codex model through `[hooks.models]` of `ccn-config.toml`. Left out when no entry fits, or when the value is `inherit`. Ignored for a skill that runs in the main conversation. |
 | `effort` | For a `context: fork` skill: `low`, `medium`, `high`, `xhigh` or `max`. Other values are ignored, and so is the field for a skill that runs in the main conversation. |
@@ -280,8 +278,7 @@ Details for the argument placeholders:
   by the line `Base directory for this skill: <dir>`. With `$<name>`, the file is given whole,
   frontmatter included.
 
-These substitutions are done for skills that are files on this machine, and are turned off by
-`CCN_CLAUDE_COMPAT=0`.
+These substitutions are done for skills that are files on this machine.
 
 ### Inline shell commands are not run
 
@@ -312,21 +309,18 @@ plain words to run the command first (see
 
 ### By the model
 
-The model always sees the list of enabled skills that allow it (name, description, path). How it
-then uses one depends on the tool set:
+The model always sees the list of enabled skills that allow it (name, description, path). To use
+one, it invokes the `Skill` tool with `skill` (the name) and `args`:
 
-| | Codex tool set (default) | Claude tool set (`[claude] tools = true` in `ccn-config.toml`) |
-| --- | --- | --- |
-| How the model loads a skill | It reads `SKILL.md` with a shell command | It invokes the `Skill` tool with `skill` (the name) and `args` |
-| Placeholders | Not filled: the model reads the file as it is on disk | Filled as for `/<name> <args>` |
-| `allowed-tools`, `disallowed-tools` | No effect | Applied for the turn |
-| `context: fork` | No effect | The skill runs in a subagent, when the `Agent` tool is available |
-| `Skill(<name>)` permission rules of Claude Code's settings | Not used | Checked before the skill is loaded |
+| | What happens |
+| --- | --- |
+| Placeholders | Filled as for `/<name> <args>` |
+| `allowed-tools`, `disallowed-tools` | Applied for the turn |
+| `context: fork` | The skill runs in a subagent, when the `Agent` tool is available |
+| `Skill(<name>)` permission rules of Claude Code's settings | Checked before the skill is loaded |
 
-With the Codex tool set, write the body so that it also makes sense unexpanded: a model that
-reads the file sees `$ARGUMENTS` as plain text. With the Claude tool set, the `Skill` tool returns
-`Launching skill: <name>` followed by the expanded text, refuses a skill with
-`disable-model-invocation`, and reports `Unknown skill: <name>` for a name that is not in the
+The `Skill` tool returns `Launching skill: <name>` followed by the expanded text, refuses a skill
+with `disable-model-invocation`, and reports `Unknown skill: <name>` for a name that is not in the
 list.
 
 To keep the model from using a skill on its own, set `disable-model-invocation: true` in the
@@ -443,24 +437,20 @@ it work well in every case.
    output."
 2. **Do not rely on `@<file>`.** Tell the model to read the file, with a path that starts at
    `${CLAUDE_SKILL_DIR}` or at the repository root.
-3. **Write a description that says when to use the skill.** With the Codex tool set the model has
-   only the list entry to decide from, and then reads the file by itself.
-4. **Make the body readable without expansion.** With the Codex tool set, a skill the model picks
-   by itself is read from disk, with `$ARGUMENTS` and `${CLAUDE_SKILL_DIR}` still in it. Say in
-   words what the arguments are ("the text after the command is the file to review"), and name
-   scripts by a path relative to the skill folder as well.
-5. **Check the fields that need the Claude tool set.** `allowed-tools`, `disallowed-tools` and
-   `context: fork` do nothing with the Codex tool set. If the skill depends on them, turn the
-   Claude tool set on, or rewrite the skill so that it does not need them.
-6. **Map the model of a forked skill.** For `context: fork` with `model`, add the Claude model
+3. **Write a description that says when to use the skill.** The model has only the list entry
+   to decide from before it invokes the skill.
+4. **Make the body readable without expansion.** A skill attached with `$<SKILL_NAME>` is given
+   as it is on disk, with `$ARGUMENTS` still in it. Say in words what the arguments are ("the
+   text after the command is the file to review").
+5. **Map the model of a forked skill.** For `context: fork` with `model`, add the Claude model
    name to `[hooks.models]` in `ccn-config.toml`; without an entry the skill's `model` is left
    out.
-7. **Remove what jjcn ignores, or accept that it is ignored.** `hooks` in the frontmatter are not
+6. **Remove what jjcn ignores, or accept that it is ignored.** `hooks` in the frontmatter are not
    registered, `shell` is not used, and `model` and `effort` do not change a skill that runs in
    the main conversation.
-8. **Mind the name.** jjcn uses `name` from the frontmatter and falls back to the folder's name.
+7. **Mind the name.** jjcn uses `name` from the frontmatter and falls back to the folder's name.
    If the two differ, the skill is `/<name>` here.
-9. **Add `agents/openai.yaml` only if you need it**, for a display name or to set
+8. **Add `agents/openai.yaml` only if you need it**, for a display name or to set
    `allow_implicit_invocation`.
 
 The same skill keeps working in Claude Code after these changes.

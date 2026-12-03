@@ -127,6 +127,23 @@ impl ToolExecutor<ToolInvocation> for TodoWriteHandler {
 }
 
 impl CoreToolRuntime for TodoWriteHandler {
+    /// A control tool, as `update_plan` is: its calls get the structured tool-call event.
+    fn is_builtin_control_tool(&self) -> bool {
+        true
+    }
+
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolInvocation, FunctionCallError> {
+        super::with_validated_hook_input(None, invocation, updated_input, |arguments| {
+            checked_todos(super::claude_input(TODO_WRITE, arguments)?)
+        })
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
@@ -134,7 +151,11 @@ impl CoreToolRuntime for TodoWriteHandler {
 
 /// Claude Code's todos from the arguments, checked as Claude Code checks them.
 fn parse_todos(invocation: &ToolInvocation) -> Result<Vec<Todo>, FunctionCallError> {
-    let args: TodoWriteArgs = parse_claude_arguments(TODO_WRITE, invocation)?;
+    checked_todos(parse_claude_arguments(TODO_WRITE, invocation)?)
+}
+
+/// Claude Code's todos from a call's input, checked as Claude Code checks them.
+fn checked_todos(args: TodoWriteArgs) -> Result<Vec<Todo>, FunctionCallError> {
     let invalid = |issue: String| {
         rejected(&format!(
             "InputValidationError: {TODO_WRITE} failed due to the following issue: {issue}"

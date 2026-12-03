@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use core_test_support::test_codex::local_requests;
 use std::sync::Arc;
@@ -49,6 +49,7 @@ use core_test_support::context_snapshot;
 use core_test_support::context_snapshot::ContextSnapshotOptions;
 use core_test_support::context_snapshot::SnapshotEntry;
 use core_test_support::responses;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_custom_tool_call;
@@ -1605,10 +1606,7 @@ async fn steer_interrupts_and_drains_websocket(
 
     const CALL_ID: &str = "stale-write";
     const FILE_NAME: &str = "stale-write.txt";
-    let mut write = responses::ev_apply_patch_custom_tool_call(
-        CALL_ID,
-        &format!("*** Begin Patch\n*** Add File: {FILE_NAME}\n+stale\n*** End Patch"),
-    );
+    let mut write = ev_bash_call(CALL_ID, &format!("printf stale > {FILE_NAME}"));
     write["item"]["id"] = json!("stale-write-item");
     let mut interrupted = ev_completed_with_tokens("resp-interrupted", /*total_tokens*/ 42);
     interrupted["response"]["usage"]["codex_rollout_budget_units"] = json!(17);
@@ -1719,7 +1717,7 @@ async fn steer_interrupts_and_drains_websocket(
         .collect::<Vec<_>>();
     assert_eq!(prompts, vec!["second prompt"]);
     assert_eq!(
-        call_output_text(&follow_up, "custom_tool_call_output", CALL_ID).as_deref(),
+        call_output_text(&follow_up, "function_call_output", CALL_ID).as_deref(),
         Some("aborted before dispatch")
     );
     wait_for_event(codex, |event| {
@@ -3072,20 +3070,10 @@ async fn steered_user_input_waits_when_tool_output_triggers_compact_before_next_
     } else {
         "printf '%04000d' 0"
     };
-    let large_output_args = json!({
-        "cmd": large_output_command,
-        "login": false,
-        "yield_time_ms": 2000,
-    })
-    .to_string();
 
     let first_chunks = vec![
         chunk(ev_response_created("resp-1")),
-        chunk(ev_function_call(
-            "call-1",
-            "exec_command",
-            &large_output_args,
-        )),
+        chunk(ev_bash_call("call-1", large_output_command)),
         gated_chunk(
             gate_first_completed_rx,
             vec![ev_completed_with_tokens(

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Checkpoint replay preserves retained evidence across migration and independent review rollback.
 //! A retired managed opt-out cannot disable capture or later checkpoint promotion.
 
@@ -252,10 +257,10 @@ pub(super) async fn migration_scenario() -> Result<Vec<responses::ResponsesReque
                 ),
                 responses::ev_function_call(
                     "ask",
-                    "request_user_input",
+                    "AskUserQuestion",
                     // Keep the transcript independent of serde_json's preserve_order feature.
                     concat!(
-                        r#"{"questions":[{"header":"Publish","id":"publish","options":["#,
+                        r#"{"questions":[{"header":"Publish","multiSelect":false,"options":["#,
                         r#"{"description":"Private repository only.","label":"Private"},"#,
                         r#"{"description":"Keep local.","label":"Nowhere"}],"#,
                         r#""question":"Where may I publish?"}]}"#,
@@ -283,7 +288,7 @@ pub(super) async fn migration_scenario() -> Result<Vec<responses::ResponsesReque
         .submit(Op::UserInputAnswer {
             id: question.turn_id.clone(),
             response: serde_json::from_value(json!({
-                "answers": {"publish": {"answers": ["Private"]}}
+                "answers": {"question_1": {"answers": ["Private"]}}
             }))?,
         })
         .await?;
@@ -356,8 +361,8 @@ pub(super) async fn migration_scenario() -> Result<Vec<responses::ResponsesReque
                 responses::sse(vec![
                     responses::ev_function_call(
                         call_id,
-                        "exec_command",
-                        r#"{"cmd":"exit 0","sandbox_permissions":"require_escalated"}"#,
+                        "Bash",
+                        r#"{"command":"exit 0","dangerouslyDisableSandbox":true}"#,
                     ),
                     responses::ev_completed(&format!("{call_id}-action")),
                 ]),

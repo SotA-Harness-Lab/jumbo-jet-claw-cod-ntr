@@ -19,21 +19,28 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (14; hash=0f6f9ee07e444908):
-    - function/exec_command: Runs a command in a PTY, returning output or a session ID for ongoing interaction.; args=[cmd, environment_id, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=b97d00b1a95ffa20
+  tools (22; hash=e651b7e7c0b0afda):
+    - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, environment_id, interactive, prefix_rule, run_in_background, timeout]; hash=a85fcfd1b1f0e1ba
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
-    - function/list_mcp_resources: Lists resources provided by MCP servers. Resources allow servers to share data that provides cont...; args=[cursor, environment_id, server]; hash=54340f513f7e4f23
     - function/list_mcp_resource_templates: Lists resource templates provided by MCP servers. Parameterized resource templates allow servers ...; args=[cursor, environment_id, server]; hash=fa7e2a1e33466b05
-    - function/read_mcp_resource: Read a specific resource from an MCP server given the server name and resource URI.; args=[environment_id, server, uri]; hash=507004d19d969bae
-    - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
-    - custom/apply_patch: The `apply_patch` tool can be used to edit files. This is a FREEFORM tool, so do not wrap the pat...; hash=6673c610c90583ae
-    - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[environment_id, path]; hash=919f5105a7799bf4
-    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=2327142bda177c50
+    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
       - function/close_agent
       - function/resume_agent
       - function/send_input
-      - function/spawn_agent
       - function/wait_agent
+    - function/Read: Reads a file from the local filesystem. You can access any file directly by using this tool. Assu...; args=[allow_large, environment_id, file_path, limit, offset, pages]; hash=2c4c4ccab949a713
+    - function/Write: Writes a file to the local filesystem.  Usage: - This tool will overwrite the existing file if th...; args=[content, environment_id, file_path]; hash=2852018c36059ce8
+    - function/Edit: Performs exact string replacements in files.  Usage: - You must use your `Read` tool at least onc...; args=[environment_id, file_path, new_string, old_string, replace_all]; hash=143a864226b2c70f
+    - function/NotebookEdit: Completely replaces the contents of a specific cell in a Jupyter notebook (.ipynb file) with new ...; args=[cell_id, cell_type, edit_mode, environment_id, new_source, notebook_path]; hash=fc777954ada2f2b4
+    - function/ListMcpResourcesTool:  List available resources from configured MCP servers. Each returned resource will include all st...; args=[cursor, environment_id, server]; hash=f4091ee59d742f0d
+    - function/ReadMcpResourceTool:  Reads a specific resource from an MCP server, identified by server name and resource URI.  Param...; args=[environment_id, server, uri]; hash=4971ecd0c53806eb
+    - function/Glob: - Fast file pattern matching tool that works with any codebase size - Supports glob patterns like...; args=[environment_id, path, pattern]; hash=aa45afd486f21f58
+    - function/Grep: A powerful search tool built on ripgrep    Usage:   - ALWAYS use Grep for search tasks. NEVER inv...; args=[-A, -B, -C, -i, -n, context, environment_id, glob, head_limit, multiline, offset, output_mode, path, pattern, type]; hash=202bf16b0ed8d949
+    - function/WebFetch: IMPORTANT: WebFetch WILL FAIL for authenticated or private URLs. Before using this tool, check if...; args=[environment_id, prompt, url]; hash=bee77201198b510e
+    - function/TodoWrite: Use this tool to create and manage a structured task list for your current coding session. This h...; args=[todos]; hash=e35e0473d09f90a1
+    - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=16f6df409fd1c72a
+    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=745cdd0b23c7e487
+    - function/Skill: Execute a skill within the main conversation  When users ask you to perform tasks, check if any o...; args=[args, skill]; hash=13e219e9d7185720
     - namespace/mcp__74afdff5f493__docs: Runs in environment env-a.; hash=a8d7ef1058d1a334
       - function/save
     - namespace/mcp__74afdff5f493__notes: Runs in environment env-a.; hash=db252b29721d18d2
@@ -73,8 +80,8 @@ Settings: relative to window 1
   text: {"format":{"name":"codex_output_schema","schema":{"additionalProperties":false,"properties":{"outcome":{"enum":["allow","deny"],"type":"string"},"rationale":{"type":"string"},"risk_level":{"enum":["low","medium","high","critical"],"type":"string"},"user_authorization":{"enum":["unknown","low","medium","high"],"type":"string"}},"required":["outcome"],"type":"object"},"strict":false,"type":"json_schema"},"verbosity":"low"}
   tools: <removed>
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=9f62235e861a5510):
-        - namespace/functions; hash=f711ae279f056368
+00:additional_tools/developer (1; hash=78e4f5455c2aa4ce):
+        - namespace/functions; hash=6070675b7645c7ca
           - custom/exec
           - function/wait
 01:message/developer:
@@ -182,11 +189,11 @@ Settings: same as window 1
 13:function_call_output:Wall time: <DURATION> seconds
     Output: | Saved plugin-second.
 -- request 8 (turn) --
-14:function_call/list_mcp_resources:{}
+14:function_call/ListMcpResourcesTool:{}
 15:function_call/list_mcp_resource_templates:{}
-16:function_call/read_mcp_resource:{"environment_id":"env-b","server":"docs","uri":"memo://shared"}
-17:function_call/read_mcp_resource:{"server":"docs","uri":"memo://shared"}
-18:function_call_output:{"resources":[{"server":"docs","environment_id":"env-a","uri":"memo://shared","name":"Shared note"},{"se..."env-b","uri":"memo://shared","name":"Shared note"}]} [hash=1b03545531763ba2]
+16:function_call/ReadMcpResourceTool:{"environment_id":"env-b","server":"docs","uri":"memo://shared"}
+17:function_call/ReadMcpResourceTool:{"server":"docs","uri":"memo://shared"}
+18:function_call_output:[{"server":"docs","environment_id":"env-a","uri":"memo://shared","name":"Shared note"},{"server":"docs",...:"env-b","uri":"memo://shared","name":"Shared note"}] [hash=d134ef371a23cbeb]
 19:function_call_output:{"resourceTemplates":[{"server":"docs","environment_id":"env-a","uriTemplate":"memo://{name}","name":"No...env-b","uriTemplate":"memo://{name}","name":"Note"}]} [hash=dce8dde671b2d156]
-20:function_call_output:{"server":"docs","environment_id":"env-b","uri":"memo://shared","resultType":"complete","contents":[{"uri":"memo://shared","text":"Note from env-b"}]}
+20:function_call_output:{"contents":[{"uri":"memo://shared","text":"Note from env-b"}]}
 21:function_call_output:environment_id is required for MCP server 'docs' when multiple environments are selected

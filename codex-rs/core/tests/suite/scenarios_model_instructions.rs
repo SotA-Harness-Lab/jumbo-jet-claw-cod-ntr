@@ -1,13 +1,19 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Model-visible instructions and tools from catalog routing, refresh, and compaction.
 
 use super::*;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::model_info::model_info_from_slug;
-use codex_protocol::openai_models::ApplyPatchToolType;
 use codex_protocol::openai_models::ModelVisibility;
 use codex_protocol::openai_models::ModelsResponse;
 use core_test_support::responses;
 use pretty_assertions::assert_eq;
+
+const TOOL_NAMES_NOTE: &str = codex_prompt_texts::text!("core/session/tool_names_note.md");
 
 /// Originator routing supplies the actual turn's instructions and tools without changing legacy callers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -15,12 +21,14 @@ async fn originator_catalogs_control_turn_instructions_and_tools() -> Result<()>
     skip_if_no_network!(Ok(()));
 
     let server = wiremock::MockServer::start().await;
-    for (originator, instructions, patch_tool) in [
+    // `Edit` and `Write` are offered whatever patch tool a catalog names: the Work catalog
+    // differs in a tool of its own.
+    for (originator, instructions, extra_tool) in [
         ("provider-default", "Default catalog instructions.", None),
         (
             "codex_work_cca",
             "Work catalog instructions.",
-            Some(ApplyPatchToolType::Freeform),
+            Some("test_sync_tool"),
         ),
         ("chatgpt_cca", "Chat catalog instructions.", None),
     ] {
@@ -28,7 +36,9 @@ async fn originator_catalogs_control_turn_instructions_and_tools() -> Result<()>
         model.visibility = ModelVisibility::List;
         model.use_responses_lite = false;
         model.tool_mode = Some(ToolMode::Direct);
-        model.apply_patch_tool_type = patch_tool;
+        model
+            .experimental_supported_tools
+            .extend(extra_tool.map(str::to_string));
         model
             .model_messages
             .get_or_insert_default()
@@ -87,7 +97,11 @@ async fn originator_catalogs_control_turn_instructions_and_tools() -> Result<()>
         "Default catalog instructions.",
         "Work catalog instructions.",
     ]) {
-        assert_eq!(request.instructions_text(), expected);
+        // The session ends a model's instructions with its note on tool names.
+        assert_eq!(
+            request.instructions_text(),
+            format!("{expected}\n\n{}", TOOL_NAMES_NOTE.trim_start())
+        );
     }
     insta::assert_snapshot!(
         "originator_catalog_instructions_and_tools",
@@ -115,7 +129,7 @@ async fn originator_catalogs_control_turn_instructions_and_tools() -> Result<()>
             .iter()
             .map(|declarations| declarations
                 .iter()
-                .any(|tool| tool["name"] == "apply_patch"))
+                .any(|tool| tool["name"] == "test_sync_tool"))
             .collect::<Vec<_>>(),
         vec![false, true, false, false, true],
     );

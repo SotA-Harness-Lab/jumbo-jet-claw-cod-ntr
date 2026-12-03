@@ -1,0 +1,1 @@
+When using the {AGENT} tool, specify a subagent_type parameter to select which agent type to use. If omitted, the {GENERAL_PURPOSE} agent is used.

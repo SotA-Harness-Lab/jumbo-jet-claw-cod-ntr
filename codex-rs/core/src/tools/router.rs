@@ -197,7 +197,7 @@ impl ToolRouter {
     /// Whether the model can both start and interact with a terminal process.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn has_terminal_controls(&self) -> bool {
-        self.exposes_tool(&ToolName::plain("exec_command"))
+        self.exposes_tool(&ToolName::plain(codex_claude_compat::tools::BASH))
             && self.exposes_tool(&ToolName::plain("write_stdin"))
     }
 

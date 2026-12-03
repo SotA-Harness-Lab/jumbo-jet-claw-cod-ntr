@@ -16,13 +16,21 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=c40c1ebd54ded71a):
-        - namespace/functions; hash=aca887ef399aebba
-          - function/exec_command
+00:additional_tools/developer (2; hash=a4b230b3097d3ac7):
+        - namespace/functions; hash=7c8a9c671791e0c1
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - custom/apply_patch
-          - function/view_image
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -39,29 +47,37 @@ Settings:
 -- request 2 (turn) --
 05:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-06:additional_tools/developer (1; hash=b7fd89abae4195ad):
-        - namespace/functions; hash=174a13d856a6951d
-          - function/update_plan
+06:additional_tools/developer (1; hash=f02d9b59b1c7645b):
+        - namespace/functions; hash=372dc6eb5cf7aac9
+          - function/request_permissions
 07:message/developer:
     The following tools are no longer available. Do not call them:
-    - functions.exec_command
+    - functions.Bash
+    - functions.Glob
+    - functions.Grep
+    - functions.WebFetch
     - functions.write_stdin
 08:message/user:
     <ENVIRONMENT_CONTEXT>
 09:message/user:
-    Disable incremental tools, enable planning, and remove shell tools in the existing window.
+    Disable incremental tools, enable permission requests, and remove shell tools in the existing window.
 -- request 3 (compaction) --
 10:compaction_trigger
 
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=4f95a0a93c66dfca):
-        - namespace/functions; hash=e61b39bab731172a
-          - function/update_plan
-          - function/request_user_input
-          - custom/apply_patch
-          - function/view_image
+00:additional_tools/developer (2; hash=8f2f25beb602a59b):
+        - namespace/functions; hash=99aab3c7ec33239f
+          - function/request_permissions
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -76,7 +92,7 @@ Settings: same as window 1
 04:message/user:
     <ENVIRONMENT_CONTEXT>
 05:message/user:
-    Disable incremental tools, enable planning, and remove shell tools in the existing window.
+    Disable incremental tools, enable permission requests, and remove shell tools in the existing window.
 06:compaction:encrypted=true; chars=17; hash=6c10f5e81c1f8e16
 07:message/user:
     Continue in the new window.

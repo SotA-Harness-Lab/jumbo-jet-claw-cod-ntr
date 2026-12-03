@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! Exercises remote network launch policy and approval cleanup at process exit.
 
@@ -27,8 +27,8 @@ use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::sandbox::SandboxType;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::mount_response_handler;
 use core_test_support::responses::mount_response_once_match;
 use core_test_support::responses::mount_sse_once_match;
@@ -107,11 +107,7 @@ async fn run_remote_review_cleanup(
                 && !body.to_string().contains("pending-network-at-exit")
         },
         sse(vec![
-            ev_function_call(
-                call_id,
-                "exec_command",
-                &json!({"cmd": "build-site", "yield_time_ms": 10_000}).to_string(),
-            ),
+            ev_bash_call(call_id, "build-site"),
             ev_completed("start"),
         ]),
     )
@@ -130,7 +126,7 @@ async fn run_remote_review_cleanup(
     mount_response_handler(&server, move |request| {
         let output = request
             .function_call_output_text(call_id)
-            .expect("exec_command result");
+            .expect("command result");
         result_tx
             .send(output)
             .expect("test is waiting for the tool result");
@@ -309,7 +305,7 @@ mode = "full"
         test.config.cwd.as_path(),
     );
     // A blocking receive keeps Tokio from advancing the paused clock during socket I/O.
-    // The real-time timeout lets the test fail if exec_command waits for the grace period.
+    // The real-time timeout lets the test fail if the command waits for the grace period.
     let tool_returned =
         tokio::task::spawn_blocking(move || result_rx.recv_timeout(STARTUP_TIMEOUT));
     test.codex
@@ -338,7 +334,7 @@ mode = "full"
     let _ = allow_exit.send(());
     let output = tool_returned
         .await?
-        .context("model did not receive the exec_command result")?;
+        .context("model did not receive the command result")?;
     if matches!(proxy_owner, ProxyOwner::Executor) {
         tokio::time::resume();
     }
@@ -375,8 +371,8 @@ mode = "full"
             Some("build complete\n")
         )
     );
-    assert!(output.contains("Process exited with code 0"), "{output}");
-    assert!(output.contains("build complete"), "{output}");
+    // `Bash` returns the output of a command that exits with 0 by itself.
+    assert_eq!(output, "build complete");
     assert_eq!(parent.requests().len(), 1);
     timeout(Duration::from_secs(/*secs*/ 10), exec_server).await??;
     Ok(())

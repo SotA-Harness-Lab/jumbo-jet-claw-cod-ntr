@@ -38,14 +38,14 @@ Settings:
     - Communicate with the user by streaming thinking & responses, and by making & updating plans.
     - Emit function calls to run terminal commands and apply patches. Depending on how this specific run is ... More on this in the "Sandbox and approvals" section. [hash=31cf026fa7b25d6d]
 
-    <OMITTED 180 LINES; ~3987 TOKENS; hash=dd34d4527287c62a>
-    ## Shell commands
+    <OMITTED 192 LINES; ~4163 TOKENS; hash=811aef85f5639dbe>
+    - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
+    - `update_plan`: `TodoWrite`.
+    - `view_image`: `Read`, which shows images too.
+    - `request_user_input`: `AskUserQuestion`.
+    - `spawn_agent`: `Agent`.
 
-    When using the shell, you must adhere to the following guidelines:
-
-    - When searching for text or files, prefer using `rg` or `rg --files` respectively because `rg` is much ...he `rg` command is not found, then use alternatives.) [hash=67af3ff3b546e946]
-    - Do not use python scripts to attempt to output larger chunks of a file.
-
+    Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
 
 01:message/developer[2]:
     [01] <SKILLS_INSTRUCTIONS>

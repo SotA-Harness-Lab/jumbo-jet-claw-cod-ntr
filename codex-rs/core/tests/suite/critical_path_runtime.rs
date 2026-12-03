@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises per-turn timing through real tool dispatch and admission gates.
 //! Channels hold work open and establish overlap without scheduling sleeps.
 
@@ -398,11 +403,16 @@ async fn spawned_child_has_independent_timing_and_parent_wait_is_tools(
         &server,
         is_root,
         responses::sse(vec![
-            responses::ev_function_call_with_namespace(
+            // A background agent: the call returns, and the parent waits with `wait_agent`.
+            // `Agent` names the task after the description and the end of the call id.
+            responses::ev_claude_tool_call(
                 "spawn-worker",
-                "collaboration",
-                "spawn_agent",
-                r#"{"task_name":"worker","fork_turns":"none","message":"Run the timing gate."}"#,
+                "Agent",
+                &serde_json::json!({
+                    "description": "worker",
+                    "prompt": "Run the timing gate.",
+                    "run_in_background": true,
+                }),
             ),
             responses::ev_completed("root-spawn"),
         ]),
@@ -493,13 +503,13 @@ async fn spawned_child_has_independent_timing_and_parent_wait_is_tools(
     let initial_messages = child_input.single_request().inputs_of_type("agent_message");
     assert_eq!(initial_messages.len(), 1);
     assert_eq!(initial_messages[0]["author"], "/root");
-    assert_eq!(initial_messages[0]["recipient"], "/root/worker");
+    assert_eq!(initial_messages[0]["recipient"], "/root/worker_worker");
     if matches!(message_timing, AgentMessageTiming::DuringTurn) {
         child
             .submit(Op::InterAgentCommunication {
                 communication: InterAgentCommunication::new(
                     AgentPath::root(),
-                    AgentPath::root().join("worker").expect("child path"),
+                    AgentPath::root().join("worker_worker").expect("child path"),
                     Vec::new(),
                     "Use this later result too.".into(),
                     /*trigger_turn*/ true,

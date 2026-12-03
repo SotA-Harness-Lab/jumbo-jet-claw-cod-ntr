@@ -183,6 +183,18 @@ pub(crate) trait CoreToolRuntime: ToolExecutor<ToolInvocation> {
     fn create_diff_consumer(&self) -> Option<Box<dyn ToolArgumentDiffConsumer>> {
         None
     }
+
+    /// The payload this tool would hand to the Codex runtime it delegates `invocation` to,
+    /// worked out without running the call or changing anything: function arguments for
+    /// `exec_command`, a custom input for `apply_patch`. A Claude Code tool that delegates
+    /// all of its work answers with it, so that the call can be prepared for review as that
+    /// runtime prepares its own calls. `None` for a tool that does its own work.
+    fn delegated_payload<'a>(
+        &'a self,
+        _invocation: &'a ToolInvocation,
+    ) -> BoxFuture<'a, Result<Option<ToolPayload>, FunctionCallError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 pub(super) fn with_updated_function_input(
@@ -512,6 +524,11 @@ impl ToolRegistry {
         }
     }
 
+    /// Whether the registry holds no tool.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.tools.is_empty()
+    }
+
     #[cfg(test)]
     pub(crate) fn from_tools(tools: impl IntoIterator<Item = Arc<dyn CoreToolRuntime>>) -> Self {
         let mut registry = Self::default();
@@ -602,8 +619,13 @@ impl ToolRegistry {
         if !self.tool_policy.allows(&tool_name) {
             return false;
         }
+        // The shell tool's names are kept for the built-in one, under the name the model
+        // is offered it too.
         if tool_name.is_default_namespace()
-            && matches!(tool_name.name.as_str(), "exec_command" | "shell_command")
+            && matches!(
+                tool_name.name.as_str(),
+                "exec_command" | "shell_command" | codex_claude_compat::tools::BASH
+            )
         {
             tracing::warn!(tool_name = %tool_name, "skipping external tool with reserved name");
             if self.tools.contains_key(&tool_name) {
@@ -981,6 +1003,11 @@ impl ToolRegistry {
 
         let log_payload = tool_log_payload(&invocation.payload, &invocation.source);
 
+        emit_implicit_skill_read(tool.as_ref(), &invocation).await;
+        // Kept until the call is over, for the approvals its runtime asks for.
+        let _model_call_hook_input =
+            crate::tools::model_call_hook_input::record(tool.as_ref(), &invocation);
+
         let result = otel
             .log_tool_result_with_tags(
                 &tool_name,
@@ -1084,7 +1111,6 @@ impl ToolRegistry {
             .or_cancel_tool(&cancellation_token)
             .await?;
         }
-        crate::tools::claude::after_tool_call(&invocation);
         if let (Some(error), Some((tool_name, tool_use_id, tool_input))) =
             (claude_tool_failure, claude_failure_target)
         {
@@ -1302,6 +1328,45 @@ pub(crate) fn function_post_tool_use_payload(
                 serde_json::to_value(body).ok()
             })?,
     })
+}
+
+/// Counts a `Read` of a skill's document as an implicit invocation of the skill, as a shell
+/// command reading the file is counted. The path is the one the tool gives its hooks:
+/// absolute, in the environment the call runs in.
+async fn emit_implicit_skill_read(tool: &dyn CoreToolRuntime, invocation: &ToolInvocation) {
+    if !invocation.tool_name.is_default_namespace()
+        || invocation.tool_name.name != codex_claude_compat::tools::READ
+    {
+        return;
+    }
+    let Some(payload) = tool.pre_tool_use_payload(invocation) else {
+        return;
+    };
+    let Some(file_path) = payload.tool_input.get("file_path").and_then(Value::as_str) else {
+        return;
+    };
+    let Ok(environment) = crate::tools::handlers::selected_executor(
+        &invocation.environments,
+        &invocation.step_context.environments,
+    ) else {
+        return;
+    };
+    let Ok(path) = environment.cwd().join(file_path) else {
+        return;
+    };
+    let native_path = if environment.environment().is_remote() {
+        None
+    } else {
+        path.to_abs_path().ok()
+    };
+    crate::skills::maybe_emit_implicit_skill_read(
+        &invocation.session,
+        &invocation.step_context,
+        &path,
+        native_path.as_ref(),
+        &environment.selection.environment_id,
+    )
+    .await;
 }
 
 /// The `PreToolUse` payload of a function tool, as runtimes give it by default.

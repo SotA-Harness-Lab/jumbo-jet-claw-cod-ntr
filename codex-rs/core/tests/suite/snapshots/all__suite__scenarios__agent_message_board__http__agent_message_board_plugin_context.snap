@@ -86,8 +86,10 @@ Scenario: A child posts through the HTTP MCP executable; its restarted parent di
     <ENVIRONMENT_CONTEXT>
 05:message/user:
     Spawn a worker and finish your turn.
-06:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Say ready.","task_name":"worker"}
-07:function_call_output:{"task_name":"/root/worker"}
+06:function_call/Agent:{"description":"worker","name":"worker","prompt":"Say ready.","run_in_background":true}
+07:function_call_output:Async agent launched successfully.
+    agentId: /root/worker (internal ID - do not mention to user.)
+    The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
 08:message/assistant:
     Done.
 09:message/user:

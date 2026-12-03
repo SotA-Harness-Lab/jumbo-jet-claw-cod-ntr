@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Retained-instruction and answer lifecycles through real sessions and durable checkpoints.
 //! Real user input covers steering and compaction. Resume and child forks use production paths.
 
@@ -56,7 +61,6 @@ use codex_thread_store::PrepareForkParams;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_message_item_added;
 use core_test_support::responses::ev_output_text_delta;
 use core_test_support::responses::ev_response_created;
@@ -102,6 +106,22 @@ impl ToolLifecycleContributor for ForkTestLifecycle {
 #[derive(Default)]
 struct ThreadIdle(Notify);
 
+/// The id `AskUserQuestion` gives the first question of a call when it asks through the
+/// `request_user_input` runtime.
+const ASKED_QUESTION_ID: &str = "question_1";
+
+/// `Agent` arguments that start the task `worker` as a fork of the caller, with the caller's
+/// whole conversation, and return without waiting for it.
+fn forked_worker(prompt: &str) -> serde_json::Value {
+    json!({
+        "name": "worker",
+        "subagent_type": "fork",
+        "description": "Inspect the project",
+        "prompt": prompt,
+        "run_in_background": true,
+    })
+}
+
 impl ThreadLifecycleContributor<Config> for ForkTestLifecycle {
     fn on_thread_idle<'a>(&'a self, input: ThreadIdleInput<'a>) -> ExtensionFuture<'a, ()> {
         Box::pin(async move {
@@ -138,13 +158,14 @@ async fn record_answer(
             sse(vec![
                 ev_function_call(
                     call_id,
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({"questions": [{
-                        "id": "publish", "header": "Publish", "question": question,
+                        "header": "Publish", "question": question,
                         "options": [
                             {"label": "Yes", "description": "Publish privately."},
                             {"label": "No", "description": "Keep local."}
-                        ]
+                        ],
+                        "multiSelect": false
                     }]})
                     .to_string(),
                 ),
@@ -170,7 +191,7 @@ async fn record_answer(
             id: request.turn_id.clone(),
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "publish".to_owned(),
+                    ASKED_QUESTION_ID.to_owned(),
                     RequestUserInputAnswer {
                         answers: vec![answer.to_owned()],
                     },
@@ -456,7 +477,7 @@ async fn retained_instructions_keep_identity_across_compaction_and_resume(
             config
                 .features
                 .enable(Feature::DefaultModeRequestUserInput)
-                .expect("enable request_user_input");
+                .expect("enable user questions in Default mode");
         })
         .build_with_auto_env(&server)
         .await?;
@@ -470,13 +491,14 @@ async fn retained_instructions_keep_identity_across_compaction_and_resume(
             let mut events = vec![
                 ev_function_call(
                     call_id,
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({"questions": [{
-                        "id": "publish", "header": "Publish", "question": question,
+                        "header": "Publish", "question": question,
                         "options": [
                             {"label": "Yes", "description": "Publish privately."},
                             {"label": "No", "description": "Keep local."}
-                        ]
+                        ],
+                        "multiSelect": false
                     }]})
                     .to_string(),
                 ),
@@ -523,7 +545,7 @@ async fn retained_instructions_keep_identity_across_compaction_and_resume(
                 id: request.turn_id.clone(),
                 response: RequestUserInputResponse {
                     answers: HashMap::from([(
-                        "publish".to_owned(),
+                        ASKED_QUESTION_ID.to_owned(),
                         RequestUserInputAnswer {
                             answers: vec![answer.to_owned()],
                         },
@@ -557,10 +579,13 @@ async fn retained_instructions_keep_identity_across_compaction_and_resume(
             let (output, _) = request
                 .function_call_output_content_and_success(&answer.call_id)
                 .context("answer tool output")?;
-            let output: serde_json::Value = serde_json::from_str(&output.context("answer text")?)?;
+            // `AskUserQuestion` reports each question with its answer in one sentence.
             assert_eq!(
-                output,
-                json!({"answers": {"publish": {"answers": [answer.questions[0].answer]}}})
+                output.context("answer text")?,
+                format!(
+                    "User has answered your questions: \"{}\"=\"{}\". You can now continue with the user's answers in mind.",
+                    answer.questions[0].question, answer.questions[0].answer
+                )
             );
         }
     }
@@ -896,16 +921,18 @@ async fn standalone_fork_retains_inherited_user_instructions(
         &server,
         vec![
             sse(vec![
-                ev_function_call_with_namespace(
-                    "spawn", "collaboration", "spawn_agent",
-                    &json!({"task_name": "worker", "message": "Inspect the project.", "fork_turns": "all"}).to_string(),
+                ev_function_call(
+                    "spawn",
+                    "Agent",
+                    &forked_worker("Inspect the project.").to_string(),
                 ),
                 ev_completed("spawn-response"),
             ]),
             sse(vec![ev_completed("root-complete")]),
             sse(vec![ev_completed("worker-complete")]),
         ],
-    ).await;
+    )
+    .await;
     test.codex
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
             text: instruction.clone(),
@@ -1121,16 +1148,10 @@ async fn forked_parent_instructions_do_not_become_local_authorization(
         &server,
         header("thread-id", parent_id.as_str()),
         sse(vec![
-            ev_function_call_with_namespace(
+            ev_function_call(
                 "spawn",
-                "collaboration",
-                "spawn_agent",
-                &json!({
-                    "task_name": "worker",
-                    "message": "Inspect without publishing.",
-                    "fork_turns": "all",
-                })
-                .to_string(),
+                "Agent",
+                &forked_worker("Inspect without publishing.").to_string(),
             ),
             ev_completed("spawn-response"),
         ]),
@@ -1156,9 +1177,13 @@ async fn forked_parent_instructions_do_not_become_local_authorization(
         sse(vec![
             ev_function_call(
                 "child-pause",
-                "update_plan",
-                &json!({"plan": [{"step": "Inspect the project", "status": "in_progress"}]})
-                    .to_string(),
+                "TodoWrite",
+                &json!({"todos": [{
+                    "content": "Inspect the project",
+                    "status": "in_progress",
+                    "activeForm": "Inspecting the project",
+                }]})
+                .to_string(),
             ),
             ev_completed("child-paused"),
         ]),
@@ -1374,21 +1399,12 @@ async fn retained_answers_cross_real_session_boundaries(
 
     // Full-history delegation must not turn parent-local answers into child-local facts.
     let mut created = test.thread_manager.subscribe_thread_created();
-    let arguments = json!({
-        "task_name": "worker",
-        "message": "Inspect without publishing.",
-        "fork_turns": "all",
-    });
+    let arguments = forked_worker("Inspect without publishing.");
     mount_sse_sequence(
         &server,
         vec![
             sse(vec![
-                ev_function_call_with_namespace(
-                    "spawn",
-                    "collaboration",
-                    "spawn_agent",
-                    &arguments.to_string(),
-                ),
+                ev_function_call("spawn", "Agent", &arguments.to_string()),
                 ev_completed("spawn-response"),
             ]),
             sse(vec![ev_completed("first-fork-completion")]),

@@ -16,6 +16,7 @@ pub(crate) mod hook_names;
 pub(crate) mod hosted_spec;
 pub(crate) mod lifecycle;
 pub(crate) mod metadata_metrics;
+pub(crate) mod model_call_hook_input;
 mod multi_agent_tool;
 mod native_tool_review;
 pub(crate) use native_tool_review::review as review_native_tool_call;

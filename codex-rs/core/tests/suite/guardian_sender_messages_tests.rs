@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Genuine sender context stays reviewer-only and is replaced on every delivery.
 
 use anyhow::Result;
@@ -114,16 +119,16 @@ async fn guardian_receives_sender_user_messages_by_default(
     .enumerate()
     {
         let command = json!({
-            "cmd": "exit 0",
-            "sandbox_permissions": "require_escalated",
-            "justification": "Inspect the staging experiment.",
+            "command": "exit 0",
+            "dangerouslyDisableSandbox": true,
+            "description": "Inspect the staging experiment.",
         })
         .to_string();
         let mock = responses::mount_sse_sequence(
             &server,
             vec![
                 responses::sse(vec![
-                    responses::ev_function_call("inspect", "exec_command", &command),
+                    responses::ev_function_call("inspect", "Bash", &command),
                     responses::ev_completed("action"),
                 ]),
                 responses::sse(vec![

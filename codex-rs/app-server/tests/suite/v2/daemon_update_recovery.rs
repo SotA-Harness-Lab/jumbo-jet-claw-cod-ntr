@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! Best-effort loaded-thread snapshots during managed app-server shutdown.
 
@@ -382,11 +382,17 @@ async fn managed_force_shutdown_exits_with_blocked_rollout_writer() -> Result<()
             gate: Some(spawn_gate),
             body: responses::sse(vec![
                 responses::ev_response_created("spawn-child"),
-                responses::ev_function_call_with_namespace(
+                // In the background `Agent` returns once the child has started, so the
+                // parent and the child each send a request.
+                responses::ev_claude_tool_call(
                     "spawn-child",
-                    "collaboration",
-                    "spawn_agent",
-                    r#"{"task_name":"child","message":"Wait here","fork_turns":"none"}"#,
+                    "Agent",
+                    &json!({
+                        "description": "wait in a child",
+                        "prompt": "Wait here",
+                        "name": "child",
+                        "run_in_background": true,
+                    }),
                 ),
                 responses::ev_completed("spawn-child"),
             ]),

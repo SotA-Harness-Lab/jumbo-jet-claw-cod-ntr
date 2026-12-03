@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! Replacement starts use server defaults and preserve the current task on failure.
 
@@ -836,13 +836,13 @@ async fn plan_implementation_reads_approved_plan_file_in_fresh_session() -> Resu
     } else {
         format!("tail -n 1 {}", shlex::try_quote(path)?)
     };
-    let read_args = serde_json::json!({ "cmd": command });
+    let read_args = serde_json::json!({ "command": command });
     let response = responses::mount_sse_sequence(
         &model,
         vec![
             responses::sse(vec![
                 responses::ev_response_created("read"),
-                responses::ev_function_call("read_plan", "exec_command", &read_args.to_string()),
+                responses::ev_function_call("read_plan", "Bash", &read_args.to_string()),
                 responses::ev_completed("read"),
             ]),
             responses::sse_completed("implemented"),

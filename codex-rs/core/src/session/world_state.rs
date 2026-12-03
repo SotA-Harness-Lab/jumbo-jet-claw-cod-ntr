@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: add the note on tool names to a model's instructions
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -29,7 +34,6 @@ use crate::context::world_state::ToolsState;
 use crate::context::world_state::TopLevelToolsState;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::format_agent_paths;
-use crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE;
 use codex_connectors::AppToolPolicyEvaluator;
 use codex_extension_api::WorldStateContributionInput;
 use codex_features::Feature;
@@ -115,8 +119,12 @@ impl Session {
         };
         let model_state = if incremental_tools {
             let base_instructions = self.get_base_instructions().await;
+            // A model's instructions carry the note on tool names here as they do in a
+            // request's own instructions field (`get_prompt_base_instructions`).
             let instructions = match base_instructions.provenance {
-                Some(BaseInstructionsProvenance::Model { .. }) => render_current_instructions(),
+                Some(BaseInstructionsProvenance::Model { .. }) => {
+                    super::with_tool_names_note(&render_current_instructions())
+                }
                 Some(BaseInstructionsProvenance::Custom) | None => base_instructions.text,
             };
             ModelInstructionsState::for_incremental_tools(
@@ -143,7 +151,10 @@ impl Session {
                                 BaseInstructionsProvenance::Model { model } => Some(model),
                                 BaseInstructionsProvenance::Custom => None,
                             })
-                            .filter(|_| base_instructions != model_instructions)
+                            .filter(|_| {
+                                base_instructions
+                                    != super::with_tool_names_note(&model_instructions)
+                            })
                             .cloned()
                     })
             };
@@ -485,30 +496,31 @@ impl Session {
         .with_namespace(v2_namespace.clone());
         if let Some(usage_hint_text) = super::multi_agents::usage_hint_text(step_context) {
             let usage_hint =
-                MultiAgentUsageHintState::new(usage_hint_text).with_namespace(v2_namespace.clone());
+                MultiAgentUsageHintState::new(usage_hint_text).with_namespace(v2_namespace);
             multi_agent_mode = multi_agent_mode.with_usage_hint(&usage_hint);
             world_state.add_section(usage_hint);
         }
         world_state.add_section(multi_agent_mode);
-        let spawn_tool = match turn_context.multi_agent_version {
-            MultiAgentVersion::Disabled => None,
-            MultiAgentVersion::V1 => Some(ToolName::new(
-                Some(MULTI_AGENT_V1_NAMESPACE.to_string()),
-                "spawn_agent",
-            )),
-            MultiAgentVersion::V2 => turn_context
-                .config
-                .multi_agent_v2
-                .expose_spawn_agent_model_overrides
-                .then(|| {
-                    ToolName::new(
-                        turn_context.config.multi_agent_v2.tool_namespace.clone(),
-                        "spawn_agent",
-                    )
-                }),
+        // The catalog of models an agent can be started on goes to a turn whose `Agent` tool
+        // takes a `model`: always under v1, under v2 unless the model overrides are hidden.
+        let multi_agent_enabled = !matches!(
+            turn_context.multi_agent_version,
+            MultiAgentVersion::Disabled
+        );
+        let agent_takes_model = match turn_context.multi_agent_version {
+            MultiAgentVersion::Disabled => false,
+            MultiAgentVersion::V1 => true,
+            MultiAgentVersion::V2 => {
+                turn_context
+                    .config
+                    .multi_agent_v2
+                    .expose_spawn_agent_model_overrides
+            }
         };
-        let model_overrides_available =
-            spawn_tool.is_some_and(|name| step_context.tool_router.exposes_tool(&name));
+        let model_overrides_available = agent_takes_model
+            && step_context
+                .tool_router
+                .exposes_tool(&ToolName::plain(codex_claude_compat::tools::AGENT));
         world_state.add_section(
             if model_overrides_available
                 && turn_context
@@ -523,11 +535,9 @@ impl Session {
             } else {
                 ModelCatalogState::default()
             }
-            .with_namespace(match turn_context.multi_agent_version {
-                MultiAgentVersion::Disabled => None,
-                MultiAgentVersion::V1 => Some(ContentItemNamespace::MultiAgentV1),
-                MultiAgentVersion::V2 => Some(v2_namespace),
-            }),
+            // `Agent` is a plain function tool, whichever namespace the turn's other
+            // multi-agent tools are in.
+            .with_namespace(multi_agent_enabled.then_some(ContentItemNamespace::Functions)),
         );
         if !crate::guardian::is_basic_session_source(&turn_context.session_source) {
             world_state.add_section(ManagedDeveloperInstructionsState::new(

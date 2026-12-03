@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -172,6 +172,28 @@ pub struct TestAppServer {
 }
 
 pub const DEFAULT_CLIENT_NAME: &str = "codex-app-server-tests";
+
+/// The fork's settings file in the codex home.
+pub const MOD_CONFIG_FILE: &str = "ccn-config.toml";
+
+/// `0` leaves `wake_on_agent_messages` off where `config.toml` does not name the feature.
+const BACKGROUND_WAKE_ENV_VAR: &str = "CCN_BACKGROUND_WAKE";
+
+/// The settings whose defaults are this project's changes to how a session behaves, each
+/// turned off: a turn ends with the model's last message, without a check for unfinished
+/// work, and a response cut off at the output limit is an error.
+const SESSION_REFINEMENTS_OFF: &str =
+    "[harness]\ncontinue_unfinished = 0\noutput_limit_continuations = 0\n";
+
+/// Writes [`SESSION_REFINEMENTS_OFF`] to the codex home, unless the test wrote the settings
+/// file itself.
+fn write_session_refinements_off(codex_home: &Path) -> std::io::Result<()> {
+    let path = codex_home.join(MOD_CONFIG_FILE);
+    if path.exists() {
+        return Ok(());
+    }
+    std::fs::write(path, SESSION_REFINEMENTS_OFF)
+}
 const DISABLE_PLUGIN_STARTUP_TASKS_ARG: &str = "--disable-plugin-startup-tasks-for-tests";
 pub const DEFAULT_APP_SERVER_TEST_ARGS: [&str; 5] = [
     DISABLE_PLUGIN_STARTUP_TASKS_ARG,
@@ -304,6 +326,11 @@ impl TestAppServer {
             codex_home.join("managed_config.toml"),
         );
         cmd.env_remove(CODEX_INTERNAL_ORIGINATOR_OVERRIDE_ENV_VAR);
+        // The server runs as core's own tests do, without this project's changes to how a
+        // session behaves. A test that wants one of them writes the settings file itself,
+        // names the feature in `config.toml`, or overrides the variable.
+        write_session_refinements_off(codex_home)?;
+        cmd.env(BACKGROUND_WAKE_ENV_VAR, "0");
         cmd.args(args);
 
         for (k, v) in env_overrides {

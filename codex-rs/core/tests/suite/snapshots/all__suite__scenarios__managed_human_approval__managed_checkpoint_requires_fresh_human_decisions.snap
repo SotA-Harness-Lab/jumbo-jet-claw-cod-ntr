@@ -19,32 +19,21 @@ Scenario: Managed command checkpoints override saved allow rules and automatic r
 03:message/user:
     Run the command.
 -- request 2 (turn) --
-04:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false,"yield_time_ms":10000}
-05:function_call_output:exec_command failed: CreateProcess { message: "Rejected(\\"Managed command policy requires a one-time human approval.\\")" }
+04:function_call/Bash:{"command":"echo checkpoint-ok"}
+05:function_call_output:Bash failed: CreateProcess { message: "Rejected(\\"Managed command policy requires a one-time human approval.\\")" }
 -- request 3 (turn) --
 06:message/assistant:
     Done.
 07:message/user:
     Run the command.
 -- request 4 (turn) --
-08:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false,"yield_time_ms":10000}
-09:function_call_output:Chunk ID: <CHUNK_ID>
-    Wall time: <DURATION> seconds
-    Process exited with code 0
-    Original token count: <TOKEN_COUNT>
-    Output:
-    checkpoint-ok
-
+08:function_call/Bash:{"command":"echo checkpoint-ok"}
+09:function_call_output:checkpoint-ok
 -- request 5 (turn) --
 10:message/assistant:
     Done.
 11:message/user:
     Run the command.
 -- request 6 (turn) --
-12:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false,"yield_time_ms":10000}
-13:function_call_output:Chunk ID: <CHUNK_ID>
-    Wall time: <DURATION> seconds
-    Process exited with code 0
-    Original token count: <TOKEN_COUNT>
-    Output:
-    checkpoint-ok
+12:function_call/Bash:{"command":"echo checkpoint-ok"}
+13:function_call_output:checkpoint-ok

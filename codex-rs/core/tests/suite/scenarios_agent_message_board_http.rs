@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Two real agents share the detached board through ordinary HTTP MCP configuration.
 
 use super::*;
@@ -124,19 +129,8 @@ async fn http_board_is_shared_with_children(mode: BoardMode) -> anyhow::Result<(
         .with_home(home)
         .with_config(configure_board.clone());
     let root = builder.build_with_auto_env(&server).await?;
-    responses::mount_sse_sequence(
-        &server,
-        vec![
-            tool(
-                "spawn-worker",
-                "spawn_agent",
-                json!({"task_name":"worker","message":"Say ready.","fork_turns":"none"}),
-            ),
-            done(),
-            done(),
-        ],
-    )
-    .await;
+    responses::mount_sse_sequence(&server, vec![spawn_worker("spawn-worker"), done(), done()])
+        .await;
     root.submit_turn("Spawn a worker and finish your turn.")
         .await?;
     let root_id = root.session_configured.thread_id;
@@ -219,7 +213,7 @@ async fn http_board_is_shared_with_children(mode: BoardMode) -> anyhow::Result<(
         posted.requests().last().context("child follow-up")?,
         "worker-post",
     )?;
-    assert_eq!(post["author"], "/root/worker");
+    assert_eq!(post["author"], WORKER_PATH);
     if mode == BoardMode::InMemory {
         assert_eq!(post["created_at"], "2026-09-18T12:00:00Z");
     }
@@ -362,7 +356,7 @@ async fn http_board_is_shared_with_children(mode: BoardMode) -> anyhow::Result<(
                 )?,
                 json!({
                     "channel_name":"design", "thread_id":null,
-                    "target_agent":"/root/worker", "enabled":enabled,
+                    "target_agent":WORKER_PATH, "enabled":enabled,
                     "last_message_id":post["message_id"],
                 }),
             );
@@ -371,7 +365,7 @@ async fn http_board_is_shared_with_children(mode: BoardMode) -> anyhow::Result<(
         // Native board writes are exclusive even though reads may run concurrently.
         let arguments = json!({
             "channel_name":"design", "text":"The child still owns its host.",
-            "agents_to_notify":["/root/worker"],
+            "agents_to_notify":[WORKER_PATH],
         });
         let mut mutation_turn = board_turn("survivor-a", "post", arguments.clone());
         mutation_turn[1] = sse(vec![
@@ -425,7 +419,7 @@ async fn http_board_is_shared_with_children(mode: BoardMode) -> anyhow::Result<(
                     .context("surviving child follow-up")?,
                 id,
             )?;
-            assert_eq!(result["author"], "/root/worker");
+            assert_eq!(result["author"], WORKER_PATH);
         }
         child.shutdown_and_wait().await?;
         assert!(!sqlite.home().join("agent_message_board_1.sqlite").exists());

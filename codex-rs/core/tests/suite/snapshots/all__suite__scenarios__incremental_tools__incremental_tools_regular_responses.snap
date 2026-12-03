@@ -19,15 +19,23 @@ Settings:
   tools (1; hash=16d317804b13dd3d):
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=b3f9de88bb863770):
-        - namespace/functions; hash=ee349513b63bdca2
+00:additional_tools/developer (2; hash=702a8787ce0da5b2):
+        - namespace/functions; hash=1a1e1c8b0cd5c160
           - custom/exec
           - function/wait
-          - function/exec_command
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - custom/apply_patch
-          - function/view_image
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -49,15 +57,23 @@ Settings:
 Settings: relative to window 1
   model: "updated-tools-model"
 -- request 3 (turn) --
-00:additional_tools/developer (2; hash=b3f9de88bb863770):
-        - namespace/functions; hash=ee349513b63bdca2
+00:additional_tools/developer (2; hash=702a8787ce0da5b2):
+        - namespace/functions; hash=1a1e1c8b0cd5c160
           - custom/exec
           - function/wait
-          - function/exec_command
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - custom/apply_patch
-          - function/view_image
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -84,6 +100,20 @@ Settings: relative to window 1
     The following instructions replace the previous base instructions:
 
     Review results before responding.
+
+    ## The tools of this harness
+
+    The tools you can call are the ones offered with this turn. Where these instructions, or a file you read... among them, use the offered tool that does its work: [hash=eaa6d7ec10a63e2a]
+
+    - `apply_patch`: `Edit` changes part of a file and `Write` creates or replaces one. Never pass patch text to a shell command.
+    - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
+    - `update_plan`: `TodoWrite`.
+    - `view_image`: `Read`, which shows images too.
+    - `request_user_input`: `AskUserQuestion`.
+    - `spawn_agent`: `Agent`.
+
+    Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
+
     </model_instructions>
 09:message/user:
     Continue with the updated execution instructions.
@@ -96,15 +126,23 @@ Settings: relative to window 1
 ## Window 3 (after request 5: input diverged at item 00)
 Settings: same as window 2
 -- request 6 (turn) --
-00:additional_tools/developer (2; hash=2bfff69f5a101a44):
-        - namespace/functions; hash=427bc355d0340fb0
+00:additional_tools/developer (2; hash=f6dcad7dd0f663c6):
+        - namespace/functions; hash=43dc4ea59f6d95d2
           - custom/exec
           - function/wait
-          - function/exec_command
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - custom/apply_patch
-          - function/view_image
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>

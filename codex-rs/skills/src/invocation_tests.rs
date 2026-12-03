@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use std::collections::HashMap;
 
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -212,5 +217,28 @@ fn skill_script_run_detection_matches_absolute_path_from_any_workdir() {
     assert_eq!(
         found.map(|value| value.name),
         Some("test-skill".to_string())
+    );
+}
+
+#[test]
+fn a_file_tool_reading_a_skill_document_invokes_the_skill() {
+    let skill_doc_path = test_path_buf("/tmp/skill-test/SKILL.md").abs();
+    let skill = test_skill_metadata(skill_doc_path.clone());
+    let outcome = TestLookup {
+        by_doc_path: HashMap::from([(canonicalize_if_exists(&skill_doc_path), skill)]),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        detect_implicit_skill_invocation_for_read(&outcome, &skill_doc_path)
+            .map(|skill| skill.name),
+        Some("test-skill".to_string())
+    );
+    assert_eq!(
+        detect_implicit_skill_invocation_for_read(
+            &outcome,
+            &test_path_buf("/tmp/skill-test/notes.md").abs()
+        ),
+        None
     );
 }

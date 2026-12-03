@@ -22,13 +22,6 @@ use core_test_support::test_codex::test_codex;
 use serde_json::Value;
 use serde_json::json;
 
-/// Whether the Claude tool set can be on in this run. The test scripts still set
-/// `CCN_CLAUDE_COMPAT=0`, which turns it off whatever the configuration says; run these tests
-/// without that variable.
-fn claude_tools_can_be_on() -> bool {
-    std::env::var("CCN_CLAUDE_COMPAT").as_deref() != Ok("0")
-}
-
 /// One model response that calls `tool` with `arguments`.
 fn tool_call(step: usize, tool: &str, arguments: &Value) -> String {
     sse(vec![
@@ -54,14 +47,9 @@ fn offered_tools(body: &Value) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_model_works_with_claude_codes_tools_for_a_whole_turn() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    if !claude_tools_can_be_on() {
-        return Ok(());
-    }
 
     let server = start_mock_server().await;
-    let mut builder = test_codex().with_model("gpt-5.5").with_config(|config| {
-        config.mod_config.claude.tools = true;
-    });
+    let mut builder = test_codex().with_model("gpt-5.5");
     let test = builder.build(&server).await?;
     let file = test.workspace_path("notes.txt");
     let file_path = file.to_string_lossy().to_string();
@@ -167,14 +155,9 @@ async fn the_model_works_with_claude_codes_tools_for_a_whole_turn() -> Result<()
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_codex_tool_the_claude_tools_stand_for_cannot_be_called() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    if !claude_tools_can_be_on() {
-        return Ok(());
-    }
 
     let server = start_mock_server().await;
-    let mut builder = test_codex().with_model("gpt-5.5").with_config(|config| {
-        config.mod_config.claude.tools = true;
-    });
+    let mut builder = test_codex().with_model("gpt-5.5");
     let test = builder.build(&server).await?;
 
     let mock = mount_sse_sequence(

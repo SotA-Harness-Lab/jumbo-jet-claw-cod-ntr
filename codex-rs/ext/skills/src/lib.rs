@@ -57,6 +57,7 @@ pub use host_service::HostSkillsRequest;
 pub use host_service::HostSkillsService;
 pub use host_snapshot::HostSkillsSnapshot;
 pub use invocation::detect_implicit_skill_invocation;
+pub use invocation::detect_implicit_skill_read;
 pub use provider::ExecutorSkillProvider;
 pub use provider::FrozenCloudSkillProvider;
 pub use provider::HostSkillProvider;

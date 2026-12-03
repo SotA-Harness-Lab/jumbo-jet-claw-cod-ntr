@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Base instructions stay fixed within a context window and refresh when a new window opens.
 
 use anyhow::Result;
@@ -93,6 +98,16 @@ fn model_updates(request: &Request) -> Vec<String> {
         .collect()
 }
 
+/// A model's instructions as a request carries them: the session appends its note on tool
+/// names.
+fn with_tool_names_note(instructions: &str) -> String {
+    format!(
+        "{}\n\n{}",
+        instructions.trim_end(),
+        codex_prompt_texts::text!("core/session/tool_names_note.md").trim_start()
+    )
+}
+
 fn assert_request_base(request: &Request, base: &str) {
     let developer = request.message_input_texts("developer");
     assert!(request.body_json().get("instructions").is_none());
@@ -150,6 +165,7 @@ async fn catalog_and_model_changes_preserve_the_window_base(
         })
         .build_with_auto_env(&server)
         .await?;
+    let original_base = with_tool_names_note(ORIGINAL);
     let first_request = send_turn(&test, &server, "first turn").await?;
     assert!(model_updates(&first_request).is_empty());
 
@@ -157,7 +173,10 @@ async fn catalog_and_model_changes_preserve_the_window_base(
     let updated_request = send_turn(&test, &server, "use refreshed instructions").await?;
     let mut updates = Vec::new();
     if incremental_tools && custom_instructions.is_none() {
-        updates.push(format!("<model_instructions>\nThe following instructions replace the previous base instructions:\n\n{UPDATED}\n</model_instructions>"));
+        updates.push(format!(
+            "<model_instructions>\nThe following instructions replace the previous base instructions:\n\n{}\n</model_instructions>",
+            with_tool_names_note(UPDATED)
+        ));
     }
     assert_eq!(model_updates(&updated_request), updates);
     assert_eq!(
@@ -181,13 +200,16 @@ async fn catalog_and_model_changes_preserve_the_window_base(
         unchanged_request,
         cleared_request,
     ] {
-        assert_request_base(&request, custom_instructions.unwrap_or(ORIGINAL));
+        assert_request_base(
+            &request,
+            custom_instructions.unwrap_or(original_base.as_str()),
+        );
     }
 
     compact(&test, &server).await?;
     let compacted_request = send_turn(&test, &server, "keep cleared instructions").await?;
     if !incremental_tools {
-        assert_request_base(&compacted_request, ORIGINAL);
+        assert_request_base(&compacted_request, &original_base);
         assert!(model_updates(&compacted_request).is_empty());
         return Ok(());
     }
@@ -200,7 +222,8 @@ async fn catalog_and_model_changes_preserve_the_window_base(
     let switched_request = switch_model(&test, &server, SWITCHED_MODEL).await?;
     let updates = vec![match custom_instructions {
         None => format!(
-            "<model_instructions>\nThe current model is {SWITCHED_MODEL}.\nThe following instructions replace the previous base instructions:\n\n{SWITCHED}\n</model_instructions>"
+            "<model_instructions>\nThe current model is {SWITCHED_MODEL}.\nThe following instructions replace the previous base instructions:\n\n{}\n</model_instructions>",
+            with_tool_names_note(SWITCHED)
         ),
         Some(_) => format!(
             "<model_instructions>\nThe current model is {SWITCHED_MODEL}.\n</model_instructions>"
@@ -253,14 +276,16 @@ async fn rebuilding_retained_context_reasserts_current_instructions() -> Result<
         .await?;
     let request = send_turn(&resumed, &server, "resume with updated instructions").await?;
     assert!(request.input().starts_with(&first.input()));
-    assert_request_base(&request, ORIGINAL);
+    let original = with_tool_names_note(ORIGINAL);
+    let updated = with_tool_names_note(UPDATED);
+    assert_request_base(&request, &original);
     assert_eq!(
         request
             .message_input_texts("developer")
             .into_iter()
-            .filter(|text| text.as_str() == ORIGINAL || text.as_str() == UPDATED)
+            .filter(|text| *text == original || *text == updated)
             .collect::<Vec<_>>(),
-        vec![ORIGINAL, UPDATED],
+        vec![original, updated],
     );
     Ok(())
 }
@@ -291,7 +316,8 @@ async fn model_switches_refresh_the_window_base_across_compaction_and_restart() 
     assert!(model_updates(&first_request).is_empty());
     let switched_request = switch_model(&test, &server, SWITCHED_MODEL).await?;
     let mut expected_updates = vec![format!(
-        "<model_instructions>\nThe current model is {SWITCHED_MODEL}.\nThe following instructions replace the previous base instructions:\n\n{SWITCHED}\n</model_instructions>"
+        "<model_instructions>\nThe current model is {SWITCHED_MODEL}.\nThe following instructions replace the previous base instructions:\n\n{}\n</model_instructions>",
+        with_tool_names_note(SWITCHED)
     )];
     assert_eq!(model_updates(&switched_request), expected_updates);
 
@@ -303,7 +329,8 @@ async fn model_switches_refresh_the_window_base_across_compaction_and_restart() 
 
     compact(&test, &server).await?;
     let compacted_request = send_turn(&test, &server, "continue after compaction").await?;
-    assert_request_base(&compacted_request, SWITCHED);
+    let switched_base = with_tool_names_note(SWITCHED);
+    assert_request_base(&compacted_request, &switched_base);
     assert!(model_updates(&compacted_request).is_empty());
     assert!(!compacted_request.body_contains_text(ORIGINAL));
     test.codex.flush_rollout().await?;
@@ -327,7 +354,7 @@ async fn model_switches_refresh_the_window_base_across_compaction_and_restart() 
         .await?;
     wait_for_event(&fork.thread, |event| matches!(event, TurnComplete(_))).await;
     let fork_request = fork_response.single_request();
-    assert_request_base(&fork_request, SWITCHED);
+    assert_request_base(&fork_request, &switched_base);
     assert!(model_updates(&fork_request).is_empty());
     assert!(!fork_request.body_contains_text(ORIGINAL));
 
@@ -336,7 +363,7 @@ async fn model_switches_refresh_the_window_base_across_compaction_and_restart() 
         .restart(&server, &test)
         .await?;
     let resumed_request = send_turn(&resumed, &server, "continue after restart").await?;
-    assert_request_base(&resumed_request, SWITCHED);
+    assert_request_base(&resumed_request, &switched_base);
     assert!(model_updates(&resumed_request).is_empty());
     assert!(!resumed_request.body_contains_text(ORIGINAL));
     let resumed_input = resumed_request.input();
@@ -347,8 +374,9 @@ async fn model_switches_refresh_the_window_base_across_compaction_and_restart() 
         assert!(resumed_input.starts_with(&compacted_input));
     }
 
+    let original_base = with_tool_names_note(ORIGINAL);
     for request in [first_request, switched_request, same_prompt_request] {
-        assert_request_base(&request, ORIGINAL);
+        assert_request_base(&request, &original_base);
     }
     Ok(())
 }

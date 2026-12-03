@@ -19,6 +19,7 @@ pub use interface::resolve_skill_interface;
 pub use invocation::ImplicitSkillAccess;
 pub use invocation::ImplicitSkillLookup;
 pub use invocation::detect_implicit_skill_invocation_for_command;
+pub use invocation::detect_implicit_skill_invocation_for_read;
 pub use invocation::implicit_skill_accesses_for_command;
 pub use loading::LoadedSkillRoot;
 pub use loading::LoadedSkills;

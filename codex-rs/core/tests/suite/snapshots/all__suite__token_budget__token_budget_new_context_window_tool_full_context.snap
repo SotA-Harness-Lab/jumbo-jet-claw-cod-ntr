@@ -26,5 +26,5 @@ Scenario: New context window tool installs fresh full context before the next fo
     [03] </context_window>
 03:message/user:
     <ENVIRONMENT_CONTEXT>
-04:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Continue in the new context window"}]}
-05:function_call_output:Plan updated
+04:function_call/TodoWrite:{"todos":[{"activeForm":"Continuing in the new context window","content":"Continue in the new context window","status":"in_progress"}]}
+05:function_call_output:Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable

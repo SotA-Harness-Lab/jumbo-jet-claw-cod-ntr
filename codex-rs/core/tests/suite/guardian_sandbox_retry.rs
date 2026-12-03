@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises approval scope across a sandbox denial reported by a fake executor.
 
 use super::PushedExecScenario;
@@ -14,8 +19,8 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::GranularApprovalConfig;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
@@ -102,15 +107,7 @@ async fn guardian_rechecks_unsandboxed_retry_after_sandboxed_approval() -> Resul
         &server,
         vec![
             sse(vec![
-                ev_function_call(
-                    "sandbox-retry",
-                    "exec_command",
-                    &json!({
-                        "cmd": "touch marker", "login": false,
-                        "sandbox_permissions": "use_default",
-                    })
-                    .to_string(),
-                ),
+                ev_bash_call("sandbox-retry", "touch marker"),
                 ev_completed("parent-command"),
             ]),
             sse(vec![
@@ -192,8 +189,9 @@ async fn guardian_rechecks_unsandboxed_retry_after_sandboxed_approval() -> Resul
             Ok(serde_json::from_str::<Value>(action)?)
         })
         .collect::<Result<Vec<_>>>()?;
+    // The reviewer sees the command of the runtime `Bash` delegates to, in a login shell.
     let action = json!({
-        "tool": "exec_command", "command": ["/bin/zsh", "-c", "touch marker"],
+        "tool": "exec_command", "command": ["/bin/zsh", "-lc", "touch marker"],
         "environment_id": codex_exec_server::REMOTE_ENVIRONMENT_ID,
         "cwd": test.config.cwd.to_string_lossy(), "tty": false,
         "sandbox_permissions": "use_default",

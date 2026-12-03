@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Direct-call metadata coverage, including malformed calls and metadata budgets.
 
 use anyhow::Result;
@@ -46,6 +51,14 @@ use serde_json::Value;
 use serde_json::json;
 use test_case::test_case;
 
+/// What `TodoWrite` tells the model after it has updated the list.
+const TODO_WRITE_RESULT: &str = codex_claude_compat::tools::todo_write::RESULT_MESSAGE;
+
+/// `TodoWrite` arguments with one todo.
+fn todo_write_arguments(content: &str, status: &str) -> Value {
+    json!({"todos": [{"content": content, "status": status, "activeForm": "Working"}]})
+}
+
 pub(super) fn tool_call_metadata(mut item: Value) -> Value {
     let mut metadata = item["internal_chat_message_metadata_passthrough"].take();
     let fields = metadata.as_object_mut().expect("output metadata");
@@ -66,12 +79,14 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
     // Each argument fits 8 KiB and all observations fit Direct's 1 MiB budget.
     // Only the final message budget should shed recorded arguments. HTTP includes
     // the original call arguments; a WebSocket delta already has those upstream.
-    let arguments = json!({"plan": [{"step": "x".repeat(7 * 1024), "status": "in_progress"}]});
+    let arguments = todo_write_arguments(&"x".repeat(7 * 1024), "in_progress");
     assert!(arguments.to_string().len() < 8 * 1024);
     assert!(call_count * arguments.to_string().len() < 1024 * 1024);
-    let next_arguments = json!({"plan": [{"step": "done", "status": "completed"}]});
-    // An output schema stays in every wire request, including WebSocket deltas.
-    let padding_bytes = message_limit - if websocket { 64 * 1024 } else { 192 * 1024 };
+    let next_arguments = todo_write_arguments("done", "completed");
+    // An output schema stays in every wire request, including WebSocket deltas. The space
+    // left beside it holds the instructions and tool specs, the calls (HTTP only) and their
+    // outputs, and some of the recorded arguments but not all sixteen.
+    let padding_bytes = message_limit - if websocket { 128 * 1024 } else { 256 * 1024 };
     let schema_description = "padding ".repeat(padding_bytes / 8);
     let mut builder = test_codex().with_config(move |config| {
         config.model_context_window = Some(20_000_000);
@@ -100,7 +115,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
     for index in 0..call_count {
         let mut call = ev_function_call(
             &format!("plan-{index}"),
-            "update_plan",
+            "TodoWrite",
             &arguments.to_string(),
         );
         // Stable server IDs keep the WebSocket continuation on the delta path.
@@ -108,7 +123,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
         batch.push(call);
     }
     batch.push(ev_completed("resp-1"));
-    let mut next_call = ev_function_call("plan-next", "update_plan", &next_arguments.to_string());
+    let mut next_call = ev_function_call("plan-next", "TodoWrite", &next_arguments.to_string());
     next_call["item"]["id"] = json!("fc_plan_next");
     let events = vec![
         batch,
@@ -217,11 +232,11 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
             ("plan-next".to_string(), &next_arguments)
         };
         assert_eq!(output["call_id"], call_id);
-        assert_eq!(output["output"], "Plan updated");
+        assert_eq!(output["output"], TODO_WRITE_RESULT);
         assert_eq!(
             tool_call_metadata((**output).clone()),
             json!({
-                "executed_tool_calls": [{"name": "update_plan", "arguments": expected_arguments}],
+                "executed_tool_calls": [{"name": "TodoWrite", "arguments": expected_arguments}],
                 "tool_calls_complete": true,
             })
         );
@@ -236,7 +251,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
     assert_eq!(wire_calls.len(), if websocket { 0 } else { call_count });
     for (index, call) in wire_calls.iter().enumerate() {
         assert_eq!(call["call_id"], format!("plan-{index}"));
-        assert_eq!(call["name"], "update_plan");
+        assert_eq!(call["name"], "TodoWrite");
         assert_eq!(call["arguments"], arguments.to_string());
     }
     // Inspect the bounded wire copy before rebuilding an unbounded comparison below.
@@ -252,7 +267,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
     let mut truncated_arguments = 0;
     for (index, output) in wire_outputs.iter().enumerate() {
         assert_eq!(output["call_id"], format!("plan-{index}"));
-        assert_eq!(output["output"], "Plan updated");
+        assert_eq!(output["output"], TODO_WRITE_RESULT);
         let metadata = tool_call_metadata((*output).clone());
         let calls = metadata["executed_tool_calls"]
             .as_array()
@@ -263,7 +278,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
             assert_eq!(
                 metadata,
                 json!({
-                    "executed_tool_calls": [{"name": "update_plan", "arguments": arguments}],
+                    "executed_tool_calls": [{"name": "TodoWrite", "arguments": arguments}],
                     "tool_calls_complete": true,
                 })
             );
@@ -278,7 +293,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
                 metadata,
                 json!({
                     "executed_tool_calls": [{
-                        "name": "update_plan",
+                        "name": "TodoWrite",
                         "arguments": {"_codex_executed_tool_call_truncated": {
                             "original_bytes": argument_bytes,
                             "max_bytes": max_bytes,
@@ -325,7 +340,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
             .expect("WebSocket continuation input");
         assert_eq!(delta.len(), 1);
         assert_eq!(delta[0]["call_id"], "plan-next");
-        assert_eq!(delta[0]["output"], "Plan updated");
+        assert_eq!(delta[0]["output"], TODO_WRITE_RESULT);
         assert_eq!(
             tool_call_metadata(delta[0].clone()),
             tool_call_metadata((*outputs[call_count]).clone())
@@ -359,8 +374,8 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
         }
     });
     let test = builder.build_with_auto_env(&server).await?;
-    let seed_arguments = json!({"plan": [{"step": "read", "status": "in_progress"}]});
-    let arguments = json!({"plan": [{"step": "read", "status": "completed"}]});
+    let seed_arguments = todo_write_arguments("read", "in_progress");
+    let arguments = todo_write_arguments("read", "completed");
     let summary = "The prior call finished.";
     let compact_output = match remote_compaction {
         RemoteCompactionSupport::Unsupported => ev_assistant_message("summary", summary),
@@ -373,7 +388,7 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
         &server,
         vec![
             sse(vec![
-                ev_function_call("shared", "update_plan", &seed_arguments.to_string()),
+                ev_function_call("shared", "TodoWrite", &seed_arguments.to_string()),
                 ev_completed("seed-call-response"),
             ]),
             sse(vec![
@@ -382,7 +397,7 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
             ]),
             sse(vec![compact_output, ev_completed("compact-response")]),
             sse(vec![
-                ev_function_call("shared", "update_plan", &arguments.to_string()),
+                ev_function_call("shared", "TodoWrite", &arguments.to_string()),
                 ev_completed("reused-response"),
             ]),
             sse(vec![ev_completed("done")]),
@@ -399,11 +414,11 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
         .iter()
         .find(|item| item["type"] == "function_call_output" && item["call_id"] == "shared")
         .expect("direct output before compaction");
-    assert_eq!(seed_output["output"], "Plan updated");
+    assert_eq!(seed_output["output"], TODO_WRITE_RESULT);
     assert_eq!(
         tool_call_metadata(seed_output.clone()),
         json!({
-            "executed_tool_calls": [{"name": "update_plan", "arguments": seed_arguments}],
+            "executed_tool_calls": [{"name": "TodoWrite", "arguments": seed_arguments}],
             "tool_calls_complete": true,
         }),
     );
@@ -489,7 +504,7 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
             .all(|item| item["call_id"] != "shared")
     );
     let output = requests[4].function_call_output("shared");
-    assert_eq!(output["output"], "Plan updated");
+    assert_eq!(output["output"], TODO_WRITE_RESULT);
     let captured = test.codex.conversation_history_snapshot().await;
     let captured = serde_json::to_value(captured.items().collect::<Vec<_>>())?;
     let captured_output = captured
@@ -502,7 +517,7 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
         tool_call_metadata(captured_output.clone()),
         if metadata_enabled {
             json!({
-                "executed_tool_calls": [{"name": "update_plan", "arguments": arguments}],
+                "executed_tool_calls": [{"name": "TodoWrite", "arguments": arguments}],
                 "tool_calls_complete": true,
             })
         } else {
@@ -532,14 +547,12 @@ async fn direct_function_and_tool_search_mark_complete_attempts(
         }
     });
     let test = builder.build_with_auto_env(&server).await?;
-    let valid_arguments = json!({"plan": [{"step": "read", "status": "in_progress"}]});
+    let valid_arguments = todo_write_arguments("read", "in_progress");
     let malformed_arguments = "{malformed";
     let search_arguments = json!({"query": "nonexistent-completeness-proof-tool", "limit": null});
     // These calls exceed the old request budget but stay below Direct's retained-history limit.
-    let budget_arguments =
-        json!({"plan": [{"step": "x".repeat(7 * 1024), "status": "in_progress"}]});
-    let oversized_arguments =
-        json!({"plan": [{"step": "x".repeat(9 * 1024), "status": "in_progress"}]});
+    let budget_arguments = todo_write_arguments(&"x".repeat(7 * 1024), "in_progress");
+    let oversized_arguments = todo_write_arguments(&"x".repeat(9 * 1024), "in_progress");
     let budget_arguments_json = budget_arguments.to_string();
     assert!(budget_arguments_json.len() < 8 * 1024);
     if budget_calls > 0 {
@@ -550,20 +563,20 @@ async fn direct_function_and_tool_search_mark_complete_attempts(
     if budget_calls > 0 {
         events.push(ev_function_call(
             "plan-oversized",
-            "update_plan",
+            "TodoWrite",
             &oversized_arguments.to_string(),
         ));
     }
     for index in 0..budget_calls {
         events.push(ev_function_call(
             &format!("plan-budget-{index}"),
-            "update_plan",
+            "TodoWrite",
             &budget_arguments_json,
         ));
     }
     events.extend([
-        ev_function_call("plan-valid", "update_plan", &valid_arguments.to_string()),
-        ev_function_call("plan-malformed", "update_plan", malformed_arguments),
+        ev_function_call("plan-valid", "TodoWrite", &valid_arguments.to_string()),
+        ev_function_call("plan-malformed", "TodoWrite", malformed_arguments),
         ev_tool_search_call("search", &search_arguments),
         ev_completed("resp-1"),
     ]);
@@ -591,19 +604,21 @@ async fn direct_function_and_tool_search_mark_complete_attempts(
     let valid_output = request.function_call_output("plan-valid");
     let malformed_output = request.function_call_output("plan-malformed");
     let search_output = request.tool_search_output("search");
-    assert_eq!(valid_output["output"], json!("Plan updated"));
+    assert_eq!(valid_output["output"], json!(TODO_WRITE_RESULT));
     assert!(
         malformed_output["output"]
             .as_str()
             .expect("parse error output")
-            .starts_with("failed to parse function arguments:"),
+            .starts_with(
+                "<tool_use_error>InputValidationError: TodoWrite failed due to the following issue:"
+            ),
     );
     assert_eq!(search_output["execution"], json!("client"));
 
     let mut metadata_bytes = 0;
     for (output, name, arguments) in [
-        (valid_output, "update_plan", valid_arguments),
-        (malformed_output, "update_plan", json!(malformed_arguments)),
+        (valid_output, "TodoWrite", valid_arguments),
+        (malformed_output, "TodoWrite", json!(malformed_arguments)),
         (
             search_output,
             "tool_search",
@@ -624,26 +639,26 @@ async fn direct_function_and_tool_search_mark_complete_attempts(
     }
     if budget_calls > 0 {
         let output = request.function_call_output("plan-oversized");
-        assert_eq!(output["output"], json!("Plan updated"));
+        assert_eq!(output["output"], json!(TODO_WRITE_RESULT));
         let metadata = tool_call_metadata(output);
         metadata_bytes += serde_json::to_vec(&metadata)?.len();
         assert_eq!(
             metadata,
             json!({
-                "executed_tool_calls": [{"name": "update_plan", "arguments": oversized_arguments}],
+                "executed_tool_calls": [{"name": "TodoWrite", "arguments": oversized_arguments}],
                 "tool_calls_complete": true,
             }),
         );
     }
     for index in 0..budget_calls {
         let output = request.function_call_output(&format!("plan-budget-{index}"));
-        assert_eq!(output["output"], json!("Plan updated"));
+        assert_eq!(output["output"], json!(TODO_WRITE_RESULT));
         let metadata = tool_call_metadata(output);
         metadata_bytes += serde_json::to_vec(&metadata)?.len();
         assert_eq!(
             metadata,
             json!({
-                "executed_tool_calls": [{"name": "update_plan", "arguments": budget_arguments}],
+                "executed_tool_calls": [{"name": "TodoWrite", "arguments": budget_arguments}],
                 "tool_calls_complete": true,
             })
         );

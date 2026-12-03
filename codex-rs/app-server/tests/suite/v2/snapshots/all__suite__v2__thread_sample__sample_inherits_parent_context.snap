@@ -16,25 +16,36 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=ba5ddd25650ac9fa):
-        - namespace/functions; hash=5fbfd3cadf9e76ac
-          - function/exec_command
+00:additional_tools/developer (2; hash=7c57a638b79f1d4e):
+        - namespace/functions; hash=e12f8aebdcad1461
+          - function/Monitor
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
           - function/request_permissions
-          - function/view_image
+          - function/CronCreate
+          - function/CronList
+          - function/CronDelete
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
           - function/get_goal
           - function/create_goal
           - function/update_goal
+          - function/WebSearch
           - function/parent_tool
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=c826e5b07fd2820f
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
           - function/send_input
-          - function/spawn_agent
           - function/wait_agent
-        - namespace/web: Tools in the web namespace.; hash=0037b1ed8d50fab5
-          - function/run
 01:message/developer:
     Retain these base instructions.
 02:message/developer[4]:
@@ -77,25 +88,36 @@ Settings:
 ## Window 2 (after request 2: input repeated)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (3; hash=ba5ddd25650ac9fa):
-        - namespace/functions; hash=5fbfd3cadf9e76ac
-          - function/exec_command
+00:additional_tools/developer (2; hash=7c57a638b79f1d4e):
+        - namespace/functions; hash=e12f8aebdcad1461
+          - function/Monitor
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
           - function/request_permissions
-          - function/view_image
+          - function/CronCreate
+          - function/CronList
+          - function/CronDelete
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
           - function/get_goal
           - function/create_goal
           - function/update_goal
+          - function/WebSearch
           - function/parent_tool
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=c826e5b07fd2820f
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
           - function/send_input
-          - function/spawn_agent
           - function/wait_agent
-        - namespace/web: Tools in the web namespace.; hash=0037b1ed8d50fab5
-          - function/run
 01:message/developer:
     Retain these base instructions.
 02:message/developer[4]:
@@ -137,25 +159,36 @@ Settings: same as window 1
 ## Window 3 (after request 3: input repeated)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (3; hash=ba5ddd25650ac9fa):
-        - namespace/functions; hash=5fbfd3cadf9e76ac
-          - function/exec_command
+00:additional_tools/developer (2; hash=7c57a638b79f1d4e):
+        - namespace/functions; hash=e12f8aebdcad1461
+          - function/Monitor
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
           - function/request_permissions
-          - function/view_image
+          - function/CronCreate
+          - function/CronList
+          - function/CronDelete
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
           - function/get_goal
           - function/create_goal
           - function/update_goal
+          - function/WebSearch
           - function/parent_tool
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=c826e5b07fd2820f
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
           - function/send_input
-          - function/spawn_agent
           - function/wait_agent
-        - namespace/web: Tools in the web namespace.; hash=0037b1ed8d50fab5
-          - function/run
 01:message/developer:
     Retain these base instructions.
 02:message/developer[4]:

@@ -4,9 +4,9 @@ Going back to an earlier prompt (Esc, then Esc to pick one, Enter) used to chang
 conversation only: the files stayed as the turns taken away had left them. Now the files can
 go back too.
 
-- Whenever an edit is applied (`apply_patch`, also when typed in the shell, and the Claude
-  tool set's `Write` and `Edit`), what it replaced is kept: for each file, its text before
-  the turn's first edit of it, or that the file did not exist. One checkpoint a turn, in
+- Whenever an edit is applied (`Write` and `Edit`, and `apply_patch` typed in the shell),
+  what it replaced is kept: for each file, its text before the turn's first edit of it, or
+  that the file did not exist. One checkpoint a turn, in
   `$CODEX_HOME/file-history/<thread>/<turn>.json`, readable by the user alone.
 - On a rewind, if the turns taken away changed files that still differ from what they held,
   a list asks what to put back: **Restore code and conversation**, **Restore conversation**

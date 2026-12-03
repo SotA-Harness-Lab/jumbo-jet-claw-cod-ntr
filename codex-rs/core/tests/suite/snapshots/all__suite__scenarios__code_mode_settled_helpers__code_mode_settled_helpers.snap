@@ -6,20 +6,20 @@ Scenario: Settlement helpers deliver fulfilled and rejected records with input i
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=e43eac769da0e93e):
-        - namespace/functions; hash=81846de5bc4e7474
+00:additional_tools/developer (3; hash=676c32263fe2e162):
+        - namespace/functions; hash=5848f8b1e414d119
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
+          - function/AskUserQuestion
+          - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=2c8d6295978dbe63
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>

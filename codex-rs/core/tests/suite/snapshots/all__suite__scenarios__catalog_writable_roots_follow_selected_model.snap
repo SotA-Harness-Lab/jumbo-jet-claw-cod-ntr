@@ -15,17 +15,25 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (2; hash=ba09b4f2f05f1575):
-        - namespace/functions; hash=3fd5e7004553e7b9
-          - function/exec_command
+00:additional_tools/developer (2; hash=1d3173bbe8cd7f83):
+        - namespace/functions; hash=7e524fecbce6a0fa
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - function/view_image
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=c826e5b07fd2820f
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
           - function/send_input
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     Help with the workspace.
@@ -52,17 +60,25 @@ Settings:
 Settings: relative to window 1
   model: "catalog-writable-roots-b"
 -- request 2 (request) --
-00:additional_tools/developer (2; hash=ba09b4f2f05f1575):
-        - namespace/functions; hash=3fd5e7004553e7b9
-          - function/exec_command
+00:additional_tools/developer (2; hash=1d3173bbe8cd7f83):
+        - namespace/functions; hash=7e524fecbce6a0fa
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - function/view_image
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=c826e5b07fd2820f
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
           - function/send_input
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     Help with the workspace.

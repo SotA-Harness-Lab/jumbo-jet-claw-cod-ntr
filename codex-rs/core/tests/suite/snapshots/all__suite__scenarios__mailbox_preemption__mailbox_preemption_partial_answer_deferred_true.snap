@@ -17,7 +17,7 @@ Scenario: Worker messages arrive during a response. Deferred mailbox preemption 
 -- request 2 (request) --
 04:message/assistant:
     I will update the plan.
-05:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Reply to the user"}]}
-06:function_call_output:Plan updated
+05:function_call/TodoWrite:{"todos":[{"activeForm":"Replying to the user","content":"Reply to the user","status":"in_progress"}]}
+06:function_call_output:Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable
 07:agent_message
 08:agent_message

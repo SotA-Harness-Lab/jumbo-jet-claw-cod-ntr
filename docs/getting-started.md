@@ -70,7 +70,7 @@ a few questions, in this order when they apply:
    [Project trust](./sandbox.md#project-trust).
 
 Your Claude Code configuration needs no step at all: when `~/.claude` or the project's `.claude`
-exist, they are read. To start once without any of it, run `CCN_CLAUDE_COMPAT=0 jjcn`.
+exist, they are read.
 
 ## The background server
 
@@ -136,8 +136,8 @@ modes at a glance; [Sandbox](./sandbox.md) and [Command rules](./execpolicy.md) 
 full.
 
 If you use Claude Code's hooks or permission rules, they take part here: a `PreToolUse` hook may
-allow a tool call, ask about it or block it, and the Bash rules of `~/.claude/settings.json` become
-command rules. See [Claude Code compatibility](./claude-compat.md#hooks).
+allow a tool call, ask about it or block it, and the `permissions` rules of Claude Code's settings
+files are checked before each tool call. See [Claude Code compatibility](./claude-compat.md#hooks).
 
 ### Files, images and shell commands
 
@@ -240,22 +240,36 @@ Press `?` in an empty input box for the list as it is on your machine.
 
 ## Claude Code's tool set
 
-By default the model works with Codex's tools, and your Claude Code configuration is fitted to
-them. jjcn can instead offer the model Claude Code's own tools (`Bash`, `Read`, `Write`, `Edit`,
-`Glob`, `Grep`, `WebFetch`, `WebSearch`, `TodoWrite`, `AskUserQuestion`, `Agent` and `Skill`).
+The model works with Claude Code's tools: `Bash`, `Read`, `Write`, `Edit`, `NotebookEdit`, `Glob`,
+`Grep`, `WebFetch`, `WebSearch`, `TodoWrite`, `AskUserQuestion`, `Agent`, `Skill` and `LSP`.
 Permission rules such as `Read(...)` and `Edit(...)`, the `tools` of subagents and the matchers of
-hooks then match as they do in Claude Code.
+hooks match as they do in Claude Code.
 
-It is off by default. To turn it on, create `~/.codex/ccn-config.toml` with:
+The tools are a layer over Codex: a command that `Bash` runs goes through Codex's sandbox,
+approvals and command rules, and an edit by `Write` or `Edit` is applied and shown as Codex applies
+a patch. The model also has the Codex tools that Claude Code has no counterpart for, such as the
+tools for goals and memories and the MCP tools.
 
-```toml
-[claude]
-tools = true
-```
+`Bash` has three parameters that Claude Code's tool does not have:
 
-The file is read at the start of a session. `CCN_CLAUDE_COMPAT=0` turns the tool set off again,
-together with the rest of the compatibility. What each tool does and where it differs from Claude
-Code is in [Claude tool set](./claude-compat.md#claude-tool-set).
+- `interactive: true` starts the command in a terminal that stays open, for a program that reads
+  input while it runs (a REPL, a debugger, a command that asks a question). The call returns
+  after about a second with the command's ID and the output so far. The model types into the
+  program with `write_stdin`.
+- `prefix_rule` proposes the leading words of a command as a
+  [command rule](./execpolicy.md), so that later commands that start with them need no approval.
+- `additional_permissions` asks for file or network access beyond the sandbox's while the
+  command stays sandboxed. It is offered only where `features.exec_permission_approvals` is on.
+
+A `Bash` command that is an `apply_patch` heredoc is not run as a command. jjcn applies it as a
+patch, with the approval and the diff of an edit.
+
+A turn without a shell is not offered the tools that need one (`Glob`, `Grep`, `WebFetch`).
+A thread that jjcn starts with every tool switched off, such as the one that writes a recap
+or a title, is offered none of these tools.
+
+What each tool does and where it differs from Claude Code is in
+[Claude tool set](./claude-compat.md#claude-tool-set).
 
 ## The command line
 
@@ -332,9 +346,8 @@ Claude Code's files are read where they are and never copied: `~/.claude/` (or t
 `CLAUDE_CONFIG_DIR` names), `~/.claude.json`, and in a project `CLAUDE.md`, `.claude/` and
 `.mcp.json`. [What is read](./claude-compat.md#what-is-read) lists each file and what it becomes.
 
-Environment variables of jjcn's own start with `CCN_`: `CCN_CLAUDE_COMPAT=0` turns the Claude Code
-compatibility off, and `CCN_LANGUAGE` sets the interface's language (English or `zh-CN`), as does
-`[ui] language` in `ccn-config.toml`.
+Environment variables of jjcn's own start with `CCN_`: `CCN_LANGUAGE` sets the interface's language
+(English or `zh-CN`), as does `[ui] language` in `ccn-config.toml`.
 
 ## Where to go next
 

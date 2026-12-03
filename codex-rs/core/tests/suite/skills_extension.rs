@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -272,12 +272,14 @@ impl SkillProvider for CatalogSkillProvider {
     }
 }
 
+// The skills list gets 5% of the context window: these windows give budgets of 2,000, 240,
+// 40, 40, 40 and 120 tokens.
 const FULL_CATALOG_CONTEXT_WINDOW: i64 = 40_000;
-const SHORTENING_CONTEXT_WINDOW: i64 = 12_000;
-const EXECUTOR_OMITTING_CONTEXT_WINDOW: i64 = 2_000;
-const HOST_OMITTING_CONTEXT_WINDOW: i64 = 2_000;
-const MIXED_EXECUTOR_OMITTING_CONTEXT_WINDOW: i64 = 2_000;
-const MIXED_HOST_OMITTING_CONTEXT_WINDOW: i64 = 6_000;
+const SHORTENING_CONTEXT_WINDOW: i64 = 4_800;
+const EXECUTOR_OMITTING_CONTEXT_WINDOW: i64 = 800;
+const HOST_OMITTING_CONTEXT_WINDOW: i64 = 800;
+const MIXED_EXECUTOR_OMITTING_CONTEXT_WINDOW: i64 = 800;
+const MIXED_HOST_OMITTING_CONTEXT_WINDOW: i64 = 2_400;
 const HOST_CATALOG: [(&str, &str); 4] = [
     (
         "host-alpha",
@@ -2526,18 +2528,13 @@ async fn executor_skill_invocation_is_environment_scoped_and_deduplicated() -> R
     } else {
         format!("cat {}", skill_path.display())
     };
-    let command = json!({
-        "cmd": read_command,
-        "login": false,
-    })
-    .to_string();
     let response = responses::mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                responses::ev_function_call("executor-skill-first", "exec_command", &command),
-                responses::ev_function_call("executor-skill-again", "exec_command", &command),
+                responses::ev_bash_call("executor-skill-first", &read_command),
+                responses::ev_bash_call("executor-skill-again", &read_command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
@@ -2723,13 +2720,16 @@ async fn assert_catalog_model_switch(max_context_tokens: Option<usize>) -> Resul
         vec![
             sse(vec![
                 ev_response_created("resp-a"),
-                responses::ev_function_call(
+                responses::ev_claude_tool_call(
                     "plan",
-                    "update_plan",
+                    "TodoWrite",
                     &json!({
-                        "plan": [{"step": "Inspect skills", "status": "completed"}]
-                    })
-                    .to_string(),
+                        "todos": [{
+                            "content": "Inspect skills",
+                            "status": "completed",
+                            "activeForm": "Inspecting skills",
+                        }]
+                    }),
                 ),
                 ev_completed("resp-a"),
             ]),
@@ -2819,10 +2819,17 @@ async fn assert_catalog_model_switch(max_context_tokens: Option<usize>) -> Resul
                 .into_iter()
                 .find(|model| model.slug == "gpt-5.5")
                 .expect("gpt-5.5");
+            // The default budget is 5% of the resolved window: 200 and 8,000 tokens. A
+            // configured budget does not follow the window, and needs room in the smaller one.
+            let (window_a, window_b) = if max_context_tokens.is_some() {
+                (10_000, 400_000)
+            } else {
+                (4_000, 160_000)
+            };
             config.model_catalog = Some(ModelsResponse {
                 models: [
-                    (MODEL_A, Some(10_000), None, false),
-                    (MODEL_B, None, Some(400_000), true),
+                    (MODEL_A, Some(window_a), None, false),
+                    (MODEL_B, None, Some(window_b), true),
                 ]
                 .into_iter()
                 .map(|(slug, window, max_window, usage)| {
@@ -3162,7 +3169,7 @@ async fn production_turn_preserves_host_alias_root_order_across_turns() -> Resul
             let developer_text = request.message_input_texts("developer").join("\n");
             let alias_lines = developer_text
                 .lines()
-                .filter(|line| line.starts_with("- `r"))
+                .filter(|line| line.starts_with("- `r") && line.contains("` = `"))
                 .map(str::to_string)
                 .collect::<Vec<_>>();
             let skill_lines = developer_text
@@ -3630,6 +3637,10 @@ async fn production_turn_keeps_rebalanced_catalogs_stable_after_compaction_and_r
         })
         .with_config(|config| {
             configure_catalog_test(config);
+            // The budget that makes the cloud catalog give way to the executor's. It is set
+            // here, not left to the window's share, so that the window keeps its room
+            // before compaction.
+            config.skill_max_context_tokens = std::num::NonZeroUsize::new(240);
             config.cloud_skill_enabled = true;
             config.model_provider.name = "Skills compaction test".to_string();
             config.model_post_turn_compact_threshold_percent = 50;
@@ -3971,7 +3982,7 @@ async fn production_turn_preserves_empty_core_compatible_host_fragment() -> Resu
         "Host-only skill.",
     )];
     let (developer_texts, warning_messages) =
-        rendered_catalogs(&host_skills, &[], /*context_window*/ 1_000).await?;
+        rendered_catalogs(&host_skills, &[], /*context_window*/ 400).await?;
     let host_fragment = developer_texts
         .iter()
         .find(|text| text.contains("## Skills"))
@@ -4138,7 +4149,7 @@ async fn production_turn_fairly_shortens_extension_catalog_descriptions() -> Res
     let mut builder = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_model_info_override("gpt-5.5", |model_info| {
-            model_info.context_window = Some(100_000);
+            model_info.context_window = Some(40_000);
             model_info.max_context_window = None;
         })
         .with_config(|config| {

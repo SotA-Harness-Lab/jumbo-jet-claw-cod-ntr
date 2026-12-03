@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 #![allow(clippy::unwrap_used)]
 
 use std::collections::HashMap;
@@ -1115,6 +1120,50 @@ pub fn ev_apply_patch_exec_command_call_via_heredoc(call_id: &str, patch: &str) 
     let arguments = serde_json::to_string(&args).expect("serialize apply_patch arguments");
 
     ev_function_call(call_id, "exec_command", &arguments)
+}
+
+/// A `Bash` call that runs `command`.
+pub fn ev_bash_call(call_id: &str, command: &str) -> Value {
+    ev_bash_call_with_args(call_id, &serde_json::json!({ "command": command }))
+}
+
+/// A `Bash` call with the arguments given (`command`, `timeout`, `description`,
+/// `run_in_background`, `dangerouslyDisableSandbox`).
+pub fn ev_bash_call_with_args(call_id: &str, args: &serde_json::Value) -> Value {
+    ev_claude_tool_call(call_id, "Bash", args)
+}
+
+/// A `Write` call that creates or replaces the file at `file_path`, an absolute path.
+pub fn ev_write_call(call_id: &str, file_path: &str, content: &str) -> Value {
+    let args = serde_json::json!({ "file_path": file_path, "content": content });
+    ev_claude_tool_call(call_id, "Write", &args)
+}
+
+/// An `Edit` call that replaces `old_string` by `new_string` in the file at `file_path`, an
+/// absolute path. The file must have been read with `Read`, or written by `Write`, earlier in
+/// the session.
+pub fn ev_edit_call(call_id: &str, file_path: &str, old_string: &str, new_string: &str) -> Value {
+    let args = serde_json::json!({
+        "file_path": file_path,
+        "old_string": old_string,
+        "new_string": new_string,
+    });
+    ev_claude_tool_call(call_id, "Edit", &args)
+}
+
+/// A `Read` call for the file at `file_path`, an absolute path.
+pub fn ev_read_call(call_id: &str, file_path: &str) -> Value {
+    ev_claude_tool_call(
+        call_id,
+        "Read",
+        &serde_json::json!({ "file_path": file_path }),
+    )
+}
+
+/// A call of the Claude Code tool `name` with `args`.
+pub fn ev_claude_tool_call(call_id: &str, name: &str, args: &serde_json::Value) -> Value {
+    let arguments = serde_json::to_string(args).expect("serialize tool arguments");
+    ev_function_call(call_id, name, &arguments)
 }
 
 pub fn sse_failed(id: &str, code: &str, message: &str) -> String {

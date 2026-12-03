@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Managed unified-exec restrictions must retain approved, completion-only command execution.
 
 use anyhow::Context;
@@ -59,10 +64,9 @@ decision = "prompt"
         &server,
         responses::sse(vec![
             responses::ev_response_created("command"),
-            responses::ev_function_call(
+            responses::ev_bash_call_with_args(
                 call_id,
-                "exec_command",
-                &json!({"cmd": command, "timeout_ms": 10_000}).to_string(),
+                &json!({"command": command, "timeout": 10_000}),
             ),
             responses::ev_completed("command"),
         ]),
@@ -110,9 +114,9 @@ decision = "prompt"
         .context("model request must advertise tools")?
         .iter()
         .filter_map(|tool| tool["name"].as_str())
-        .filter(|name| matches!(*name, "exec_command" | "write_stdin"))
+        .filter(|name| matches!(*name, "Bash" | "exec_command" | "write_stdin"))
         .collect::<Vec<_>>();
-    assert_eq!(command_tools, vec!["exec_command"]);
+    assert_eq!(command_tools, vec!["Bash"]);
 
     app.send_response(
         request_id,
@@ -152,11 +156,9 @@ decision = "prompt"
         .single_request()
         .function_call_output_text(call_id)
         .context("model must receive command output")?;
-    assert!(output.contains("managed-exec-ok"), "{output}");
-    assert!(
-        !output.contains("Process running with session ID"),
-        "{output}"
-    );
+    // A command that ran to its end returns its output alone, with no note on a process
+    // left running.
+    assert_eq!(output.trim(), "managed-exec-ok");
     app.shutdown_gracefully().await?;
     Ok(())
 }

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use super::agent_control::HostRuntime;
 use super::agent_control::install_host_runtime;
 use anyhow::Result;
@@ -26,9 +31,9 @@ use codex_protocol::protocol::TokenUsage;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
-use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
@@ -51,8 +56,6 @@ use test_case::test_case;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
-
-const MULTI_AGENT_V2_NAMESPACE: &str = "collaboration";
 
 #[derive(Clone, Copy, Default)]
 enum HostAccountingBehavior {
@@ -227,7 +230,7 @@ async fn adds_weighted_initial_and_threshold_reminders(
 async fn invalid_provider_rollout_budget_units_fail_without_retry() -> Result<()> {
     use codex_history::RolloutItem;
     use codex_protocol::models::ResponseItem;
-    use core_test_support::responses::ev_apply_patch_custom_tool_call;
+    use core_test_support::responses::ev_bash_call;
 
     skip_if_no_network!(Ok(()));
 
@@ -238,10 +241,7 @@ async fn invalid_provider_rollout_budget_units_fail_without_retry() -> Result<()
         &server,
         vec![sse(vec![
             ev_response_created("invalid-units"),
-            ev_apply_patch_custom_tool_call(
-                "unbilled-patch",
-                "*** Begin Patch\n*** Add File: unbilled-tool-ran\n+unexpected\n*** End Patch",
-            ),
+            ev_bash_call("unbilled-command", "printf unexpected > unbilled-tool-ran"),
             completed,
         ])],
     )
@@ -287,8 +287,10 @@ async fn invalid_provider_rollout_budget_units_fail_without_retry() -> Result<()
     let history = test.codex.load_history(/*include_archived*/ false).await?;
     assert!(!history.items.iter().any(|item| matches!(item,
         RolloutItem::ResponseItem(envelope) if matches!(&envelope.item,
-            ResponseItem::CustomToolCall { call_id, .. }
-            | ResponseItem::CustomToolCallOutput { call_id, .. } if call_id == "unbilled-patch"
+            ResponseItem::FunctionCall { call_id, .. } if call_id == "unbilled-command"
+        ) || matches!(&envelope.item,
+            ResponseItem::FunctionCallOutput { call_id, .. }
+                if call_id.as_deref() == Some("unbilled-command")
         )
     )));
 
@@ -385,22 +387,18 @@ async fn subagent_usage_draws_from_the_shared_budget(host_accounting: bool) -> R
     const SPAWN_CALL_ID: &str = "spawn-budget-worker";
 
     let server = start_mock_server().await;
+    // A background agent: the root turn ends while the worker spends its own tokens.
     let spawn_args = json!({
-        "message": CHILD_PROMPT,
-        "task_name": "budget_worker",
-    })
-    .to_string();
+        "description": "budget worker",
+        "prompt": CHILD_PROMPT,
+        "run_in_background": true,
+    });
     mount_sse_once_match(
         &server,
         |request: &wiremock::Request| wire_request_contains(request, ROOT_PROMPT),
         sse(vec![
             ev_response_created("root-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed_with_tokens("root-1", /*total_tokens*/ 10),
         ]),
     )

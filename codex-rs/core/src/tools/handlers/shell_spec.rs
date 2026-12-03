@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; shared the
+// `environment_id` description and the Windows shell guidance with the Claude tools
 
 use super::unified_exec::ExecCommandHandlerOptions;
 use codex_tools::JsonSchema;
@@ -10,6 +11,11 @@ use codex_tools::ToolSpec;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
+
+/// Description of the `environment_id` parameter of a tool that runs in one of the turn's
+/// environments.
+pub(crate) const ENVIRONMENT_ID_PARAM_DESCRIPTION: &str =
+    "Environment id from <environment_context>. Omit to use the primary environment.";
 
 pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> ToolSpec {
     // WINDOWS-REMNANT
@@ -72,10 +78,7 @@ pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> To
     if options.include_environment_id {
         properties.insert(
             "environment_id".to_string(),
-            JsonSchema::string(Some(
-                "Environment id from <environment_context>. Omit to use the primary environment."
-                    .to_string(),
-            )),
+            JsonSchema::string(Some(ENVIRONMENT_ID_PARAM_DESCRIPTION.to_string())),
         );
     }
     properties.extend(create_approval_parameters(
@@ -280,6 +283,22 @@ fn create_approval_parameters(
     properties
 }
 
+/// The schema of a request for filesystem or network access with one command, described by
+/// `description`.
+pub(crate) fn additional_permissions_schema(description: &str) -> JsonSchema {
+    let mut schema = permission_profile_schema();
+    schema.description = Some(description.into());
+    schema
+}
+
+/// The schema of a rule the model proposes with a command: the command's leading words.
+pub(crate) fn prefix_rule_schema(description: &str) -> JsonSchema {
+    JsonSchema::array(
+        JsonSchema::string(/*description*/ None),
+        Some(description.to_string()),
+    )
+}
+
 fn permission_profile_schema() -> JsonSchema {
     let mut schema = JsonSchema::object(
         BTreeMap::from([
@@ -339,7 +358,7 @@ fn file_system_permissions_schema() -> JsonSchema {
     schema
 }
 
-fn windows_shell_guidance() -> &'static str {
+pub(crate) fn windows_shell_guidance() -> &'static str {
     codex_prompt_texts::text!("core/tools/handlers/shell_spec/windows_shell_guidance.md")
 }
 

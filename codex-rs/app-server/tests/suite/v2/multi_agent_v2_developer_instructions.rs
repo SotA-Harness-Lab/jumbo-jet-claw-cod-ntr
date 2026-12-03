@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
@@ -58,6 +58,9 @@ const CHILD_INSTRUCTIONS: &str = "child-only developer instructions";
 const ROLE_INSTRUCTIONS: &str = "configured role developer instructions";
 
 /// V2 fork modes, roles, and unset/blank overrides expose their agreed instruction precedence.
+///
+/// `Agent` starts a worker either with the parent's whole history (`subagent_type: "fork"`,
+/// which takes no role) or without any of it, as a configured role or the default one.
 #[test_case("no history"; "no history")]
 #[test_case("full history"; "full history")]
 #[test_case("configured role without instructions"; "configured role without instructions")]
@@ -65,27 +68,25 @@ const ROLE_INSTRUCTIONS: &str = "configured role developer instructions";
 #[test_case("blank override"; "blank override")]
 #[test_case("parent has no instructions"; "parent has no instructions")]
 #[test_case("explicit configured role"; "explicit configured role")]
-#[test_case("full history configured role"; "full history configured role")]
 #[test_case("implicit configured default"; "implicit configured default")]
 #[test_case("full fork skips default role"; "full fork skips default role")]
 #[tokio::test]
 async fn spawned_subagents_apply_configured_developer_instruction_precedence(
     case: &str,
 ) -> Result<()> {
-    let fork_turns = match case {
-        "no history" | "explicit configured role" | "implicit configured default" => Some("none"),
-        _ => None,
-    };
     let agent_type = match case {
-        "configured role without instructions"
-        | "explicit configured role"
-        | "full history configured role" => Some("custom"),
+        "configured role without instructions" | "explicit configured role" => Some("custom"),
         _ => None,
     };
+    let full_history = !matches!(
+        case,
+        "no history"
+            | "configured role without instructions"
+            | "explicit configured role"
+            | "implicit configured default"
+    );
     let configured_override = match case {
-        "unset override"
-        | "full history configured role"
-        | "configured role without instructions" => None,
+        "unset override" | "configured role without instructions" => None,
         "blank override" => Some("   "),
         "full history" => Some("  child-only developer instructions  "),
         _ => Some(CHILD_INSTRUCTIONS),
@@ -99,23 +100,17 @@ async fn spawned_subagents_apply_configured_developer_instruction_precedence(
         case,
         "configured role without instructions"
             | "explicit configured role"
-            | "full history configured role"
             | "implicit configured default"
             | "full fork skips default role"
     );
     let role_has_instructions = matches!(
         case,
-        "explicit configured role"
-            | "full history configured role"
-            | "implicit configured default"
-            | "full fork skips default role"
+        "explicit configured role" | "implicit configured default" | "full fork skips default role"
     );
     let expected = match case {
         "unset override" | "configured role without instructions" => Some(PARENT_INSTRUCTIONS),
         "blank override" => None,
-        "explicit configured role"
-        | "full history configured role"
-        | "implicit configured default" => Some(ROLE_INSTRUCTIONS),
+        "explicit configured role" | "implicit configured default" => Some(ROLE_INSTRUCTIONS),
         _ => Some(CHILD_INSTRUCTIONS),
     };
     const PARENT_PROMPT: &str = "spawn the instruction override worker";
@@ -123,12 +118,17 @@ async fn spawned_subagents_apply_configured_developer_instruction_precedence(
     const SPAWN_CALL_ID: &str = "spawn-instruction-override-worker";
 
     let server = responses::start_mock_server().await;
-    let mut spawn_args = json!({"message": CHILD_PROMPT, "task_name": "worker"});
-    if let Some(fork_turns) = fork_turns {
-        spawn_args["fork_turns"] = json!(fork_turns);
-    }
-    if let Some(agent_type) = agent_type {
-        spawn_args["agent_type"] = json!(agent_type);
+    // A background worker: the parent's turn goes on while the worker starts.
+    let mut spawn_args = json!({
+        "name": "worker",
+        "description": "Instruction override task",
+        "prompt": CHILD_PROMPT,
+        "run_in_background": true,
+    });
+    if full_history {
+        spawn_args["subagent_type"] = json!("fork");
+    } else if let Some(agent_type) = agent_type {
+        spawn_args["subagent_type"] = json!(agent_type);
     }
     let parent_request = responses::mount_sse_once_match(
         &server,
@@ -137,10 +137,9 @@ async fn spawned_subagents_apply_configured_developer_instruction_precedence(
         },
         responses::sse(vec![
             responses::ev_response_created("parent-spawn"),
-            responses::ev_function_call_with_namespace(
+            responses::ev_function_call(
                 SPAWN_CALL_ID,
-                NAMESPACE,
-                "spawn_agent",
+                "Agent",
                 &serde_json::to_string(&spawn_args)?,
             ),
             responses::ev_completed("parent-spawn"),
@@ -186,12 +185,7 @@ async fn spawned_subagents_apply_configured_developer_instruction_precedence(
             );
     }
     let codex_home = TempDir::new()?;
-    let configured_model = if case == "full history configured role" {
-        "gpt-5.5"
-    } else {
-        "gpt-5.4"
-    };
-    let mut config = MockResponsesConfig::new(&server.uri()).with_model(configured_model);
+    let mut config = MockResponsesConfig::new(&server.uri()).with_model("gpt-5.4");
     if role_has_instructions {
         config =
             config.with_root_config(&format!("developer_instructions = {ROLE_INSTRUCTIONS:?}"));
@@ -248,19 +242,6 @@ async fn spawned_subagents_apply_configured_developer_instruction_precedence(
         );
     }
     let child_texts = child_request.message_input_texts("developer");
-    if case == "full history configured role" {
-        assert_eq!(child_request.body_json()["model"], json!("gpt-5.5"));
-        assert!(
-            child_request.body_contains_text(PARENT_PROMPT),
-            "the child should inherit the parent's conversation history"
-        );
-        assert!(
-            child_texts
-                .iter()
-                .any(|text| text.contains("<model_switch>")),
-            "the child should preserve the parent's model context"
-        );
-    }
     let instruction_texts = child_texts
         .iter()
         .map(String::as_str)
@@ -273,9 +254,7 @@ async fn spawned_subagents_apply_configured_developer_instruction_precedence(
         .collect::<Vec<_>>();
     // Full forks retain the parent's instructions before appending child overrides.
     let mut expected_instruction_texts = Vec::new();
-    if fork_turns.is_none()
-        && let Some(parent) = parent
-    {
+    if full_history && let Some(parent) = parent {
         expected_instruction_texts.push(parent);
     }
     if case != "unset override"
@@ -343,13 +322,16 @@ async fn compacted_full_history_fork_applies_child_developer_instructions(
         |request: &wiremock::Request| String::from_utf8_lossy(&request.body).contains(SPAWN_PROMPT),
         responses::sse(vec![
             responses::ev_response_created("parent-spawn-after-compaction"),
-            responses::ev_function_call_with_namespace(
+            // A background fork: the worker starts with the parent's whole history.
+            responses::ev_function_call(
                 SPAWN_CALL_ID,
-                NAMESPACE,
-                "spawn_agent",
+                "Agent",
                 &serde_json::to_string(&json!({
-                    "message": CHILD_PROMPT,
-                    "task_name": "compacted_worker",
+                    "name": "compacted_worker",
+                    "description": "Inspect compacted history",
+                    "prompt": CHILD_PROMPT,
+                    "subagent_type": "fork",
+                    "run_in_background": true,
                 }))?,
             ),
             responses::ev_completed("parent-spawn-after-compaction"),
@@ -561,23 +543,24 @@ async fn cold_resume_preserves_effective_developer_instructions_for_worker(
     let has_shell_tool = |request: &responses::ResponsesRequest| {
         let body = request.body_json();
         let tools = body["tools"].as_array().expect("model-visible tools");
-        ["exec_command", "shell_command"].into_iter().any(|name| {
-            tools.iter().any(|tool| tool["name"] == name)
-                || responses::namespace_child_tool(&body, "functions", name).is_some()
-        })
+        tools.iter().any(|tool| tool["name"] == "Bash")
+            || responses::namespace_child_tool(&body, "functions", "Bash").is_some()
     };
 
     let server = responses::start_mock_server().await;
     let redirect_server = responses::start_mock_server().await;
     let redirect_base_url = format!("{}/v1", redirect_server.uri());
+    // A background worker without the parent's history; the parent waits for it with
+    // `wait_agent`.
     let mut spawn_args = json!({
-        "message": INITIAL_TASK,
-        "task_name": "worker",
-        "fork_turns": "none",
-        "reasoning_effort": "low",
+        "name": "worker",
+        "description": "Durable instruction task",
+        "prompt": INITIAL_TASK,
+        "effort": "low",
+        "run_in_background": true,
     });
     if let Some(agent_type) = agent_type.filter(|role| *role != "default") {
-        spawn_args["agent_type"] = json!(agent_type);
+        spawn_args["subagent_type"] = json!(agent_type);
     }
     let initial_parent_request = responses::mount_sse_once_match(
         &server,
@@ -586,10 +569,9 @@ async fn cold_resume_preserves_effective_developer_instructions_for_worker(
         },
         responses::sse(vec![
             responses::ev_response_created("initial-parent-spawn"),
-            responses::ev_function_call_with_namespace(
+            responses::ev_function_call(
                 SPAWN_CALL_ID,
-                NAMESPACE,
-                "spawn_agent",
+                "Agent",
                 &serde_json::to_string(&spawn_args)?,
             ),
             responses::ev_completed("initial-parent-spawn"),

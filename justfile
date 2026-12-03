@@ -88,13 +88,17 @@ install:
 # Run `cargo install --locked cargo-nextest` if you don't have it installed.
 # Prefer this for routine local runs. Workspace crate features are banned, so
 # there should be no need to add `--all-features`.
+#
+# The tests run with Claude Code's tool set and read Claude Code's configuration as the
+# program does, so they get an empty home directory and no auto memory: your own
+# `~/.claude` would otherwise change what they see.
 [unix]
 test *args:
-    CCN_LANGUAGE=en-US RUST_MIN_STACK={{ rust_min_stack }} NEXTEST_PROFILE=local cargo nextest run --no-fail-fast "$@"
+    CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" HOME="$(mktemp -d)" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CCN_LANGUAGE=en-US RUST_MIN_STACK={{ rust_min_stack }} NEXTEST_PROFILE=local cargo nextest run --no-fail-fast "$@"
 
 [windows]
 test *args:
-    $env:CCN_LANGUAGE = "en-US"; $env:RUST_MIN_STACK = "{{ rust_min_stack }}"; $env:NEXTEST_PROFILE = "local"; cargo nextest run --no-fail-fast @($args | Select-Object -Skip 1)
+    $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"; $env:CCN_LANGUAGE = "en-US"; $env:RUST_MIN_STACK = "{{ rust_min_stack }}"; $env:NEXTEST_PROFILE = "local"; cargo nextest run --no-fail-fast @($args | Select-Object -Skip 1)
 
 # Run from the repository root so scripts that resolve paths from `cwd` see
 # the same layout they use in GitHub Actions.

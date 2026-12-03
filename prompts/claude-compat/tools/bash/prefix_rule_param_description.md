@@ -1,0 +1,1 @@
+Reusable approval prefix for `command`, only with `dangerouslyDisableSandbox: true`: the leading words of the command, proposed as a rule so that later commands starting with them need no approval; for example ["git", "pull"].

@@ -16,15 +16,23 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=b3f9de88bb863770):
-        - namespace/functions; hash=ee349513b63bdca2
+00:additional_tools/developer (2; hash=702a8787ce0da5b2):
+        - namespace/functions; hash=1a1e1c8b0cd5c160
           - custom/exec
           - function/wait
-          - function/exec_command
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - custom/apply_patch
-          - function/view_image
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -49,15 +57,23 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 02)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=b3f9de88bb863770):
-        - namespace/functions; hash=ee349513b63bdca2
+00:additional_tools/developer (2; hash=702a8787ce0da5b2):
+        - namespace/functions; hash=1a1e1c8b0cd5c160
           - custom/exec
           - function/wait
-          - function/exec_command
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - custom/apply_patch
-          - function/view_image
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -84,17 +100,20 @@ Settings: same as window 1
 -- request 6 (turn) --
 10:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-11:additional_tools/developer (1; hash=845cf7662dc8512b):
-        - namespace/functions; hash=0c787fbffa4d7ddf
-          - function/update_plan
+11:additional_tools/developer (1; hash=7fd5daf006bab3cc):
+        - namespace/functions; hash=8221ff0848754532
+          - function/request_permissions
 12:message/developer:
     The following tools are no longer available. Do not call them:
-    - functions.exec_command
+    - functions.Bash
+    - functions.Glob
+    - functions.Grep
+    - functions.WebFetch
     - functions.write_stdin
 13:message/user:
     <ENVIRONMENT_CONTEXT>
 14:message/user:
-    Enable planning and remove shell tools after migration.
+    Enable permission requests and remove shell tools after migration.
 -- request 7 (turn) --
 15:message/user:
     Continue with the same tools.

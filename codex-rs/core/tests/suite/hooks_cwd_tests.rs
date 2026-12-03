@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 #![cfg(test)]
 
 //! Tool hooks report local command cwd and retain host cwd for remote commands.
@@ -9,17 +14,17 @@ use core_test_support::test_codex::local;
 use pretty_assertions::assert_eq;
 use test_case::test_case;
 
-#[test_case(None, "allow"; "default")]
-#[test_case(Some(""), "allow"; "empty")]
-#[test_case(Some("nested/../nested"), "allow"; "relative")]
-#[test_case(Some("absolute"), "allow"; "absolute")]
-#[test_case(Some("nested"), "json_deny"; "denied")]
-#[test_case(Some("nested"), "rewrite"; "rewritten")]
+/// Python for a hook script that has read its `payload`: the hook leaves alone the `cd` a test
+/// moves the session's shell with, so that it judges and records only the command under test.
+const IGNORE_CD: &str = "if payload.get('tool_input', {}).get('command', '').startswith('cd '):\n    raise SystemExit(0)\n";
+
+// `Bash` takes no working directory: a command runs where the last `cd` left the session.
+#[test_case(false, "allow"; "default")]
+#[test_case(true, "allow"; "carried")]
+#[test_case(true, "json_deny"; "denied")]
+#[test_case(true, "rewrite"; "rewritten")]
 #[tokio::test]
-async fn pre_tool_use_cwd_matches_execution(
-    workdir: Option<&str>,
-    mode: &'static str,
-) -> Result<()> {
+async fn pre_tool_use_cwd_matches_execution(nested_cwd: bool, mode: &'static str) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     let test = test_codex()
@@ -40,18 +45,25 @@ async fn pre_tool_use_cwd_matches_execution(
                 .expect("read hook script")
                 .replace(
                     "payload = json.load(sys.stdin)",
-                    "payload = json.load(sys.stdin)\npayload['process_cwd'] = str(Path.cwd())",
+                    &format!(
+                        "payload = json.load(sys.stdin)\n{IGNORE_CD}payload['process_cwd'] = str(Path.cwd())"
+                    ),
                 );
             fs::write(script_path, script).expect("record hook process cwd");
         })
         .with_config(trust_discovered_hooks)
         .build_with_remote_and_local_env(&server)
         .await?;
+    let remote = test.executor_environment().environment().is_remote();
+    if nested_cwd && remote {
+        // A remote executor's commands always start in the environment's directory.
+        return Ok(());
+    }
 
     // Hooks run on the host even when commands use the remote test executor.
     let local_hook_directory = TempDir::new()?;
     let mut environments = vec![test.executor_environment().selection().clone()];
-    let hook_cwd = if test.executor_environment().environment().is_remote() {
+    let hook_cwd = if remote {
         let cwd = AbsolutePathBuf::try_from(local_hook_directory.path())?;
         environments.push(local(cwd.clone()));
         cwd
@@ -82,42 +94,46 @@ async fn pre_tool_use_cwd_matches_execution(
                 .await?;
         }
     }
-    let mut args = json!({ "cmd": "cat cwd-marker.txt", "login": false });
-    if let Some(workdir) = workdir {
-        args["workdir"] = if workdir == "absolute" {
-            json!(nested.inferred_native_path_string())
-        } else {
-            json!(workdir)
-        };
-    }
     let call_id = "hook-cwd";
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &args.to_string()),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
+    let mut response_events = Vec::new();
+    if nested_cwd {
+        response_events.push(sse(vec![
+            ev_response_created("resp-0"),
+            ev_bash_call("enter-nested", "cd nested"),
+            ev_completed("resp-0"),
+        ]));
+    }
+    response_events.extend([
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_bash_call(call_id, "cat cwd-marker.txt"),
+            ev_completed("resp-1"),
+        ]),
+        sse(vec![
+            ev_response_created("resp-2"),
+            ev_assistant_message("msg-1", "done"),
+            ev_completed("resp-2"),
+        ]),
+    ]);
+    let responses = mount_sse_sequence(&server, response_events).await;
     test.submit_turn_with_environments(
-        "read the marker in the requested directory",
+        "read the marker in the current directory",
         Some(environments),
     )
     .await?;
 
     let inputs = read_pre_tool_use_hook_inputs(test.codex_home_path())?;
-    let expected_cwd = if workdir.is_none_or(str::is_empty) {
-        &root
+    let expected_cwd = if remote {
+        dunce::canonicalize(&hook_cwd)?
+            .to_string_lossy()
+            .into_owned()
+    } else if nested_cwd {
+        // The directory `cd` reported, with symbolic links resolved.
+        dunce::canonicalize(nested.to_abs_path()?.as_path())?
+            .to_string_lossy()
+            .into_owned()
     } else {
-        &nested
+        root.inferred_native_path_string()
     };
     assert_eq!(
         inputs
@@ -129,25 +145,24 @@ async fn pre_tool_use_cwd_matches_execution(
             }))
             .collect::<Vec<_>>(),
         vec![json!({
-            "cwd": if test.executor_environment().environment().is_remote() {
-                dunce::canonicalize(&hook_cwd)?.to_string_lossy().into_owned()
-            } else {
-                expected_cwd.inferred_native_path_string()
-            },
+            "cwd": expected_cwd,
             "process_cwd": dunce::canonicalize(&hook_cwd)?.to_string_lossy(),
             "tool_input": { "command": "cat cwd-marker.txt" },
         })],
     );
     let requests = responses.requests();
-    let output = requests[1].function_call_output(call_id);
+    let output = requests
+        .last()
+        .context("final model request")?
+        .function_call_output(call_id);
     let output = output["output"].as_str().context("command output")?;
     if mode == "json_deny" {
         assert!(output.contains("Command blocked by PreToolUse hook: blocked by cwd hook"));
     } else {
-        let marker = if expected_cwd == &root {
-            "root-marker"
-        } else {
+        let marker = if nested_cwd {
             "nested-marker"
+        } else {
+            "root-marker"
         };
         let filename = if mode == "rewrite" {
             "rewritten-marker.txt"
@@ -163,7 +178,9 @@ async fn pre_tool_use_cwd_matches_execution(
 #[tracing_test::traced_test]
 async fn invalid_execution_cwd_records_failure_without_running_hooks() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    for (field, value) in [("environment_id", "missing-environment"), ("workdir", "\0")] {
+    // `Bash` takes no working directory, so the environment is the only part of where a
+    // command runs that a call can get wrong.
+    for (field, value) in [("environment_id", "missing-environment")] {
         let server = start_mock_server().await;
         let mut builder = test_codex()
             .with_pre_build_hook(|home| {
@@ -172,13 +189,13 @@ async fn invalid_execution_cwd_records_failure_without_running_hooks() -> Result
             })
             .with_config(trust_discovered_hooks);
         let test = builder.build_with_auto_env(&server).await?;
-        let args = json!({ "cmd": "git version", field: value });
+        let args = json!({ "command": "git version", field: value });
         let responses = mount_sse_sequence(
             &server,
             vec![
                 sse(vec![
                     ev_response_created("resp-1"),
-                    ev_function_call(field, "exec_command", &args.to_string()),
+                    ev_bash_call_with_args(field, &args),
                     ev_completed("resp-1"),
                 ]),
                 sse(vec![
@@ -214,16 +231,14 @@ async fn invalid_execution_cwd_records_failure_without_running_hooks() -> Result
     Ok(())
 }
 
-#[test_case(None, "allow"; "default")]
-#[test_case(Some(""), "allow"; "empty")]
-#[test_case(Some("nested/../nested"), "allow"; "relative")]
-#[test_case(Some("absolute"), "allow"; "absolute")]
-#[test_case(Some("nested"), "deny"; "permission_denied")]
-#[test_case(Some("nested"), "rewrite"; "rewritten")]
-#[test_case(Some("nested"), "delayed"; "completion_in_another_turn")]
-#[test_case(Some("nested"), "stdin"; "stdin_approval_in_another_turn")]
+#[test_case(false, "allow"; "default")]
+#[test_case(true, "allow"; "carried")]
+#[test_case(true, "deny"; "permission_denied")]
+#[test_case(true, "rewrite"; "rewritten")]
+#[test_case(true, "delayed"; "completion_in_another_turn")]
+#[test_case(true, "stdin"; "stdin_approval_in_another_turn")]
 #[tokio::test]
-async fn command_hooks_keep_execution_cwd(workdir: Option<&str>, mode: &'static str) -> Result<()> {
+async fn command_hooks_keep_execution_cwd(nested_cwd: bool, mode: &'static str) -> Result<()> {
     use codex_protocol::protocol::TurnEnvironmentRequests;
 
     skip_if_no_network!(Ok(()));
@@ -234,16 +249,24 @@ async fn command_hooks_keep_execution_cwd(workdir: Option<&str>, mode: &'static 
     let server = start_mock_server().await;
     let test = test_codex()
         .with_pre_build_hook(move |home| {
+            // The `cd` that moves the session's shell is not under test: the hook lets it
+            // through without recording it.
             let script = format!(
                 r#"import json
 from pathlib import Path
 import sys
 
 payload = json.load(sys.stdin)
+event = payload['hook_event_name']
+if payload.get('tool_input', {{}}).get('command', '').startswith('cd '):
+    if event == 'PermissionRequest':
+        print(json.dumps({{'hookSpecificOutput': {{'hookEventName': event, 'decision': {{
+            'behavior': 'allow'
+        }}}}}}))
+    raise SystemExit(0)
 payload['process_cwd'] = str(Path.cwd())
 with Path({log_path:?}).open('a', encoding='utf-8') as log:
     log.write(json.dumps(payload) + '\n')
-event = payload['hook_event_name']
 if event == 'PermissionRequest':
     print(json.dumps({{'hookSpecificOutput': {{'hookEventName': event, 'decision': {{
         'behavior': 'deny' if {mode:?} == 'deny' else 'allow', 'message': 'cwd test denied'
@@ -251,7 +274,9 @@ if event == 'PermissionRequest':
 elif event == 'PreToolUse' and {mode:?} == 'rewrite':
     print(json.dumps({{'hookSpecificOutput': {{'hookEventName': event,
         'permissionDecision': 'allow',
-        'updatedInput': {{'command': 'cat rewritten-marker.txt'}}
+        'updatedInput': {{
+            'command': 'cat rewritten-marker.txt', 'dangerouslyDisableSandbox': True
+        }}
     }}}}))
 "#,
                 log_path = home.join("tool_cwd_hook_log.jsonl").to_string_lossy()
@@ -281,10 +306,15 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
         })
         .build_with_remote_and_local_env(&server)
         .await?;
+    let remote = test.executor_environment().environment().is_remote();
+    if nested_cwd && remote {
+        // A remote executor's commands always start in the environment's directory.
+        return Ok(());
+    }
     // Remote command paths never replace the host cwd in hook input.
     let local_hook_directory = TempDir::new()?;
     let mut environments = vec![test.executor_environment().request()];
-    let hook_cwd = if test.executor_environment().environment().is_remote() {
+    let hook_cwd = if remote {
         let cwd = AbsolutePathBuf::try_from(local_hook_directory.path())?;
         environments.push(core_test_support::test_codex::local_request(cwd.clone()));
         cwd
@@ -332,26 +362,31 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
     } else {
         "cat cwd-marker.txt"
     };
-    // A cold remote shell can take more than a second to start, especially under Wine.
-    // Only the cross-turn cases intentionally return before the command completes.
-    let yield_time_ms = if later_turn { 1000 } else { 30000 };
-    let mut args = json!({"cmd": command, "login": false, "yield_time_ms": yield_time_ms,
-        "sandbox_permissions": "require_escalated"});
+    // Leaving the sandbox is what the approval is asked for. Only the cross-turn cases return
+    // before the command completes: one runs in the background, the other in a terminal that
+    // `write_stdin` types into.
+    let mut args = json!({"command": command, "dangerouslyDisableSandbox": true});
     if mode == "stdin" {
-        args["tty"] = json!(true);
+        args["interactive"] = json!(true);
+    } else if later_turn {
+        args["run_in_background"] = json!(true);
     }
-    if let Some(workdir) = workdir {
-        args["workdir"] = if workdir == "absolute" {
-            json!(nested.inferred_native_path_string())
-        } else {
-            json!(workdir)
-        };
-    }
+    // Process ids count up from 1000 in tests, and the `cd` before the command took the first.
+    let session_id = 1000 + i32::from(nested_cwd);
     let call_id = "command-cwd";
-    let mut response_events = vec![
+    let mut response_events = Vec::new();
+    if nested_cwd {
+        // `Bash` runs a command where the last `cd` left the session.
+        response_events.push(sse(vec![
+            ev_response_created("resp-0"),
+            ev_bash_call("enter-nested", "cd nested"),
+            ev_completed("resp-0"),
+        ]));
+    }
+    response_events.extend([
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &args.to_string()),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -359,7 +394,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
             ev_assistant_message("msg-1", "done"),
             ev_completed("resp-2"),
         ]),
-    ];
+    ]);
     if later_turn {
         response_events.extend([
             sse(vec![
@@ -368,7 +403,9 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
                     "poll-cwd",
                     "write_stdin",
                     &json!({
-                        "session_id": 1000, "chars": if mode == "stdin" { "go\n" } else { "" }, "yield_time_ms": 5000,
+                        "session_id": session_id,
+                        "chars": if mode == "stdin" { "go\n" } else { "" },
+                        "yield_time_ms": 5000,
                     })
                     .to_string(),
                 ),
@@ -412,31 +449,37 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
     })
     .await;
     let log_path = test.codex_home_path().join("tool_cwd_hook_log.jsonl");
-    let expected_cwd = if workdir.is_none_or(str::is_empty) {
-        &root
-    } else {
-        &nested
-    };
-    let mut post_process_cwd = dunce::canonicalize(&hook_cwd)?
+    let expected_cwd = if nested_cwd { &nested } else { &root };
+    let host_process_cwd = dunce::canonicalize(&hook_cwd)?
         .to_string_lossy()
         .into_owned();
-    let expected_hook_cwd = if test.executor_environment().environment().is_remote() {
-        post_process_cwd.clone()
+    let mut post_process_cwd = host_process_cwd.clone();
+    let expected_hook_cwd = if remote {
+        host_process_cwd.clone()
+    } else if nested_cwd {
+        // The directory `cd` reported, with symbolic links resolved.
+        dunce::canonicalize(nested.to_abs_path()?.as_path())?
+            .to_string_lossy()
+            .into_owned()
     } else {
-        expected_cwd.inferred_native_path_string()
+        root.inferred_native_path_string()
     };
     if later_turn {
-        let first_output = responses.requests()[1].function_call_output(call_id);
+        let first_output =
+            responses.requests()[usize::from(nested_cwd) + 1].function_call_output(call_id);
         assert!(
             first_output["output"]
                 .as_str()
                 .context("running command output")?
-                .contains("Process running with session ID 1000")
+                .contains(&format!(
+                    "Command running in background with ID: {session_id}"
+                ))
         );
+        // `Bash` reports the start of a background command to `PostToolUse` hooks.
         assert_eq!(
             fs::read_to_string(&log_path)?.lines().count(),
-            2,
-            "no post hook until completion"
+            3,
+            "only the start's hooks until completion"
         );
         if mode == "delayed" {
             test.fs()
@@ -449,7 +492,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
                 .await?;
         }
         environments[0].cwd = other.clone();
-        if !test.executor_environment().environment().is_remote() {
+        if !remote {
             post_process_cwd = dunce::canonicalize(other.to_abs_path()?.as_path())?
                 .to_string_lossy()
                 .into_owned();
@@ -482,36 +525,57 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
         .lines()
         .map(serde_json::from_str)
         .collect::<std::result::Result<_, _>>()?;
-    let executed_command = if mode == "rewrite" {
-        "cat rewritten-marker.txt"
+    // The input the command ran with: the call's own, or the one the hook put in its place.
+    let (executed_command, executed_input) = if mode == "rewrite" {
+        (
+            "cat rewritten-marker.txt",
+            json!({"command": "cat rewritten-marker.txt", "dangerouslyDisableSandbox": true}),
+        )
     } else {
-        command
+        (command, args.clone())
     };
-    let mut expected = vec![];
-    for (event, event_command) in [
-        ("PreToolUse", command),
-        ("PermissionRequest", executed_command),
-        ("PostToolUse", executed_command),
-    ] {
-        if mode == "deny" && event == "PostToolUse" {
-            continue;
-        }
-        if mode == "stdin" && event == "PostToolUse" {
-            expected.push(json!({
-                "event": "PermissionRequest", "tool_name": "write_stdin",
-                "cwd": expected_hook_cwd, "process_cwd": post_process_cwd,
-                "tool_input": {
-                    "session_id": 1000, "chars": "go\n", "parent_call_id": call_id,
-                    "approval_id": "poll-cwd", "environment_id": test.executor_environment().selection().environment_id,
-                    "cwd": expected_cwd, "tty": true, "sandbox_permissions": "require_escalated",
-                    "additional_permissions": null,
-                },
-            }));
-        }
+    let mut expected = vec![
+        json!({
+            "event": "PreToolUse", "tool_name": "Bash", "cwd": expected_hook_cwd,
+            "process_cwd": host_process_cwd, "tool_input": args,
+        }),
+        json!({
+            "event": "PermissionRequest", "tool_name": "Bash", "cwd": expected_hook_cwd,
+            "process_cwd": host_process_cwd, "tool_input": {"command": executed_command},
+        }),
+    ];
+    if mode != "deny" {
+        // The end of a command that ran to it, or the start of a background command.
         expected.push(json!({
-            "event": event, "tool_name": "Bash", "cwd": expected_hook_cwd,
-            "process_cwd": if event == "PostToolUse" { post_process_cwd.clone() } else { dunce::canonicalize(&hook_cwd)?.to_string_lossy().into_owned() },
-            "tool_input": {"command": event_command},
+            "event": "PostToolUse", "tool_name": "Bash", "cwd": expected_hook_cwd,
+            "process_cwd": host_process_cwd, "tool_input": executed_input,
+        }));
+    }
+    if mode == "stdin" {
+        // The directory the command runs in, as `cd` reported it.
+        let command_cwd = if nested_cwd {
+            codex_utils_path_uri::PathUri::from_host_native_path(dunce::canonicalize(
+                nested.to_abs_path()?.as_path(),
+            )?)?
+        } else {
+            root.clone()
+        };
+        expected.push(json!({
+            "event": "PermissionRequest", "tool_name": "write_stdin",
+            "cwd": expected_hook_cwd, "process_cwd": post_process_cwd,
+            "tool_input": {
+                "session_id": session_id, "chars": "go\n", "parent_call_id": call_id,
+                "approval_id": "poll-cwd", "environment_id": test.executor_environment().selection().environment_id,
+                "cwd": command_cwd, "tty": true, "sandbox_permissions": "require_escalated",
+                "additional_permissions": null,
+            },
+        }));
+    }
+    if later_turn {
+        // The end of the command, seen by `write_stdin` in the later turn.
+        expected.push(json!({
+            "event": "PostToolUse", "tool_name": "Bash", "cwd": expected_hook_cwd,
+            "process_cwd": post_process_cwd, "tool_input": {"command": command},
         }));
     }
     assert_eq!(
@@ -538,11 +602,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
         } else {
             "cwd-marker.txt"
         };
-        let marker = if workdir.is_none_or(str::is_empty) {
-            "root"
-        } else {
-            "nested"
-        };
+        let marker = if nested_cwd { "nested" } else { "root" };
         assert!(output.contains(&format!("{marker}:{filename}")), "{output}");
         assert_eq!(
             inputs.last().context("completion hook input")?["tool_use_id"],

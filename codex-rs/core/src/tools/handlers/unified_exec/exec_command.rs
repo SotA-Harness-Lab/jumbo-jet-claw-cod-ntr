@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; record where a
-// Claude Bash command ends up; run a Claude Bash command under zsh without `=` expansion
+// Claude Bash command ends up; run a Claude Bash command under zsh without `=` expansion;
+// give a caller the result as collected
 
 use std::sync::Arc;
 
@@ -137,6 +138,15 @@ impl ExecCommandHandler {
         &self,
         invocation: ToolInvocation,
     ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
+        self.run(invocation).await.map(boxed_tool_output)
+    }
+
+    /// Runs the command of `invocation` and returns its result as collected, for a caller
+    /// that renders it itself.
+    pub(crate) async fn run(
+        &self,
+        invocation: ToolInvocation,
+    ) -> Result<ExecCommandToolOutput, FunctionCallError> {
         let ToolInvocation {
             environments,
             session,
@@ -145,6 +155,7 @@ impl ExecCommandHandler {
             tracker,
             call_id,
             payload,
+            tool_name,
             ..
         } = invocation;
 
@@ -163,7 +174,8 @@ impl ExecCommandHandler {
             step_context.clone(),
             cancellation_token,
             call_id.clone(),
-        );
+        )
+        .with_tool_name(tool_name.clone());
         let turn_environment = selected_executor(&environments, &step_context.environments)?;
         let parsed =
             ParsedExecCommand::parse(&arguments, &session, &step_context, turn_environment)?;
@@ -197,7 +209,7 @@ impl ExecCommandHandler {
         )
         .await;
         if let Some(output) = intercepted_patch? {
-            return Ok(boxed_tool_output(ExecCommandToolOutput {
+            return Ok(ExecCommandToolOutput {
                 event_call_id: String::new(),
                 chunk_id: String::new(),
                 wall_time: std::time::Duration::ZERO,
@@ -212,7 +224,7 @@ impl ExecCommandHandler {
                 original_token_count: None,
                 hook_command: None,
                 tool_cwd: None,
-            }));
+            });
         }
 
         emit_unified_exec_tty_metric(&step_context.session_telemetry, prepared.tty);
@@ -243,7 +255,7 @@ impl ExecCommandHandler {
             None => manager.exec_command(request, &context).await,
         };
         match result {
-            Ok(response) => Ok(boxed_tool_output(response)),
+            Ok(response) => Ok(response),
             Err(UnifiedExecError::SandboxDenied {
                 output,
                 original_token_count,
@@ -253,7 +265,7 @@ impl ExecCommandHandler {
                 let output_text = output.aggregated_output.text;
                 let original_token_count =
                     original_token_count.unwrap_or_else(|| approx_token_count(&output_text));
-                Ok(boxed_tool_output(ExecCommandToolOutput {
+                Ok(ExecCommandToolOutput {
                     event_call_id: context.call_id.clone(),
                     chunk_id: generate_chunk_id(),
                     wall_time: output.duration,
@@ -270,10 +282,11 @@ impl ExecCommandHandler {
                     original_token_count: Some(original_token_count),
                     hook_command: Some(hook_command),
                     tool_cwd,
-                }))
+                })
             }
             Err(err) => {
-                let message = format!("exec_command failed: {err:?}");
+                // Names the tool the model called, which may be `Bash`.
+                let message = format!("{} failed: {err:?}", tool_name.name);
                 Err(FunctionCallError::RespondToModel(truncate_middle_chars(
                     &message,
                     EXEC_COMMAND_REJECTION_MAX_BYTES,

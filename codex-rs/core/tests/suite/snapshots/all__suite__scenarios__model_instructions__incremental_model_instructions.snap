@@ -15,20 +15,42 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=86ed27a8ce319b21):
-        - namespace/functions; hash=3fd5e7004553e7b9
-          - function/exec_command
+00:additional_tools/developer (2; hash=1234276464ea366b):
+        - namespace/functions; hash=b1a0f1e39c0c4290
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - function/view_image
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=d492855cc7064c73
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
           - function/send_input
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     Help the user complete their task.
+
+    ## The tools of this harness
+
+    The tools you can call are the ones offered with this turn. Where these instructions, or a file you read... among them, use the offered tool that does its work: [hash=eaa6d7ec10a63e2a]
+
+    - `apply_patch`: `Edit` changes part of a file and `Write` creates or replaces one. Never pass patch text to a shell command.
+    - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
+    - `update_plan`: `TodoWrite`.
+    - `view_image`: `Read`, which shows images too.
+    - `request_user_input`: `AskUserQuestion`.
+    - `spawn_agent`: `Agent`.
+
+    Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
+
 02:message/developer:
     <permissions instructions>
     Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
@@ -50,6 +72,20 @@ Settings:
     The following instructions replace the previous base instructions:
 
     Check your work before responding.
+
+    ## The tools of this harness
+
+    The tools you can call are the ones offered with this turn. Where these instructions, or a file you read... among them, use the offered tool that does its work: [hash=eaa6d7ec10a63e2a]
+
+    - `apply_patch`: `Edit` changes part of a file and `Write` creates or replaces one. Never pass patch text to a shell command.
+    - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
+    - `update_plan`: `TodoWrite`.
+    - `view_image`: `Read`, which shows images too.
+    - `request_user_input`: `AskUserQuestion`.
+    - `spawn_agent`: `Agent`.
+
+    Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
+
     </model_instructions>
 06:message/user:
     Continue with refreshed instructions.
@@ -62,20 +98,42 @@ Settings:
 ## Window 2 (after request 4: input diverged at item 01)
 Settings: same as window 1
 -- request 5 (turn) --
-00:additional_tools/developer (2; hash=86ed27a8ce319b21):
-        - namespace/functions; hash=3fd5e7004553e7b9
-          - function/exec_command
+00:additional_tools/developer (2; hash=1234276464ea366b):
+        - namespace/functions; hash=b1a0f1e39c0c4290
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - function/view_image
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=d492855cc7064c73
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
           - function/send_input
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     Check your work before responding.
+
+    ## The tools of this harness
+
+    The tools you can call are the ones offered with this turn. Where these instructions, or a file you read... among them, use the offered tool that does its work: [hash=eaa6d7ec10a63e2a]
+
+    - `apply_patch`: `Edit` changes part of a file and `Write` creates or replaces one. Never pass patch text to a shell command.
+    - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
+    - `update_plan`: `TodoWrite`.
+    - `view_image`: `Read`, which shows images too.
+    - `request_user_input`: `AskUserQuestion`.
+    - `spawn_agent`: `Agent`.
+
+    Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
+
 02:message/user:
     Begin work.
 03:message/user:

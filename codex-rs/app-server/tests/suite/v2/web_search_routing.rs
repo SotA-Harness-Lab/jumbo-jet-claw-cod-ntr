@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Standalone search uses the discovered workspace origin and cannot follow redirects.
 
 use std::time::Duration;
@@ -33,9 +38,11 @@ use wiremock::matchers::path;
 
 use super::super::https_mock::tls_listener;
 use super::super::memory_reset::init_state_db;
+use super::WEB_SEARCH_TOOL;
 use super::search_request;
 use super::wait_for_web_search_completed;
 use super::wait_for_web_search_started;
+use super::web_search_result_text;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 const SEARCH_PATH: &str = "/backend-api/codex/alpha/search";
@@ -117,14 +124,14 @@ async fn standalone_web_search_uses_workspace_routing(
         .await;
 
     let call_id = "routed-search";
+    let query = "workspace routing";
     let model_responses = vec![
         responses::sse(vec![
             responses::ev_response_created("resp-1"),
-            responses::ev_function_call_with_namespace(
+            responses::ev_function_call(
                 call_id,
-                "web",
-                "run",
-                &json!({"search_query": [{"q": "workspace routing"}]}).to_string(),
+                WEB_SEARCH_TOOL,
+                &json!({"query": query}).to_string(),
             ),
             responses::ev_completed("resp-1"),
         ]),
@@ -196,7 +203,7 @@ async fn standalone_web_search_uses_workspace_routing(
         if routing_override.is_some() {
             assert_eq!(
                 requests[1].function_call_output(call_id)["output"],
-                json!([{"type": "input_text", "text": "Routed search result"}])
+                json!(web_search_result_text(query, "Routed search result"))
             );
         } else {
             let error = requests[1]

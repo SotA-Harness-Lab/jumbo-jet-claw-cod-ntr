@@ -1,0 +1,1 @@
+Set to true to run this command in a terminal that stays open for input, for a program that reads input while it runs (a REPL, a debugger, a command that asks a question). The call returns after about a second with the output so far and the command's ID; type into the program with write_stdin, passing that ID as session_id and your input as chars.

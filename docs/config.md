@@ -212,8 +212,8 @@ Related keys:
 - Rules that allow, ask for or forbid single commands are in
   [Execution policy](./execpolicy.md).
 
-In `jjcn`: Bash rules in the `permissions` of Claude Code's `~/.claude/settings.json` are also
-applied as command rules. See [Claude Code compatibility](./claude-compat.md).
+In `jjcn`: the `permissions` rules of Claude Code's settings files are also applied, by the
+tools themselves before each call. See [Claude Code compatibility](./claude-compat.md).
 
 ### Model providers
 
@@ -552,8 +552,8 @@ Features in the "under development" stage print a warning when you turn them on.
 `suppress_unstable_features_warning = true` to silence it. The schema file,
 `codex-rs/core/config.schema.json`, lists every accepted key under `features`.
 
-In `jjcn`: Claude Code's tool set is not a feature flag. It is `claude.tools` in
-[`ccn-config.toml`](#the-forks-own-file-ccn-configtoml).
+In `jjcn`: Claude Code's tool set is not a feature flag. The model always has it. See
+[Claude tool set](./claude-compat.md#claude-tool-set).
 
 ### Project trust
 
@@ -825,9 +825,6 @@ How the file is read:
 - This file is not layered. There is no project version of it, and `-c` does not set its keys.
 
 ```toml
-[claude]
-tools = false
-
 [claude.plugins]
 enable = []
 
@@ -854,7 +851,6 @@ enable = []
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `claude.tools` | boolean | `false` | Offer the model Claude Code's tool set in place of Codex's tools. |
 | `claude.plugins.enable` | list of strings | `[]` | Claude Code plugins to use even when `jjcn` finds them incompatible. Each entry is `<PLUGIN>@<MARKETPLACE>`. |
 | `hooks.models` | table of strings | empty | Maps a Claude model name to one of your models. |
 | `ui.language` | string | the system's language | Language of the terminal interface, as a tag such as `en` or `zh-CN`. |
@@ -870,9 +866,6 @@ enable = []
 | `version.upstream` | string | not set | The latest official Codex release. `jjcn` writes this key itself. |
 
 ### `[claude]`
-
-`tools = true` gives the model the tools it knows from Claude Code, under Claude Code's names, so
-that tool names in Claude Code's hooks and permission rules match. It is off by default.
 
 `[claude.plugins]` `enable` is for a Claude Code plugin that `jjcn` turned off at startup because
 it relies on something of Claude Code's that `jjcn` does not have, for example because it looks
@@ -945,7 +938,6 @@ rules, and more on each section of this file.
 - A relative path given with `-c` is taken from the working directory, not from `CODEX_HOME`.
 - In a project marked `untrusted`, `jjcn` asks about every command that no rule allows and about
   every file edit, whatever the default approval policy is elsewhere.
-- Only the exact value `0` of `CCN_CLAUDE_COMPAT` turns the compatibility off.
 - Typing mistakes in the names under `[agents]`, `[apps]` and `[plugins]` are probably not
   reported as unknown keys, because those tables take names of your own.
 
@@ -956,7 +948,6 @@ rules, and more on each section of this file.
 | `CODEX_HOME` | The directory of `jjcn`'s files. Default `~/.codex`. When set, the directory must already exist. |
 | `CODEX_SQLITE_HOME` | Directory of the SQLite state database, when `sqlite_home` is not set. |
 | `CODEX_CA_CERTIFICATE` | A file of CA certificates for HTTPS connections. Stronger than `SSL_CERT_FILE`, which is read when this one is not set. |
-| `CCN_CLAUDE_COMPAT` | `0` turns off everything `jjcn` reads from Claude Code's files, the Claude tool set and Claude Code's plugins included. It is stronger than the `[claude]` keys of `ccn-config.toml`. |
 | `CCN_LANGUAGE` | Language of the terminal interface. Stronger than `ui.language`. |
 | `CLAUDE_CONFIG_DIR` | Where Claude Code's own directory is, in place of `~/.claude`. |
 
@@ -973,7 +964,7 @@ more keys. It does not take the model or the interface settings from there.
 
 Where one of these touches a setting on this page, the section above says so. The complete list,
 with what each file and key does in `jjcn` and when a change takes effect, is in
-[Claude Code compatibility](./claude-compat.md). Set `CCN_CLAUDE_COMPAT=0` to turn all of it off.
+[Claude Code compatibility](./claude-compat.md).
 
 ## Managed machines
 

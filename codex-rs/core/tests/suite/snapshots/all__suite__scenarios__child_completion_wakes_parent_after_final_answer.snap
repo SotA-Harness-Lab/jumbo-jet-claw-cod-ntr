@@ -16,20 +16,20 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=08d06add2925d75a):
-        - namespace/functions; hash=1377b145cdccf5b4
+00:additional_tools/developer (3; hash=e93046d65295dd4a):
+        - namespace/functions; hash=3ef22d2fd3c911a5
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
+          - function/AskUserQuestion
+          - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=2c8d6295978dbe63
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -44,8 +44,10 @@ Settings:
     Ask a worker to check the release, then finish your turn.
 06:configuration_update:reasoning={"effort":"medium"}
 -- request 2 (turn) --
-07:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Check whether the release is ready.","task_name":"worker"}
-08:function_call_output:{"task_name":"/root/worker"}
+07:function_call/Agent:{"description":"Check the release","name":"worker","prompt":"Check whether the release is ready.","run_in_background":true}
+08:function_call_output:Async agent launched successfully.
+    agentId: /root/worker (internal ID - do not mention to user.)
+    The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
 -- request 3 (turn) --
 09:message/assistant:
     I have delegated the release check.
@@ -54,19 +56,19 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (3; hash=874fa31dd58b2901):
-        - namespace/functions; hash=d0883eefc88509b7
+00:additional_tools/developer (3; hash=b7653e13300db4cb):
+        - namespace/functions; hash=cb919a2108fd2ec0
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/AskUserQuestion
+          - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=2c8d6295978dbe63
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>

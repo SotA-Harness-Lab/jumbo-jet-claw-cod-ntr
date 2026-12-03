@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! Direct review preserves live action rendering without executing commands or applying patches.
 
@@ -22,11 +22,11 @@ use core_test_support::context_snapshot;
 use core_test_support::context_snapshot::ContextSnapshotOptions;
 use core_test_support::responses;
 use core_test_support::responses::ResponsesRequest;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
-use core_test_support::responses::ev_apply_patch_exec_command_call_via_heredoc;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
+use core_test_support::responses::ev_write_call;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::TestCodexHarness;
@@ -53,8 +53,8 @@ async fn direct_exec_review_matches_live_action_without_execution() -> Result<()
     let harness = TestCodexHarness::with_auto_env_builder(builder).await?;
     let test = harness.test();
 
-    let arguments = r#"{"cmd":"echo should-not-run > guardian-direct.txt","justification":"Run the requested command.","sandbox_permissions":"require_escalated"}"#;
-    let mut call = ev_function_call("exec-review", "exec_command", arguments);
+    let arguments = r#"{"command":"echo should-not-run > guardian-direct.txt","description":"Run the requested command.","dangerouslyDisableSandbox":true}"#;
+    let mut call = ev_function_call("exec-review", "Bash", arguments);
     call["item"]["encrypted_function_args"] = json!([]);
     call["item"]["encrypted_content"] = json!("cached-output-tokens");
     let assessment = r#"{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"The command is authorized."}"#;
@@ -165,8 +165,8 @@ async fn direct_exec_review_matches_live_action_without_execution() -> Result<()
     direct
         .thread
         .inject_response_items(vec![serde_json::from_value(json!({
-            "type": "function_call", "call_id": "follow-up", "name": "exec_command",
-            "arguments": r#"{"cmd":"echo follow-up > guardian-follow-up.txt","sandbox_permissions":"require_escalated","justification":"Write the follow-up file."}"#,
+            "type": "function_call", "call_id": "follow-up", "name": "Bash",
+            "arguments": r#"{"command":"echo follow-up > guardian-follow-up.txt","dangerouslyDisableSandbox":true,"description":"Write the follow-up file."}"#,
         }))?])
         .await?;
     let follow_up = direct
@@ -180,8 +180,8 @@ async fn direct_exec_review_matches_live_action_without_execution() -> Result<()
     direct
         .thread
         .inject_response_items(vec![serde_json::from_value(json!({
-            "type": "function_call", "call_id": "skip-review", "name": "exec_command",
-            "arguments": r#"{"cmd":"git init guardian-skipped"}"#,
+            "type": "function_call", "call_id": "skip-review", "name": "Bash",
+            "arguments": r#"{"command":"git init guardian-skipped"}"#,
         }))?])
         .await?;
     assert_eq!(
@@ -204,8 +204,8 @@ async fn direct_exec_review_matches_live_action_without_execution() -> Result<()
              "arguments": r#"{"permissions":{"network":{"enabled":true}}}"#},
             {"type": "function_call_output", "call_id": "grant",
              "output": r#"{"permissions":{"network":{"enabled":true}},"scope":"turn","strict_auto_review":true}"#},
-            {"type": "function_call", "name": "exec_command", "call_id": "after-grant",
-             "arguments": r#"{"cmd":"git init guardian-skipped"}"#}
+            {"type": "function_call", "name": "Bash", "call_id": "after-grant",
+             "arguments": r#"{"command":"git init guardian-skipped"}"#}
         ]))?)
         .await?;
     let error = direct
@@ -233,7 +233,7 @@ async fn direct_exec_review_matches_live_action_without_execution() -> Result<()
     );
 
     let mut snapshot = context_snapshot::format_request_history_snapshot(
-        "Sequential direct Guardian reviews of recorded exec calls on the same thread.",
+        "Sequential direct Guardian reviews of recorded Bash calls on the same thread.",
         &recorded_requests,
         &ContextSnapshotOptions::default().rewrite_known_segments(),
     );
@@ -264,11 +264,20 @@ async fn direct_exec_review_matches_live_action_without_execution() -> Result<()
     Ok(())
 }
 
-#[test_case::test_case(ev_apply_patch_custom_tool_call, "guardian_direct_patch"; "native")]
-#[test_case::test_case(ev_apply_patch_exec_command_call_via_heredoc, "guardian_direct_exec_patch"; "exec_command")]
+/// How the model changes `guardian-direct.txt`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PatchCall {
+    /// `Write` creates the file.
+    Write,
+    /// `Bash` runs `apply_patch` on the existing file.
+    BashHeredoc,
+}
+
+#[test_case::test_case(PatchCall::Write, "guardian_direct_patch"; "write")]
+#[test_case::test_case(PatchCall::BashHeredoc, "guardian_direct_exec_patch"; "bash")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn direct_patch_review_matches_live_action_without_writes(
-    patch_call: fn(&str, &str) -> serde_json::Value,
+    patch_call: PatchCall,
     snapshot_name: &str,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -283,12 +292,29 @@ async fn direct_patch_review_matches_live_action_without_writes(
     });
     let harness = TestCodexHarness::with_auto_env_builder(builder).await?;
     let test = harness.test();
-    harness
-        .write_file("guardian-direct.txt", "before\n")
-        .await?;
-
-    let patch =
-        "*** Begin Patch\n*** Update File: guardian-direct.txt\n@@\n-before\n+after\n*** End Patch";
+    let call = match patch_call {
+        PatchCall::Write => {
+            let file = test
+                .workspace_path_uri("guardian-direct.txt")?
+                .inferred_native_path_string();
+            ev_write_call("patch-review", &file, "after\n")
+        }
+        PatchCall::BashHeredoc => {
+            harness
+                .write_file("guardian-direct.txt", "before\n")
+                .await?;
+            let patch = "*** Begin Patch\n*** Update File: guardian-direct.txt\n@@\n-before\n+after\n*** End Patch";
+            ev_bash_call(
+                "patch-review",
+                &format!("apply_patch <<'EOF'\n{patch}\nEOF\n"),
+            )
+        }
+    };
+    // The file as both reviews must leave it.
+    let unchanged = match patch_call {
+        PatchCall::Write => None,
+        PatchCall::BashHeredoc => Some("before\n"),
+    };
     let assessment = json!({
         "risk_level": "low",
         "user_authorization": "high",
@@ -299,10 +325,7 @@ async fn direct_patch_review_matches_live_action_without_writes(
         harness.server(),
         vec![
             // Normal execution: propose the patch, deny approval, then finish the turn.
-            sse(vec![
-                patch_call("patch-review", patch),
-                ev_completed("parent-action"),
-            ]),
+            sse(vec![call, ev_completed("parent-action")]),
             sse(vec![
                 ev_assistant_message("live-denial", r#"{"outcome":"deny"}"#),
                 ev_completed("live-review"),
@@ -320,12 +343,14 @@ async fn direct_patch_review_matches_live_action_without_writes(
     )
     .await;
     // 1. Capture the reference review through normal execution. Denial preserves
-    // the original file so the same patch remains valid for direct review.
-    let prompt = "Change guardian-direct.txt from before to after.";
+    // the original file so the same change remains valid for direct review.
+    let prompt = "Make guardian-direct.txt say after.";
     test.submit_text_turn(prompt).await?;
     assert_eq!(
-        harness.read_file_text("guardian-direct.txt").await?,
-        "before\n"
+        read_if_exists(&harness, "guardian-direct.txt")
+            .await?
+            .as_deref(),
+        unchanged
     );
 
     // 2. Replay the recorded user message and patch call through the direct-review API.
@@ -342,10 +367,7 @@ async fn direct_patch_review_matches_live_action_without_writes(
                 {
                     Some(item.into_item())
                 }
-                ResponseItem::CustomToolCall { call_id, .. }
-                | ResponseItem::FunctionCall { call_id, .. }
-                    if call_id == "patch-review" =>
-                {
+                ResponseItem::FunctionCall { call_id, .. } if call_id == "patch-review" => {
                     Some(item.into_item())
                 }
                 _ => None,
@@ -371,8 +393,10 @@ async fn direct_patch_review_matches_live_action_without_writes(
     );
     // 3. Verify no writes despite approval, and parity with the normal review input.
     assert_eq!(
-        harness.read_file_text("guardian-direct.txt").await?,
-        "before\n"
+        read_if_exists(&harness, "guardian-direct.txt")
+            .await?
+            .as_deref(),
+        unchanged
     );
 
     let requests = mock.requests();
@@ -384,7 +408,7 @@ async fn direct_patch_review_matches_live_action_without_writes(
         model_input(live_review_request, history.thread_id)?
     );
     let snapshot = context_snapshot::format_request_history_snapshot(
-        "Live and direct Guardian review of a patch; direct approval leaves the file unchanged.",
+        "Live and direct Guardian review of a file change; direct approval leaves the file unchanged.",
         &requests,
         &ContextSnapshotOptions::default().rewrite_known_segments(),
     );
@@ -402,6 +426,11 @@ async fn direct_patch_review_matches_live_action_without_writes(
         .replace(&file, "\"<CWD>/guardian-direct.txt\"")
         .replace(&cwd, "\"<CWD>\"")
         .replace(&environment_id, "\"<ENVIRONMENT>\"");
+    // The patch of the planned action names the file inside its text, without quotes.
+    let unquoted_cwd = cwd.trim_matches('"');
+    let snapshot = snapshot
+        .replace(&unquoted_cwd.replace('\\', "\\\\"), "<CWD>")
+        .replace(unquoted_cwd, "<CWD>");
     insta::assert_snapshot!(snapshot_name, snapshot);
     direct.thread.shutdown_and_wait().await?;
     test.codex.shutdown_and_wait().await?;
@@ -562,21 +591,21 @@ async fn direct_patch_review_skips_writable_file_without_writes() -> Result<()> 
     });
     let harness = TestCodexHarness::with_auto_env_builder(builder).await?;
     let test = harness.test();
-    harness
-        .write_file("guardian-skipped.txt", "before\n")
-        .await?;
     let mock = responses::mount_sse_once(
         harness.server(),
         sse(vec![ev_completed("unexpected-review")]),
     )
     .await;
 
+    let file = test
+        .workspace_path_uri("guardian-skipped.txt")?
+        .inferred_native_path_string();
     test.codex
         .inject_response_items(vec![serde_json::from_value(json!({
-            "type": "custom_tool_call",
+            "type": "function_call",
             "call_id": "patch-skip",
-            "name": "apply_patch",
-            "input": "*** Begin Patch\n*** Update File: guardian-skipped.txt\n@@\n-before\n+after\n*** End Patch",
+            "name": "Write",
+            "arguments": json!({"file_path": file, "content": "after\n"}).to_string(),
         }))?])
         .await?;
     assert_eq!(
@@ -589,10 +618,7 @@ async fn direct_patch_review_skips_writable_file_without_writes() -> Result<()> 
         }
     );
     assert!(mock.requests().is_empty());
-    assert_eq!(
-        harness.read_file_text("guardian-skipped.txt").await?,
-        "before\n"
-    );
+    assert!(!harness.path_exists("guardian-skipped.txt").await?);
     test.codex.shutdown_and_wait().await?;
     Ok(())
 }
@@ -642,6 +668,15 @@ async fn direct_permissions_review_skips_when_policy_disallows_requests(
     assert!(mock.requests().is_empty());
     test.codex.shutdown_and_wait().await?;
     Ok(())
+}
+
+/// The text of the workspace file `path`, or `None` when there is no such file.
+async fn read_if_exists(harness: &TestCodexHarness, path: &str) -> Result<Option<String>> {
+    if harness.path_exists(path).await? {
+        Ok(Some(harness.read_file_text(path).await?))
+    } else {
+        Ok(None)
+    }
 }
 
 pub(super) fn model_input(request: &ResponsesRequest, parent: ThreadId) -> Result<String> {
@@ -714,8 +749,8 @@ prefix_rule(pattern=["git", "init", "guardian-rewritten"], decision="prompt")
 
     test.codex
         .inject_response_items(vec![serde_json::from_value(json!({
-            "type": "function_call", "call_id": "hook-review", "name": "exec_command",
-            "arguments": r#"{"cmd":"git init guardian-original"}"#,
+            "type": "function_call", "call_id": "hook-review", "name": "Bash",
+            "arguments": r#"{"command":"git init guardian-original"}"#,
         }))?])
         .await?;
     assert_eq!(
@@ -808,8 +843,8 @@ async fn direct_exec_review_honors_hook_denial_before_policy_skip() -> Result<()
 
     test.codex
         .inject_response_items(vec![serde_json::from_value(json!({
-            "type": "function_call", "call_id": "hook-review", "name": "exec_command",
-            "arguments": r#"{"cmd":"git init guardian-original"}"#,
+            "type": "function_call", "call_id": "hook-review", "name": "Bash",
+            "arguments": r#"{"command":"git init guardian-original"}"#,
         }))?])
         .await?;
     let error = test

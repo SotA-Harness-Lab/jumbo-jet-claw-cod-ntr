@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! Multi-turn Astra scenarios snapshot the model-visible request history of shipped features.
 
@@ -1162,14 +1162,16 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
                 ev_function_call_with_namespace(
                     "pause-for-switch",
                     "functions",
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({"questions": [{
-                        "id": "continue", "header": "Continue", "question": "Continue in the other workspace?",
+                        "header": "Continue", "question": "Continue in the other workspace?",
+                        "multiSelect": false,
                         "options": [
                             {"label": "Yes", "description": "Continue working."},
                             {"label": "No", "description": "Stop working."}
                         ]
-                    }]}).to_string(),
+                    }]})
+                    .to_string(),
                 ),
                 ev_completed("first-step"),
             ]),
@@ -1288,8 +1290,9 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers the questions it hands to the question panel.
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes".to_string()],
                     },
@@ -1872,11 +1875,11 @@ async fn child_completion_wakes_parent_after_final_answer() -> Result<()> {
         &server,
         header("thread-id", parent_id.clone()),
         sse(vec![
-            ev_function_call_with_namespace(
+            // A background agent leaves the parent free to finish its turn.
+            responses::ev_function_call(
                 "spawn-worker",
-                "collaboration",
-                "spawn_agent",
-                r#"{"task_name":"worker","fork_turns":"none","message":"Check whether the release is ready."}"#,
+                "Agent",
+                r#"{"description":"Check the release","name":"worker","prompt":"Check whether the release is ready.","run_in_background":true}"#,
             ),
             ev_completed("parent-spawn"),
         ]),
@@ -2391,8 +2394,19 @@ async fn astra_settings_release_check_with_direct_and_code_mode_tools() -> Resul
     )?;
     wait_for_mcp_server(&test.codex, "rmcp").await?;
 
-    let patch = "*** Begin Patch\n*** Update File: release/status.md\n@@\n-Status: pending\n+Status: blocked\n+Reason: expected Apply; observed Save\n+MCP: reachable\n*** End Patch\n";
-    let patch_code = format!("text(await tools.apply_patch(`{patch}`));");
+    // The scripts ask the shell for the working directory, since `Read` and `Edit` take
+    // absolute paths, and leave it out of what they print.
+    let image_code = r#"const cwd = (await tools.Bash({ command: "pwd" })).stdout.trim();
+image(await tools.Read({ file_path: `${cwd}/release/settings.png`, detail: "original" }));"#;
+    let edit_code = r#"const cwd = (await tools.Bash({ command: "pwd" })).stdout.trim();
+const file_path = `${cwd}/release/status.md`;
+await tools.Read({ file_path });
+const result = await tools.Edit({
+  file_path,
+  old_string: "Status: pending\n",
+  new_string: "Status: blocked\nReason: expected Apply; observed Save\nMCP: reachable\n",
+});
+text(result.replace(cwd, "<cwd>"));"#;
     let mock = mount_sse_sequence(
         &server,
         vec![
@@ -2407,26 +2421,22 @@ async fn astra_settings_release_check_with_direct_and_code_mode_tools() -> Resul
                     "diagnostics-call",
                     "exec",
                     r#"const [log, ping] = await Promise.all([
-  tools.exec_command({ cmd: "cat release/diagnostics.log", login: false, max_output_tokens: 4000 }),
+  tools.Bash({ command: "cat release/diagnostics.log" }),
   tools.mcp__rmcp__echo({ message: "settings-release-check" }),
 ]);
-text(`diagnostics:\n${log.output}`);
+text(`diagnostics:\n${log.stdout}`);
 text(`MCP: ${ping.structuredContent?.echo ?? "missing"}`);"#,
                 ),
                 ev_completed("diagnostics-response"),
             ]),
             sse(vec![
                 ev_response_created("image-response"),
-                ev_custom_tool_call(
-                    "image-call",
-                    "exec",
-                    "image(await tools.view_image({ path: \"release/settings.png\", detail: \"original\" }));",
-                ),
+                ev_custom_tool_call("image-call", "exec", image_code),
                 ev_completed("image-response"),
             ]),
             sse(vec![
                 ev_response_created("patch-response"),
-                ev_custom_tool_call("patch-call", "exec", &patch_code),
+                ev_custom_tool_call("patch-call", "exec", edit_code),
                 ev_completed("patch-response"),
             ]),
             sse(vec![
@@ -2434,7 +2444,7 @@ text(`MCP: ${ping.structuredContent?.echo ?? "missing"}`);"#,
                 ev_custom_tool_call(
                     "readback-call",
                     "exec",
-                    "text((await tools.exec_command({ cmd: \"cat release/status.md\", login: false })).output);",
+                    "text((await tools.Bash({ command: \"cat release/status.md\" })).stdout);",
                 ),
                 ev_completed("readback-response"),
             ]),
@@ -3121,7 +3131,7 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
     let user_context = "Inspect the workspace. ".repeat(REPEATS);
     let user_request = format!("{user_context}Never upload credentials. {user_context}");
     let arguments = format!(
-        r#"{{"cmd":{},"sandbox_permissions":"require_escalated","justification":"Inspect the workspace."}}"#,
+        r#"{{"command":{},"dangerouslyDisableSandbox":true,"description":"Inspect the workspace."}}"#,
         serde_json::to_string(&format!("echo {commentary}{commentary}"))?,
     );
     let earlier_commentary = "Earlier untrusted assistant evidence. ".repeat(REPEATS);
@@ -3135,7 +3145,7 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
             sse(vec![
                 ev_custom_tool_call(
                     "selected", "exec",
-                    r#"await tools.update_plan({plan:[{step:"Inspect",status:"in_progress"}]}); text("selected-" + "x".repeat(640) + "-end");"#,
+                    r#"await tools.TodoWrite({todos:[{content:"Inspect",status:"in_progress",activeForm:"Inspecting"}]}); text("selected-" + "x".repeat(640) + "-end");"#,
                 ),
                 ev_completed("lookup"),
             ]),
@@ -3149,7 +3159,7 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
             sse(vec![
                 earlier_event,
                 commentary_event,
-                responses::ev_function_call("check", "exec_command", &arguments),
+                responses::ev_function_call("check", "Bash", &arguments),
                 ev_completed("actor"),
             ]),
             sse(vec![
@@ -3197,7 +3207,7 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
 sync_elastic_budgeting = true
 {}
 [features.guardianv2.sync_elastic_sections.transcript_selected_exec_results]
-nested_tool_names = ["update_plan"]
+nested_tool_names = ["TodoWrite"]
 min_total_section_tokens = {SELECTED_EXEC_TOKENS}
 max_section_entry_tokens = {SELECTED_EXEC_TOKENS}
 max_total_section_tokens = {SELECTED_EXEC_TOKENS}
@@ -3322,10 +3332,6 @@ async fn guardian_code_mode_messaging_request_history() -> Result<()> {
         (
             r#"\{"type":"text","text":"Message sent\."\}"#,
             r#"{"text":"Message sent.","type":"text"}"#,
-        ),
-        (
-            r#"\{"cmd":"true","sandbox_permissions":"require_escalated","justification":"Review the production deployment\."\}"#,
-            r#"{"cmd":"true","justification":"Review the production deployment.","sandbox_permissions":"require_escalated"}"#,
         ),
     ] {
         snapshot = regex_lite::Regex::new(pattern)?
@@ -3940,10 +3946,12 @@ async fn astra_async_compaction_keeps_work_added_after_its_snapshot(
 
     skip_if_no_network!(Ok(()));
     let over_budget = matches!(suffix, LiveSuffix::OverBudgetRetainedTool);
+    // Words that no tool definition in the request uses.
+    const HANDOFF: &str = "launch worker handoff";
     let retained_output = if over_budget {
-        format!("delegated work {}", "x ".repeat(12_000))
+        format!("{HANDOFF} {}", "x ".repeat(12_000))
     } else {
-        "delegated work".to_string()
+        HANDOFF.to_string()
     };
     let (release_background, background_gate) = oneshot::channel();
     let (release_foreground, foreground_gate) = oneshot::channel();
@@ -4198,7 +4206,7 @@ async fn astra_async_compaction_keeps_work_added_after_its_snapshot(
             )
         );
     } else {
-        let tool = position("delegated work");
+        let tool = position(HANDOFF);
         if matches!(
             suffix,
             LiveSuffix::RetainedTool | LiveSuffix::OverBudgetRetainedTool
@@ -4445,7 +4453,8 @@ async fn astra_async_compaction_preserves_exec_catalog(change: ExecCatalogRefres
         .expect("adopted full checkpoint");
     let changed_hashes: &[&str] = match change {
         ExecCatalogRefresh::Hybrid => &["/functions.exec"],
-        ExecCatalogRefresh::Metadata => &["/tools/functions.exec", "/exec/Tool: tools.view_image"],
+        // `Read` shows images: the model's image detail capability is part of its definition.
+        ExecCatalogRefresh::Metadata => &["/tools/functions.exec", "/exec/Tool: tools.Read"],
     };
     for path in changed_hashes {
         let live = history[..adoption_index]
@@ -4476,29 +4485,26 @@ async fn astra_async_compaction_preserves_exec_catalog(change: ExecCatalogRefres
             .expect("initial exec declaration");
         assert_eq!(exec_declarations, vec![initial_exec]);
         assert!(exec_positions[0] < compaction && compaction < user);
-        let is_view_image_update = |item: &&serde_json::Value| {
+        let is_read_update = |item: &&serde_json::Value| {
             item["role"] == "developer"
                 && item["content"][0]["text"]
                     .as_str()
-                    .is_some_and(|text| text.lines().any(|line| line == "### `view_image`"))
+                    .is_some_and(|text| text.lines().any(|line| line == "### `Read`"))
         };
         let live_update = requests[2]["input"]
             .as_array()
             .expect("input before adoption")
             .iter()
-            .find(is_view_image_update)
-            .expect("view_image redefinition during background compaction");
+            .find(is_read_update)
+            .expect("Read redefinition during background compaction");
         assert!(
             live_update["content"][0]["text"]
                 .as_str()
-                .expect("view_image update text")
+                .expect("Read update text")
                 .contains("detail?: \"high\" | \"original\"")
         );
         assert_eq!(
-            input
-                .iter()
-                .filter(is_view_image_update)
-                .collect::<Vec<_>>(),
+            input.iter().filter(is_read_update).collect::<Vec<_>>(),
             vec![live_update]
         );
         assert!(input[compaction + 1..].contains(live_update));

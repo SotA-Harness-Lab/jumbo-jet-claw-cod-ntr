@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Context;
 use anyhow::Result;
@@ -13,7 +13,6 @@ use codex_core::TurnInputRequest;
 use codex_core::config::Constrained;
 // WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
-use codex_core::sandboxing::SandboxPermissions;
 // WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
 use codex_protocol::config_types::ApprovalsReviewer;
@@ -26,6 +25,7 @@ use codex_protocol::user_input::UserInput;
 use core_test_support::PathBufExt;
 use core_test_support::responses::assert_root_turn;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
@@ -261,11 +261,10 @@ async fn guardian_prewarm_and_review_skip_redundant_git_enrichment() -> Result<(
 
     let (repo, head) = create_git_repo()?;
     let tool_args = json!({
-        "cmd": "true",
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Exercise Guardian approval routing.",
-    })
-    .to_string();
+        "command": "true",
+        "dangerouslyDisableSandbox": true,
+        "description": "Exercise Guardian approval routing.",
+    });
     let server = start_websocket_server(vec![
         vec![vec![ev_response_created("warm-1"), ev_completed("warm-1")]],
         vec![vec![ev_response_created("warm-2"), ev_completed("warm-2")]],
@@ -280,7 +279,7 @@ async fn guardian_prewarm_and_review_skip_redundant_git_enrichment() -> Result<(
         ]],
         vec![vec![
             ev_response_created("approval-request"),
-            ev_function_call("approval-call", "exec_command", &tool_args),
+            ev_bash_call_with_args("approval-call", &tool_args),
             ev_completed("approval-request"),
         ]],
         vec![vec![

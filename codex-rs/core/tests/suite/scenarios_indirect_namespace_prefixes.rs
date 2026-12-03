@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Catalog function and namespace prefixes follow the current model without changing dispatch.
 
 use super::super::code_mode::custom_tool_output_last_non_empty_text;
@@ -90,7 +95,7 @@ async fn catalog_namespace_prefixes_follow_the_selected_model(
             model.model_messages.as_mut().expect("model messages").tools = Some(
                 serde_json::from_value(json!({
                     "functions_namespace_functions_description_prefixes": if slug == "gpt-5.5" {
-                        json!({"exec": "Exec guidance.", "view_image": "Image guidance.",
+                        json!({"exec": "Exec guidance.", "Read": "Image guidance.",
                             "list_agents": "Wrong namespace.", "echo": "Wrong namespace."})
                     } else { json!({}) },
                     "indirect_description_prefixes": {
@@ -105,7 +110,7 @@ async fn catalog_namespace_prefixes_follow_the_selected_model(
     let test = builder.build_with_auto_env(&server).await?;
     wait_for_mcp_server(&test.codex, "reports.one").await?;
     let script = r#"
-const descriptions = ["view_image", "collaboration__list_agents", "mcp__reports_one__echo"]
+const descriptions = ["Read", "collaboration__list_agents", "mcp__reports_one__echo"]
   .map(name => ALL_TOOLS.find(t => t.name === name).description);
 const report = await tools.mcp__reports_one__echo({message: "ping"});
 const agents = await tools.collaboration__list_agents({});
@@ -188,7 +193,7 @@ text({descriptions, echo: report.structuredContent.echo, agent: agents.agents[0]
         );
         if index == 0 {
             for tool in &mut tools {
-                if tool["name"] == "view_image" {
+                if tool["name"] == "Read" {
                     tool["description"] = json!(
                         tool["description"]
                             .as_str()

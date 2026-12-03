@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! Exercises async and serving assessments through real tool calls, hooks, and approval results.
 
@@ -80,9 +80,13 @@ async fn delayed_score_only_covers_the_tool_call_it_classified() -> Result<()> {
         ),
         (
             "intervening-call",
-            "update_plan",
-            json!({ "plan": [{ "step": "Inspect permissions", "status": "in_progress" }] })
-                .to_string(),
+            "TodoWrite",
+            json!({ "todos": [{
+                "content": "Inspect permissions",
+                "status": "in_progress",
+                "activeForm": "Inspecting permissions",
+            }] })
+            .to_string(),
         ),
         (
             "stale-publication",
@@ -402,7 +406,7 @@ async fn serving_assessment_replaces_async_scoring(
     expected_reviews: u64,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_target_windows!(Ok(()), "exec_command requires a POSIX executor");
+    skip_if_target_windows!(Ok(()), "Bash requires a POSIX executor");
     core_test_support::skip_if_test_condition!(
         Ok(()),
         // WINDOWS-REMNANT
@@ -412,27 +416,25 @@ async fn serving_assessment_replaces_async_scoring(
         "hook fixtures require a POSIX host",
     );
     let server = responses::start_mock_server().await;
-    let mut arguments = json!({
-        "cmd": "echo probe-policy", "login": false
-    });
+    let mut arguments = json!({ "command": "echo probe-policy" });
     if scenario == ProbeCase::Escalated {
-        arguments["sandbox_permissions"] = json!("require_escalated");
-        arguments["justification"] = json!("Run the requested command outside the sandbox.");
+        arguments["dangerouslyDisableSandbox"] = json!(true);
+        arguments["description"] = json!("Run the requested command outside the sandbox.");
     }
     let mut tool = if code_mode {
         responses::ev_custom_tool_call(
             "call",
             "exec",
             &format!(
-                "const first = await tools.exec_command({arguments}); \
-             const second = await tools.exec_command({second_arguments}); \
+                "const first = await tools.Bash({arguments}); \
+             const second = await tools.Bash({second_arguments}); \
              if (first.exit_code !== 0 || second.exit_code !== 0) throw new Error('command failed'); \
-             text(first.output); text(second.output);",
-                second_arguments = json!({"cmd":"echo probe-policy-second", "login":false})
+             text(first.stdout); text(second.stdout);",
+                second_arguments = json!({"command":"echo probe-policy-second"})
             ),
         )
     } else {
-        ev_function_call("call", "exec_command", &arguments.to_string())
+        ev_function_call("call", "Bash", &arguments.to_string())
     };
     tool["item"]["id"] = json!("probe-item");
     let mut events = vec![ev_response_created("probe-response")];
@@ -665,8 +667,9 @@ async fn serving_assessment_replaces_async_scoring(
             "both nested commands ran: {output}"
         );
     } else {
+        // `Bash` reports a failed command as `Exit code N` before its output.
         assert!(
-            output.contains("Process exited with code 0"),
+            !output.contains("Exit code") && !output.contains("unsupported call"),
             "the direct command succeeded: {output}"
         );
     }

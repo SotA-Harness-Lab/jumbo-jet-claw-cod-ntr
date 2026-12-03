@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 #![cfg(unix)]
 
@@ -401,7 +401,7 @@ async fn turn_interrupt_closes_late_command_approval_from_completed_turn() -> Re
     let cell = format!(
         r#"yield_control();
 await tools.test_sync_tool({release});
-await tools.exec_command({{cmd: "echo late", sandbox_permissions: "require_escalated", justification: "test approval"}});"#
+await tools.Bash({{command: "echo late", dangerouslyDisableSandbox: true, description: "test approval"}});"#
     );
     responses::mount_sse_sequence(
         &server,

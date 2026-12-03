@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 #[path = "remote_env_capability_roots_tests.rs"]
 mod capability_roots;
@@ -69,7 +69,6 @@ use codex_protocol::models::FileSystemPermissions;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::PermissionProfileSnapshot;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::models::SandboxPermissions;
 use codex_protocol::models::input_text;
 use codex_protocol::openai_models::GuardianModelPolicy;
 use codex_protocol::openai_models::GuardianReviewMode;
@@ -107,8 +106,10 @@ use core_test_support::PathExt;
 use core_test_support::TestTargetOs;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ResponsesRequest;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_bash_call_with_args;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_function_call;
@@ -239,6 +240,41 @@ fn test_codex_with_wait_for_environment() -> TestCodexBuilder {
     let mut extensions = ExtensionRegistryBuilder::new();
     extensions.thread_lifecycle_contributor(Arc::new(WaitForEnvironmentTestExtension));
     test_codex().with_extensions(Arc::new(extensions.build()))
+}
+
+/// An `AskUserQuestion` call that holds the turn until the test answers it.
+fn pause_question_call(call_id: &str, question: &str) -> Value {
+    ev_claude_tool_call(
+        call_id,
+        "AskUserQuestion",
+        &json!({
+            "questions": [{
+                "question": question,
+                "header": "Continue",
+                "options": [{
+                    "label": "Yes (Recommended)",
+                    "description": "Continue the test."
+                }, {
+                    "label": "No",
+                    "description": "Stop the test."
+                }],
+                "multiSelect": false
+            }]
+        }),
+    )
+}
+
+/// The answer that lets a turn held by [`pause_question_call`] go on. `AskUserQuestion`
+/// hands its questions to the question panel under ids of its own.
+fn pause_answer() -> RequestUserInputResponse {
+    RequestUserInputResponse {
+        answers: HashMap::from([(
+            "question_1".to_string(),
+            RequestUserInputAnswer {
+                answers: vec!["Yes (Recommended)".to_string()],
+            },
+        )]),
+    }
 }
 
 async fn unified_exec_test(server: &wiremock::MockServer) -> Result<TestCodex> {
@@ -382,13 +418,13 @@ async fn remote_test_env_exposes_target_shell_and_exec_guidance_to_model() -> Re
 
     let request = response_mock.single_request();
     let body = request.body_json();
-    let exec_command = body["tools"]
+    let bash = body["tools"]
         .as_array()
         .context("tools should be an array")?
         .iter()
-        .find(|tool| tool["name"] == "exec_command")
-        .context("exec_command should be available")?;
-    let has_windows_guidance = exec_command["description"]
+        .find(|tool| tool["name"] == "Bash")
+        .context("Bash should be available")?;
+    let has_windows_guidance = bash["description"]
         .as_str()
         .is_some_and(|description| description.contains("Windows safety rules:"));
     assert_eq!(
@@ -414,14 +450,6 @@ async fn remote_test_env_exposes_target_shell_and_exec_guidance_to_model() -> Re
             .map(str::trim),
         Some(expected_shell),
     );
-    let login_description = exec_command["parameters"]["properties"]["login"]["description"]
-        .as_str()
-        .context("login should have a description")?;
-    assert_eq!(
-        login_description.contains("In PowerShell, false skips profiles."),
-        expected_shell == "<shell>powershell</shell>",
-    );
-
     Ok(())
 }
 
@@ -431,26 +459,22 @@ async fn approved_remote_shell_runs_in_remote_cwd() -> Result<()> {
 
     skip_if_no_remote_env!(Ok(()));
 
-    let (shell, command) = match test_target_os() {
-        TestTargetOs::Linux => (
-            "bash",
-            r#"case "$PWD" in /tmp/codex-core-test-cwd-*) ;; *) echo "unexpected cwd: $PWD" >&2; exit 1 ;; esac"#,
-        ),
-        TestTargetOs::Windows => (
-            "powershell",
-            r#"$cwd = (Get-Location).Path; if ($cwd -notlike 'C:\codex-core-test-cwd-*') { Write-Error "unexpected cwd: $cwd"; exit 1 }"#,
-        ),
+    // The command runs in the remote environment's own shell.
+    let command = match test_target_os() {
+        TestTargetOs::Linux => {
+            r#"case "$PWD" in /tmp/codex-core-test-cwd-*) ;; *) echo "unexpected cwd: $PWD" >&2; exit 1 ;; esac"#
+        }
+        TestTargetOs::Windows => {
+            r#"$cwd = (Get-Location).Path; if ($cwd -notlike 'C:\codex-core-test-cwd-*') { Write-Error "unexpected cwd: $cwd"; exit 1 }"#
+        }
         TestTargetOs::MacOs => unreachable!("remote test targets do not run macOS"),
     };
 
     let server = start_mock_server().await;
     let arguments = serde_json::to_string(&json!({
-        "cmd": command,
-        "shell": shell,
-        "login": false,
-        "yield_time_ms": 10_000,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Test target-native command approval cwd.",
+        "command": command,
+        "dangerouslyDisableSandbox": true,
+        "description": "Test target-native command approval cwd.",
     }))?;
     let mut builder = test_codex().with_config(|config| {
         config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
@@ -463,7 +487,7 @@ async fn approved_remote_shell_runs_in_remote_cwd() -> Result<()> {
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(CALL_ID, "exec_command", &arguments),
+                ev_function_call(CALL_ID, "Bash", &arguments),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -516,7 +540,8 @@ async fn approved_remote_shell_runs_in_remote_cwd() -> Result<()> {
         .context("remote shell tool result should be present")?;
     assert_ne!(success, Some(false));
     assert!(
-        output.is_some_and(|output| output.contains("Process exited with code 0")),
+        // The command prints nothing unless the directory is wrong.
+        output.is_some_and(|output| output.contains("(Bash completed with no output)")),
         "remote shell command should exit successfully",
     );
 
@@ -552,39 +577,20 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
         vec![owner_profile_workspace_root.clone().into()],
     );
 
-    let (shell, command) = match test_target_os() {
-        TestTargetOs::Linux => (
-            "bash",
-            format!(
-                "if printf blocked > {FILE_NAME}; then echo WRITE_SUCCEEDED; else echo WRITE_DENIED; fi"
-            ),
+    let command = match test_target_os() {
+        TestTargetOs::Linux | TestTargetOs::MacOs => format!(
+            "if printf blocked > {FILE_NAME}; then echo WRITE_SUCCEEDED; else echo WRITE_DENIED; fi"
         ),
-        TestTargetOs::MacOs => (
-            "zsh",
-            format!(
-                "if printf blocked > {FILE_NAME}; then echo WRITE_SUCCEEDED; else echo WRITE_DENIED; fi"
-            ),
-        ),
-        TestTargetOs::Windows => (
-            "powershell",
-            format!(
-                "try {{ Set-Content -Path '{FILE_NAME}' -Value blocked -ErrorAction Stop; Write-Output WRITE_SUCCEEDED }} catch {{ Write-Output WRITE_DENIED }}"
-            ),
+        TestTargetOs::Windows => format!(
+            "try {{ Set-Content -Path '{FILE_NAME}' -Value blocked -ErrorAction Stop; Write-Output WRITE_SUCCEEDED }} catch {{ Write-Output WRITE_DENIED }}"
         ),
     };
-    let arguments = serde_json::to_string(&json!({
-        "cmd": command,
-        "shell": shell,
-        "login": false,
-        "yield_time_ms": 10_000,
-        "sandbox_permissions": SandboxPermissions::UseDefault,
-    }))?;
     let response_mock = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(THREAD_CONFIG_CALL_ID, "exec_command", &arguments),
+                ev_bash_call(THREAD_CONFIG_CALL_ID, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -594,7 +600,7 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
             ]),
             sse(vec![
                 ev_response_created("resp-3"),
-                ev_function_call(OWNER_CONFIG_CALL_ID, "exec_command", &arguments),
+                ev_bash_call(OWNER_CONFIG_CALL_ID, &command),
                 ev_completed("resp-3"),
             ]),
             sse(vec![
@@ -621,7 +627,7 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
         .last_request()
         .context("model should receive the command output")?
         .function_call_output_text(THREAD_CONFIG_CALL_ID)
-        .context("shell tool result should be present")?;
+        .context("Bash result should be present")?;
     assert!(
         output.contains("WRITE_DENIED"),
         "unexpected output: {output}"
@@ -702,7 +708,7 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
         .last_request()
         .context("model should receive the command output")?
         .function_call_output_text(OWNER_CONFIG_CALL_ID)
-        .context("shell tool result should be present")?;
+        .context("Bash result should be present")?;
     assert!(
         output.contains("WRITE_DENIED"),
         "unexpected output: {output}"
@@ -895,25 +901,7 @@ async fn settings_update_does_not_retarget_active_turn_environment() -> Result<(
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
-                    "pause-turn",
-                    "request_user_input",
-                    &json!({
-                        "questions": [{
-                            "id": "continue",
-                            "header": "Continue",
-                            "question": "Continue after settings update?",
-                            "options": [{
-                                "label": "Yes (Recommended)",
-                                "description": "Continue the test."
-                            }, {
-                                "label": "No",
-                                "description": "Stop the test."
-                            }]
-                        }]
-                    })
-                    .to_string(),
-                ),
+                pause_question_call("pause-turn", "Continue after settings update?"),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -1017,14 +1005,7 @@ async fn settings_update_does_not_retarget_active_turn_environment() -> Result<(
     test.codex
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
-            response: RequestUserInputResponse {
-                answers: HashMap::from([(
-                    "continue".to_string(),
-                    RequestUserInputAnswer {
-                        answers: vec!["Yes (Recommended)".to_string()],
-                    },
-                )]),
-            },
+            response: pause_answer(),
         })
         .await?;
     wait_for_event(&test.codex, |event| {
@@ -1071,18 +1052,7 @@ async fn active_environment_update_waits_for_a_configured_executor_to_connect(
         &server,
         vec![
             sse(vec![
-                ev_function_call(
-                    "pause-for-switch",
-                    "request_user_input",
-                    &json!({"questions": [{
-                        "id": "continue", "header": "Continue", "question": "Continue?",
-                        "options": [
-                            {"label": "Yes", "description": "Continue the test."},
-                            {"label": "No", "description": "Stop the test."}
-                        ]
-                    }]})
-                    .to_string(),
-                ),
+                pause_question_call("pause-for-switch", "Continue?"),
                 ev_completed("first"),
             ]),
             sse(vec![ev_completed("second")]),
@@ -1156,14 +1126,7 @@ async fn active_environment_update_waits_for_a_configured_executor_to_connect(
     test.codex
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
-            response: RequestUserInputResponse {
-                answers: HashMap::from([(
-                    "continue".to_string(),
-                    RequestUserInputAnswer {
-                        answers: vec!["Yes".to_string()],
-                    },
-                )]),
-            },
+            response: pause_answer(),
         })
         .await?;
 
@@ -1214,24 +1177,9 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
             ]),
             sse(vec![
                 ev_response_created("before-promotion"),
-                ev_function_call(
+                pause_question_call(
                     "pause-for-environment",
-                    "request_user_input",
-                    &json!({
-                        "questions": [{
-                            "id": "continue",
-                            "header": "Continue",
-                            "question": "Continue after the environment starts?",
-                            "options": [{
-                                "label": "Yes (Recommended)",
-                                "description": "Continue the test."
-                            }, {
-                                "label": "No",
-                                "description": "Stop the test."
-                            }]
-                        }]
-                    })
-                    .to_string(),
+                    "Continue after the environment starts?",
                 ),
                 ev_completed("before-promotion"),
             ]),
@@ -1369,14 +1317,7 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
     test.codex
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
-            response: RequestUserInputResponse {
-                answers: HashMap::from([(
-                    "continue".to_string(),
-                    RequestUserInputAnswer {
-                        answers: vec!["Yes (Recommended)".to_string()],
-                    },
-                )]),
-            },
+            response: pause_answer(),
         })
         .await?;
     wait_for_event(&test.codex, |event| {
@@ -1581,6 +1522,11 @@ async fn serve_instruction_file_requests(
             Some("fs/getMetadata") => json!({
                 "id": request["id"],
                 "error": { "code": -32004, "message": "not found" }
+            }),
+            // The directories instruction and rule files are looked for in hold nothing.
+            Some("fs/readDirectory") => json!({
+                "id": request["id"],
+                "result": { "entries": [] }
             }),
             Some("fs/readFile") if is_agents_md => {
                 agents_md_reads += 1;
@@ -1952,7 +1898,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
     const WAIT_CALL_ID: &str = "wait-for-owner-configuration";
     const EXEC_CALL_ID: &str = "exec-before-owner-configuration";
     const STDIN_CALL_ID: &str = "stdin-without-environment";
-    const LOGIN_CALL_ID: &str = "login-disabled-by-owner-configuration";
+    const READY_EXEC_CALL_ID: &str = "exec-after-owner-configuration";
     const UNKNOWN_ENV_CALL_ID: &str = "permissions-unknown-environment";
     const SELECTED_ENV_CALL_ID: &str = "permissions-selected-environment";
     const WAIT_MESSAGE: &str = "No usable execution environment is available. Wait for an environment to become available before using this tool.";
@@ -2042,7 +1988,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         &server,
         vec![
             sse(vec![
-                ev_function_call(EXEC_CALL_ID, "exec_command", r#"{"cmd":"pwd"}"#),
+                ev_bash_call(EXEC_CALL_ID, "pwd"),
                 ev_function_call(STDIN_CALL_ID, "write_stdin", r#"{"session_id":1}"#),
                 ev_function_call(
                     UNKNOWN_ENV_CALL_ID,
@@ -2057,11 +2003,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
             ]),
             sse(vec![
                 ev_response_created("pending-configuration-exec"),
-                ev_function_call(
-                    EXEC_CALL_ID,
-                    "exec_command",
-                    &json!({ "cmd": "pwd" }).to_string(),
-                ),
+                ev_bash_call(EXEC_CALL_ID, "pwd"),
                 ev_function_call(STDIN_CALL_ID, "write_stdin", r#"{"session_id":1}"#),
                 ev_function_call(
                     UNKNOWN_ENV_CALL_ID,
@@ -2090,11 +2032,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
             ]),
             sse(vec![
                 ev_response_created("pending-configuration-ready"),
-                ev_function_call(
-                    LOGIN_CALL_ID,
-                    "exec_command",
-                    r#"{"cmd":"pwd","login":true}"#,
-                ),
+                ev_bash_call(READY_EXEC_CALL_ID, "pwd"),
                 ev_completed("pending-configuration-ready"),
             ]),
             sse(vec![
@@ -2102,7 +2040,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
                 ev_completed("pending-configuration-done"),
             ]),
             sse(vec![
-                ev_function_call(EXEC_CALL_ID, "exec_command", r#"{"cmd":"pwd"}"#),
+                ev_bash_call(EXEC_CALL_ID, "pwd"),
                 ev_function_call(STDIN_CALL_ID, "write_stdin", r#"{"session_id":1}"#),
                 ev_function_call(
                     UNKNOWN_ENV_CALL_ID,
@@ -2145,10 +2083,11 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
     let empty_requests = response_mock.requests();
     let first_tool_names = tool_names(&empty_requests[0].body_json());
     for tool in [
-        "exec_command",
+        "Bash",
         "write_stdin",
-        "apply_patch",
-        "view_image",
+        "Write",
+        "Edit",
+        "Read",
         "request_permissions",
     ] {
         assert!(
@@ -2285,13 +2224,12 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
     );
     let body = ready_request.body_json();
     assert_eq!(tool_names(&body), first_tool_names);
-    let (login_output, _) = ready_requests[5]
-        .function_call_output_content_and_success(LOGIN_CALL_ID)
-        .context("login policy error should be model visible")?;
-    assert_eq!(
-        login_output.as_deref(),
-        Some("login shell is disabled by config; omit `login` or set it to false.")
-    );
+    // The environment is usable once its configuration is installed: the command runs.
+    let (ready_output, ready_succeeded) = ready_requests[5]
+        .function_call_output_content_and_success(READY_EXEC_CALL_ID)
+        .context("command output should be model visible once the environment is ready")?;
+    assert_ne!(ready_succeeded, Some(false), "{ready_output:?}");
+    assert_ne!(ready_output.as_deref(), Some(WAIT_MESSAGE));
     assert_eq!(
         ready_request
             .message_input_texts("user")
@@ -2377,39 +2315,25 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
-    let exec_command_parameters = response_mock
+    // What `Bash` takes stays the same whatever the state of the environment.
+    let bash_parameters = response_mock
         .requests()
         .iter()
-        .enumerate()
-        .map(|(index, request)| {
+        .map(|request| {
             let body = request.body_json();
-            let exec_command = body["tools"]
+            let bash = body["tools"]
                 .as_array()
                 .context("tools should be an array")?
                 .iter()
-                .find(|tool| tool["name"] == "exec_command")
-                .context("exec_command should stay available")?;
-            let mut parameters = exec_command["parameters"].clone();
-            let login = parameters["properties"]
-                .get("login")
-                .context("login should be advertised regardless of environment state or policy")?;
-            let description = login["description"].as_str().context("login description")?;
-            let ready = matches!(index, 4 | 5 | 8);
-            assert_eq!(
-                description.contains("In PowerShell, false skips profiles."),
-                ready && matches!(test_target_os(), TestTargetOs::Windows),
-            );
-            parameters["properties"].get("shell").context(
-                "shell should be advertised regardless of environment state or shell mode",
-            )?;
-            // Only shell-specific wording may change when the executor becomes ready.
-            parameters["properties"]["login"]["description"] = Value::Null;
-            Ok(parameters)
+                .find(|tool| tool["name"] == "Bash")
+                .context("Bash should stay available")?;
+            Ok(bash["parameters"].clone())
         })
         .collect::<Result<Vec<_>>>()?;
+    assert!(bash_parameters[0]["properties"].get("command").is_some());
     assert_eq!(
-        exec_command_parameters,
-        vec![exec_command_parameters[0].clone(); exec_command_parameters.len()]
+        bash_parameters,
+        vec![bash_parameters[0].clone(); bash_parameters.len()]
     );
 
     Ok(())
@@ -2920,7 +2844,7 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
     // The first request may legally see either Starting or Ready; the wait makes step two ready.
     let first_tools = tool_names(&requests[0].body_json());
     assert!(first_tools.contains(&"wait_for_environment".to_string()));
-    assert!(first_tools.contains(&"exec_command".to_string()));
+    assert!(first_tools.contains(&"Bash".to_string()));
     let first_user_context = requests[0].message_input_texts("user");
     let first_environment_context = first_user_context
         .iter()
@@ -2941,7 +2865,7 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
         .function_call_output_content_and_success(WAIT_CALL_ID)
         .context("wait_for_environment output should be model visible")?;
     assert_ne!(wait_succeeded, Some(false));
-    assert!(tool_names(&requests[1].body_json()).contains(&"exec_command".to_string()));
+    assert!(tool_names(&requests[1].body_json()).contains(&"Bash".to_string()));
     let user_context = requests[1].message_input_texts("user");
     let environment_context = user_context
         .iter()
@@ -3056,24 +2980,23 @@ async fn deferred_executor_stays_pending_after_materialization() -> Result<()> {
     Ok(())
 }
 
-#[test_case(false, "multi_agent_v1"; "v1")]
-#[test_case(true, "collaboration"; "v2")]
+#[test_case(false; "v1")]
+#[test_case(true; "v2")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
     multi_agent_v2: bool,
-    namespace: &str,
 ) -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server = start_mock_server().await;
     let wait_call_id = "wait-for-spawn-environment";
     let spawn_call_id = "spawn-in-ready-environment";
     let message = "inspect the ready step environment";
-    let spawn_arguments = if multi_agent_v2 {
-        json!({ "message": message, "task_name": "worker" })
-    } else {
-        json!({ "message": message })
-    }
-    .to_string();
+    // Started in the background, so that the parent's turn goes on beside the child's.
+    let spawn_arguments = json!({
+        "description": "worker",
+        "prompt": message,
+        "run_in_background": true,
+    });
     let response_mock = mount_sse_sequence(
         &server,
         vec![
@@ -3088,12 +3011,7 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
             ]),
             sse(vec![
                 ev_response_created("resp-spawn"),
-                ev_function_call_with_namespace(
-                    spawn_call_id,
-                    namespace,
-                    "spawn_agent",
-                    &spawn_arguments,
-                ),
+                ev_claude_tool_call(spawn_call_id, "Agent", &spawn_arguments),
                 ev_completed("resp-spawn"),
             ]),
             sse(vec![
@@ -3195,16 +3113,17 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
         .await?;
     wait_for_response_request_count(&response_mock, /*expected_count*/ 1).await;
     attach_tx.send(()).expect("attach remote environment");
+    // A subagent started by `Agent` is closed once it has finished: take hold of its thread
+    // as soon as it exists.
+    let child_thread_id = timeout(Duration::from_secs(30), created_threads.recv())
+        .await
+        .context("timed out waiting for the subagent thread")??;
+    let child_thread = test.thread_manager.get_thread(child_thread_id).await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
     wait_for_response_request_count(&response_mock, /*expected_count*/ 4).await;
-
-    let child_thread_id = timeout(Duration::from_secs(5), created_threads.recv())
-        .await
-        .context("timed out waiting for the subagent thread")??;
-    let child_thread = test.thread_manager.get_thread(child_thread_id).await?;
     assert_eq!(
         child_thread.environment_selections().await,
         expected_environments
@@ -3242,7 +3161,7 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
     Ok(())
 }
 
-#[test_case("exec_command")]
+#[test_case("bash")]
 #[test_case("mcp_elicitation")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deferred_executor_guardian_uses_newly_ready_step_environment(
@@ -3289,16 +3208,14 @@ async fn deferred_executor_guardian_uses_newly_ready_step_environment(
             } else {
                 completed_response(
                     "resp-guardian-command",
-                    ev_function_call(
+                    ev_bash_call_with_args(
                         EXEC_CALL_ID,
-                        "exec_command",
                         &json!({
-                            "cmd": "printf guardian-should-not-run",
+                            "command": "printf guardian-should-not-run",
                             "environment_id": REMOTE_ENVIRONMENT_ID,
-                            "sandbox_permissions": SandboxPermissions::RequireEscalated,
-                            "justification": "Review the newly ready remote environment.",
-                        })
-                        .to_string(),
+                            "dangerouslyDisableSandbox": true,
+                            "description": "Review the newly ready remote environment.",
+                        }),
                     ),
                 )
             },
@@ -3581,25 +3498,7 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
-                    "wait-for-startup",
-                    "request_user_input",
-                    &json!({
-                        "questions": [{
-                            "id": "continue",
-                            "header": "Continue",
-                            "question": "Continue after startup?",
-                            "options": [{
-                                "label": "Yes (Recommended)",
-                                "description": "Continue the test."
-                            }, {
-                                "label": "No",
-                                "description": "Stop the test."
-                            }]
-                        }]
-                    })
-                    .to_string(),
-                ),
+                pause_question_call("wait-for-startup", "Continue after startup?"),
                 ev_completed_with_tokens("resp-1", /*total_tokens*/ 96),
             ]),
             sse(vec![
@@ -3656,14 +3555,7 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
     test.codex
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
-            response: RequestUserInputResponse {
-                answers: HashMap::from([(
-                    "continue".to_string(),
-                    RequestUserInputAnswer {
-                        answers: vec!["Yes (Recommended)".to_string()],
-                    },
-                )]),
-            },
+            response: pause_answer(),
         })
         .await?;
     wait_for_event(&test.codex, |event| {
@@ -3814,7 +3706,7 @@ fn remote_exec(script: &str) -> Result<()> {
     Ok(())
 }
 
-async fn exec_command_routing_output(
+async fn bash_routing_output(
     test: &TestCodex,
     server: &wiremock::MockServer,
     call_id: &str,
@@ -3826,7 +3718,7 @@ async fn exec_command_routing_output(
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&arguments)?),
+                ev_function_call(call_id, "Bash", &serde_json::to_string(&arguments)?),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -3838,7 +3730,7 @@ async fn exec_command_routing_output(
     )
     .await;
 
-    test.submit_turn_with_environments("route exec command", environments)
+    test.submit_turn_with_environments("route the command", environments)
         .await?;
 
     let output = response_mock
@@ -3850,14 +3742,14 @@ async fn exec_command_routing_output(
         .next()
         .context("initial model request should be recorded")?;
     let tools = tool_names(&request.body_json());
-    assert!(tools.contains(&"exec_command".to_string()));
+    assert!(tools.contains(&"Bash".to_string()));
     assert!(tools.contains(&"write_stdin".to_string()));
 
     Ok(output)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_command_routes_to_selected_remote_environment() -> Result<()> {
+async fn bash_routes_to_selected_remote_environment() -> Result<()> {
     skip_if_no_network!(Ok(()));
     // TODO(anp): Remove after remote path fixtures use target-native paths.
     skip_if_target_windows!(Ok(()), "requires the Docker-backed POSIX executor");
@@ -3901,15 +3793,12 @@ async fn exec_command_routes_to_selected_remote_environment() -> Result<()> {
         workspace_roots: vec![PathUri::from_abs_path(&remote_cwd)],
         config: EnvironmentConfigState::FromThread,
     };
-    let multi_env_output = exec_command_routing_output(
+    let multi_env_output = bash_routing_output(
         &test,
         &server,
         "call-multi-env",
         json!({
-            "shell": "/bin/sh",
-            "cmd": format!("cat {remote_marker_name}"),
-            "login": false,
-            "yield_time_ms": 1_000,
+            "command": format!("cat {remote_marker_name}"),
             "environment_id": REMOTE_ENVIRONMENT_ID,
         }),
         Some(vec![local_selection, remote_selection]),
@@ -3987,14 +3876,11 @@ async fn remote_exec_materializes_target_roots_before_sandbox_selection() -> Res
                 ev_response_created("resp-1"),
                 ev_function_call(
                     call_id,
-                    "exec_command",
+                    "Bash",
                     &json!({
-                        "shell": "bash",
-                        "cmd": format!("cat {SECRET_FILE}"),
-                        "login": false,
-                        "yield_time_ms": 1_000,
+                        "command": format!("cat {SECRET_FILE}"),
                         "environment_id": REMOTE_ENVIRONMENT_ID,
-                        "sandbox_permissions": SandboxPermissions::RequireEscalated,
+                        "dangerouslyDisableSandbox": true,
                     })
                     .to_string(),
                 ),
@@ -4187,12 +4073,9 @@ async fn remote_request_permissions_grant_unblocks_later_remote_exec() -> Result
                 ev_response_created("resp-request-permissions-remote-2"),
                 ev_function_call(
                     "exec-call",
-                    "exec_command",
+                    "Bash",
                     &json!({
-                        "shell": "/bin/sh",
-                        "cmd": command,
-                        "login": false,
-                        "yield_time_ms": 1_000,
+                        "command": command,
                         "environment_id": REMOTE_ENVIRONMENT_ID,
                     })
                     .to_string(),
@@ -4318,7 +4201,7 @@ async fn remote_request_permissions_grant_unblocks_later_remote_exec() -> Result
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn apply_patch_freeform_routes_to_selected_remote_environment() -> Result<()> {
+async fn write_routes_to_selected_remote_environment() -> Result<()> {
     skip_if_no_network!(Ok(()));
     // TODO(anp): Remove after remote path fixtures use target-native paths.
     skip_if_target_windows!(Ok(()), "requires the Docker-backed POSIX executor");
@@ -4328,9 +4211,9 @@ async fn apply_patch_freeform_routes_to_selected_remote_environment() -> Result<
     let mut builder = test_codex();
     let test = builder.build_with_remote_and_local_env(&server).await?;
     let local_cwd = TempDir::new()?;
-    let file_name = "apply_patch_remote_freeform.txt";
+    let file_name = "write_remote.txt";
     let remote_cwd = PathBuf::from(format!(
-        "/tmp/codex-remote-apply-patch-freeform-{}",
+        "/tmp/codex-remote-write-{}",
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()
     ))
     .abs();
@@ -4346,16 +4229,22 @@ async fn apply_patch_freeform_routes_to_selected_remote_environment() -> Result<
         )
         .await?;
 
-    let patch = format!(
-        "*** Begin Patch\n*** Environment ID: {REMOTE_ENVIRONMENT_ID}\n*** Add File: {file_name}\n+patched remote freeform\n*** End Patch"
-    );
-    let call_id = "apply-patch-remote-freeform";
+    let call_id = "write-remote";
     mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_apply_patch_custom_tool_call(call_id, &patch),
+                ev_function_call(
+                    call_id,
+                    "Write",
+                    &json!({
+                        "file_path": remote_cwd.join(file_name).display().to_string(),
+                        "content": "written remote\n",
+                        "environment_id": REMOTE_ENVIRONMENT_ID,
+                    })
+                    .to_string(),
+                ),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -4368,7 +4257,7 @@ async fn apply_patch_freeform_routes_to_selected_remote_environment() -> Result<
     .await;
 
     test.submit_turn_with_environments(
-        "apply patch to remote environment",
+        "write the file in the remote environment",
         Some(vec![
             local(local_cwd.path().abs()),
             TurnEnvironmentSelection {
@@ -4390,10 +4279,10 @@ async fn apply_patch_freeform_routes_to_selected_remote_environment() -> Result<
             /*sandbox*/ None,
         )
         .await?;
-    assert_eq!(remote_contents, "patched remote freeform\n");
+    assert_eq!(remote_contents, "written remote\n");
     assert!(
         !local_cwd.path().join(file_name).exists(),
-        "freeform apply_patch should not create the file in the local environment"
+        "Write should not create the file in the local environment"
     );
 
     test.fs()
@@ -4412,7 +4301,7 @@ async fn apply_patch_freeform_routes_to_selected_remote_environment() -> Result<
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn apply_patch_approvals_are_remembered_per_environment() -> Result<()> {
+async fn file_change_approvals_are_remembered_per_environment() -> Result<()> {
     skip_if_no_network!(Ok(()));
     // TODO(anp): Remove after remote path fixtures use target-native paths.
     skip_if_target_windows!(Ok(()), "requires the Docker-backed POSIX executor");
@@ -4471,25 +4360,33 @@ async fn apply_patch_approvals_are_remembered_per_environment() -> Result<()> {
             config: EnvironmentConfigState::FromThread,
         },
     ];
-    let local_patch = format!(
-        "*** Begin Patch\n*** Environment ID: {LOCAL_ENVIRONMENT_ID}\n*** Add File: {}\n+local\n*** End Patch",
-        target_path.display()
-    );
-    let remote_patch = format!(
-        "*** Begin Patch\n*** Environment ID: {REMOTE_ENVIRONMENT_ID}\n*** Add File: {}\n+remote\n*** End Patch",
-        target_path.display()
-    );
-    let remote_update_patch = format!(
-        "*** Begin Patch\n*** Environment ID: {REMOTE_ENVIRONMENT_ID}\n*** Update File: {}\n@@\n-remote\n+remote updated\n*** End Patch",
-        target_path.display()
-    );
+    let local_write = json!({
+        "file_path": target_path.display().to_string(),
+        "content": "local\n",
+        "environment_id": LOCAL_ENVIRONMENT_ID,
+    })
+    .to_string();
+    let remote_write = json!({
+        "file_path": target_path.display().to_string(),
+        "content": "remote\n",
+        "environment_id": REMOTE_ENVIRONMENT_ID,
+    })
+    .to_string();
+    // `Edit` may change the file since `Write` wrote it in this session.
+    let remote_edit = json!({
+        "file_path": target_path.display().to_string(),
+        "old_string": "remote",
+        "new_string": "remote updated",
+        "environment_id": REMOTE_ENVIRONMENT_ID,
+    })
+    .to_string();
 
     mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-local-1"),
-                ev_apply_patch_custom_tool_call("call-local", &local_patch),
+                ev_function_call("call-local", "Write", &local_write),
                 ev_completed("resp-local-1"),
             ]),
             sse(vec![
@@ -4499,7 +4396,7 @@ async fn apply_patch_approvals_are_remembered_per_environment() -> Result<()> {
             ]),
             sse(vec![
                 ev_response_created("resp-remote-1"),
-                ev_apply_patch_custom_tool_call("call-remote", &remote_patch),
+                ev_function_call("call-remote", "Write", &remote_write),
                 ev_completed("resp-remote-1"),
             ]),
             sse(vec![
@@ -4509,7 +4406,7 @@ async fn apply_patch_approvals_are_remembered_per_environment() -> Result<()> {
             ]),
             sse(vec![
                 ev_response_created("resp-remote-3"),
-                ev_apply_patch_custom_tool_call("call-remote-followup", &remote_update_patch),
+                ev_function_call("call-remote-followup", "Edit", &remote_edit),
                 ev_completed("resp-remote-3"),
             ]),
             sse(vec![
@@ -4523,7 +4420,7 @@ async fn apply_patch_approvals_are_remembered_per_environment() -> Result<()> {
 
     submit_turn_with_approval_and_environments(
         &test,
-        "apply patch in local environment",
+        "write the file in the local environment",
         environments.clone(),
         AskForApproval::OnRequest,
     )
@@ -4543,7 +4440,7 @@ async fn apply_patch_approvals_are_remembered_per_environment() -> Result<()> {
 
     submit_turn_with_approval_and_environments(
         &test,
-        "apply patch in remote environment",
+        "write the file in the remote environment",
         environments.clone(),
         AskForApproval::OnRequest,
     )
@@ -4568,7 +4465,7 @@ async fn apply_patch_approvals_are_remembered_per_environment() -> Result<()> {
 
     submit_turn_with_approval_and_environments(
         &test,
-        "apply patch again in remote environment",
+        "edit the file in the remote environment",
         environments,
         AskForApproval::OnRequest,
     )
@@ -4609,8 +4506,7 @@ async fn apply_patch_approvals_are_remembered_per_environment() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn apply_patch_intercepted_exec_command_routes_to_selected_remote_environment() -> Result<()>
-{
+async fn apply_patch_intercepted_bash_routes_to_selected_remote_environment() -> Result<()> {
     skip_if_no_network!(Ok(()));
     // TODO(anp): Remove after remote path fixtures use target-native paths.
     skip_if_target_windows!(Ok(()), "requires the Docker-backed POSIX executor");
@@ -4648,12 +4544,9 @@ async fn apply_patch_intercepted_exec_command_routes_to_selected_remote_environm
                 ev_response_created("resp-1"),
                 ev_function_call(
                     call_id,
-                    "exec_command",
+                    "Bash",
                     &serde_json::to_string(&json!({
-                        "shell": "/bin/sh",
-                        "cmd": command,
-                        "login": false,
-                        "yield_time_ms": 5_000,
+                        "command": command,
                         "environment_id": REMOTE_ENVIRONMENT_ID,
                     }))?,
                 ),
@@ -4669,7 +4562,7 @@ async fn apply_patch_intercepted_exec_command_routes_to_selected_remote_environm
     .await;
 
     test.submit_turn_with_environments(
-        "apply patch through exec command to remote environment",
+        "apply patch through Bash to remote environment",
         Some(vec![
             local(local_cwd.path().abs()),
             TurnEnvironmentSelection {

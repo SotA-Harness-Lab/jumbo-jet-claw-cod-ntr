@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Snapshots a worker's retained history and unread mail across idle eviction and follow-up.
 
 use super::*;
@@ -80,10 +85,10 @@ async fn idle_eviction_preserves_worker_context_for_followup() -> Result<()> {
 
     for (tool, arguments, answer) in [
         (
-            "spawn_agent",
+            "Agent",
             json!({
-                "task_name": "worker", "fork_turns": "none",
-                "message": "Check who owns the API migration."
+                "description": "worker", "name": "worker", "run_in_background": true,
+                "prompt": "Check who owns the API migration."
             }),
             "Mira owns the API migration.",
         ),
@@ -103,12 +108,16 @@ async fn idle_eviction_preserves_worker_context_for_followup() -> Result<()> {
             &server,
             wiremock::matchers::header("thread-id", parent_id.clone()),
             sse(vec![
-                ev_function_call_with_namespace(
-                    &call_id,
-                    "collaboration",
-                    tool,
-                    &arguments.to_string(),
-                ),
+                if tool == "Agent" {
+                    responses::ev_function_call(&call_id, tool, &arguments.to_string())
+                } else {
+                    ev_function_call_with_namespace(
+                        &call_id,
+                        "collaboration",
+                        tool,
+                        &arguments.to_string(),
+                    )
+                },
                 ev_completed("parent-call"),
             ]),
         )

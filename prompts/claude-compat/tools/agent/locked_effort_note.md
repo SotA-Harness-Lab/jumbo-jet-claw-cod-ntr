@@ -1,0 +1,1 @@
+This role's reasoning effort is set to `{reasoning_effort}` and cannot be changed.

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Client-marked function outputs survive compaction and a cold resume in their original role.
 
 use super::*;
@@ -12,9 +17,11 @@ async fn retained_tool_output_survives_compaction_and_resume() -> Result<()> {
     for enabled in [false, true] {
         let server = start_mock_server().await;
         let mock = mount_sse_sequence(&server, vec![
-            sse(vec![ev_assistant_message("accepted", "I will investigate the tests."), ev_completed("accepted-response")]),
-            sse(vec![ev_assistant_message("details-accepted", "I will use those task details."), ev_completed("details-response")]),
-            sse(vec![ev_completed("instruction-response")]),
+            // These replies report their usage: the context in use is then counted from it, and
+            // stays under the small window until the manual compaction.
+            sse(vec![ev_assistant_message("accepted", "I will investigate the tests."), ev_completed_with_tokens("accepted-response", /*total_tokens*/ 100)]),
+            sse(vec![ev_assistant_message("details-accepted", "I will use those task details."), ev_completed_with_tokens("details-response", /*total_tokens*/ 100)]),
+            sse(vec![ev_completed_with_tokens("instruction-response", /*total_tokens*/ 100)]),
             sse(vec![json!({"type":"response.output_item.done", "item":{"type":"compaction", "encrypted_content":"RETAINED_TOOL_OUTPUT_CHECKPOINT"}}), ev_completed("compact-response")]),
             sse(vec![ev_assistant_message("resumed", "The request was to investigate the tests."), ev_completed("resumed-response")]),
         ]).await;

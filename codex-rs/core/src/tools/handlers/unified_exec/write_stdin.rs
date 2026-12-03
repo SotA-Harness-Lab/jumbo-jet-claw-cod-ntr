@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: say what the model can do when a process has no terminal
+
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
@@ -14,6 +19,7 @@ use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::WriteStdinInteractionEvent;
 use crate::unified_exec::WriteStdinRequest;
+use codex_features::Feature;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use serde::Deserialize;
@@ -120,6 +126,12 @@ impl WriteStdinHandler {
                     UnifiedExecError::StdinApproval(ToolError::Codex(err)) => {
                         format!("write_stdin approval failed: {err}")
                     }
+                    UnifiedExecError::StdinClosed => format!(
+                        "write_stdin failed: {}",
+                        codex_claude_compat::tools::bash::stdin_closed_message(
+                            session.features().enabled(Feature::UnifiedExecTty)
+                        )
+                    ),
                     err => format!("write_stdin failed: {err}"),
                 };
                 FunctionCallError::RespondToModel(message)

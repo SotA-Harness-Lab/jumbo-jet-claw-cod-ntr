@@ -31,13 +31,50 @@ pub struct BashInput {
     pub description: Option<String>,
     pub run_in_background: Option<bool>,
     pub dangerously_disable_sandbox: Option<bool>,
+    /// Whether the command runs in a terminal that takes input while it runs.
+    pub interactive: Option<bool>,
+    /// The leading words of the command that the model proposes as a rule: later commands
+    /// that start with them need no approval.
+    pub prefix_rule: Option<Vec<String>>,
+    /// Access the command asks for beyond the sandbox's while it stays sandboxed, as the
+    /// model wrote it (`network`, `file_system`); the exec runtime reads and checks it.
+    pub additional_permissions: Option<Value>,
 }
 
 impl BashInput {
     /// Reads the model's arguments: numbers and booleans may come as strings (`"60000"`,
     /// `"true"`), and `command_description` stands for `description`; `Err` is Claude
     /// Code's input validation message.
-    pub fn parse(arguments: Value) -> Result<Self, String> {
+    pub fn parse(mut arguments: Value) -> Result<Self, String> {
+        // The two parameters that are not scalars are read here; `Input` reads the rest.
+        let mut structured_issues = Vec::new();
+        let prefix_rule = take_parameter(&mut arguments, "prefix_rule").and_then(|value| {
+            let words = value.as_array().and_then(|words| {
+                words
+                    .iter()
+                    .map(|word| word.as_str().map(str::to_string))
+                    .collect::<Option<Vec<String>>>()
+            });
+            if words.is_none() {
+                structured_issues.push(
+                    "The parameter `prefix_rule` type is expected as `array` of `string`"
+                        .to_string(),
+                );
+            }
+            words
+        });
+        let additional_permissions = take_parameter(&mut arguments, "additional_permissions")
+            .and_then(|value| {
+                if value.is_object() {
+                    Some(value)
+                } else {
+                    structured_issues.push(
+                        "The parameter `additional_permissions` type is expected as `object`"
+                            .to_string(),
+                    );
+                    None
+                }
+            });
         let mut input =
             Input::ignoring_unknown(BASH, arguments, &[("command_description", "description")]);
         let command = input.required_string("command");
@@ -45,15 +82,48 @@ impl BashInput {
         let description = input.string("description");
         let run_in_background = input.boolean("run_in_background");
         let dangerously_disable_sandbox = input.boolean("dangerouslyDisableSandbox");
-        input.finish()?;
+        let interactive = input.boolean("interactive");
+        match (input.finish(), structured_issues.is_empty()) {
+            (Ok(()), true) => {}
+            (Ok(()), false) => {
+                let plural = if structured_issues.len() > 1 {
+                    "issues"
+                } else {
+                    "issue"
+                };
+                return Err(format!(
+                    "InputValidationError: {BASH} failed due to the following {plural}:\n{}",
+                    structured_issues.join("\n")
+                ));
+            }
+            // `Input` has written the heading; the other issues follow its own.
+            (Err(message), _) => {
+                return Err(std::iter::once(message)
+                    .chain(structured_issues)
+                    .collect::<Vec<_>>()
+                    .join("\n"));
+            }
+        }
         Ok(Self {
             command,
             timeout,
             description,
             run_in_background,
             dangerously_disable_sandbox,
+            interactive,
+            prefix_rule,
+            additional_permissions,
         })
     }
+}
+
+/// Takes the parameter `name` out of a tool's `arguments`; `None` when it is absent or
+/// `null`.
+fn take_parameter(arguments: &mut Value, name: &str) -> Option<Value> {
+    arguments
+        .as_object_mut()
+        .and_then(|object| object.remove(name))
+        .filter(|value| !value.is_null())
 }
 
 pub const DESCRIPTION_PARAM_DESCRIPTION: &str =
@@ -64,6 +134,43 @@ pub const RUN_IN_BACKGROUND_PARAM_DESCRIPTION: &str =
 
 pub const DISABLE_SANDBOX_PARAM_DESCRIPTION: &str =
     "Set this to true to dangerously override sandbox mode and run commands without sandboxing.";
+
+/// Description of `interactive`, offered where a command can be started in a terminal and
+/// `write_stdin` can type into it.
+pub const INTERACTIVE_PARAM_DESCRIPTION: &str =
+    codex_prompt_texts::text!("claude-compat/tools/bash/interactive_param_description.md");
+
+/// Description of `prefix_rule`, after `exec_command`'s.
+pub const PREFIX_RULE_PARAM_DESCRIPTION: &str =
+    codex_prompt_texts::text!("claude-compat/tools/bash/prefix_rule_param_description.md");
+
+/// Description of `additional_permissions`, offered where a command may ask for access
+/// beyond the sandbox's without leaving it.
+pub const ADDITIONAL_PERMISSIONS_PARAM_DESCRIPTION: &str = codex_prompt_texts::text!(
+    "claude-compat/tools/bash/additional_permissions_param_description.md"
+);
+
+/// The refusal of a call that asks for a terminal in a session that has none to give.
+pub const INTERACTIVE_UNAVAILABLE_MESSAGE: &str =
+    codex_prompt_texts::text!("claude-compat/tools/bash/interactive_unavailable_message.md");
+
+/// The refusal of a call that asks both to leave the sandbox and for access inside it.
+pub const SANDBOX_REQUESTS_CONFLICT_MESSAGE: &str =
+    codex_prompt_texts::text!("claude-compat/tools/bash/sandbox_requests_conflict_message.md");
+
+/// What `write_stdin` answers when it is given text for a command that was not started in
+/// a terminal. `interactive` says whether `Bash` offers the parameter that starts one.
+pub fn stdin_closed_message(interactive: bool) -> String {
+    let mut text =
+        codex_prompt_texts::text!("claude-compat/tools/bash/stdin_closed_message.md").to_string();
+    if interactive {
+        text.push_str(&format!(
+            codex_prompt_texts::text!("claude-compat/tools/bash/stdin_closed_interactive_hint.md"),
+            BASH = BASH
+        ));
+    }
+    text
+}
 
 /// Description of the `timeout` parameter.
 pub fn timeout_param_description() -> String {
@@ -203,6 +310,41 @@ pub fn leading_integer(text: &str) -> Option<u64> {
         .take_while(char::is_ascii_digit)
         .collect::<String>();
     digits.parse().ok()
+}
+
+/// Which ways of leaving a command running the description tells the model about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackgroundRuns {
+    /// `run_in_background`.
+    pub offered: bool,
+    /// `interactive`: a command in a terminal, typed into with `write_stdin`. Only with
+    /// `offered`.
+    pub interactive: bool,
+}
+
+/// [`description_with`] for a turn that offers the runs of `runs`: the instruction on
+/// `interactive` follows the one on `run_in_background`.
+pub fn description_for(
+    available: &[&str],
+    runs: BackgroundRuns,
+    limits: &BashLimits,
+    git: &GitInstructions,
+) -> String {
+    let text = description_with(available, runs.offered, limits, git);
+    if !(runs.offered && runs.interactive) {
+        return text;
+    }
+    let background = format!(
+        " - {}\n",
+        codex_prompt_texts::text!("claude-compat/tools/bash/description/you_can_use_the_run.md")
+    );
+    let interactive = format!(
+        " - {}\n",
+        codex_prompt_texts::text!(
+            "claude-compat/tools/bash/description/you_can_use_the_interactive.md"
+        )
+    );
+    text.replacen(&background, &format!("{background}{interactive}"), 1)
 }
 
 /// The tool description, after Claude Code's. `available` lists the Claude Code tools the
@@ -558,6 +700,18 @@ pub fn background_message(id: &str) -> String {
         codex_prompt_texts::text!("claude-compat/tools/bash/background_message.md"),
         id = id
     )
+}
+
+/// The result of a command started with `run_in_background` or `interactive` that is still
+/// running, with what it wrote while the call watched it.
+pub fn background_message_with_output(id: &str, output: &str) -> String {
+    let output = strip_empty_lines(output);
+    let mut text = background_message(id);
+    if !output.is_empty() {
+        text.push_str("\nOutput so far:\n");
+        text.push_str(&output);
+    }
+    text
 }
 
 /// The result of a command that ran into its timeout and was left running in the background,

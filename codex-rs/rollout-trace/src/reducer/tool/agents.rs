@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: read the prompt of an Agent call
+
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
@@ -55,8 +60,10 @@ pub(in crate::reducer) struct ObservedAgentResultEdge {
     pub(in crate::reducer) carried_payload: Option<RawPayloadRef>,
 }
 
+/// The message of an agent tool call: `message` in Codex's tools, `prompt` in `Agent`.
 #[derive(Deserialize)]
 struct AgentMessageInvocationArgs {
+    #[serde(alias = "prompt")]
     message: String,
 }
 

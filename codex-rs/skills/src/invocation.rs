@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: detect a skill whose document a file tool reads
+
 use std::path::Path;
 
 use codex_protocol::parse_command::ParsedCommand;
@@ -40,6 +45,17 @@ pub fn detect_implicit_skill_invocation_for_command(
     }
 
     detect_skill_doc_read(outcome, tokens.as_slice(), &workdir)
+}
+
+/// The skill whose document a file tool reads at `path`, if it is one: what
+/// [`detect_implicit_skill_invocation_for_command`] finds for a command that reads the file.
+pub fn detect_implicit_skill_invocation_for_read(
+    outcome: &impl ImplicitSkillLookup,
+    path: &AbsolutePathBuf,
+) -> Option<SkillMetadata> {
+    outcome
+        .implicit_skill_for_doc_path(&canonicalize_if_exists(path))
+        .cloned()
 }
 
 /// Resolves statically recognizable skill accesses without consulting the host filesystem.

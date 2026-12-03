@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Scheduled repetitions preserve human overrides without flooding review evidence.
 
 use codex_core::TurnInputRequest;
@@ -35,7 +40,7 @@ async fn heartbeat_repetitions_keep_later_human_authorization() -> anyhow::Resul
             ])
         })
         .chain([
-        responses::sse(vec![responses::ev_function_call("check", "exec_command", r#"{"cmd":"exit 0","sandbox_permissions":"require_escalated","justification":"Check the explicitly requested change."}"#), responses::ev_completed("action")]),
+        responses::sse(vec![responses::ev_function_call("check", "Bash", r#"{"command":"exit 0","dangerouslyDisableSandbox":true,"description":"Check the explicitly requested change."}"#), responses::ev_completed("action")]),
         // Exercise review construction without executing an unsandboxed command.
         responses::sse(vec![responses::ev_assistant_message("assessment", &json!({"risk_level":"high","user_authorization":"low","outcome":"deny","rationale":"Mock decision."}).to_string()), responses::ev_completed("review")]),
         responses::sse(vec![responses::ev_assistant_message("result", "The mock review completed."), responses::ev_completed("done")]),

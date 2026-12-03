@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Context;
 use anyhow::Result;
@@ -37,11 +37,12 @@ use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::user_input::UserInput;
 use codex_utils_path_uri::PathUri;
 use core_test_support::managed_network_requirements_loader;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
+use core_test_support::responses::ev_write_call;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
@@ -71,6 +72,8 @@ const CALL_ID: &str = "pushed-remote-process-events";
 const POLL_CALL_ID: &str = "poll-remote-process-events";
 const DRAIN_POLL_CALL_ID: &str = "poll-during-remote-drain";
 const COMPLETE_OUTPUT: &str = "pushed remote output\n";
+/// What `Bash` starts a command with when zsh runs it.
+const ZSH_PRELUDE: &str = "setopt NO_EQUALS; ";
 const RECOVERED_OUTPUT: &str = "recovered missing output\n";
 const RETAINED_OUTPUT: &str = "retained output\n";
 const REPLAY_OUTPUT_EVENT_COUNT: u64 = 1024;
@@ -381,6 +384,30 @@ async fn serve_exec_with_pushed_events(
             {
                 send_exec_server_json(&mut websocket, json!({ "id": request["id"], "result": {} }))
                     .await;
+                if matches!(
+                    scenario,
+                    PushedExecScenario::SandboxedDirectPatch
+                        | PushedExecScenario::SandboxedDirectPatchRetry
+                ) {
+                    // `Write` looks at the file again once it is written. Nothing is found
+                    // until the test has seen the turn end.
+                    loop {
+                        let follow_up = tokio::select! {
+                            _ = output_ready.notified() => break,
+                            follow_up = read_exec_server_json(&mut websocket, STARTUP_TIMEOUT) => follow_up,
+                        };
+                        if !follow_up["id"].is_null() {
+                            send_exec_server_json(
+                                &mut websocket,
+                                json!({
+                                    "id": follow_up["id"],
+                                    "error": { "code": -32004, "message": "not found" }
+                                }),
+                            )
+                            .await;
+                        }
+                    }
+                }
                 return PushedExecServerResult {
                     process_read_requests: 0,
                     process_start: request,
@@ -955,45 +982,33 @@ async fn exec_command_consumes_pushed_remote_process_events(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server = start_mock_server().await;
     let tool_call = match scenario {
-        PushedExecScenario::OutputOpenWhenCancelled => ev_function_call(
-            CALL_ID, "exec_command", &json!({ "cmd": "pwd", "timeout_ms": 30_000 }).to_string(),
-        ),
-        _ if deny_read => ev_function_call(
+        // A `Bash` call that is not started in the background is a one-shot run; with
+        // `background_on_timeout` it waits for the command up to its timeout and leaves it
+        // running then.
+        PushedExecScenario::OutputOpenWhenCancelled
+        | PushedExecScenario::OutputOpenWhenTerminatedBeforeYield => {
+            ev_bash_call_with_args(CALL_ID, &json!({ "command": "pwd", "timeout": 30_000 }))
+        }
+        _ if deny_read => ev_bash_call_with_args(
             CALL_ID,
-            "exec_command",
             &json!({
-                "cmd": "codex-deny-read-escalation-test",
-                "sandbox_permissions": "require_escalated",
-                "justification": "Can I run outside the workspace?",
-            })
-            .to_string(),
+                "command": "codex-deny-read-escalation-test",
+                "dangerouslyDisableSandbox": true,
+                "description": "Can I run outside the workspace?",
+                "run_in_background": true,
+            }),
         ),
         PushedExecScenario::SandboxedDirectPatch
         | PushedExecScenario::SandboxedDirectPatchDenied
-        | PushedExecScenario::SandboxedDirectPatchRetry => ev_apply_patch_custom_tool_call(
+        | PushedExecScenario::SandboxedDirectPatchRetry => {
+            ev_write_call(CALL_ID, "secret.txt", "new\n")
+        }
+        // A command started in the background is watched for one second; when it is still
+        // running then, the call returns and `write_stdin` reads the rest.
+        _ => ev_bash_call_with_args(
             CALL_ID,
-            "*** Begin Patch\n*** Update File: secret.txt\n@@\n-old\n+new\n*** End Patch",
-        ),
-        PushedExecScenario::CodexPathWithExplicitOverride | PushedExecScenario::UnusableCodexPath => ev_function_call(
-            CALL_ID,
-            "exec_command",
             &json!({
-                "cmd": "sh -c 'command -v rg'",
-                "login": true,
-                "yield_time_ms": 1_000,
-            })
-            .to_string(),
-        ),
-        PushedExecScenario::CredentialMasking => ev_function_call(
-            CALL_ID,
-            "exec_command",
-            &json!({ "cmd": "pwd", "login": false, "yield_time_ms": 1_000 }).to_string(),
-        ),
-        _ => ev_function_call(
-            CALL_ID,
-            "exec_command",
-            &json!({
-                "cmd": match scenario {
+                "command": match scenario {
                     PushedExecScenario::SandboxedInterceptedPatch => {
                         "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: secret.txt\n@@\n-old\n+new\n*** End Patch\nPATCH".to_string()
                     }
@@ -1007,13 +1022,15 @@ async fn exec_command_consumes_pushed_remote_process_events(
                     ),
                     PushedExecScenario::CodexPath
                     | PushedExecScenario::CodexPathDefaultFeature
-                    | PushedExecScenario::CodexPathDisabledFeature => "sh -c 'command -v rg'".to_string(),
+                    | PushedExecScenario::CodexPathDisabledFeature
+                    | PushedExecScenario::CodexPathWithExplicitOverride
+                    | PushedExecScenario::UnusableCodexPath => "sh -c 'command -v rg'".to_string(),
                     _ => "pwd".to_string(),
                 },
-                "tty": output_after_yield,
-                "yield_time_ms": if resumable_cancel || terminate_initial_collection { 30_000 } else { 1_000 },
-            })
-            .to_string(),
+                // The one case that writes to its command starts it in a terminal.
+                "interactive": output_after_yield,
+                "run_in_background": !output_after_yield,
+            }),
         ),
     };
     let mut responses = vec![
@@ -1178,6 +1195,14 @@ timeout = 900
                 .features
                 .enable(Feature::LoginShellPackagePath)
                 .expect("enable login shell package PATH");
+        }
+        if matches!(scenario, PushedExecScenario::CredentialMasking) {
+            // `Bash` has no `login` argument: a command runs in a login shell unless the
+            // configuration forbids one.
+            config.permissions.allow_login_shell = false;
+        }
+        if terminate_initial_collection {
+            config.mod_config.harness.background_on_timeout = Some(true);
         }
         if matches!(scenario, PushedExecScenario::CodexPathWithExplicitOverride) {
             config
@@ -1445,7 +1470,7 @@ timeout = 900
                         || output_after_yield)
                         && matches!(&raw.item, ResponseItem::FunctionCallOutput { call_id, .. } if call_id.as_deref() == Some(CALL_ID)) =>
                 {
-                    // Release exit/output only after the initial exec_command yielded.
+                    // Release exit/output only after the starting call yielded.
                     output_ready.notify_one();
                 }
                 EventMsg::ExecCommandEnd(event) if event.call_id == CALL_ID => {
@@ -1523,6 +1548,8 @@ timeout = 900
             saw_patch_denial_approval,
             "executor-managed sandbox denial should request patch approval"
         );
+        // Lets the fake exec-server stop answering the requests that follow the write.
+        output_ready.notify_one();
         let exec_server_result = timeout(Duration::from_secs(5), exec_server)
             .await
             .context("fake exec-server should observe the denied patch write")??;
@@ -1536,13 +1563,12 @@ timeout = 900
                 .last_request()
                 .context("model should receive the approved patch result")?;
             let (output, success) = request
-                .custom_tool_call_output_content_and_success(CALL_ID)
-                .context("approved patch result should be model visible")?;
+                .function_call_output_content_and_success(CALL_ID)
+                .context("approved write result should be model visible")?;
             assert_ne!(success, Some(false));
-            assert!(
-                output
-                    .context("approved patch result should contain text")?
-                    .contains("Success. Updated the following files:")
+            assert_eq!(
+                output.context("approved write result should contain text")?,
+                "File created successfully at: secret.txt"
             );
         }
         return Ok(());
@@ -1555,18 +1581,21 @@ timeout = 900
         let request = response_mock
             .last_request()
             .context("model should receive the sandboxed patch result")?;
-        let (output, success) = if matches!(scenario, PushedExecScenario::SandboxedDirectPatch) {
-            request.custom_tool_call_output_content_and_success(CALL_ID)
-        } else {
-            request.function_call_output_content_and_success(CALL_ID)
-        }
-        .context("sandboxed patch result should be model visible")?;
+        let (output, success) = request
+            .function_call_output_content_and_success(CALL_ID)
+            .context("sandboxed patch result should be model visible")?;
         assert_ne!(success, Some(false));
-        assert!(
-            output
-                .context("sandboxed patch result should contain text")?
-                .contains("Success. Updated the following files:")
-        );
+        let output = output.context("sandboxed patch result should contain text")?;
+        if matches!(scenario, PushedExecScenario::SandboxedDirectPatch) {
+            assert_eq!(output, "File created successfully at: secret.txt");
+        } else {
+            assert!(
+                output.contains("Success. Updated the following files:"),
+                "{output}"
+            );
+        }
+        // Lets the fake exec-server stop answering the requests that follow the write.
+        output_ready.notify_one();
         let exec_server_result = timeout(Duration::from_secs(5), exec_server)
             .await
             .context("fake exec-server should observe the sandboxed patch write")??;
@@ -1694,6 +1723,7 @@ timeout = 900
         let script = argv[2]
             .as_str()
             .context("shell command should contain a script")?;
+        assert!(script.starts_with(ZSH_PRELUDE));
         assert!(script.contains("export PATH=/executor/codex-path"));
         assert!(script.contains("export PATH=/executor/extra-tools"));
         assert!(script.ends_with("; sh -c 'command -v rg'"));
@@ -1714,11 +1744,19 @@ timeout = 900
             | PushedExecScenario::UnusableCodexPath
     ) {
         let params = &exec_server_result.process_start["params"];
-        let expected = vec!["/bin/zsh", "-lc", "sh -c 'command -v rg'"];
-        assert_eq!(params["argv"], json!(expected));
+        let command = "sh -c 'command -v rg'";
+        // The prelude is added after approval; the event shows the command as given.
+        assert_eq!(
+            params["argv"],
+            json!(["/bin/zsh", "-lc", format!("{ZSH_PRELUDE}{command}")])
+        );
         assert_eq!(
             exec_command_begin_command,
-            Some(expected.into_iter().map(str::to_string).collect())
+            Some(vec![
+                "/bin/zsh".to_string(),
+                "-lc".to_string(),
+                command.to_string()
+            ])
         );
         if matches!(scenario, PushedExecScenario::CodexPathWithExplicitOverride) {
             assert_eq!(params["envPolicy"]["set"]["PATH"], explicit_path);
@@ -1729,7 +1767,7 @@ timeout = 900
     {
         assert_eq!(
             exec_server_result.process_start["params"]["argv"],
-            json!(["/bin/zsh", "-lc", "pwd"])
+            json!(["/bin/zsh", "-lc", format!("{ZSH_PRELUDE}pwd")])
         );
     }
     if foreign_cwd {
@@ -1860,7 +1898,7 @@ timeout = 900
                 request
                     .function_call_output_text(CALL_ID)
                     .context("remote exec output")?
-                    .contains(COMPLETE_OUTPUT)
+                    .contains(COMPLETE_OUTPUT.trim_end())
             );
         }
         return Ok(());
@@ -1874,16 +1912,18 @@ timeout = 900
     }
     let request = response_mock
         .last_request()
-        .context("model should receive the exec_command output")?;
+        .context("model should receive the command output")?;
+    let mut initial_output = None;
     let output_call_id = if output_after_yield || finish_at_final_poll || finish_at_deadline {
         let (initial, _) = request
             .function_call_output_content_and_success(CALL_ID)
             .context("initial collection")?;
         let initial = initial.context("initial output")?;
-        assert!(initial.contains("Process running with session ID 1000"));
-        if output_after_yield {
-            assert!(initial.contains("pushed "));
-        }
+        assert!(
+            initial.contains("Command running in background with ID: 1000"),
+            "{initial}"
+        );
+        initial_output = Some(initial);
         assert!(
             !test
                 .codex
@@ -1904,8 +1944,8 @@ timeout = 900
     }
     let (output, success) = request
         .function_call_output_content_and_success(output_call_id)
-        .context("exec_command output should be model visible")?;
-    let output = output.context("exec_command output should contain text")?;
+        .context("command output should be model visible")?;
+    let output = output.context("command output should contain text")?;
     let process_read_requests = exec_server_result.process_read_requests;
     match scenario {
         PushedExecScenario::OutputAfterExit
@@ -1918,15 +1958,21 @@ timeout = 900
         | PushedExecScenario::OutputOpenWhenTerminatedBeforeYield => {
             assert_ne!(success, Some(false));
             assert!(saw_exec_command_begin);
-            assert!(output.contains("Process exited with code 0"));
-            assert!(
-                output.contains(if output_after_yield || finish_at_deadline {
-                    "remote output\n"
-                } else {
-                    COMPLETE_OUTPUT
-                }),
-                "missing remote output tail: {output}"
-            );
+            if output_call_id == POLL_CALL_ID {
+                // `write_stdin` reports the exit and the output it collected.
+                assert!(output.contains("Process exited with code 0"));
+                assert!(
+                    output.contains(if output_after_yield || finish_at_deadline {
+                        "remote output\n"
+                    } else {
+                        COMPLETE_OUTPUT
+                    }),
+                    "missing remote output tail: {output}"
+                );
+            } else {
+                // `Bash` returns the output of a command that exits with 0 by itself.
+                assert_eq!(output, COMPLETE_OUTPUT.trim_end());
+            }
             assert_eq!(
                 process_read_requests,
                 usize::from(matches!(
@@ -1954,8 +2000,8 @@ timeout = 900
         | PushedExecScenario::ElevatedPowerShell => {
             assert_ne!(success, Some(false));
             assert!(saw_exec_command_begin);
-            assert!(output.contains("Process exited with code 0"));
-            assert!(output.contains(COMPLETE_OUTPUT));
+            // `Bash` returns the output of a command that exits with 0 by itself.
+            assert_eq!(output, COMPLETE_OUTPUT.trim_end());
             assert_eq!(process_read_requests, 0, "unexpected compatibility read");
         }
         PushedExecScenario::RejectedLongWindowsDangerousCommand => {
@@ -1963,7 +2009,7 @@ timeout = 900
         }
         PushedExecScenario::DirectDenied => {
             assert!(!saw_exec_command_begin);
-            assert!(output.contains("Process exited with code 1"));
+            assert!(output.starts_with("Exit code 1"), "{output}");
             assert_eq!(process_read_requests, 0, "unexpected compatibility read");
         }
         PushedExecScenario::SandboxedInterceptedPatch
@@ -1978,7 +2024,7 @@ timeout = 900
         }
         PushedExecScenario::LegacyExit => {
             assert!(!saw_exec_command_begin);
-            assert!(output.contains("Process exited with code 1"));
+            assert!(output.starts_with("Exit code 1"), "{output}");
             assert_eq!(process_read_requests, 1, "expected compatibility read");
         }
         PushedExecScenario::ReplayGap => {
@@ -1988,6 +2034,11 @@ timeout = 900
             assert_eq!(output.matches(RETAINED_OUTPUT).count(), 1);
             assert_eq!(process_read_requests, 1, "expected replay recovery read");
         }
+    }
+    if output_after_yield {
+        // The output the starting call collected before it returned belongs to its result.
+        let initial = initial_output.context("initial output")?;
+        assert!(initial.ends_with("\nOutput so far:\npushed"), "{initial}");
     }
 
     Ok(())

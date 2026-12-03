@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises provider sharing and model-visible updates across parent unload and restart.
 
 use super::super::agents_md::RecordingThreadInstructionsProvider;
@@ -254,15 +259,13 @@ async fn guardian_tracks_shared_instruction_updates_in_running_descendants() -> 
     for call_id in ["initial-action", "updated-action", "cleared-action"] {
         responses.push(sse(vec![
             ev_response_created(call_id),
-            responses::ev_function_call(
+            responses::ev_bash_call_with_args(
                 call_id,
-                "exec_command",
                 &json!({
-                    "cmd": format!("echo {call_id}"),
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Review this action against the current rules.",
-                })
-                .to_string(),
+                    "command": format!("echo {call_id}"),
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Review this action against the current rules.",
+                }),
             ),
             ev_completed(call_id),
         ]));

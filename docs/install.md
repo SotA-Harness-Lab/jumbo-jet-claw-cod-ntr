@@ -107,6 +107,9 @@ just test -p <CRATE>                            # one crate's tests (needs cargo
 ```
 
 `just test` without a crate runs everything, which takes long; run the crate you changed.
+The tests read Claude Code's configuration as the program does, so `just test` gives them an
+empty home directory and sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`: run through `cargo` directly,
+they see your own `~/.claude` and some fail.
 
 ## Logging
 

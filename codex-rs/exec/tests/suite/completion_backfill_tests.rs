@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_codex_exec::test_codex_exec;
@@ -21,23 +26,19 @@ async fn ignores_unrelated_turn_completion_before_backfilling_primary_turn() -> 
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
+    // A background agent: the call returns, and the parent waits with `wait_agent`.
     let spawn_args = json!({
-        "message": CHILD_PROMPT,
-        "task_name": "worker",
-        "fork_turns": "none",
-    })
-    .to_string();
+        "description": "worker",
+        "prompt": CHILD_PROMPT,
+        "name": "worker",
+        "run_in_background": true,
+    });
     let _parent_turn = responses::mount_sse_once_match(
         &server,
         |request: &wiremock::Request| body_contains(request, PARENT_PROMPT),
         responses::sse(vec![
             responses::ev_response_created("resp-parent-1"),
-            responses::ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "collaboration",
-                "spawn_agent",
-                &spawn_args,
-            ),
+            responses::ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             responses::ev_completed("resp-parent-1"),
         ]),
     )

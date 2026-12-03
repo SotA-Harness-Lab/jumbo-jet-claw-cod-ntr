@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
@@ -22,25 +27,27 @@ use tokio::time::timeout;
 
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// A response in which the model asks one question through `AskUserQuestion`, which passes
+/// it on to the client as `question_1`.
 fn create_request_user_input_sse_response(call_id: &str) -> anyhow::Result<String> {
-    let tool_call_arguments = serde_json::to_string(&json!({
+    let arguments = json!({
         "questions": [{
-            "id": "confirm_path",
-            "header": "Confirm",
             "question": "Proceed with the plan?",
+            "header": "Confirm",
             "options": [{
                 "label": "Yes (Recommended)",
                 "description": "Continue the current plan."
             }, {
                 "label": "No",
                 "description": "Stop and revisit the approach."
-            }]
+            }],
+            "multiSelect": false
         }]
-    }))?;
+    });
 
     Ok(responses::sse(vec![
         responses::ev_response_created("resp-1"),
-        responses::ev_function_call(call_id, "request_user_input", &tool_call_arguments),
+        responses::ev_claude_tool_call(call_id, "AskUserQuestion", &arguments),
         responses::ev_completed("resp-1"),
     ]))
 }
@@ -136,6 +143,7 @@ async fn request_user_input_round_trip_for_mode(
     assert_eq!(params.turn_id, turn.id);
     assert_eq!(params.item_id, "call1");
     assert_eq!(params.questions.len(), 1);
+    assert_eq!(params.questions[0].id, "question_1");
     assert_eq!(params.is_blocking, expected_is_blocking);
     assert_eq!(params.auto_resolution_ms, None);
     let resolved_request_id = request_id.clone();
@@ -144,7 +152,7 @@ async fn request_user_input_round_trip_for_mode(
         request_id,
         serde_json::json!({
             "answers": {
-                "confirm_path": { "answers": ["yes"] }
+                "question_1": { "answers": ["yes"] }
             }
         }),
     )

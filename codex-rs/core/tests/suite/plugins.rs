@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 #![allow(clippy::unwrap_used)]
 
 use core_test_support::test_codex::local_requests;
@@ -45,6 +50,8 @@ use core_test_support::apps_test_server::recorded_apps_tool_calls;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
@@ -494,16 +501,12 @@ async fn persisted_remote_plugin_command_attribution_flows_through_turn_context(
     let builder = test_codex();
     let command = shlex::try_join(["/bin/sh", script_path.to_string_lossy().as_ref()])?;
     let call_id = "remote-plugin-command";
-    let arguments = serde_json::to_string(&serde_json::json!({
-        "cmd": command,
-        "login": false,
-    }))?;
     mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &arguments),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -630,17 +633,15 @@ printf 'STDIN_OK\n'
         &server,
         vec![
             sse(vec![
-                ev_function_call(
+                // `interactive` starts the script in a terminal, so that `write_stdin` can
+                // type into it. The call names no environment, so it runs in the turn's
+                // primary one.
+                ev_bash_call_with_args(
                     "open",
-                    "exec_command",
                     &serde_json::json!({
-                        "cmd": command,
-                        "login": false,
-                        "tty": true,
-                        "yield_time_ms": 1000,
-                        "environment_id": environment_id,
-                    })
-                    .to_string(),
+                        "command": command,
+                        "interactive": true,
+                    }),
                 ),
                 ev_completed("opened"),
             ]),
@@ -778,17 +779,9 @@ fi
         let command = shlex::try_join(["/bin/sh", alias_script.to_string_lossy().as_ref()])?;
         responses.push(sse(vec![
             ev_response_created(call_id),
-            ev_function_call(
-                call_id,
-                "exec_command",
-                &serde_json::json!({
-                    "cmd": command,
-                    "login": false,
-                    "environment_id": codex_exec_server::REMOTE_ENVIRONMENT_ID,
-                    "yield_time_ms": 1000,
-                })
-                .to_string(),
-            ),
+            // The call names no environment, so it runs in the turn's primary one, the
+            // remote executor.
+            ev_bash_call(call_id, &command),
             ev_completed(call_id),
         ]));
     }
@@ -2380,17 +2373,12 @@ async fn implicit_plugin_skill_invocation_tracks_remote_plugin_id(
             format!("bash {}", script_path.display())
         }
     };
-    let command_args = serde_json::json!({
-        "cmd": command,
-        "login": false,
-    })
-    .to_string();
     let _resp_mock = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call("call-1", "exec_command", &command_args),
+                ev_bash_call("call-1", &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Standalone web search must resolve the configured route for every redirect destination.
 
 use anyhow::Result;
@@ -88,11 +93,10 @@ async fn standalone_web_search_resolves_redirect_routes() -> Result<()> {
         &proxy,
         responses::sse(vec![
             responses::ev_response_created("resp-1"),
-            responses::ev_function_call_with_namespace(
+            responses::ev_claude_tool_call(
                 "web-run-1",
-                "web",
-                "run",
-                &json!({"search_query": [{"q": "standalone web search"}]}).to_string(),
+                "WebSearch",
+                &json!({"query": "standalone web search"}),
             ),
             responses::ev_completed("resp-1"),
         ]),
@@ -175,7 +179,13 @@ async fn standalone_web_search_resolves_redirect_routes() -> Result<()> {
         follow_up_mock
             .single_request()
             .function_call_output_content_and_success("web-run-1"),
-        Some((Some("Search result through system proxy".to_string()), None))
+        Some((
+            Some(codex_claude_compat::tools::web_search::render(
+                "standalone web search",
+                "Search result through system proxy",
+            )),
+            None
+        ))
     );
 
     Ok(())

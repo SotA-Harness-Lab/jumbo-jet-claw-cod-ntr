@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Failed one-shot launches must finish publishing their lifecycle after interruption.
 
 use std::sync::Arc;
@@ -25,6 +30,8 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadHistoryMode;
+use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::user_input::UserInput;
 use codex_rollout::RolloutRecorder;
 use core_test_support::responses;
@@ -32,7 +39,6 @@ use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
-use serde_json::json;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
@@ -93,25 +99,28 @@ async fn interrupted_one_shot_launch_failure_completes_and_persists() -> Result<
         &server,
         responses::sse(vec![
             responses::ev_response_created("launch"),
-            responses::ev_function_call(
-                CALL_ID,
-                "exec_command",
-                &json!({
-                    "cmd": "echo unreachable",
-                    "workdir": "missing-work-directory",
-                    "login": false,
-                })
-                .to_string(),
-            ),
+            responses::ev_bash_call(CALL_ID, "echo unreachable"),
             responses::ev_completed("launch"),
         ]),
     )
     .await;
+    // `Bash` starts a command in the turn's working directory, which does not exist here.
+    let mut environment = test.executor_environment().request();
+    environment.cwd = test.workspace_path_uri("missing-work-directory")?;
     test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "Run the command.".to_string(),
-            text_elements: Vec::new(),
-        }]))
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "Run the command.".to_string(),
+                text_elements: Vec::new(),
+            }])
+            .with_thread_settings(ThreadSettingsOverrides {
+                environments: Some(TurnEnvironmentRequests::new(
+                    test.config.cwd.clone(),
+                    vec![environment],
+                )),
+                ..Default::default()
+            }),
+        )
         .await?;
 
     timeout(Duration::from_secs(/*secs*/ 30), gate.entered.notified()).await?;

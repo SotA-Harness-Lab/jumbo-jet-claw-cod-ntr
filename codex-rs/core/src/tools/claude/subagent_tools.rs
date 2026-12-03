@@ -8,6 +8,7 @@
 //! Claude tool (`write_stdin` for `Bash`, the other agent tools for `Agent`) go with it.
 
 use codex_claude_compat::Subagent;
+use codex_claude_compat::tools::agent::LockedSettings;
 use codex_claude_compat::tools::agent::ToolList;
 use codex_claude_compat::tools::agent::owner_of;
 use codex_protocol::protocol::AskForApproval;
@@ -19,11 +20,8 @@ use crate::session::turn_context::TurnContext;
 use crate::tools::registry::ToolRegistry;
 
 /// Removes from the registry the tools the turn's Claude subagent definition does not give
-/// its agent. Nothing changes without Claude Code's tools, or for an agent of another role.
+/// its agent. Nothing changes for an agent of another role.
 pub(crate) fn restrict_to_subagent_tools(turn_context: &TurnContext, registry: &mut ToolRegistry) {
-    if !super::enabled(turn_context) {
-        return;
-    }
     let Some(role_name) = turn_context.session_source.get_agent_role() else {
         return;
     };
@@ -39,9 +37,6 @@ pub(crate) fn restrict_to_subagent_tools(turn_context: &TurnContext, registry: &
 /// Removes from the registry the tools the `disallowed-tools` of a skill invoked in this turn
 /// takes away.
 pub(crate) fn restrict_to_skill_tools(turn_context: &TurnContext, registry: &mut ToolRegistry) {
-    if !super::enabled(turn_context) {
-        return;
-    }
     let denied = codex_skills_extension::denied_skill_tools(&turn_context.extension_data);
     if !denied.is_empty() {
         restrict(
@@ -58,6 +53,37 @@ pub(crate) fn restrict_to_skill_tools(turn_context: &TurnContext, registry: &mut
 /// for any other role.
 pub(super) fn role_tool_list(role: &AgentRoleConfig) -> Option<ToolList> {
     Some(role_subagent(role)?.tools)
+}
+
+/// The model and reasoning effort a role's own configuration file (`*.toml`) sets: Codex
+/// applies them over what a call asks for, so the model is told that they are fixed. A role
+/// read from a Claude Code subagent file fixes neither (a call's `model` comes before the
+/// file's), and a built-in role's file, which is not on disk, sets neither.
+pub(super) fn role_locked_settings(role: &AgentRoleConfig) -> LockedSettings {
+    let Some(path) = role.config_file.as_ref().filter(|path| {
+        path.is_absolute()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "toml")
+    }) else {
+        return LockedSettings::default();
+    };
+    let Some(settings) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|contents| toml::from_str::<toml::Value>(&contents).ok())
+    else {
+        return LockedSettings::default();
+    };
+    let setting = |key: &str| {
+        settings
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .map(str::to_string)
+    };
+    LockedSettings {
+        model: setting("model"),
+        reasoning_effort: setting("model_reasoning_effort"),
+    }
 }
 
 /// The Claude Code subagent definition a role was read from (`agents/*.md`), read again from

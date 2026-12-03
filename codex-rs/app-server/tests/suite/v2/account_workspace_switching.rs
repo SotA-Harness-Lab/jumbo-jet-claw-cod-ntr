@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises workspace switching through the app-server's public account API.
 
 use super::*;
@@ -67,12 +72,12 @@ async fn workspace_switch_validates_and_preserves_managed_login(
     let original = load_file_auth(home.path())?.expect("managed auth exists");
     let inference = if scenario == SwitchScenario::Success {
         let command = json!({
-            "cmd": "echo workspace-switch",
-            "sandbox_permissions": "require_escalated",
-            "justification": "test workspace switching during approval",
+            "command": "echo workspace-switch",
+            "dangerouslyDisableSandbox": true,
+            "description": "test workspace switching during approval",
         });
         let pending = responses::sse(vec![
-            responses::ev_function_call("pending-command", "exec_command", &command.to_string()),
+            responses::ev_bash_call_with_args("pending-command", &command),
             responses::ev_completed("old-workspace-turn"),
         ]);
         Some(

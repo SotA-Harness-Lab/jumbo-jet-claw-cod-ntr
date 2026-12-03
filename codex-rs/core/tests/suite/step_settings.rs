@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -40,7 +45,6 @@ use codex_protocol::openai_models::CollaborationModeMessages;
 use codex_protocol::openai_models::ConfigShellToolType;
 use codex_protocol::openai_models::ConfirmationPolicies;
 use codex_protocol::openai_models::InputModality;
-use codex_protocol::openai_models::McpResourceToolMessages;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelTokenBudgetConfig;
 use codex_protocol::openai_models::ModelsResponse;
@@ -82,7 +86,9 @@ use codex_utils_output_truncation::truncate_text;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::recorded_apps_tool_calls;
 use core_test_support::responses::ResponsesRequest;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_bash_call_with_args;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_function_call;
@@ -126,6 +132,11 @@ const MODEL_A: &str = "step-settings-a";
 const MODEL_B: &str = "step-settings-b";
 const MODEL_C: &str = "step-settings-c";
 const TURN_STATE_HEADER: &str = "x-codex-turn-state";
+/// The note on tool names that ends a model's own base instructions.
+const TOOL_NAMES_NOTE: &str = codex_prompt_texts::text!("core/session/tool_names_note.md");
+/// The question the paused turn asks, and the id its answer is filed under.
+const PAUSE_QUESTION: &str = "Continue after the settings update?";
+const PAUSE_QUESTION_ID: &str = "question_1";
 
 fn step_settings_models() -> Vec<ModelInfo> {
     let model = bundled_models_response()
@@ -189,24 +200,23 @@ fn paused_response(response_id: &str, call_id: &str) -> String {
 }
 
 fn pause_call(call_id: &str) -> Value {
-    ev_function_call(
+    ev_claude_tool_call(
         call_id,
-        "request_user_input",
+        "AskUserQuestion",
         &json!({
             "questions": [{
-                "id": "continue",
+                "question": PAUSE_QUESTION,
                 "header": "Continue",
-                "question": "Continue after the settings update?",
                 "options": [{
                     "label": "Yes (Recommended)",
                     "description": "Continue the current turn."
                 }, {
                     "label": "No",
                     "description": "Stop the current turn."
-                }]
+                }],
+                "multiSelect": false
             }]
-        })
-        .to_string(),
+        }),
     )
 }
 
@@ -230,7 +240,7 @@ async fn answer_paused_turn(thread: &CodexThread, turn_id: &str) -> Result<()> {
             id: turn_id.to_string(),
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    PAUSE_QUESTION_ID.to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },
@@ -1168,7 +1178,11 @@ async fn active_model_switch_updates_core_context_from_captured_settings(
             .collect::<Vec<_>>(),
         vec![json!(MODEL_A), json!(MODEL_B), json!(MODEL_B)]
     );
-    let initial_instructions = format!("Instructions for {MODEL_A}.");
+    // The model's own instructions end with the note on tool names.
+    let initial_instructions = format!(
+        "Instructions for {MODEL_A}.\n\n{}",
+        TOOL_NAMES_NOTE.trim_start()
+    );
     assert_eq!(requests[0].instructions_text(), initial_instructions);
     assert!(!requests[0].body_contains_text("<model_switch>"));
     for text in [
@@ -1548,13 +1562,13 @@ async fn mcp_confirmation_policy_follows_step_model_changes() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -> Result<()> {
+    core_test_support::skip_if_target_windows!(Ok(()), "uses POSIX printf");
     skip_if_no_network!(Ok(()));
 
-    let call_id = "delayed-b-patch";
+    let call_id = "delayed-b-command";
     let file_name = "retained-model.txt";
-    let patch =
-        format!("*** Begin Patch\n*** Add File: {file_name}\n+written by B\n*** End Patch\n");
-    let (release_patch, patch_gate) = tokio::sync::oneshot::channel();
+    let command = format!("printf 'written by B\\n' > {file_name}");
+    let (release_command, command_gate) = tokio::sync::oneshot::channel();
     let (streaming_server, _) = start_streaming_sse_server(vec![
         vec![StreamingSseChunk {
             gate: None,
@@ -1566,9 +1580,9 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
                 body: sse(vec![ev_response_created("resp-b"), pause_call("pause-b")]),
             },
             StreamingSseChunk {
-                gate: Some(patch_gate),
+                gate: Some(command_gate),
                 body: sse(vec![
-                    ev_apply_patch_custom_tool_call(call_id, &patch),
+                    ev_bash_call(call_id, &command),
                     ev_completed("resp-b"),
                 ]),
             },
@@ -1589,10 +1603,11 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
             config.tool_registry.turn_metadata_includes_tool_info = true;
             for model in &mut config.model_catalog.as_mut().expect("models").models {
                 model.use_responses_lite = true;
+                // Only B has the shell tools, so only B's plan can run its command.
                 model.shell_type = if model.slug == MODEL_B {
-                    ConfigShellToolType::Disabled
-                } else {
                     ConfigShellToolType::UnifiedExec
+                } else {
+                    ConfigShellToolType::Disabled
                 };
             }
             // Use the gated model response with the automatically selected executor.
@@ -1630,8 +1645,8 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
         },
     )
     .await?;
-    // B's response issues its patch after A is active, so dispatch must retain B's router.
-    release_patch.send(()).expect("release B's patch call");
+    // B's response issues its command after A is active, so dispatch must retain B's router.
+    release_command.send(()).expect("release B's command call");
     answer_paused_turn(&test.codex, &paused.turn_id).await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
@@ -1651,27 +1666,26 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
             .collect::<Vec<_>>(),
         vec![json!(MODEL_A), json!(MODEL_B), json!(MODEL_A)],
     );
+    // Declarations are incremental: B's plan adds the shell tools, and A's plan, which has
+    // none, declares nothing in their place. The metadata below shows A's plan without them.
     assert_eq!(
         requests
             .iter()
             .map(|request| {
-                let declaration = request["input"]
-                    .as_array()
-                    .expect("provider input")
-                    .iter()
-                    .rfind(|item| item["type"] == "additional_tools")
-                    .expect("latest tool declaration");
-                ["apply_patch", "exec_command", "write_stdin"]
-                    .into_iter()
-                    .filter(|name| namespace_child_tool(declaration, "functions", name).is_some())
-                    .collect::<Vec<_>>()
+                ["Bash", "write_stdin"].map(|name| {
+                    request["input"]
+                        .as_array()
+                        .expect("provider input")
+                        .iter()
+                        .filter(|item| {
+                            item["type"] == "additional_tools"
+                                && namespace_child_tool(item, "functions", name).is_some()
+                        })
+                        .count()
+                })
             })
             .collect::<Vec<_>>(),
-        vec![
-            vec!["exec_command", "write_stdin"],
-            vec!["apply_patch"],
-            vec!["exec_command", "write_stdin"]
-        ],
+        vec![[0, 0], [1, 1], [1, 1]],
     );
     let metadata = requests
         .iter()
@@ -1688,7 +1702,7 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
             .iter()
             .map(|metadata| {
                 metadata["tool_namespaces_info"]["functions"]["functions"]
-                    .get("apply_patch")
+                    .get("Bash")
                     .is_some()
             })
             .collect::<Vec<_>>(),
@@ -1699,9 +1713,7 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
             .as_array()
             .expect("provider input")
             .iter()
-            .any(|item| {
-                item["type"] == "custom_tool_call_output" && item["call_id"] == call_id
-            })
+            .any(|item| { item["type"] == "function_call_output" && item["call_id"] == call_id })
     );
     assert_eq!(
         test.fs()
@@ -1728,7 +1740,7 @@ async fn captured_model_enables_and_executes_code_mode() -> Result<()> {
             paused_response("resp-a", "pause-a"),
             sse(vec![
                 ev_response_created("resp-b"),
-                ev_custom_tool_call("code-b", "exec", "const result = await tools.view_image({path: 'step.png', detail: 'original'}); image(result)"),
+                ev_custom_tool_call("code-b", "exec", "const result = await tools.Read({file_path: 'step.png', detail: 'original'}); image(result)"),
                 ev_completed("resp-b"),
             ]),
             sse_completed("resp-b-result"),
@@ -1803,14 +1815,14 @@ async fn captured_model_enables_and_executes_code_mode() -> Result<()> {
         vec![false, true, true],
     );
     let output = requests[2].custom_tool_call_output("code-b");
-    assert_eq!(
-        output["output"]
-            .as_array()
-            .expect("Code Mode output items")
-            .last()
-            .expect("Code Mode image output")["detail"],
-        json!("original"),
-    );
+    let image = output["output"]
+        .as_array()
+        .expect("Code Mode output items")
+        .last()
+        .expect("Code Mode image output");
+    // Only B takes images, and only B takes them at their original resolution.
+    assert_eq!(image["type"], json!("input_image"));
+    assert_eq!(image["detail"], json!("original"));
     Ok(())
 }
 
@@ -2237,8 +2249,8 @@ async fn model_activation_uses_destination_metadata_defaults(
 async fn tool_messages_follow_mid_turn_model_changes() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
-    const MULTI_AGENT_TOOLS: [&str; 6] = [
-        "spawn_agent",
+    // `Agent` stands for `spawn_agent` and carries its own description.
+    const MULTI_AGENT_TOOLS: [&str; 5] = [
         "send_message",
         "followup_task",
         "wait_agent",
@@ -2395,6 +2407,8 @@ async fn tool_messages_follow_mid_turn_model_changes() -> Result<()> {
                     }))
                 }).into_iter().collect::<serde_json::Map<String, Value>>();
                 let channel_post = namespace_child_tool(&body, "collaboration", "post").expect("post");
+                assert_eq!(namespace_child_tool(&body, "collaboration", "spawn_agent"), None);
+                tool("Agent");
                 json!({
                     "model": body["model"],
                     "async_description": tool("request_user_input_async")["description"],
@@ -2704,13 +2718,9 @@ async fn captured_step_controls_exec_completion_and_write_stdin_output() -> Resu
             paused_response("resp-a", "pause-a"),
             sse(vec![
                 ev_response_created("resp-b"),
-                ev_function_call(
+                ev_bash_call_with_args(
                     "exec-b",
-                    "exec_command",
-                    &json!({
-                        "cmd": command, "tty": true, "yield_time_ms": 10,
-                    })
-                    .to_string(),
+                    &json!({ "command": command, "interactive": true }),
                 ),
                 ev_completed("resp-b"),
             ]),
@@ -2805,6 +2815,8 @@ async fn captured_step_controls_exec_completion_and_write_stdin_output() -> Resu
     let exec = requests[2]
         .function_call_output_text("exec-b")
         .expect("exec output");
+    // The result names the process `write_stdin` types into.
+    assert!(exec.contains("session_id 1000"), "{exec}");
     // The response budget also reserves space for command metadata and truncation notices.
     assert_eq!(exec.matches("chars truncated").count(), 1, "{exec}");
     assert!(
@@ -3101,17 +3113,6 @@ async fn captured_step_settings_and_history_reach_extension_executor(
 async fn captured_step_controls_mcp_resource_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
     core_test_support::skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
-    let parameters = |model: &str| {
-        json!({
-            "type": "object",
-            "properties": {
-                "server": {"type": "string"},
-                "uri": {"type": "string", "description": format!("Resource URI for {model}.")},
-            },
-            "required": ["server", "uri"],
-            "additionalProperties": false,
-        })
-    };
     let server = start_mock_server().await;
     let responses = mount_sse_sequence(
         &server,
@@ -3119,13 +3120,12 @@ async fn captured_step_controls_mcp_resource_output() -> Result<()> {
             paused_response("resp-a", "pause-a"),
             sse(vec![
                 ev_response_created("resp-b"),
-                ev_function_call(
+                ev_claude_tool_call(
                     "resource-b",
-                    "read_mcp_resource",
+                    "ReadMcpResourceTool",
                     &json!({
                         "server": "resources", "uri": "memo://codex/example-note",
-                    })
-                    .to_string(),
+                    }),
                 ),
                 ev_completed("resp-b"),
             ]),
@@ -3137,21 +3137,10 @@ async fn captured_step_controls_mcp_resource_output() -> Result<()> {
     let test = direct_tool_settings_test()
         .with_config(move |config| {
             for model in &mut config.model_catalog.as_mut().expect("models").models {
+                // B's budget has room for the result's own fields and the notice of what was
+                // cut, but not for the whole resource.
                 model.truncation_policy =
-                    TruncationPolicyConfig::bytes(if model.slug == MODEL_B { 80 } else { 8_000 });
-                model
-                    .model_messages
-                    .as_mut()
-                    .expect("model messages")
-                    .tools
-                    .get_or_insert_with(Default::default)
-                    .mcp_resources = Some(McpResourceToolMessages {
-                    read_mcp_resource: Some(ToolMessage {
-                        description: Some(format!("Read resource for {}.", model.slug)),
-                        parameters: Some(parameters(&model.slug).to_string()),
-                    }),
-                    ..Default::default()
-                });
+                    TruncationPolicyConfig::bytes(if model.slug == MODEL_B { 120 } else { 8_000 });
             }
             config
                 .mcp_servers
@@ -3190,35 +3179,40 @@ async fn captured_step_controls_mcp_resource_output() -> Result<()> {
             .iter()
             .map(|request| {
                 let body = request.body_json();
-                let tool = body["tools"]
-                    .as_array()
-                    .expect("request tools")
-                    .iter()
-                    .find(|tool| tool["name"] == "read_mcp_resource")
-                    .expect("resource tool");
-                (body["model"].clone(), tool.clone())
+                let offered = |name: &str| {
+                    body["tools"]
+                        .as_array()
+                        .expect("request tools")
+                        .iter()
+                        .any(|tool| tool["name"] == name)
+                };
+                (
+                    body["model"].clone(),
+                    offered("ReadMcpResourceTool"),
+                    offered("read_mcp_resource"),
+                )
             })
             .collect::<Vec<_>>(),
         [MODEL_A, MODEL_B, MODEL_B]
-            .map(|model| (
-                json!(model),
-                json!({
-                    "type": "function",
-                    "name": "read_mcp_resource",
-                    "description": format!("Read resource for {model}."),
-                    "parameters": parameters(model),
-                    "strict": false,
-                })
-            ))
+            .map(|model| (json!(model), true, false))
             .to_vec(),
     );
     let output = requests[2]
         .function_call_output_text("resource-b")
         .expect("resource output");
-    assert!(output.starts_with("{\"server\":\"resources\""), "{output}");
+    // The result keeps its shape; only the resource's text is cut, once.
+    let result: Value = serde_json::from_str(&output)?;
+    let content = &result["contents"][0];
+    assert_eq!(
+        content["uri"],
+        json!("memo://codex/example-note"),
+        "{output}"
+    );
+    let text = content["text"].as_str().expect("resource text");
     assert_eq!(output.matches("truncated").count(), 1, "{output}");
-    // B allows 96 serialized bytes plus the truncation notice; A preserves the full resource.
-    assert!(output.len() < 160, "{output}");
+    assert_eq!(text.matches("chars truncated").count(), 1, "{output}");
+    // B allows 144 serialized bytes, the notice included; A preserves the full resource.
+    assert!(output.len() <= 144, "{output}");
     Ok(())
 }
 

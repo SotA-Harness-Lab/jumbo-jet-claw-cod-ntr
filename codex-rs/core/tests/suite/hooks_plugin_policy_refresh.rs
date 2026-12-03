@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Native plugin hook admission must follow policy changes within an active turn.
 
 use std::collections::HashMap;
@@ -111,8 +116,8 @@ async fn native_stop_hook_uses_plugin_policy_refreshed_during_turn(
             sse(vec![
                 ev_function_call(
                     "pause",
-                    "request_user_input",
-                    r#"{"questions":[{"id":"continue","header":"Continue","question":"Continue?","options":[{"label":"Yes","description":"Finish."},{"label":"No","description":"Stop."}]}]}"#,
+                    "AskUserQuestion",
+                    r#"{"questions":[{"question":"Continue?","header":"Continue","options":[{"label":"Yes","description":"Finish."},{"label":"No","description":"Stop."}],"multiSelect":false}]}"#,
                 ),
                 ev_completed("paused-step"),
             ]),
@@ -210,8 +215,9 @@ async fn native_stop_hook_uses_plugin_policy_refreshed_during_turn(
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers the questions it hands to the question panel.
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes".to_string()],
                     },

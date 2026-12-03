@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies default Bedrock catalogs select V2 and expose its collaboration tools.
 
 use codex_features::Feature;
@@ -53,7 +58,15 @@ async fn bedrock_catalog_selects_v2_by_default(
     );
     let request = mock.single_request();
     let declarations = request.inputs_of_type("additional_tools");
-    for tool in ["spawn_agent", "followup_task"] {
+    // `Agent` starts agents in place of `spawn_agent`. It is a plain function tool, which a
+    // Responses Lite catalog declares in the `functions` namespace.
+    assert!(
+        declarations
+            .iter()
+            .any(|item| responses::namespace_child_tool(item, "functions", "Agent").is_some()),
+        "default Bedrock catalog should expose functions.Agent",
+    );
+    for tool in ["wait_agent", "followup_task"] {
         assert!(
             declarations
                 .iter()
@@ -61,5 +74,11 @@ async fn bedrock_catalog_selects_v2_by_default(
             "default Bedrock catalog should expose collaboration.{tool}",
         );
     }
+    assert!(
+        !declarations.iter().any(|item| {
+            responses::namespace_child_tool(item, "collaboration", "spawn_agent").is_some()
+        }),
+        "Agent should stand for collaboration.spawn_agent",
+    );
     Ok(())
 }

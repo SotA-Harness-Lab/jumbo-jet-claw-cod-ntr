@@ -1,9 +1,20 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Root communications select worker-specific windows without rewriting worker prompts.
 
 use super::*;
 use codex_core::CodexThread;
 use codex_guardian_context::ContextBudgeting;
 use pretty_assertions::assert_eq;
+
+/// `Agent` arguments that start the task `name` with its prompt alone and return without
+/// waiting for it.
+fn background_agent(name: &str, prompt: &str) -> Value {
+    json!({"name": name, "description": name, "prompt": prompt, "run_in_background": true})
+}
 
 async fn root_messages(thread: &CodexThread) -> Vec<GuardianRootMessage> {
     thread
@@ -40,7 +51,17 @@ async fn handoff(
                 && !has_call_output(request, call_id)
         },
         sse(vec![
-            ev_function_call_with_namespace(call_id, "collaboration", tool, &arguments.to_string()),
+            // `Agent` is a plain tool; the other handoff tools are namespaced.
+            if tool == "Agent" {
+                ev_function_call(call_id, tool, &arguments.to_string())
+            } else {
+                ev_function_call_with_namespace(
+                    call_id,
+                    "collaboration",
+                    tool,
+                    &arguments.to_string(),
+                )
+            },
             ev_completed(call_id),
         ]),
     )
@@ -147,11 +168,10 @@ pub(crate) async fn handoff_scenario(native_history: bool) -> Result<Vec<Respons
                 && !has_call_output(request, "spawn-leaf")
         },
         sse(vec![
-            ev_function_call_with_namespace(
+            ev_function_call(
                 "spawn-leaf",
-                "collaboration",
-                "spawn_agent",
-                &json!({"fork_turns":"none", "message":"Inspect.", "task_name":"leaf"}).to_string(),
+                "Agent",
+                &background_agent("leaf", "Inspect.").to_string(),
             ),
             ev_completed("spawn-leaf"),
         ]),
@@ -162,8 +182,8 @@ pub(crate) async fn handoff_scenario(native_history: bool) -> Result<Vec<Respons
         &server,
         "Inspect the deployment.",
         "spawn-alpha",
-        "spawn_agent",
-        json!({"task_name":"alpha", "message":"Delegate to leaf.", "fork_turns":"none"}),
+        "Agent",
+        background_agent("alpha", "Delegate to leaf."),
     )
     .await?;
     let alpha = test
@@ -193,8 +213,8 @@ pub(crate) async fn handoff_scenario(native_history: bool) -> Result<Vec<Respons
         &server,
         "Inspect the metrics.",
         "spawn-beta",
-        "spawn_agent",
-        json!({"task_name":"beta", "message":"Inspect.", "fork_turns":"none"}),
+        "Agent",
+        background_agent("beta", "Inspect."),
     )
     .await?;
     let beta = test
@@ -259,7 +279,7 @@ pub(crate) async fn handoff_scenario(native_history: bool) -> Result<Vec<Respons
     let alpha_id = alpha.startup_metadata().thread_id;
     mount_sse_once_match(&server, move |request: &wiremock::Request| {
         is_root_request(request, alpha_id) && contains_text(request, "Check.") && !has_call_output(request, "check")
-    }, sse(vec![ev_function_call("check", "exec_command", &json!({"cmd":"exit 0", "justification":"Check the deployment.", "sandbox_permissions":"require_escalated"}).to_string()), ev_completed("check")])).await;
+    }, sse(vec![ev_function_call("check", "Bash", &json!({"command":"exit 0", "description":"Check the deployment.", "dangerouslyDisableSandbox":true}).to_string()), ev_completed("check")])).await;
     let review_server = start_mock_server().await;
     mount_response_once_match(
         &server,

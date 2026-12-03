@@ -1,0 +1,1 @@
+Each {AGENT} invocation starts fresh — provide a complete task description.

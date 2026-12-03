@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises both reviewers' evidence delivery through real compaction and resume.
 
 use std::sync::Arc;
@@ -49,6 +54,7 @@ use super::MockResponsesState;
 use super::TEST_SERVER_NAME;
 use super::TEST_TOOL_NAME;
 use super::TIMEOUT;
+use super::USER_INPUT_QUESTION_ID;
 use super::USER_INPUT_RESTRICTION;
 use super::luna_response;
 use super::luna_websocket;
@@ -376,7 +382,7 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
             submit_user_input_response(
                 &mut app_server,
                 json!({
-                    "browser_authorization": {"answers": [&answer]}
+                    USER_INPUT_QUESTION_ID: {"answers": [&answer]}
                 }),
             )
             .await?;

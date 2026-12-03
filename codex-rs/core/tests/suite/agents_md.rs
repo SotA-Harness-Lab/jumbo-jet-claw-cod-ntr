@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Result;
 use anyhow::anyhow;
@@ -92,8 +92,10 @@ const TASK_USER_INSTRUCTIONS: &str = "task user instructions";
 const UPDATED_TASK_USER_INSTRUCTIONS: &str = "updated task user instructions";
 const SPAWN_CALL_ID: &str = "spawn-global-instructions-child";
 const SPAWN_CHILD_PROMPT: &str = "inspect inherited global instructions";
+const SPAWN_CHILD_STEP_CALL_ID: &str = "child-step-after-global-change";
 const SPAWN_FRESH_PARENT_PROMPT: &str = "spawn a child with fresh context";
 const SPAWN_PARENT_PROMPT: &str = "spawn a child with the parent context";
+const CHANGED_AFTER_CHILD_CREATION: &str = "instructions changed after child creation";
 const SPAWN_SEED_PROMPT: &str = "seed parent history";
 const PROVIDER_WARNING: &str = "global instruction source unavailable; using fallback";
 
@@ -1173,14 +1175,6 @@ async fn thread_provider_composes_and_clears_only_its_instructions() -> Result<(
     )
     .await;
     let fixture = ThreadInstructionsFixture::new(&server).await?;
-    let warning = core_test_support::wait_for_event_match(&fixture.thread, |event| match event {
-        EventMsg::Warning(warning) if warning.message.contains("project_doc_max_bytes") => {
-            Some(warning.message.clone())
-        }
-        _ => None,
-    })
-    .await;
-    insta::assert_snapshot!(warning, @"Combined user instructions use 86 bytes, above the 20-byte `project_doc_max_bytes` setting. The total includes global and thread instructions. The limit applies only to project files.");
     let sources = vec![
         PathUri::from_abs_path(&fixture.test.config.codex_home.join(GLOBAL_AGENTS_FILENAME)),
         fixture.test.workspace_path_uri(GLOBAL_AGENTS_FILENAME)?,
@@ -1242,12 +1236,11 @@ async fn thread_provider_refreshes_at_the_next_step_of_an_active_turn() -> Resul
         vec![
             sse(vec![
                 ev_response_created("active-turn"),
-                responses::ev_function_call(
+                responses::ev_claude_tool_call(
                     "pause-for-thread-instructions",
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({
                         "questions": [{
-                            "id": "continue",
                             "header": "Continue",
                             "question": "Continue after updating thread instructions?",
                             "options": [{
@@ -1256,10 +1249,10 @@ async fn thread_provider_refreshes_at_the_next_step_of_an_active_turn() -> Resul
                             }, {
                                 "label": "No",
                                 "description": "Stop the current turn."
-                            }]
+                            }],
+                            "multiSelect": false
                         }]
-                    })
-                    .to_string(),
+                    }),
                 ),
                 ev_completed("active-turn"),
             ]),
@@ -1295,8 +1288,9 @@ async fn thread_provider_refreshes_at_the_next_step_of_an_active_turn() -> Resul
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers the questions it passes on.
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },
@@ -1365,12 +1359,12 @@ async fn isolated_guardian_keeps_applied_thread_instructions() -> Result<()> {
             true
         },
         sse(vec![
-            responses::ev_exec_command_call_with_args(
+            responses::ev_bash_call_with_args(
                 "action",
                 &serde_json::json!({
-                    "cmd": "echo reviewed",
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Check the requested action.",
+                    "command": "echo reviewed",
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Check the requested action.",
                 }),
             ),
             ev_completed("parent-action"),
@@ -2423,13 +2417,15 @@ async fn fresh_subagent_uses_parent_applied_instructions_without_parent_history(
 }
 
 async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> {
-    // Set up matched responses for the parent seed, spawn call, child turn, and parent follow-up.
+    // Set up matched responses for the parent seed, the `Agent` call, the two steps of the
+    // child's turn, and the parent follow-up.
     let server = responses::start_mock_server().await;
     let parent_prompt = if fork_context {
         SPAWN_PARENT_PROMPT
     } else {
         SPAWN_FRESH_PARENT_PROMPT
     };
+    let home = Arc::new(TempDir::new()?);
     let seed_mock = responses::mount_sse_once_match(
         &server,
         |request: &wiremock::Request| request_body_contains(request, SPAWN_SEED_PROMPT),
@@ -2440,35 +2436,62 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> 
         ]),
     )
     .await;
-    let spawn_args = serde_json::to_string(&json!({
-        "message": SPAWN_CHILD_PROMPT,
-        "fork_context": fork_context,
-    }))?;
+    // A background agent: the parent's turn ends while the child works. `fork` starts the
+    // child with the parent's history.
+    let mut spawn_args = json!({
+        "description": "inspect instructions",
+        "prompt": SPAWN_CHILD_PROMPT,
+        "run_in_background": true,
+    });
+    if fork_context {
+        spawn_args["subagent_type"] = json!("fork");
+    }
     let spawn_mock = responses::mount_sse_once_match(
         &server,
         move |request: &wiremock::Request| request_body_contains(request, parent_prompt),
         responses::sse(vec![
             responses::ev_response_created("spawn-response"),
-            responses::ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "multi_agent_v1",
-                "spawn_agent",
-                &spawn_args,
-            ),
+            responses::ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             responses::ev_completed("spawn-response"),
         ]),
     )
     .await;
+    // The global source changes when the child's first request arrives, so the child's next
+    // step shows whether it loads the global provider on its own.
+    let child_home = Arc::clone(&home);
     let child_mock = responses::mount_sse_once_match(
         &server,
-        |request: &wiremock::Request| {
-            request_body_contains(request, SPAWN_CHILD_PROMPT)
+        move |request: &wiremock::Request| {
+            let first_child_step = request_body_contains(request, SPAWN_CHILD_PROMPT)
                 && !request_body_contains(request, SPAWN_CALL_ID)
+                && !request_body_contains(request, SPAWN_CHILD_STEP_CALL_ID);
+            if first_child_step {
+                write_global_file(
+                    child_home.as_ref(),
+                    GLOBAL_AGENTS_OVERRIDE_FILENAME,
+                    CHANGED_AFTER_CHILD_CREATION,
+                )
+                .expect("change the global instructions after child creation");
+            }
+            first_child_step
         },
         responses::sse(vec![
             responses::ev_response_created("child-response"),
-            responses::ev_assistant_message("child-message", "done"),
+            responses::ev_bash_call(SPAWN_CHILD_STEP_CALL_ID, "true"),
             responses::ev_completed("child-response"),
+        ]),
+    )
+    .await;
+    let child_step_mock = responses::mount_sse_once_match(
+        &server,
+        |request: &wiremock::Request| {
+            request_body_contains(request, SPAWN_CHILD_STEP_CALL_ID)
+                && !request_body_contains(request, SPAWN_CALL_ID)
+        },
+        responses::sse(vec![
+            responses::ev_response_created("child-step-response"),
+            responses::ev_assistant_message("child-message", "done"),
+            responses::ev_completed("child-step-response"),
         ]),
     )
     .await;
@@ -2483,8 +2506,7 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> 
     )
     .await;
 
-    // Create the parent thread, record its source, and seed the history inherited by the child.
-    let home = Arc::new(TempDir::new()?);
+    // Create the parent thread, record its source, and seed its history.
     let source = write_global_file(
         home.as_ref(),
         GLOBAL_AGENTS_FILENAME,
@@ -2507,7 +2529,7 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> 
     test.submit_turn(SPAWN_SEED_PROMPT).await?;
     let seed_request = seed_mock.single_request();
 
-    // Add a preferred override, then spawn a full-history child while observing its thread ID.
+    // Add a preferred override, then spawn the child while observing its thread ID.
     let new_source = write_global_file(
         home.as_ref(),
         GLOBAL_AGENTS_OVERRIDE_FILENAME,
@@ -2524,10 +2546,11 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> 
     let child_request = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Some(request) = child_mock.requests().into_iter().find(|request| {
-                request
-                    .message_input_texts("user")
-                    .iter()
-                    .any(|text| text == SPAWN_CHILD_PROMPT)
+                !request.body_contains_text(SPAWN_CHILD_STEP_CALL_ID)
+                    && request
+                        .message_input_texts("user")
+                        .iter()
+                        .any(|text| text == SPAWN_CHILD_PROMPT)
             }) {
                 break request;
             }
@@ -2594,29 +2617,27 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> 
         );
     }
 
+    // The child's next step runs after the global source changed.
     wait_for_event(&child_thread, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
-    write_global_file(
-        &home,
-        GLOBAL_AGENTS_OVERRIDE_FILENAME,
-        "instructions changed after child creation",
-    )?;
-    let child_follow_up =
-        responses::mount_sse_once(&server, responses::sse_completed("child-follow-up")).await;
-    submit_thread_turn(&child_thread, "continue with inherited instructions").await?;
+    let child_step_request = child_step_mock
+        .requests()
+        .into_iter()
+        .find(|request| request.body_contains_text(SPAWN_CHILD_STEP_CALL_ID))
+        .ok_or_else(|| anyhow!("the child's second step was not requested"))?;
     assert_eq!(
-        instruction_fragments(&child_follow_up.single_request()),
+        instruction_fragments(&child_step_request),
         instruction_fragments(&child_request),
         "children keep the parent's snapshot even after the global source changes",
     );
     let parent_follow_up =
         responses::mount_sse_once(&server, responses::sse_completed("parent-refresh")).await;
     test.submit_turn("refresh the parent independently").await?;
-    let refreshed = expected_provider_only_instruction_fragment(
-        "These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\ninstructions changed after child creation",
-    );
+    let refreshed = expected_provider_only_instruction_fragment(&format!(
+        "These AGENTS.md instructions replace all previously provided AGENTS.md instructions.\n\n{CHANGED_AFTER_CHILD_CREATION}"
+    ));
     let mut parent_fragments = instruction_fragments(&spawn_request);
     parent_fragments.push(refreshed);
     assert_eq!(

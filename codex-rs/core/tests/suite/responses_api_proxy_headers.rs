@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies that parent and spawned subagent Responses API requests carry the expected window,
 //! parent-thread, and subagent identity headers.
 
@@ -16,8 +21,8 @@ use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::sse;
@@ -43,7 +48,7 @@ async fn responses_api_parent_and_subagent_requests_include_identity_headers_and
 
     let server = start_mock_server().await;
 
-    let spawn_args = serde_json::to_string(&json!({ "message": CHILD_PROMPT }))?;
+    let spawn_args = json!({ "description": "child", "prompt": CHILD_PROMPT });
     let parent_mock = mount_sse_once_match(
         &server,
         |req: &wiremock::Request| {
@@ -52,12 +57,7 @@ async fn responses_api_parent_and_subagent_requests_include_identity_headers_and
         },
         sse(vec![
             ev_response_created("resp-parent-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "multi_agent_v1",
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed("resp-parent-1"),
         ]),
     )

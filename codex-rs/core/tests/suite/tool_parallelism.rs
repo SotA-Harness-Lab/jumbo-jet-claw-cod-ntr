@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -23,8 +23,8 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_exec_command_call_with_args;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
@@ -129,9 +129,8 @@ async fn shell_tools_run_in_parallel() -> anyhow::Result<()> {
 
     let shell_args = |call_id: &str| {
         json!({
-            "cmd": format!(": > {call_id}.started; while [ ! -f release ]; do sleep 0.01; done; echo {call_id}"),
-            "login": false,
-            "yield_time_ms": 30_000,
+            "command": format!(": > {call_id}.started; while [ ! -f release ]; do sleep 0.01; done; echo {call_id}"),
+            "timeout": 30_000,
         })
         .to_string()
     };
@@ -140,8 +139,8 @@ async fn shell_tools_run_in_parallel() -> anyhow::Result<()> {
 
     let first_response = sse(vec![
         json!({"type": "response.created", "response": {"id": "resp-1"}}),
-        ev_function_call("call-1", "exec_command", &args_one),
-        ev_function_call("call-2", "exec_command", &args_two),
+        ev_function_call("call-1", "Bash", &args_one),
+        ev_function_call("call-2", "Bash", &args_two),
         ev_completed("resp-1"),
     ]);
     let second_response = sse(vec![
@@ -163,16 +162,15 @@ async fn shell_tools_run_in_parallel() -> anyhow::Result<()> {
         overlap.map_err(|_| anyhow::anyhow!("shell commands did not overlap"))
     };
     let (turn_result, overlap_result) =
-        tokio::join!(run_turn(&test, "run exec_command twice"), release_commands);
+        tokio::join!(run_turn(&test, "run Bash twice"), release_commands);
     overlap_result?;
     turn_result?;
 
     for call_id in ["call-1", "call-2"] {
         let output = responses
             .function_call_output_text(call_id)
-            .expect("missing exec output");
-        assert!(output.contains("Process exited with code 0"), "{output}");
-        assert!(output.contains(&format!("Output:\n{call_id}")), "{output}");
+            .expect("missing Bash output");
+        assert_eq!(output, call_id);
     }
 
     Ok(())
@@ -190,16 +188,13 @@ async fn mixed_parallel_tools_run_in_parallel() -> anyhow::Result<()> {
     })
     .to_string();
     let shell_args = serde_json::to_string(&json!({
-        "cmd": "sleep 0.25",
-        // Avoid user-specific shell startup cost in timing assertions.
-        "login": false,
-        "yield_time_ms": 1_000,
+        "command": "sleep 0.25",
     }))?;
 
     let first_response = sse(vec![
         json!({"type": "response.created", "response": {"id": "resp-1"}}),
         ev_function_call("call-1", "test_sync_tool", &sync_args),
-        ev_function_call("call-2", "exec_command", &shell_args),
+        ev_function_call("call-2", "Bash", &shell_args),
         ev_completed("resp-1"),
     ]);
     let second_response = sse(vec![
@@ -227,17 +222,16 @@ async fn tool_results_grouped() -> anyhow::Result<()> {
     let test = build_codex_with_test_tool(&server).await?;
 
     let shell_args = serde_json::to_string(&json!({
-        "cmd": "echo 'shell output'",
-        "yield_time_ms": 1_000,
+        "command": "echo 'shell output'",
     }))?;
 
     mount_sse_once(
         &server,
         sse(vec![
             json!({"type": "response.created", "response": {"id": "resp-1"}}),
-            ev_function_call("call-1", "exec_command", &shell_args),
-            ev_function_call("call-2", "exec_command", &shell_args),
-            ev_function_call("call-3", "exec_command", &shell_args),
+            ev_function_call("call-1", "Bash", &shell_args),
+            ev_function_call("call-2", "Bash", &shell_args),
+            ev_function_call("call-3", "Bash", &shell_args),
             ev_completed("resp-1"),
         ]),
     )
@@ -310,20 +304,17 @@ async fn shell_tools_start_before_response_completed_when_stream_delayed() -> an
         "perl -MTime::HiRes -e 'print int(Time::HiRes::time()*1000), \"\\n\"' >> \"{}\"",
         output_path.display()
     );
-    // Use a non-login shell to avoid slow, user-specific shell init (e.g. zsh profiles)
-    // from making this timing-based test flaky.
     let args = json!({
-        "cmd": command,
-        "login": false,
-        "yield_time_ms": 5_000,
+        "command": command,
+        "timeout": 5_000,
     });
 
     let first_chunk = sse(vec![
         ev_response_created(first_response_id),
-        ev_exec_command_call_with_args("call-1", &args),
-        ev_exec_command_call_with_args("call-2", &args),
-        ev_exec_command_call_with_args("call-3", &args),
-        ev_exec_command_call_with_args("call-4", &args),
+        ev_bash_call_with_args("call-1", &args),
+        ev_bash_call_with_args("call-2", &args),
+        ev_bash_call_with_args("call-3", &args),
+        ev_bash_call_with_args("call-4", &args),
     ]);
     let second_chunk = sse(vec![ev_completed(first_response_id)]);
     let follow_up = sse(vec![

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_config::types::AuthCredentialsStoreMode;
@@ -75,6 +75,7 @@ use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::load_default_config_for_test;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_function_call;
@@ -2607,19 +2608,18 @@ async fn omits_apps_guidance_when_orchestrator_mcp_is_disabled() {
         vec![
             sse(vec![
                 ev_response_created("resp1"),
-                ev_function_call(list_call_id, "list_mcp_resources", "{}"),
+                ev_claude_tool_call(list_call_id, "ListMcpResourcesTool", &json!({})),
                 ev_completed("resp1"),
             ]),
             sse(vec![
                 ev_response_created("resp2"),
-                ev_function_call(
+                ev_claude_tool_call(
                     read_call_id,
-                    "read_mcp_resource",
+                    "ReadMcpResourceTool",
                     &json!({
                         "server": "codex_apps",
                         "uri": "skill://demo/SKILL.md",
-                    })
-                    .to_string(),
+                    }),
                 ),
                 ev_completed("resp2"),
             ]),
@@ -2680,10 +2680,10 @@ async fn omits_apps_guidance_when_orchestrator_mcp_is_disabled() {
     let list_output = requests[1]
         .function_call_output_text(list_call_id)
         .expect("resource list output should be sent to the model");
+    // An empty list of resources is told in words.
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&list_output)
-            .expect("parse resource list output"),
-        json!({"resources": []})
+        list_output,
+        codex_claude_compat::tools::mcp_resources::NO_RESOURCES_MESSAGE
     );
     let read_output = requests[2]
         .function_call_output_text(read_call_id)

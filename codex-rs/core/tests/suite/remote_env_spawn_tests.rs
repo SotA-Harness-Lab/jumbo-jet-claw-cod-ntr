@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Model coverage for subagents inheriting the first pending environment result.
 
 use super::*;
@@ -114,23 +119,34 @@ pub(crate) async fn pending_subagent_scenario(
             };
             let stage = request_stage(&body, &matcher_root_id);
             let item = match stage {
+                // Started in the background, so that the parent can wait for the worker
+                // with `wait_agent`.
                 0 => {
-                    let message = "Wait for the shared workspace to become ready.";
-                    let args = if v1 {
-                        json!({"message": message, "fork_context": true})
+                    let mut args = json!({
+                        "description": "worker",
+                        "prompt": "Wait for the shared workspace to become ready.",
+                        "run_in_background": true,
+                    });
+                    // The v1 worker is a fork of the parent; multi-agent v2 names the task
+                    // after `name`.
+                    if v1 {
+                        args["subagent_type"] = json!("fork");
                     } else {
-                        json!({"task_name": "worker", "message": message, "fork_turns": "none"})
-                    };
-                    tool(SPAWN, namespace, "spawn_agent", args)
+                        args["name"] = json!("worker");
+                    }
+                    ev_claude_tool_call(SPAWN, "Agent", &args)
                 }
                 1 => {
                     notify_parent_request.notify_one();
                     let mut args = json!({"timeout_ms": 10000});
                     if v1 {
                         let output = call_output(&body, SPAWN).expect("spawn result");
-                        let output: Value =
-                            serde_json::from_str(output).expect("spawn result JSON");
-                        args["targets"] = json!([output["agent_id"]]);
+                        let agent_id = output
+                            .lines()
+                            .find_map(|line| line.strip_prefix("agentId: "))
+                            .and_then(|rest| rest.split_whitespace().next())
+                            .expect("agent id in the Agent result");
+                        args["targets"] = json!([agent_id]);
                     }
                     tool(WAIT_CHILD, namespace, "wait_agent", args)
                 }
@@ -279,7 +295,7 @@ pub(crate) async fn pending_subagent_scenario(
             serde_json::from_str::<Value>(output)?,
             json!({"environment_id": pending.environment_id, "status": "ready"})
         );
-        assert!(tool_names(resumed).contains(&"exec_command".to_string()));
+        assert!(tool_names(resumed).contains(&"Bash".to_string()));
     }
     Ok(requests)
 }

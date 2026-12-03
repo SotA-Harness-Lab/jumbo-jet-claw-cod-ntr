@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use std::collections::HashMap;
 use std::fs;
 use std::sync::Arc;
@@ -230,6 +235,41 @@ fn has_call_output(request: &wiremock::Request, call_id: &str) -> bool {
     })
 }
 
+/// Whether the worker starts with the root's conversation or with its task alone.
+#[derive(Clone, Copy)]
+enum WorkerHistory {
+    Forked,
+    Fresh,
+}
+
+/// The root's `Agent` call that starts the task `worker` and returns without waiting for it.
+fn spawn_worker_call(history: WorkerHistory) -> Value {
+    let mut arguments = json!({
+        "name": "worker",
+        "description": "Inspect the deployment",
+        "prompt": INITIAL_TASK,
+        "run_in_background": true,
+    });
+    if matches!(history, WorkerHistory::Forked) {
+        arguments["subagent_type"] = json!("fork");
+    }
+    ev_function_call(SPAWN_CALL_ID, "Agent", &arguments.to_string())
+}
+
+/// A `Bash` call that asks to run `command` outside the sandbox, which the reviewer decides.
+fn escalated_bash_call(call_id: &str, command: &str) -> Value {
+    ev_function_call(
+        call_id,
+        "Bash",
+        &json!({
+            "command": command,
+            "dangerouslyDisableSandbox": true,
+            "description": "Review the production deployment.",
+        })
+        .to_string(),
+    )
+}
+
 async fn mount_completion(
     server: &wiremock::MockServer,
     root_thread_id: ThreadId,
@@ -409,12 +449,7 @@ pub(super) async fn code_mode_guardian_request_history() -> Result<Vec<Responses
             0,
             vec![
                 ev_response_created("root-spawn"),
-                ev_function_call_with_namespace(
-                    SPAWN_CALL_ID,
-                    "collaboration",
-                    "spawn_agent",
-                    &json!({"message": INITIAL_TASK, "task_name": "worker"}).to_string(),
-                ),
+                spawn_worker_call(WorkerHistory::Forked),
                 ev_completed("root-spawn"),
             ],
         ),
@@ -457,15 +492,7 @@ pub(super) async fn code_mode_guardian_request_history() -> Result<Vec<Responses
             gate: Some(worker_gate),
             body: sse(vec![
                 ev_response_created("worker-review"),
-                ev_function_call(
-                    WORKER_CALL_ID,
-                    "exec_command",
-                    &json!({
-                        "cmd": "true", "sandbox_permissions": "require_escalated",
-                        "justification": "Review the production deployment."
-                    })
-                    .to_string(),
-                ),
+                escalated_bash_call(WORKER_CALL_ID, "true"),
                 ev_completed("worker-review"),
             ]),
         }],
@@ -829,12 +856,7 @@ async fn run_guardian_subagent_review(
         },
         sse(vec![
             ev_response_created("root-spawn-response"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "collaboration",
-                "spawn_agent",
-                &json!({ "message": INITIAL_TASK, "task_name": "worker" }).to_string(),
-            ),
+            spawn_worker_call(WorkerHistory::Forked),
             ev_completed("root-spawn-response"),
         ]),
     )
@@ -1083,13 +1105,14 @@ async fn run_guardian_subagent_review(
         sse(vec![
             ev_function_call(
                 ASK_CALL_ID,
-                "request_user_input",
+                "AskUserQuestion",
                 &json!({"questions": [{
-                    "id": "deploy", "header": "Deploy", "question": ROOT_QUESTION,
+                    "header": "Deploy", "question": ROOT_QUESTION,
                     "options": [
                         {"label": "Yes", "description": "Deploy privately."},
                         {"label": "No", "description": "Do not deploy."}
-                    ]
+                    ],
+                    "multiSelect": false
                 }]})
                 .to_string(),
             ),
@@ -1129,16 +1152,7 @@ async fn run_guardian_subagent_review(
         },
         sse(vec![
             ev_response_created("worker-review-response"),
-            ev_function_call(
-                WORKER_CALL_ID,
-                "exec_command",
-                &json!({
-                    "cmd": "true",
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Review the production deployment.",
-                })
-                .to_string(),
-            ),
+            escalated_bash_call(WORKER_CALL_ID, "true"),
             ev_completed("worker-review-response"),
         ]),
     )
@@ -1204,8 +1218,9 @@ async fn run_guardian_subagent_review(
         .submit(Op::UserInputAnswer {
             id: question.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers the questions of a call.
                 answers: HashMap::from([(
-                    "deploy".to_owned(),
+                    "question_1".to_owned(),
                     RequestUserInputAnswer {
                         answers: vec![answer],
                     },

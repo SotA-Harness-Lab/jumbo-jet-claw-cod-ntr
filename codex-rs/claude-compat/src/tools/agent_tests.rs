@@ -3,11 +3,17 @@
 
 use pretty_assertions::assert_eq;
 
+use super::ASYNC_LAUNCHED_CLOSED_NOTE;
 use super::AgentType;
+use super::DescriptionOptions;
+use super::LockedSettings;
 use super::NO_OUTPUT_MESSAGE;
 use super::ToolList;
+use super::async_launched_text;
+use super::chosen_task_name;
 use super::completed_text;
 use super::description;
+use super::is_fork;
 use super::owner_of;
 use super::role_for;
 use super::task_name;
@@ -175,14 +181,16 @@ fn agent_texts_follow_claude_code() {
             name: "general-purpose".to_string(),
             description: "Does anything.".to_string(),
             tools: ToolList::default(),
+            locked: LockedSettings::default(),
         },
         AgentType {
             name: "reviewer".to_string(),
             description: "Reviews code.".to_string(),
             tools: tool_list(Some("Read, Grep"), None),
+            locked: LockedSettings::default(),
         },
     ];
-    let text = description(&agent_types);
+    let text = description(&agent_types, &DescriptionOptions::default());
     assert!(text.contains(
         "- general-purpose: Does anything. (Tools: All tools)\n- reviewer: Reviews code. (Tools: Read, Grep)\n"
     ));
@@ -203,4 +211,157 @@ fn task_names_are_agent_path_segments() {
     );
     assert_eq!(task_name("", ""), "agent");
     assert_eq!(task_name("Root", "c1"), "agent_c1");
+}
+
+fn agent_type(name: &str, description: &str, locked: LockedSettings) -> AgentType {
+    AgentType {
+        name: name.to_string(),
+        description: description.to_string(),
+        tools: ToolList::default(),
+        locked,
+    }
+}
+
+#[test]
+fn the_description_says_which_settings_an_agent_type_fixes() {
+    let locked = |model: Option<&str>, reasoning_effort: Option<&str>| LockedSettings {
+        model: model.map(str::to_string),
+        reasoning_effort: reasoning_effort.map(str::to_string),
+    };
+    let agent_types = vec![
+        agent_type(
+            "both",
+            "Research role",
+            locked(Some("gpt-5.5"), Some("high")),
+        ),
+        agent_type("model", "Fast role.", locked(Some("gpt-5.5-mini"), None)),
+        agent_type("effort", "", locked(None, Some("low"))),
+        agent_type("free", "Free role.", locked(None, None)),
+    ];
+    let text = description(&agent_types, &DescriptionOptions::default());
+    assert!(text.contains(
+        "- both: Research role This role's model is set to `gpt-5.5` and its reasoning effort is set to `high`. These settings cannot be changed. (Tools: All tools)\n"
+    ));
+    assert!(text.contains(
+        "- model: Fast role. This role's model is set to `gpt-5.5-mini` and cannot be changed. (Tools: All tools)\n"
+    ));
+    assert!(text.contains(
+        "- effort: This role's reasoning effort is set to `low` and cannot be changed. (Tools: All tools)\n"
+    ));
+    assert!(text.contains("- free: Free role. (Tools: All tools)\n"));
+}
+
+#[test]
+fn the_description_offers_the_fork_only_where_the_turn_has_it() {
+    let agent_types = vec![agent_type(
+        "general-purpose",
+        "Does anything.",
+        LockedSettings::default(),
+    )];
+    let plain = description(&agent_types, &DescriptionOptions::default());
+    assert!(plain.contains(
+        "When using the Agent tool, specify a subagent_type parameter to select which agent type to use. If omitted, the general-purpose agent is used.\n"
+    ));
+    assert!(
+        plain.contains(
+            "- Each Agent invocation starts fresh — provide a complete task description.\n"
+        )
+    );
+    assert!(!plain.contains("fork"));
+    assert!(!plain.contains('{'));
+
+    let forking = description(
+        &agent_types,
+        &DescriptionOptions {
+            fork: true,
+            ..Default::default()
+        },
+    );
+    assert!(forking.contains(
+        "specify a subagent_type to select an agent: `\"fork\"` forks yourself (the fork inherits your full conversation context and always runs on your model — a `model` override is ignored); any other type — or omitting it — starts a fresh agent (general-purpose by default).\n"
+    ));
+    assert!(forking.contains(
+        "- Each non-fork Agent invocation starts without context — provide a complete task description.\n"
+    ));
+    assert!(forking.contains(
+        "send a single message with both tool calls.\n\n## When to fork\n\nWhen you need to delegate work"
+    ));
+    assert!(forking.contains("don't re-delegate.\n\n## Writing the prompt\n"));
+    assert!(!forking.contains('{'));
+}
+
+#[test]
+fn the_users_usage_hint_ends_the_description() {
+    let hinted = description(
+        &[],
+        &DescriptionOptions {
+            usage_hint: Some("Delegate reviews only.\n"),
+            ..Default::default()
+        },
+    );
+    assert!(hinted.ends_with("what specifically to change.\n\nDelegate reviews only."));
+    let blank = description(
+        &[],
+        &DescriptionOptions {
+            usage_hint: Some("  "),
+            ..Default::default()
+        },
+    );
+    assert_eq!(blank, description(&[], &DescriptionOptions::default()));
+}
+
+#[test]
+fn the_models_are_listed_after_the_agent_types() {
+    let listed = description(
+        &[],
+        &DescriptionOptions {
+            models: Some("Available model overrides:\n- `gpt-5.5`: Capable."),
+            ..Default::default()
+        },
+    );
+    assert!(listed.contains(
+        "If omitted, the general-purpose agent is used.\n\nAvailable model overrides:\n- `gpt-5.5`: Capable.\n\nWhen NOT to use the Agent tool:"
+    ));
+    let plain = description(&[], &DescriptionOptions::default());
+    assert!(plain.contains(
+        "If omitted, the general-purpose agent is used.\n\nWhen NOT to use the Agent tool:"
+    ));
+}
+
+#[test]
+fn fork_is_a_subagent_type_unless_a_role_has_the_name() {
+    let no_roles = |_: &str| false;
+    assert!(is_fork(Some("fork"), no_roles));
+    assert!(is_fork(Some(" fork "), no_roles));
+    assert!(!is_fork(Some("Fork"), no_roles));
+    assert!(!is_fork(Some("general-purpose"), no_roles));
+    assert!(!is_fork(None, no_roles));
+    assert!(!is_fork(Some("fork"), |name| name == "fork"));
+}
+
+#[test]
+fn a_call_may_name_its_agent() {
+    assert_eq!(
+        chosen_task_name(Some("api_review"), "Review", "c1"),
+        "api_review"
+    );
+    assert_eq!(
+        chosen_task_name(Some(" api_review "), "Review", "c1"),
+        "api_review"
+    );
+    // An invalid name goes on as given: Codex refuses it with the reason.
+    assert_eq!(
+        chosen_task_name(Some("API review"), "Review", "c1"),
+        "API review"
+    );
+    assert_eq!(chosen_task_name(Some(" "), "Review", "c1"), "review_c1");
+    assert_eq!(chosen_task_name(None, "Review", "c1"), "review_c1");
+}
+
+#[test]
+fn a_closed_background_agent_is_told_how_to_continue() {
+    let text = format!("{}{ASYNC_LAUNCHED_CLOSED_NOTE}", async_launched_text("a1"));
+    assert!(text.ends_with(
+        "briefly tell the user what you launched. The agent is closed once it has finished: to give it more work after that, call resume_agent with its id first, then send_input."
+    ));
 }

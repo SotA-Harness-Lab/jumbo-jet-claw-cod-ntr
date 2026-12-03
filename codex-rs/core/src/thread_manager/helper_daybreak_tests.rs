@@ -1,8 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test the enrolment of a reopened child
+
 //! Observe the saved choice at native spawn and admission, before a helper can sample.
 
 use crate::CodexThread;
 use crate::StartThreadOptions;
 use crate::ThreadManager;
+use crate::agent::helper_daybreak::Enrollment;
 use crate::agent::helper_daybreak::SavedIntent;
 use crate::agent::helper_daybreak::saved_choice;
 use crate::agent::helper_daybreak::turn::HelperTurnAdmission;
@@ -415,6 +421,147 @@ async fn native_spawn_captures_the_saved_choice(
             .expect("shut down nested helper");
     }
     child.shutdown_and_wait().await.expect("shut down helper");
+    root.thread
+        .shutdown_and_wait()
+        .await
+        .expect("shut down root");
+}
+
+// A closed child keeps nothing of its enrollment. Reopening applies the rule of a spawn:
+// only the enrolled parent recorded as its spawner enrolls it, with propagation enabled.
+#[test_case::test_case(true, true, true; "enrolled spawner")]
+#[test_case::test_case(false, true, true; "spawner not enrolled")]
+#[test_case::test_case(true, false, true; "propagation disabled for the child")]
+#[test_case::test_case(true, true, false; "reopened by another enrolled thread")]
+#[tokio::test]
+async fn reopened_native_child_is_enrolled_as_at_spawn(
+    spawner_enrolled: bool,
+    child_propagation: bool,
+    reopened_by_spawner: bool,
+) {
+    let home = tempdir().expect("create test home");
+    let (config, manager, mut turns) = paused_helpers(home.path(), /*programs*/ None).await;
+    let root = manager
+        .start_thread(StartThreadOptions::new(config.clone()))
+        .await
+        .expect("start root");
+    save_choice(&root.thread, /*enabled*/ true).await;
+    root.thread
+        .start_or_steer_turn(TurnInputRequest::user_input(text()))
+        .await
+        .expect("start root turn");
+    let root_turn = admitted_turn(&mut turns, &root.thread).await;
+    let child = spawn_child(
+        &manager,
+        &config,
+        &root.thread,
+        &root_turn,
+        SpawnProgramSource::ParentTurn,
+    )
+    .await
+    .expect("start child");
+    admitted_turn(&mut turns, &child).await;
+    assert_eq!(
+        saved(child.thread_extension_data()),
+        Some(SavedDaybreakChoice::On)
+    );
+    let child_id = child.session.thread_id();
+    drop(child);
+    root.thread
+        .session
+        .services
+        .local_agent_runtime
+        .control(root.thread.session.session_id())
+        .close_agent(child_id)
+        .await
+        .expect("close child");
+    assert!(manager.get_thread(child_id).await.is_err());
+
+    let (reopener, reopening_turn) = if reopened_by_spawner {
+        (Arc::clone(&root.thread), root_turn)
+    } else {
+        let other = manager
+            .start_thread(StartThreadOptions::new(config.clone()))
+            .await
+            .expect("start other root");
+        save_choice(&other.thread, /*enabled*/ true).await;
+        other
+            .thread
+            .start_or_steer_turn(TurnInputRequest::user_input(text()))
+            .await
+            .expect("start other root turn");
+        let other_turn = admitted_turn(&mut turns, &other.thread).await;
+        (other.thread, other_turn)
+    };
+    assert_eq!(
+        reopener
+            .thread_extension_data()
+            .get::<Enrollment>()
+            .as_deref(),
+        Some(&Enrollment::Root)
+    );
+    if !spawner_enrolled {
+        root.thread.thread_extension_data().remove::<Enrollment>();
+    }
+    let mut reopen_config = config.clone();
+    if !child_propagation {
+        reopen_config
+            .features
+            .disable(Feature::DaybreakProgramPropagation)
+            .expect("disable propagation");
+    }
+    let reopener_id = reopener.session.thread_id();
+    let source = thread_spawn_source(
+        reopener_id,
+        &reopener.session_source,
+        next_thread_spawn_depth(&reopener.session_source),
+        /*agent_role*/ None,
+        /*task_name*/ None,
+    )
+    .expect("native child source");
+    reopener
+        .session
+        .services
+        .local_agent_runtime
+        .control(reopener.session.session_id())
+        .resume_agent(
+            reopen_config,
+            child_id,
+            source,
+            Some(reopening_turn.sub_id.as_str()),
+        )
+        .await
+        .expect("reopen child");
+    let reopened = manager.get_thread(child_id).await.expect("reopened child");
+
+    let enrolled = spawner_enrolled && child_propagation && reopened_by_spawner;
+    let expected = enrolled.then_some(SavedDaybreakChoice::On);
+    assert_eq!(
+        reopened
+            .thread_extension_data()
+            .get::<Enrollment>()
+            .as_deref(),
+        enrolled.then_some(&Enrollment::NativeHelper)
+    );
+    assert_eq!(saved(reopened.thread_extension_data()), expected);
+    reopened
+        .start_or_steer_turn(TurnInputRequest::user_input(text()))
+        .await
+        .expect("admit a turn on the reopened child");
+    let reopened_turn = admitted_turn(&mut turns, &reopened).await;
+    assert_eq!(reopened_turn.cyber_access_program, None);
+    assert_eq!(saved(&reopened_turn.extension_data), expected);
+
+    reopened
+        .shutdown_and_wait()
+        .await
+        .expect("shut down reopened child");
+    if !reopened_by_spawner {
+        reopener
+            .shutdown_and_wait()
+            .await
+            .expect("shut down other root");
+    }
     root.thread
         .shutdown_and_wait()
         .await

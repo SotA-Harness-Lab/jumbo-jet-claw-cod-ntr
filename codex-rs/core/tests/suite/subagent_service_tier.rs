@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies that root service-tier changes reach existing child turns and future work.
 
 use super::agent_control::HostRuntime;
@@ -15,6 +20,7 @@ use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
@@ -92,6 +98,8 @@ async fn wait_for_turn_complete(thread: &codex_core::CodexThread) {
     wait_for_event(thread, |event| matches!(event, EventMsg::TurnComplete(_))).await;
 }
 
+/// Mounts a root response that starts an agent with `Agent`, in the background so that the
+/// root turn ends while the agent works, and the root's response to the call's result.
 async fn mount_root_collaboration_call(
     server: &wiremock::MockServer,
     prompt: &'static str,
@@ -106,12 +114,7 @@ async fn mount_root_collaboration_call(
         },
         sse(vec![
             ev_response_created(&response_id),
-            ev_function_call_with_namespace(
-                call_id,
-                "collaboration",
-                "spawn_agent",
-                &arguments.to_string(),
-            ),
+            ev_claude_tool_call(call_id, "Agent", &arguments),
             ev_completed(&response_id),
         ]),
     )
@@ -178,10 +181,10 @@ async fn root_service_tier_change_updates_existing_subagent(
         ROOT_PROMPT,
         SPAWN_CALL_ID,
         json!({
-            "message": CHILD_PROMPT,
-            "task_name": "worker",
-            "agent_type": PRIORITY_ROLE,
-            "fork_turns": "none",
+            "description": "worker",
+            "prompt": CHILD_PROMPT,
+            "subagent_type": PRIORITY_ROLE,
+            "run_in_background": true,
         }),
     )
     .await;
@@ -291,10 +294,10 @@ async fn root_service_tier_change_updates_existing_subagent(
         FRESH_ROOT_PROMPT,
         FRESH_SPAWN_CALL_ID,
         json!({
-            "message": FRESH_CHILD_PROMPT,
-            "task_name": "fresh",
-            "agent_type": PRIORITY_ROLE,
-            "fork_turns": "none",
+            "description": "fresh",
+            "prompt": FRESH_CHILD_PROMPT,
+            "subagent_type": PRIORITY_ROLE,
+            "run_in_background": true,
         }),
     )
     .await;
@@ -339,10 +342,10 @@ async fn evicted_role_subagent_uses_owned_service_tier_after_reload(
         ROOT_PROMPT,
         SPAWN_CALL_ID,
         json!({
-            "message": CHILD_PROMPT,
-            "task_name": "original",
-            "agent_type": PRIORITY_ROLE,
-            "fork_turns": "none",
+            "description": "original",
+            "prompt": CHILD_PROMPT,
+            "subagent_type": PRIORITY_ROLE,
+            "run_in_background": true,
         }),
     )
     .await;
@@ -359,9 +362,9 @@ async fn evicted_role_subagent_uses_owned_service_tier_after_reload(
         FRESH_ROOT_PROMPT,
         FRESH_SPAWN_CALL_ID,
         json!({
-            "message": FRESH_CHILD_PROMPT,
-            "task_name": "replacement",
-            "fork_turns": "none",
+            "description": "replacement",
+            "prompt": FRESH_CHILD_PROMPT,
+            "run_in_background": true,
         }),
     )
     .await;

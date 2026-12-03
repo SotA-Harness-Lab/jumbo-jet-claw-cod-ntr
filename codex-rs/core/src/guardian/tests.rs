@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: tests of the reviewer model setting
+// Modified by Tianyu (Sky) Lu in 2026: tests of the reviewer model setting; test through Claude Code's tool set
 
 use super::prompt::GuardianTranscriptHistory;
 use super::*;
@@ -1860,7 +1860,7 @@ async fn guardian_review_request_layout_matches_model_visible_request_snapshot()
     guardian_nested_tool_names.sort_unstable();
     assert_eq!(
         guardian_nested_tool_names,
-        vec!["exec_command", "view_image", "write_stdin"]
+        vec!["Bash", "Read", "write_stdin"]
     );
     // Check exact separators before the snapshot normalizes trailing whitespace.
     let guardian_user_text = request.message_input_texts("user").concat();

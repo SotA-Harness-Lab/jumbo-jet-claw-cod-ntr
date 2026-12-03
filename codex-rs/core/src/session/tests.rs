@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; run more of
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; run more of;
+// test through Claude Code's tool set
 // Claude Code's hooks; test usage that reports zero tokens
 
 use crate::McpRefreshReason;
@@ -13435,7 +13436,7 @@ async fn fatal_tool_error_stops_turn_and_reports_error() {
         id: None,
         status: None,
         call_id: "call-1".to_string(),
-        name: "exec_command".to_string(),
+        name: "Bash".to_string(),
         namespace: None,
         input: "{}".to_string(),
         internal_chat_message_metadata_passthrough: None,
@@ -13461,10 +13462,7 @@ async fn fatal_tool_error_stops_turn_and_reports_error() {
 
     match err {
         FunctionCallError::Fatal(message) => {
-            assert_eq!(
-                message,
-                "tool exec_command invoked with incompatible payload"
-            );
+            assert_eq!(message, "tool Bash invoked with incompatible payload");
         }
         other => panic!("expected FunctionCallError::Fatal, got {other:?}"),
     }

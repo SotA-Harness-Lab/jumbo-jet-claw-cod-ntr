@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Snapshots context retention across compaction, interruption, restart, and normal inference.
 
 use super::*;
@@ -33,8 +38,8 @@ async fn interrupt_during_remote_compaction_preserves_summary_on_resume() -> Res
             vec![
                 ev_function_call(
                     "plan",
-                    "update_plan",
-                    r#"{"plan":[{"step":"Fix escaping in parser.rs","status":"in_progress"}]}"#,
+                    "TodoWrite",
+                    r#"{"todos":[{"content":"Fix escaping in parser.rs","status":"in_progress","activeForm":"Fixing escaping in parser.rs"}]}"#,
                 ),
                 ev_completed_with_tokens("first", /*total_tokens*/ 200_000),
             ],

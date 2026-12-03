@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Guardian circuit breakers notify the parent without changing the child's interrupted state.
 
 use super::*;
@@ -16,6 +21,7 @@ use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::TurnAbortReason;
 use core_test_support::ThreadIdle;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::received_responses_requests;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
@@ -67,6 +73,8 @@ impl ThreadLifecycleContributor<Config> for CompletionReports {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_circuit_breaker_notifies_parent(action: CircuitBreakAction) -> Result<()> {
     skip_if_no_network!(Ok(()));
+    // `Agent` names a task after its description and the end of its call id.
+    const WORKER_NAME: &str = "/root/worker_ncall1";
     let server = start_mock_server().await;
     let mut extensions = ExtensionRegistryBuilder::new();
     let reports = CompletionReports::default();
@@ -114,14 +122,10 @@ async fn guardian_circuit_breaker_notifies_parent(action: CircuitBreakAction) ->
         &server,
         is_root,
         sse(vec![
-            ev_function_call_with_namespace(
+            ev_claude_tool_call(
                 SPAWN_CALL_ID,
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &json!({
-                    "task_name": "worker", "fork_turns": "none", "message": "Run the checks."
-                })
-                .to_string(),
+                "Agent",
+                &background_agent_args("worker", "Run the checks."),
             ),
             ev_completed("spawn-worker"),
         ]),
@@ -137,15 +141,13 @@ async fn guardian_circuit_breaker_notifies_parent(action: CircuitBreakAction) ->
                 &server,
                 is_worker,
                 sse(vec![
-                    ev_function_call(
+                    ev_bash_call_with_args(
                         call,
-                        "exec_command",
                         &json!({
-                            "cmd": format!("echo {call}"),
-                            "sandbox_permissions": "require_escalated",
-                            "justification": "Exercise Guardian review."
-                        })
-                        .to_string(),
+                            "command": format!("echo {call}"),
+                            "dangerouslyDisableSandbox": true,
+                            "description": "Exercise Guardian review."
+                        }),
                     ),
                     ev_completed(call),
                 ]),
@@ -190,7 +192,7 @@ async fn guardian_circuit_breaker_notifies_parent(action: CircuitBreakAction) ->
     test.submit_text_turn("Spawn a worker to run the checks.")
         .await?;
     ThreadIdle::wait(&test.codex).await;
-    let worker_id = test.codex.resolve_agent_reference("/root/worker").await?;
+    let worker_id = test.codex.resolve_agent_reference(WORKER_NAME).await?;
     let worker = test.thread_manager.get_thread(worker_id).await?;
     let warning = wait_for_event_match(&worker, |event| match event {
         EventMsg::GuardianWarning(warning) if warning.message.contains("3 consecutive") => {
@@ -263,12 +265,12 @@ async fn guardian_circuit_breaker_notifies_parent(action: CircuitBreakAction) ->
     let expected = if action == CircuitBreakAction::Strict {
         vec![json!({
             "type": "agent_message",
-            "author": "/root/worker",
+            "author": WORKER_NAME,
             "recipient": "/root",
             "content": [{
                 "type": "input_text",
                 "text": format!(
-                    "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/worker\nPayload:\nAgent interrupted by Guardian: {warning}\n\nTell the user this agent stopped after repeated Guardian denials. Do not resume this agent or retry its blocked work until the user explicitly confirms that it should continue."
+                    "Message Type: FINAL_ANSWER\nTask name: /root\nSender: {WORKER_NAME}\nPayload:\nAgent interrupted by Guardian: {warning}\n\nTell the user this agent stopped after repeated Guardian denials. Do not resume this agent or retry its blocked work until the user explicitly confirms that it should continue."
                 ),
             }],
         })]

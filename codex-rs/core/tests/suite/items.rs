@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -573,8 +573,8 @@ async fn plan_mode_keeps_only_unfinished_ids_across_model_requests(
     if matches!(first_request, FirstPlanRequest::ToolContinuation) {
         first_events.push(ev_function_call(
             "plan-tool",
-            "update_plan",
-            r#"{"plan":[]}"#,
+            "TodoWrite",
+            r#"{"todos":[]}"#,
         ));
         first_events.push(ev_completed("resp-1"));
     }

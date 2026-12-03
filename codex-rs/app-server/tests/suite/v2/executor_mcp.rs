@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: renamed the program; test through Claude Code's tool set
 
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
@@ -707,17 +707,19 @@ async fn cached_executor_mcp_cannot_read_host_token_after_capability_downgrade()
     for (marker, events) in [
         (
             PARENT_PROMPT,
-            vec![responses::ev_function_call_with_namespace(
+            vec![responses::ev_claude_tool_call(
                 "spawn-credential-worker",
-                "collaboration",
-                "spawn_agent",
-                &json!({"task_name": "worker", "message": CHILD_PROMPT, "fork_turns": "none"})
-                    .to_string(),
+                "Agent",
+                &json!({
+                    "description": "check the credential boundary",
+                    "prompt": CHILD_PROMPT,
+                    "name": "worker",
+                }),
             )],
         ),
         (
             CHILD_PROMPT,
-            vec![responses::ev_exec_command_call(
+            vec![responses::ev_bash_call(
                 "disconnect-call",
                 &format!("echo {DISCONNECT_MARKER}"),
             )],
@@ -725,7 +727,7 @@ async fn cached_executor_mcp_cannot_read_host_token_after_capability_downgrade()
         (
             "disconnect-call",
             // A process RPC waits for terminal recovery before the MCP credential lookup.
-            vec![responses::ev_exec_command_call(
+            vec![responses::ev_bash_call(
                 "reconnect-barrier",
                 "echo credential-boundary-ready",
             )],
@@ -797,9 +799,10 @@ async fn cached_executor_mcp_cannot_read_host_token_after_capability_downgrade()
         .expect("reconnect barrier should have an output");
     let barrier_output = barrier_output.expect("reconnect barrier output should contain text");
     assert_ne!(barrier_success, Some(false));
-    assert!(
-        barrier_output.contains("Process exited with code 0")
-            && barrier_output.contains("credential-boundary-ready"),
+    // A `Bash` command that exits with 0 returns its output alone.
+    assert_eq!(
+        barrier_output.trim(),
+        "credential-boundary-ready",
         "reconnect barrier did not complete successfully: {barrier_output}"
     );
     let mut http_requests = Vec::new();
@@ -878,15 +881,13 @@ async fn guardian_review_does_not_discover_executor_mcp() -> Result<()> {
         vec![
             responses::sse(vec![
                 responses::ev_response_created("resp-guardian-command"),
-                responses::ev_function_call(
+                responses::ev_bash_call_with_args(
                     "guardian-shell-call",
-                    "exec_command",
                     &json!({
-                        "cmd": "echo guardian",
-                        "sandbox_permissions": "require_escalated",
-                        "justification": "Test Guardian isolation.",
-                    })
-                    .to_string(),
+                        "command": "echo guardian",
+                        "dangerouslyDisableSandbox": true,
+                        "description": "Test Guardian isolation.",
+                    }),
                 ),
                 responses::ev_completed("resp-guardian-command"),
             ]),

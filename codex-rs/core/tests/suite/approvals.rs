@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 #![allow(clippy::unwrap_used)]
 
@@ -45,12 +45,13 @@ use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use core_test_support::managed_network_requirements_loader;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call_with_args;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_function_call_with_namespace;
+use core_test_support::responses::ev_edit_call;
 use core_test_support::responses::ev_response_created;
+use core_test_support::responses::ev_write_call;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::mount_sse_sequence;
@@ -132,10 +133,12 @@ enum ActionKind {
         command: &'static str,
         justification: Option<&'static str>,
     },
-    ApplyPatchFreeform {
+    /// Creates the file with the `Write` tool.
+    WriteTool {
         target: TargetPath,
         content: &'static str,
     },
+    /// Runs `apply_patch` as a `Bash` command, which the exec runtime applies as a patch.
     ApplyPatchShell {
         target: TargetPath,
         content: &'static str,
@@ -157,7 +160,7 @@ impl ActionKind {
             | ActionKind::RunCommand { .. }
             | ActionKind::RunCommandWithPrefixRule { .. }
             | ActionKind::RunUnifiedExecCommand { .. }
-            | ActionKind::ApplyPatchFreeform { .. }
+            | ActionKind::WriteTool { .. }
             | ActionKind::ApplyPatchShell { .. } => None,
         }
     }
@@ -178,12 +181,7 @@ impl ActionKind {
                     "from pathlib import Path; path = Path({path_str:?}); content = {content:?}; path.write_text(content, encoding='utf-8'); print(path.read_text(encoding='utf-8'), end='')",
                 );
                 let command = format!("python3 -c {script:?}");
-                let event = shell_event(
-                    call_id,
-                    &command,
-                    /*timeout_ms*/ 5_000,
-                    sandbox_permissions,
-                )?;
+                let event = shell_event(call_id, &command, sandbox_permissions)?;
                 Ok((event, Some(command)))
             }
             ActionKind::FetchUrl {
@@ -205,12 +203,7 @@ impl ActionKind {
                 );
 
                 let command = format!("python3 -c \"{script}\"");
-                let event = shell_event(
-                    call_id,
-                    &command,
-                    /*timeout_ms*/ 5_000,
-                    sandbox_permissions,
-                )?;
+                let event = shell_event(call_id, &command, sandbox_permissions)?;
                 Ok((event, Some(command)))
             }
             ActionKind::FetchUrlNoProxy {
@@ -232,36 +225,21 @@ impl ActionKind {
                 );
 
                 let command = format!("python3 -c \"{script}\"");
-                let event = shell_event(
-                    call_id,
-                    &command,
-                    /*timeout_ms*/ 5_000,
-                    sandbox_permissions,
-                )?;
+                let event = shell_event(call_id, &command, sandbox_permissions)?;
                 Ok((event, Some(command)))
             }
             ActionKind::RunCommand { command } => {
                 // Bazel Linux runners can be heavily oversubscribed while this
                 // matrix runs, so avoid making scheduling latency look like an
                 // approval behavior failure.
-                let event = shell_event(
-                    call_id,
-                    command,
-                    /*timeout_ms*/ 30_000,
-                    sandbox_permissions,
-                )?;
+                let event = shell_event(call_id, command, sandbox_permissions)?;
                 Ok((event, Some(command.to_string())))
             }
             ActionKind::RunCommandWithPolicy { command, .. } => {
                 // Bazel Linux runners can be heavily oversubscribed while this
                 // matrix runs, so avoid making scheduling latency look like an
                 // approval behavior failure.
-                let event = shell_event(
-                    call_id,
-                    command,
-                    /*timeout_ms*/ 30_000,
-                    sandbox_permissions,
-                )?;
+                let event = shell_event(call_id, command, sandbox_permissions)?;
                 Ok((event, Some(command.to_string())))
             }
             ActionKind::RunCommandWithPrefixRule {
@@ -271,41 +249,32 @@ impl ActionKind {
                 let event = shell_event_with_prefix_rule(
                     call_id,
                     command,
-                    /*timeout_ms*/ 30_000,
                     sandbox_permissions,
-                    Some(prefix_rule.iter().map(|part| (*part).to_string()).collect()),
-                )?;
+                    prefix_rule.iter().map(|part| (*part).to_string()).collect(),
+                );
                 Ok((event, Some(command.to_string())))
             }
             ActionKind::RunUnifiedExecCommand {
                 command,
                 justification,
             } => {
-                let event = exec_command_event(
-                    call_id,
-                    command,
-                    Some(1000),
-                    sandbox_permissions,
-                    *justification,
-                )?;
+                let event = bash_event(call_id, command, sandbox_permissions, *justification);
                 Ok((event, Some(command.to_string())))
             }
-            ActionKind::ApplyPatchFreeform { target, content } => {
-                let (path, patch_path) = target.resolve_for_patch(test);
+            ActionKind::WriteTool { target, content } => {
+                let (path, _) = target.resolve_for_patch(test);
                 let _ = fs::remove_file(&path);
-                let patch = build_add_file_patch(&patch_path, content);
-                Ok((ev_apply_patch_custom_tool_call(call_id, &patch), None))
+                Ok((
+                    ev_write_call(call_id, &path.display().to_string(), content),
+                    None,
+                ))
             }
             ActionKind::ApplyPatchShell { target, content } => {
                 let (path, patch_path) = target.resolve_for_patch(test);
                 let _ = fs::remove_file(&path);
                 let patch = build_add_file_patch(&patch_path, content);
                 let command = shell_apply_patch_command(&patch);
-                // Bazel may need to launch the configured Codex helper binary
-                // to apply the verified patch, which can exceed the normal
-                // short command timeout on slower CI runners.
-                let timeout_ms = 30_000;
-                let event = shell_event(call_id, &command, timeout_ms, sandbox_permissions)?;
+                let event = shell_event(call_id, &command, sandbox_permissions)?;
                 Ok((event, Some(command)))
             }
         }
@@ -326,63 +295,61 @@ fn shell_apply_patch_command(patch: &str) -> String {
     script
 }
 
+/// A `Bash` call for `command`. A request to leave the sandbox is made with
+/// `dangerouslyDisableSandbox`, and the call's `description` is its justification.
 fn shell_event(
     call_id: &str,
     command: &str,
-    timeout_ms: u64,
     sandbox_permissions: SandboxPermissions,
 ) -> Result<Value> {
-    shell_event_with_prefix_rule(
+    Ok(bash_event(
         call_id,
         command,
-        timeout_ms,
         sandbox_permissions,
-        /*prefix_rule*/ None,
-    )
+        /*justification*/ None,
+    ))
 }
 
+/// A `Bash` call that also proposes `prefix_rule` as the rule to remember.
 fn shell_event_with_prefix_rule(
     call_id: &str,
     command: &str,
-    timeout_ms: u64,
     sandbox_permissions: SandboxPermissions,
-    prefix_rule: Option<Vec<String>>,
-) -> Result<Value> {
-    let mut args = json!({
-        "cmd": command,
-        "yield_time_ms": timeout_ms,
-    });
-    if sandbox_permissions.requests_sandbox_override() {
-        args["sandbox_permissions"] = json!(sandbox_permissions);
-        args["justification"] = json!(DEFAULT_UNIFIED_EXEC_JUSTIFICATION);
-    }
-    if let Some(prefix_rule) = prefix_rule {
-        args["prefix_rule"] = json!(prefix_rule);
-    }
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "exec_command", &args_str))
+    prefix_rule: Vec<String>,
+) -> Value {
+    let mut args = bash_args(command, sandbox_permissions, /*justification*/ None);
+    args["prefix_rule"] = json!(prefix_rule);
+    ev_bash_call_with_args(call_id, &args)
 }
 
-fn exec_command_event(
+fn bash_event(
     call_id: &str,
-    cmd: &str,
-    yield_time_ms: Option<u64>,
+    command: &str,
     sandbox_permissions: SandboxPermissions,
     justification: Option<&str>,
-) -> Result<Value> {
-    let mut args = json!({
-        "cmd": cmd.to_string(),
-    });
-    if let Some(yield_time_ms) = yield_time_ms {
-        args["yield_time_ms"] = json!(yield_time_ms);
-    }
+) -> Value {
+    ev_bash_call_with_args(
+        call_id,
+        &bash_args(command, sandbox_permissions, justification),
+    )
+}
+
+fn bash_args(
+    command: &str,
+    sandbox_permissions: SandboxPermissions,
+    justification: Option<&str>,
+) -> Value {
+    let mut args = json!({ "command": command });
     if sandbox_permissions.requests_sandbox_override() {
-        args["sandbox_permissions"] = json!(sandbox_permissions);
-        let reason = justification.unwrap_or(DEFAULT_UNIFIED_EXEC_JUSTIFICATION);
-        args["justification"] = json!(reason);
+        assert_eq!(
+            sandbox_permissions,
+            SandboxPermissions::RequireEscalated,
+            "access inside the sandbox is asked for with `additional_permissions`"
+        );
+        args["dangerouslyDisableSandbox"] = json!(true);
+        args["description"] = json!(justification.unwrap_or(DEFAULT_UNIFIED_EXEC_JUSTIFICATION));
     }
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "exec_command", &args_str))
+    args
 }
 
 #[derive(Clone)]
@@ -396,6 +363,10 @@ enum Expectation {
         content: &'static str,
     },
     PatchApplied {
+        target: TargetPath,
+        content: &'static str,
+    },
+    FileWritten {
         target: TargetPath,
         content: &'static str,
     },
@@ -429,8 +400,7 @@ impl Expectation {
             Expectation::FileCreated { target, content } => {
                 let (path, _) = target.resolve_for_patch(test);
                 assert_eq!(
-                    result.exit_code,
-                    Some(0),
+                    result.exit_code, None,
                     "expected successful exit for {path:?}"
                 );
                 assert!(
@@ -487,6 +457,22 @@ impl Expectation {
                 );
                 let _ = fs::remove_file(path);
             }
+            Expectation::FileWritten { target, content } => {
+                let (path, _) = target.resolve_for_patch(test);
+                assert_eq!(
+                    result,
+                    &CommandResult {
+                        exit_code: None,
+                        stdout: format!("File created successfully at: {}", path.display()),
+                    }
+                );
+                let file_contents = fs::read_to_string(&path)?;
+                assert!(
+                    file_contents.contains(content),
+                    "written file missing {content:?}: {file_contents}"
+                );
+                let _ = fs::remove_file(path);
+            }
             Expectation::FileNotCreated {
                 target,
                 message_contains,
@@ -522,8 +508,7 @@ impl Expectation {
             }
             Expectation::NetworkSuccess { body_contains } => {
                 assert_eq!(
-                    result.exit_code,
-                    Some(0),
+                    result.exit_code, None,
                     "expected successful network exit: {}",
                     result.stdout
                 );
@@ -575,8 +560,7 @@ impl Expectation {
             }
             Expectation::CommandSuccess { stdout_contains } => {
                 assert_eq!(
-                    result.exit_code,
-                    Some(0),
+                    result.exit_code, None,
                     "expected successful command exit: {}",
                     result.stdout
                 );
@@ -661,6 +645,9 @@ enum ScenarioGroup {
     UnifiedExec,
 }
 
+/// What a tool call told the model. `Bash` reports an exit code only for a command that
+/// failed (`Exit code N`, then the output); `exit_code` is `None` for a command that
+/// succeeded, and for a call that never ran a command (a rejection, a `Write`).
 #[derive(Debug, Eq, PartialEq)]
 struct CommandResult {
     exit_code: Option<i64>,
@@ -749,39 +736,28 @@ fn parse_result(item: &Value) -> CommandResult {
     let output_str = item
         .get("output")
         .and_then(Value::as_str)
-        .expect("shell output payload");
-    match serde_json::from_str::<Value>(output_str) {
-        Ok(parsed) => {
-            let exit_code = parsed["metadata"]["exit_code"].as_i64();
-            let stdout = parsed["output"].as_str().unwrap_or_default().to_string();
-            CommandResult { exit_code, stdout }
-        }
-        Err(_) => {
-            let structured = Regex::new(r"(?s)^Exit code:\s*(-?\d+).*?Output:\n(.*)$").unwrap();
-            let regex =
-                Regex::new(r"(?s)^.*?Process exited with code (\d+)\n.*?Output:\n(.*)$").unwrap();
-            // parse freeform output
-            if let Some(captures) = structured.captures(output_str) {
-                let exit_code = captures.get(1).unwrap().as_str().parse::<i64>().unwrap();
-                let output = captures.get(2).unwrap().as_str();
-                CommandResult {
-                    exit_code: Some(exit_code),
-                    stdout: output.to_string(),
-                }
-            } else if let Some(captures) = regex.captures(output_str) {
-                let exit_code = captures.get(1).unwrap().as_str().parse::<i64>().unwrap();
-                let output = captures.get(2).unwrap().as_str();
-                CommandResult {
-                    exit_code: Some(exit_code),
-                    stdout: output.to_string(),
-                }
-            } else {
-                CommandResult {
-                    exit_code: None,
-                    stdout: output_str.to_string(),
-                }
-            }
-        }
+        .expect("tool output payload");
+    let failed = Regex::new(r"(?s)^Exit code (-?\d+)(?:\n(.*))?$").unwrap();
+    match failed.captures(output_str) {
+        Some(captures) => CommandResult {
+            exit_code: Some(captures.get(1).unwrap().as_str().parse::<i64>().unwrap()),
+            stdout: captures
+                .get(2)
+                .map(|output| output.as_str().to_string())
+                .unwrap_or_default(),
+        },
+        None => CommandResult {
+            exit_code: None,
+            stdout: output_str.to_string(),
+        },
+    }
+}
+
+/// What `Bash` tells the model after a command that succeeded and printed nothing.
+fn bash_no_output() -> CommandResult {
+    CommandResult {
+        exit_code: None,
+        stdout: "(Bash completed with no output)".to_string(),
     }
 }
 
@@ -1453,7 +1429,7 @@ fn scenarios() -> Vec<ScenarioSpec> {
             },
         },
         ScenarioSpec {
-            name: "apply_patch_exec_command_requires_patch_approval",
+            name: "apply_patch_bash_requires_patch_approval",
             approval_policy: UnlessTrusted,
             sandbox_policy: SandboxPolicy::DangerFullAccess,
             action: ActionKind::ApplyPatchShell {
@@ -1472,42 +1448,42 @@ fn scenarios() -> Vec<ScenarioSpec> {
             },
         },
         ScenarioSpec {
-            name: "apply_patch_freeform_auto_inside_workspace",
+            name: "write_auto_inside_workspace",
             approval_policy: OnRequest,
             sandbox_policy: SandboxPolicy::DangerFullAccess,
-            action: ActionKind::ApplyPatchFreeform {
+            action: ActionKind::WriteTool {
                 target: TargetPath::Workspace("apply_patch_freeform.txt"),
                 content: "freeform-apply-patch",
             },
             sandbox_permissions: SandboxPermissions::UseDefault,
             features: vec![],
             outcome: Outcome::Auto,
-            expectation: Expectation::PatchApplied {
+            expectation: Expectation::FileWritten {
                 target: TargetPath::Workspace("apply_patch_freeform.txt"),
                 content: "freeform-apply-patch",
             },
         },
         ScenarioSpec {
-            name: "apply_patch_freeform_danger_allows_outside_workspace",
+            name: "write_danger_allows_outside_workspace",
             approval_policy: OnRequest,
             sandbox_policy: SandboxPolicy::DangerFullAccess,
-            action: ActionKind::ApplyPatchFreeform {
+            action: ActionKind::WriteTool {
                 target: TargetPath::OutsideWorkspace("apply_patch_freeform_danger.txt"),
                 content: "freeform-patch-danger",
             },
             sandbox_permissions: SandboxPermissions::UseDefault,
             features: vec![],
             outcome: Outcome::Auto,
-            expectation: Expectation::PatchApplied {
+            expectation: Expectation::FileWritten {
                 target: TargetPath::OutsideWorkspace("apply_patch_freeform_danger.txt"),
                 content: "freeform-patch-danger",
             },
         },
         ScenarioSpec {
-            name: "apply_patch_freeform_outside_requires_patch_approval",
+            name: "write_outside_requires_patch_approval",
             approval_policy: OnRequest,
             sandbox_policy: workspace_write(false),
-            action: ActionKind::ApplyPatchFreeform {
+            action: ActionKind::WriteTool {
                 target: TargetPath::OutsideWorkspace("apply_patch_freeform_outside.txt"),
                 content: "freeform-patch-outside",
             },
@@ -1517,16 +1493,16 @@ fn scenarios() -> Vec<ScenarioSpec> {
                 decision: ReviewDecision::Approved,
                 expected_reason: None,
             },
-            expectation: Expectation::PatchApplied {
+            expectation: Expectation::FileWritten {
                 target: TargetPath::OutsideWorkspace("apply_patch_freeform_outside.txt"),
                 content: "freeform-patch-outside",
             },
         },
         ScenarioSpec {
-            name: "apply_patch_freeform_outside_denied_blocks_patch",
+            name: "write_outside_denied_blocks_patch",
             approval_policy: OnRequest,
             sandbox_policy: workspace_write(false),
-            action: ActionKind::ApplyPatchFreeform {
+            action: ActionKind::WriteTool {
                 target: TargetPath::OutsideWorkspace("apply_patch_freeform_outside_denied.txt"),
                 content: "freeform-patch-outside-denied",
             },
@@ -1542,7 +1518,7 @@ fn scenarios() -> Vec<ScenarioSpec> {
             },
         },
         ScenarioSpec {
-            name: "apply_patch_exec_command_outside_requires_patch_approval",
+            name: "apply_patch_bash_outside_requires_patch_approval",
             approval_policy: OnRequest,
             sandbox_policy: workspace_write(false),
             action: ActionKind::ApplyPatchShell {
@@ -1561,10 +1537,10 @@ fn scenarios() -> Vec<ScenarioSpec> {
             },
         },
         ScenarioSpec {
-            name: "apply_patch_freeform_unless_trusted_requires_patch_approval",
+            name: "write_unless_trusted_requires_patch_approval",
             approval_policy: UnlessTrusted,
             sandbox_policy: SandboxPolicy::DangerFullAccess,
-            action: ActionKind::ApplyPatchFreeform {
+            action: ActionKind::WriteTool {
                 target: TargetPath::Workspace("apply_patch_freeform_unless_trusted.txt"),
                 content: "freeform-patch-unless-trusted",
             },
@@ -1574,16 +1550,16 @@ fn scenarios() -> Vec<ScenarioSpec> {
                 decision: ReviewDecision::Approved,
                 expected_reason: None,
             },
-            expectation: Expectation::PatchApplied {
+            expectation: Expectation::FileWritten {
                 target: TargetPath::Workspace("apply_patch_freeform_unless_trusted.txt"),
                 content: "freeform-patch-unless-trusted",
             },
         },
         ScenarioSpec {
-            name: "apply_patch_freeform_never_rejects_outside_workspace",
+            name: "write_never_rejects_outside_workspace",
             approval_policy: Never,
             sandbox_policy: workspace_write(false),
-            action: ActionKind::ApplyPatchFreeform {
+            action: ActionKind::WriteTool {
                 target: TargetPath::OutsideWorkspace("apply_patch_freeform_never.txt"),
                 content: "freeform-patch-never",
             },
@@ -2000,7 +1976,7 @@ async fn run_scenario_group(group: ScenarioGroup) -> Result<()> {
 
 fn scenario_group(scenario: &ScenarioSpec) -> ScenarioGroup {
     match &scenario.action {
-        ActionKind::ApplyPatchFreeform { .. } | ActionKind::ApplyPatchShell { .. } => {
+        ActionKind::WriteTool { .. } | ActionKind::ApplyPatchShell { .. } => {
             ScenarioGroup::ApplyPatch
         }
         ActionKind::RunUnifiedExecCommand { .. } => ScenarioGroup::UnifiedExec,
@@ -2196,11 +2172,7 @@ async fn run_scenario(scenario: &ScenarioSpec) -> Result<()> {
     }
 
     let output_request = results_mock.single_request();
-    let output_item = if matches!(scenario.action, ActionKind::ApplyPatchFreeform { .. }) {
-        output_request.custom_tool_call_output(call_id)
-    } else {
-        output_request.function_call_output(call_id)
-    };
+    let output_item = output_request.function_call_output(call_id);
     let result = parse_result(&output_item);
     eprintln!(
         "approval scenario {} result: exit_code={:?} stdout={:?}",
@@ -2247,14 +2219,10 @@ async fn approving_apply_patch_for_session_skips_future_prompts_for_same_file() 
     let test = builder.build(&server).await?;
 
     let target = TargetPath::OutsideWorkspace("apply_patch_allow_session.txt");
-    let (path, patch_path) = target.resolve_for_patch(&test);
+    let (path, _) = target.resolve_for_patch(&test);
     let _path_cleanup = tempfile::TempPath::try_from_path(path.clone())?;
     let _ = fs::remove_file(&path);
-
-    let patch_add = build_add_file_patch(&patch_path, "before");
-    let patch_update = format!(
-        "*** Begin Patch\n*** Update File: {patch_path}\n@@\n-before\n+after\n*** End Patch\n"
-    );
+    let file_path = path.display().to_string();
 
     let call_id_1 = "apply_patch_allow_session_1";
     let call_id_2 = "apply_patch_allow_session_2";
@@ -2263,7 +2231,7 @@ async fn approving_apply_patch_for_session_skips_future_prompts_for_same_file() 
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_apply_patch_custom_tool_call(call_id_1, &patch_add),
+            ev_write_call(call_id_1, &file_path, "before"),
             ev_completed("resp-1"),
         ]),
     )
@@ -2298,7 +2266,7 @@ async fn approving_apply_patch_for_session_skips_future_prompts_for_same_file() 
         &server,
         sse(vec![
             ev_response_created("resp-3"),
-            ev_apply_patch_custom_tool_call(call_id_2, &patch_update),
+            ev_edit_call(call_id_2, &file_path, "before", "after"),
             ev_completed("resp-3"),
         ]),
     )
@@ -2611,12 +2579,7 @@ async fn approving_execpolicy_amendment_persists_policy_and_skips_future_prompts
             .single_request()
             .function_call_output(call_id_first),
     );
-    assert_eq!(first_output.exit_code.unwrap_or(0), 0);
-    assert!(
-        first_output.stdout.is_empty(),
-        "unexpected stdout: {}",
-        first_output.stdout
-    );
+    assert_eq!(first_output, bash_no_output());
     assert_eq!(
         fs::read_to_string(&allow_prefix_path)?,
         "",
@@ -2669,12 +2632,7 @@ async fn approving_execpolicy_amendment_persists_policy_and_skips_future_prompts
             .single_request()
             .function_call_output(call_id_second),
     );
-    assert_eq!(second_output.exit_code.unwrap_or(0), 0);
-    assert!(
-        second_output.stdout.is_empty(),
-        "unexpected stdout: {}",
-        second_output.stdout
-    );
+    assert_eq!(second_output, bash_no_output());
     assert_eq!(
         fs::read_to_string(&allow_prefix_path)?,
         "",
@@ -2727,36 +2685,31 @@ async fn spawned_subagent_execpolicy_amendment_propagates_to_parent_session() ->
     let child_file = test.cwd.path().join("subagent-allow-prefix.txt");
     let _ = fs::remove_file(&child_file);
 
-    let spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_PROMPT,
-    }))?;
+    let spawn_args = json!({
+        "description": "Repeat a command",
+        "prompt": CHILD_PROMPT,
+    });
     mount_sse_once_match(
         &server,
         |req: &Request| body_contains(req, PARENT_PROMPT),
         sse(vec![
             ev_response_created("resp-parent-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "multi_agent_v1",
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed("resp-parent-1"),
         ]),
     )
     .await;
 
-    let child_cmd_args = serde_json::to_string(&json!({
-        "cmd": "touch subagent-allow-prefix.txt",
-        "yield_time_ms": 10_000,
+    let child_cmd_args = json!({
+        "command": "touch subagent-allow-prefix.txt",
         "prefix_rule": ["touch", "subagent-allow-prefix.txt"],
-    }))?;
+    });
     mount_sse_once_match(
         &server,
         |req: &Request| body_contains(req, CHILD_PROMPT) && !body_contains(req, SPAWN_CALL_ID),
         sse(vec![
             ev_response_created("resp-child-1"),
-            ev_function_call(CHILD_CALL_ID_1, "exec_command", &child_cmd_args),
+            ev_bash_call_with_args(CHILD_CALL_ID_1, &child_cmd_args),
             ev_completed("resp-child-1"),
         ]),
     )
@@ -2788,7 +2741,7 @@ async fn spawned_subagent_execpolicy_amendment_propagates_to_parent_session() ->
         &server,
         sse(vec![
             ev_response_created("resp-parent-3"),
-            ev_function_call(PARENT_CALL_ID_2, "exec_command", &child_cmd_args),
+            ev_bash_call_with_args(PARENT_CALL_ID_2, &child_cmd_args),
             ev_completed("resp-parent-3"),
         ]),
     )
@@ -2874,6 +2827,8 @@ async fn spawned_subagent_execpolicy_amendment_propagates_to_parent_session() ->
         !child_file.exists(),
         "expected child file to be removed before parent rerun"
     );
+    // `Agent` returns the child's answer to the parent, whose turn then ends.
+    wait_for_completion(&test).await;
 
     submit_turn(
         &test,
@@ -2888,16 +2843,14 @@ async fn spawned_subagent_execpolicy_amendment_propagates_to_parent_session() ->
 }
 
 #[cfg(unix)]
-#[test_case("direct", false, false; "explicit_zsh")]
-#[test_case("direct", true, false; "non_login_in_login_enabled_session")]
-#[test_case("direct", true, true; "login_startup")]
-#[test_case("filtered_startup", false, false; "filtered_global_startup")]
-#[test_case("startup_override", false, false; "global_startup_overrides")]
-#[test_case("additional_permissions", false, false; "filtered_host_additional_permissions")]
+#[test_case("direct", false; "non_login_startup")]
+#[test_case("direct", true; "login_startup")]
+#[test_case("filtered_startup", false; "filtered_global_startup")]
+#[test_case("startup_override", false; "global_startup_overrides")]
+#[test_case("additional_permissions", false; "filtered_host_additional_permissions")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shell_startup_credentials_are_brokered(
     shell_mode: &'static str,
-    allow_login_shell: bool,
     login: bool,
 ) -> Result<()> {
     use codex_otel::MetricsClient;
@@ -2923,17 +2876,13 @@ async fn shell_startup_credentials_are_brokered(
     };
     let global_startup = matches!(shell_mode, "filtered_startup" | "startup_override");
 
-    let builder = {
-        let Some(zsh) = codex_core::shell::get_shell(codex_core::shell::ShellType::Zsh) else {
-            return Ok(());
-        };
-        test_codex()
-            .with_user_shell(zsh)
-            .with_config(move |config| {
-                config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-                config.features.enable(Feature::ShellTool).unwrap();
-            })
+    let Some(zsh) = codex_core::shell::get_shell(codex_core::shell::ShellType::Zsh) else {
+        return Ok(());
     };
+    let builder = test_codex().with_config(move |config| {
+        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
+        config.features.enable(Feature::ShellTool).unwrap();
+    });
 
     let outside_dir = tempfile::tempdir_in(std::env::current_dir()?)?;
     let outside_path = outside_dir.path().join("unsandboxed-snapshot-write");
@@ -2975,9 +2924,6 @@ async fn shell_startup_credentials_are_brokered(
         "export LOGIN_SHELL_READY=ready\n",
     )?;
     let startup_shell = if global_startup {
-        let Some(zsh) = codex_core::shell::get_shell(codex_core::shell::ShellType::Zsh) else {
-            return Ok(());
-        };
         let zsh_path = zsh.derive_exec_args("", /*use_login_shell*/ false)[0].clone();
         let path = startup_dir.join("zsh");
         codex_utils_cargo_bin::write_executable(
@@ -3013,49 +2959,50 @@ ZDOTDIR = "{}"
             startup_dir.display()
         ),
     )?;
+    // `Bash` runs its command in the session's shell, as a login shell where the session
+    // allows one: zsh itself, or the wrapper that exports the credentials before zsh starts.
+    let user_shell = match &startup_shell {
+        Some(path) => codex_core::shell::get_shell_by_model_provided_path(path),
+        None => zsh,
+    };
     let mut builder = builder
         .with_home(home)
-        .with_cloud_config_bundle(managed_network_requirements_loader());
-    if !allow_login_shell {
-        let Some(bash) = codex_core::shell::get_shell(codex_core::shell::ShellType::Bash) else {
-            return Ok(());
-        };
-        builder = builder.with_user_shell(bash);
-    }
-    let mut builder = builder.with_config(move |config| {
-        config.permissions.allow_login_shell = allow_login_shell;
-        config.permissions.shell_environment_policy.exclude.push(
-            EnvironmentVariablePattern::new_case_insensitive("EXCLUDED_SETTING"),
-        );
-        if request_extra_permissions {
-            config
-                .features
-                .enable(Feature::ExecPermissionApprovals)
-                .unwrap();
-            config
-                .features
-                .enable(Feature::RequestPermissionsTool)
-                .unwrap();
+        .with_user_shell(user_shell)
+        .with_cloud_config_bundle(managed_network_requirements_loader())
+        .with_config(move |config| {
+            config.permissions.allow_login_shell = login;
             config.permissions.shell_environment_policy.exclude.push(
-                EnvironmentVariablePattern::new_case_insensitive("CUSTOM_HOST"),
+                EnvironmentVariablePattern::new_case_insensitive("EXCLUDED_SETTING"),
             );
-        } else if shell_mode == "filtered_startup" {
-            config.permissions.shell_environment_policy.exclude.extend([
-                EnvironmentVariablePattern::new_case_insensitive("GH_ENTERPRISE_TOKEN"),
-                EnvironmentVariablePattern::new_case_insensitive("CUSTOM_API_KEY"),
-            ]);
-        } else if shell_mode == "startup_override" {
-            config.permissions.shell_environment_policy.r#set.extend([
-                ("GH_ENTERPRISE_TOKEN".to_string(), String::new()),
-                ("CUSTOM_API_KEY".to_string(), String::new()),
-                ("AUTH_HEADER".to_string(), "enterprise-header".to_string()),
-            ]);
-        }
-        config
-            .features
-            .enable(Feature::ShellSnapshot)
-            .expect("test config should allow ShellSnapshot override");
-    });
+            if request_extra_permissions {
+                config
+                    .features
+                    .enable(Feature::ExecPermissionApprovals)
+                    .unwrap();
+                config
+                    .features
+                    .enable(Feature::RequestPermissionsTool)
+                    .unwrap();
+                config.permissions.shell_environment_policy.exclude.push(
+                    EnvironmentVariablePattern::new_case_insensitive("CUSTOM_HOST"),
+                );
+            } else if shell_mode == "filtered_startup" {
+                config.permissions.shell_environment_policy.exclude.extend([
+                    EnvironmentVariablePattern::new_case_insensitive("GH_ENTERPRISE_TOKEN"),
+                    EnvironmentVariablePattern::new_case_insensitive("CUSTOM_API_KEY"),
+                ]);
+            } else if shell_mode == "startup_override" {
+                config.permissions.shell_environment_policy.r#set.extend([
+                    ("GH_ENTERPRISE_TOKEN".to_string(), String::new()),
+                    ("CUSTOM_API_KEY".to_string(), String::new()),
+                    ("AUTH_HEADER".to_string(), "enterprise-header".to_string()),
+                ]);
+            }
+            config
+                .features
+                .enable(Feature::ShellSnapshot)
+                .expect("test config should allow ShellSnapshot override");
+        });
     let server = start_mock_server().await;
     let mut test = builder.build(&server).await?;
     let metrics = if login {
@@ -3074,15 +3021,12 @@ ZDOTDIR = "{}"
         None
     };
     let snapshot_dir = test.home.path().join("shell_snapshots");
-    let workdir = if allow_login_shell && !login {
-        test.cwd.path().to_path_buf()
-    } else {
-        let workdir = test.cwd.path().join("brokered-subdirectory");
-        fs::create_dir(&workdir)?;
-        workdir
-    };
+    let workdir = test.cwd.path().join("brokered-subdirectory");
+    fs::create_dir(&workdir)?;
+    let cd_call_id = "shell-brokered-enter-subdirectory";
     let call_id = "shell-brokered-github-credential";
-    let command = r#"printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$GH_HOST" "$GH_ENTERPRISE_TOKEN" "$CUSTOM_HOST" "$CUSTOM_API_KEY" "$CODEX_NETWORK_PROXY_CREDENTIAL_BROKER_ACTIVE" "$PWD" "$BROKERED_STARTUP_CWD" "${LOGIN_SNAPSHOT_READY-unset}" "$AUTH_HEADER""#;
+    // The last line keeps the empty values before it: `Bash` drops trailing blank lines.
+    let command = r#"printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\nend\n' "$GH_HOST" "$GH_ENTERPRISE_TOKEN" "$CUSTOM_HOST" "$CUSTOM_API_KEY" "$CODEX_NETWORK_PROXY_CREDENTIAL_BROKER_ACTIVE" "$PWD" "$BROKERED_STARTUP_CWD" "${LOGIN_SNAPSHOT_READY-unset}" "$AUTH_HEADER""#;
     let command = format!(
         "APP_SETTING=production; EXCLUDED_SETTING=denied; [ \"$(/usr/bin/printenv APP_SETTING)\" = production ] || exit 1; if /usr/bin/printenv EXCLUDED_SETTING >/dev/null; then exit 1; fi; {command}"
     );
@@ -3090,36 +3034,32 @@ ZDOTDIR = "{}"
         let script = format!("{command}\nprintf escaped 2>/dev/null > {outside_path_arg} || true");
         format!("/bin/sh -c {}", shlex::try_quote(&script)?)
     } else {
-        command.to_string()
+        command
     };
     let snapshot_dir_arg = shlex::try_join([snapshot_dir.to_string_lossy().as_ref()])?;
     let command = format!("{command}; /bin/cat {snapshot_dir_arg}/*.sh > captured-snapshot");
-    let Some(zsh) = codex_core::shell::get_shell(codex_core::shell::ShellType::Zsh) else {
-        return Ok(());
-    };
-    let mut arguments = json!({
-        "cmd": command,
-        "shell": startup_shell.map_or_else(
-            || zsh.derive_exec_args("", /*use_login_shell*/ false)[0].clone(),
-            |path| path.display().to_string(),
-        ),
-        "workdir": workdir,
-        "login": login,
-        "yield_time_ms": 10_000,
-    });
+    let mut arguments = json!({ "command": command });
     if request_extra_permissions {
         let approved_dir = test.home.path().join("approved-command");
         fs::create_dir(&approved_dir)?;
-        arguments["sandbox_permissions"] = json!(SandboxPermissions::WithAdditionalPermissions);
         arguments["additional_permissions"] = json!({"file_system": {"write": [approved_dir]}});
     }
-    let event = ev_function_call(call_id, "exec_command", &serde_json::to_string(&arguments)?);
+    // The first call's `cd` carries over, so the second command starts in the subdirectory.
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
+                ev_response_created("resp-shell-broker-0"),
+                shell_event(
+                    cd_call_id,
+                    "cd brokered-subdirectory",
+                    SandboxPermissions::UseDefault,
+                )?,
+                ev_completed("resp-shell-broker-0"),
+            ]),
+            sse(vec![
                 ev_response_created("resp-shell-broker-1"),
-                event,
+                ev_bash_call_with_args(call_id, &arguments),
                 ev_completed("resp-shell-broker-1"),
             ]),
             sse(vec![
@@ -3163,9 +3103,11 @@ ZDOTDIR = "{}"
         wait_for_completion_without_approval(&test).await;
     }
 
-    let output = responses.requests()[1].function_call_output(call_id);
+    let entered = parse_result(&responses.requests()[1].function_call_output(cd_call_id));
+    assert_eq!(entered, bash_no_output());
+    let output = responses.requests()[2].function_call_output(call_id);
     let result = parse_result(&output);
-    assert_eq!(result.exit_code, Some(0), "command failed: {result:?}");
+    assert_eq!(result.exit_code, None, "command failed: {result:?}");
     if let Some(metrics) = metrics {
         let snapshot = metrics.snapshot()?;
         let mut counts = BTreeMap::new();
@@ -3199,15 +3141,16 @@ ZDOTDIR = "{}"
         assert_eq!(
             counts,
             BTreeMap::from([
-                ("codex.shell_snapshot.command", 1),
-                ("codex.shell_snapshot.wait_ms", 1),
+                ("codex.shell_snapshot.command", 2),
+                ("codex.shell_snapshot.wait_ms", 2),
             ]),
         );
     }
     assert!(!result.stdout.contains(REAL_GITHUB_TOKEN));
     assert!(!result.stdout.contains(REAL_CUSTOM_TOKEN));
     let values = result.stdout.lines().collect::<Vec<_>>();
-    assert_eq!(values.len(), 9, "unexpected command output: {result:?}");
+    assert_eq!(values.len(), 10, "unexpected command output: {result:?}");
+    assert_eq!(values[9], "end");
     assert_eq!(values[0], GH_HOST);
     assert_ne!(values[1], REAL_GITHUB_TOKEN);
     if global_startup {
@@ -3520,7 +3463,6 @@ GH_TOKEN = "{REAL_GITHUB_TOKEN}"
     let event = shell_event(
         call_id,
         &command,
-        /*timeout_ms*/ 5_000,
         if mode == "escalated" {
             SandboxPermissions::RequireEscalated
         } else {
@@ -3546,7 +3488,6 @@ GH_TOKEN = "{REAL_GITHUB_TOKEN}"
                 "python3 -c \"import os, urllib.request; \
                  urllib.request.build_opener(urllib.request.ProxyHandler({'http': os.environ['HTTP_PROXY']}))\
                  .open('http://credential-masking-denied.invalid', timeout=2)\"",
-                /*timeout_ms*/ 5_000,
                 SandboxPermissions::UseDefault,
             )?,
             ev_completed("resp-brokered-network-denial"),
@@ -3580,8 +3521,8 @@ GH_TOKEN = "{REAL_GITHUB_TOKEN}"
         assert_eq!(
             parse_result(&output),
             CommandResult {
-                exit_code: Some(0),
-                stdout: format!("west\n{REAL_GITHUB_TOKEN}\n\nproxy-active\nsandbox-denied\n"),
+                exit_code: None,
+                stdout: format!("west\n{REAL_GITHUB_TOKEN}\n\nproxy-active\nsandbox-denied"),
             },
         );
         assert!(
@@ -3597,12 +3538,8 @@ GH_TOKEN = "{REAL_GITHUB_TOKEN}"
             fs::remove_file(test.home.path().join("shell_snapshots"))?;
             let mut first_snapshot_paths = None;
             for call_id in ["brokered-startup-retry", "brokered-startup-reuse"] {
-                let event = shell_event(
-                    call_id,
-                    "printenv GH_TOKEN",
-                    /*timeout_ms*/ 5_000,
-                    SandboxPermissions::UseDefault,
-                )?;
+                let event =
+                    shell_event(call_id, "printenv GH_TOKEN", SandboxPermissions::UseDefault)?;
                 let retry = mount_sse_sequence(
                     &server,
                     vec![
@@ -3627,11 +3564,7 @@ GH_TOKEN = "{REAL_GITHUB_TOKEN}"
                 .await?;
                 wait_for_completion_without_approval(&test).await;
                 let result = parse_result(&retry.requests()[1].function_call_output(call_id));
-                assert_eq!(
-                    result.exit_code,
-                    Some(0),
-                    "snapshot retry failed: {result:?}"
-                );
+                assert_eq!(result.exit_code, None, "snapshot retry failed: {result:?}");
                 assert!(result.stdout.starts_with("ghp_"));
                 assert!(!result.stdout.contains(REAL_GITHUB_TOKEN));
                 let mut snapshot_paths = fs::read_dir(test.home.path().join("shell_snapshots"))?
@@ -3652,11 +3585,7 @@ GH_TOKEN = "{REAL_GITHUB_TOKEN}"
     }
     let result = parse_result(&output);
     if mode == "heredoc" {
-        assert_eq!(
-            result.exit_code,
-            Some(0),
-            "heredoc replay failed: {result:?}"
-        );
+        assert_eq!(result.exit_code, None, "heredoc replay failed: {result:?}");
         assert!(!output.to_string().contains(REAL_GITHUB_TOKEN));
         let dummy = result
             .stdout
@@ -3667,7 +3596,7 @@ GH_TOKEN = "{REAL_GITHUB_TOKEN}"
         assert_eq!(
             result.stdout,
             format!(
-                "# exports 1\nexport LEGACY_SETTING=production\nAuthorization: {dummy}\n{dummy}\n"
+                "# exports 1\nexport LEGACY_SETTING=production\nAuthorization: {dummy}\n{dummy}"
             )
         );
         let snapshot = fs::read_to_string(test.cwd.path().join("captured-snapshot"))?;
@@ -3677,7 +3606,7 @@ GH_TOKEN = "{REAL_GITHUB_TOKEN}"
         return Ok(());
     }
     if matches!(mode, "enabled" | "flat_feature" | "flat_managed") {
-        assert_eq!(result.exit_code, Some(0), "command failed: {result:?}");
+        assert_eq!(result.exit_code, None, "command failed: {result:?}");
         let values = result.stdout.lines().collect::<Vec<_>>();
         assert_eq!(values.len(), if mode == "flat_managed" { 3 } else { 2 });
         assert_eq!(values[0], "west");
@@ -3693,8 +3622,8 @@ GH_TOKEN = "{REAL_GITHUB_TOKEN}"
     assert_eq!(
         result,
         CommandResult {
-            exit_code: Some(0),
-            stdout: format!("{REAL_GITHUB_TOKEN}\n"),
+            exit_code: None,
+            stdout: REAL_GITHUB_TOKEN.to_string(),
         },
         "fail-open command did not receive the ordinary real-credential environment"
     );
@@ -3777,12 +3706,7 @@ ENV = "{}"
         vec![
             sse(vec![
                 ev_response_created("posix-startup-1"),
-                shell_event(
-                    call_id,
-                    &command,
-                    /*timeout_ms*/ 5_000,
-                    SandboxPermissions::UseDefault,
-                )?,
+                shell_event(call_id, &command, SandboxPermissions::UseDefault)?,
                 ev_completed("posix-startup-1"),
             ]),
             sse(vec![
@@ -3800,7 +3724,7 @@ ENV = "{}"
     .await?;
     wait_for_completion_without_approval(&test).await;
     let result = parse_result(&responses.requests()[1].function_call_output(call_id));
-    assert_eq!(result.exit_code, Some(0), "command failed: {result:?}");
+    assert_eq!(result.exit_code, None, "command failed: {result:?}");
     assert!(!result.stdout.contains(REAL_TOKEN));
     let values = result.stdout.lines().collect::<Vec<_>>();
     assert_eq!(values.len(), 4, "unexpected command output: {result:?}");
@@ -3873,12 +3797,7 @@ touch {outside_path:?}
 
     let call_id = "allowed-escalated-shell-inherits-permission-profile";
     let command = format!("/bin/sh {script_path:?}");
-    let event = shell_event(
-        call_id,
-        &command,
-        /*timeout_ms*/ 5_000,
-        SandboxPermissions::RequireEscalated,
-    )?;
+    let event = shell_event(call_id, &command, SandboxPermissions::RequireEscalated)?;
     let _ = mount_sse_once(
         &server,
         sse(vec![
@@ -3910,8 +3829,8 @@ touch {outside_path:?}
     assert_eq!(
         result,
         CommandResult {
-            exit_code: Some(0),
-            stdout: format!("{BUILT_IN_PERMISSION_PROFILE_WORKSPACE}\n"),
+            exit_code: None,
+            stdout: BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string(),
         },
         "the unsandboxed script should inherit CODEX_PERMISSION_PROFILE from the shell command"
     );
@@ -3983,13 +3902,7 @@ async fn explicit_escalation_with_denied_reads(decision: Option<ReviewDecision>)
     let workspace_marker = test.cwd.path().join("ran");
     let command = "/bin/sh escalation.sh";
     let call_id = "explicit-deny-read-escalation";
-    let event = exec_command_event(
-        call_id,
-        command,
-        Some(10_000),
-        SandboxPermissions::RequireEscalated,
-        /*justification*/ None,
-    )?;
+    let event = shell_event(call_id, command, SandboxPermissions::RequireEscalated)?;
     mount_sse_once(&server, sse(vec![event, ev_completed("run")])).await;
     let response = mount_sse_once(&server, sse(vec![ev_completed("done")])).await;
     submit_turn_preserving_active_permission_profile(&test, "run the command", approval_policy)
@@ -4015,7 +3928,7 @@ async fn explicit_escalation_with_denied_reads(decision: Option<ReviewDecision>)
     } else {
         assert_eq!(
             (result.exit_code, result.stdout.as_str()),
-            (Some(0), "protected\n")
+            (None, "protected")
         );
         assert_eq!(fs::read_to_string(workspace_marker)?, "ran");
     }
@@ -4058,10 +3971,9 @@ async fn invalid_requested_prefix_rule_falls_back_for_compound_command() -> Resu
     let event = shell_event_with_prefix_rule(
         call_id,
         command,
-        /*timeout_ms*/ 1_000,
         SandboxPermissions::RequireEscalated,
-        Some(vec!["touch".to_string()]),
-    )?;
+        vec!["touch".to_string()],
+    );
 
     let _ = mount_sse_once(
         &server,
@@ -4125,10 +4037,9 @@ async fn approving_fallback_rule_for_compound_command_works() -> Result<()> {
     let event = shell_event_with_prefix_rule(
         call_id,
         command,
-        /*timeout_ms*/ 10_000,
         SandboxPermissions::RequireEscalated,
-        Some(vec!["touch".to_string()]),
-    )?;
+        vec!["touch".to_string()],
+    );
 
     let _ = mount_sse_once(
         &server,
@@ -4172,10 +4083,9 @@ async fn approving_fallback_rule_for_compound_command_works() -> Result<()> {
     let event = shell_event_with_prefix_rule(
         call_id,
         command,
-        /*timeout_ms*/ 10_000,
         SandboxPermissions::RequireEscalated,
-        Some(vec!["touch".to_string()]),
-    )?;
+        vec!["touch".to_string()],
+    );
 
     let _ = mount_sse_once(
         &server,
@@ -4210,12 +4120,7 @@ async fn approving_fallback_rule_for_compound_command_works() -> Result<()> {
             .single_request()
             .function_call_output(call_id),
     );
-    assert_eq!(second_output.exit_code.unwrap_or(0), 0);
-    assert!(
-        second_output.stdout.is_empty(),
-        "unexpected stdout: {}",
-        second_output.stdout
-    );
+    assert_eq!(second_output, bash_no_output());
 
     Ok(())
 }
@@ -4293,7 +4198,6 @@ allow_local_binding = true
     let first_event = shell_event(
         call_id_first,
         &fetch_command,
-        /*timeout_ms*/ 30_000,
         SandboxPermissions::UseDefault,
     )?;
 
@@ -4439,7 +4343,6 @@ allow_local_binding = true
     let second_event = shell_event(
         call_id_second,
         &fetch_command,
-        /*timeout_ms*/ 30_000,
         SandboxPermissions::UseDefault,
     )?;
 
@@ -4598,7 +4501,6 @@ allow_local_binding = true
     let event = shell_event(
         call_id,
         &fetch_command,
-        /*timeout_ms*/ 30_000,
         SandboxPermissions::RequireEscalated,
     )?;
 
@@ -4717,9 +4619,11 @@ allow_local_binding = true
     wait_for_completion(&test).await;
 
     let output = parse_result(&results.single_request().function_call_output(call_id));
+    // The command ran: `Bash` reports the exit code of one that failed, and the output
+    // alone of one that succeeded.
     assert!(
-        output.exit_code.is_some(),
-        "expected the approved retry to report command output"
+        output.exit_code.is_some() || output.stdout.contains("OK:"),
+        "expected the approved retry to report command output: {output:?}"
     );
 
     Ok(())
@@ -4779,12 +4683,7 @@ allow_local_binding = true
     let call_id = "allow-network-after-yolo";
     let fetch_command = r#"python3 -c "import urllib.request; opener = urllib.request.build_opener(urllib.request.ProxyHandler()); print('OK:' + opener.open('http://codex-network-test.invalid', timeout=30).read().decode(errors='replace'))""#
         .to_string();
-    let event = shell_event(
-        call_id,
-        &fetch_command,
-        /*timeout_ms*/ 30_000,
-        SandboxPermissions::UseDefault,
-    )?;
+    let event = shell_event(call_id, &fetch_command, SandboxPermissions::UseDefault)?;
 
     let _ = mount_sse_once(
         &server,

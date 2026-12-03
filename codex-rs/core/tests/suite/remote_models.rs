@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -44,7 +44,6 @@ use core_test_support::load_default_config_for_test;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_models_once;
 use core_test_support::responses::mount_models_once_with_delay;
@@ -80,6 +79,13 @@ use wiremock::matchers::method;
 use wiremock::matchers::path;
 
 const REMOTE_MODEL_SLUG: &str = "codex-test";
+
+/// A model's base instructions as the session sends them: followed by the note on which
+/// offered tool does the work of a tool the instructions name.
+fn with_tool_names_note(instructions: &str) -> String {
+    let note = codex_prompt_texts::text!("core/session/tool_names_note.md");
+    format!("{}\n\n{}", instructions.trim_end(), note.trim_start())
+}
 
 enum ChildCatalogCache {
     Warm,
@@ -278,11 +284,10 @@ async fn assert_child_retains_tool_search(test: &mut TestCodex, server: &MockSer
         vec![
             sse(vec![
                 ev_response_created("parent-spawn"),
-                ev_function_call_with_namespace(
+                ev_function_call(
                     "spawn-child",
-                    "multi_agent_v1",
-                    "spawn_agent",
-                    &json!({"message": "Say done."}).to_string(),
+                    "Agent",
+                    &json!({"description": "Say done", "prompt": "Say done."}).to_string(),
                 ),
                 ev_completed("parent-spawn"),
             ]),
@@ -292,10 +297,17 @@ async fn assert_child_retains_tool_search(test: &mut TestCodex, server: &MockSer
     )
     .await;
     let mut created = test.thread_manager.subscribe_thread_created();
-    test.submit_turn("Spawn a child.").await?;
-    let child_id = timeout(Duration::from_secs(10), created.recv()).await??;
-    let child = test.thread_manager.get_thread(child_id).await?;
-    wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    // `Agent` closes the child once it has its result, so the child is looked up while the
+    // parent's turn runs.
+    let observe_child = async {
+        let child_id = timeout(Duration::from_secs(10), created.recv()).await??;
+        let child = test.thread_manager.get_thread(child_id).await?;
+        wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+        anyhow::Ok((child_id, child))
+    };
+    let (turn, observed) = tokio::join!(test.submit_turn("Spawn a child."), observe_child);
+    turn?;
+    let (child_id, child) = observed?;
     let requests = responses.requests();
     let child_request = requests
         .iter()
@@ -347,7 +359,10 @@ async fn disabled_update_plan_preserves_custom_catalog_instructions() -> Result<
         .await?;
     test.submit_turn("hello").await?;
     let request = response.single_request().body_json();
-    assert_eq!(response.single_request().instructions_text(), INSTRUCTIONS);
+    assert_eq!(
+        response.single_request().instructions_text(),
+        with_tool_names_note(INSTRUCTIONS)
+    );
     assert!(!request["tools"].to_string().contains("update_plan"));
     Ok(())
 }
@@ -370,12 +385,15 @@ async fn unknown_model_sends_builtin_instructions() -> Result<()> {
     test.submit_turn("use fallback model metadata").await?;
 
     let request = response.single_request();
-    assert_eq!(request.instructions_text(), BASE_INSTRUCTIONS);
+    assert_eq!(
+        request.instructions_text(),
+        with_tool_names_note(BASE_INSTRUCTIONS)
+    );
     let body = request.body_json();
     let tools = body["tools"]
         .as_array()
         .expect("fallback model tools should be present");
-    for tool_name in ["exec_command", "write_stdin"] {
+    for tool_name in ["Bash", "write_stdin"] {
         assert!(
             tools
                 .iter()
@@ -730,7 +748,10 @@ async fn remote_models_long_model_slug_is_sent_with_supported_reasoning(
     assert_eq!(body["model"].as_str(), Some(requested_model));
     assert_eq!(reasoning_effort, Some(expected_wire_effort));
     assert_eq!(reasoning_summary, Some("detailed"));
-    assert_eq!(request.instructions_text(), base_instructions);
+    assert_eq!(
+        request.instructions_text(),
+        with_tool_names_note(base_instructions)
+    );
     assert!(
         request
             .message_input_texts("developer")
@@ -918,13 +939,12 @@ async fn remote_models_remote_model_uses_unified_exec() -> Result<()> {
 
     let call_id = "call";
     let args = json!({
-        "cmd": "/bin/echo call",
-        "yield_time_ms": 250,
+        "command": "/bin/echo call",
     });
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_function_call(call_id, "Bash", &serde_json::to_string(&args)?),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -974,7 +994,7 @@ async fn remote_models_remote_model_uses_unified_exec() -> Result<()> {
     let tools = body["tools"]
         .as_array()
         .expect("remote model tools should be present");
-    for tool_name in ["exec_command", "write_stdin"] {
+    for tool_name in ["Bash", "write_stdin"] {
         assert!(
             tools
                 .iter()
@@ -1266,7 +1286,7 @@ async fn remote_models_apply_legacy_instructions(auth: CodexAuth) -> Result<()> 
     let request = requests.last().expect("expected second model request");
     assert_eq!(
         request.instructions_text(),
-        render_model_instructions(&base_model_info)
+        with_tool_names_note(&render_model_instructions(&base_model_info))
     );
     assert!(
         request
@@ -1840,7 +1860,10 @@ async fn model_catalog_url_supplies_conversation_model_and_instructions() -> Res
     test.submit_turn("hello").await?;
     let request = response.single_request().body_json();
     assert_eq!(request["model"], "gateway-conversation");
-    assert_eq!(response.single_request().instructions_text(), instructions);
+    assert_eq!(
+        response.single_request().instructions_text(),
+        with_tool_names_note(instructions)
+    );
     assert_eq!(request["text"].get("verbosity"), None);
     Ok(())
 }

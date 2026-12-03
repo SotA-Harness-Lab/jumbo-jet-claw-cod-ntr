@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: pass the reopening turn to the agent control
+
 use super::*;
 use crate::agent::child_config::build_agent_resume_config;
 use crate::agent::next_thread_spawn_depth;
@@ -92,7 +97,12 @@ async fn handle_resume_agent(
             /*task_name*/ None,
         )?;
         local_agent_control
-            .resume_agent(config, receiver_thread_id, source)
+            .resume_agent(
+                config,
+                receiver_thread_id,
+                source,
+                Some(turn.sub_id.as_str()),
+            )
             .await
             .map_err(|err| collab_agent_error(receiver_thread_id, err))
     }

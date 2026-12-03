@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -75,6 +80,11 @@ fn has_namespaced_tool(tools: &[Value], namespace: &str, tool_name: &str) -> boo
                     .any(|tool| tool.get("name").and_then(Value::as_str) == Some(tool_name))
             })
     })
+}
+
+/// Whether the request offers `WebSearch`, the tool that runs the standalone web search.
+fn has_standalone_web_search(tools: &[Value]) -> bool {
+    has_namespaced_tool(tools, "functions", "WebSearch")
 }
 
 fn additional_tools(body: &Value) -> Result<&[Value]> {
@@ -390,7 +400,7 @@ async fn responses_lite_uses_standalone_web_search_and_image_generation() -> Res
     let body = request.body_json();
     assert!(body.get("tools").is_none());
     let tools = additional_tools(&body)?;
-    assert!(has_namespaced_tool(tools, "web", "run"));
+    assert!(has_standalone_web_search(tools));
     assert!(has_namespaced_tool(tools, "image_gen", "imagegen"));
     assert!(!has_hosted_tool(tools, "web_search"));
     assert!(!has_hosted_tool(tools, "image_generation"));
@@ -436,7 +446,7 @@ async fn responses_lite_exposes_standalone_tools_for_actor_authorized_provider()
 
     let body = response_mock.single_request().body_json();
     let tools = additional_tools(&body)?;
-    assert!(has_namespaced_tool(tools, "web", "run"));
+    assert!(has_standalone_web_search(tools));
     assert!(has_namespaced_tool(tools, "image_gen", "imagegen"));
 
     Ok(())
@@ -447,7 +457,7 @@ async fn responses_lite_exposes_standalone_web_search_for_opted_in_custom_provid
     assert_responses_lite_custom_provider_web_search(
         WebSearchMode::Live,
         /*supports_standalone_web_search*/ true,
-        /*expect_web_run*/ true,
+        /*expect_web_search*/ true,
     )
     .await
 }
@@ -458,7 +468,7 @@ async fn responses_lite_does_not_expose_standalone_web_search_for_custom_provide
     assert_responses_lite_custom_provider_web_search(
         WebSearchMode::Live,
         /*supports_standalone_web_search*/ false,
-        /*expect_web_run*/ false,
+        /*expect_web_search*/ false,
     )
     .await
 }
@@ -469,7 +479,7 @@ async fn responses_lite_does_not_expose_disabled_standalone_web_search_for_opted
     assert_responses_lite_custom_provider_web_search(
         WebSearchMode::Disabled,
         /*supports_standalone_web_search*/ true,
-        /*expect_web_run*/ false,
+        /*expect_web_search*/ false,
     )
     .await
 }
@@ -519,7 +529,7 @@ async fn responses_lite_does_not_expose_standalone_web_search_for_bedrock_provid
     assert!(body.get("tools").is_none());
     assert!(!request.has_content_kinds(&["model.base_instructions"]));
     let tools = additional_tools(&body)?;
-    assert!(!has_namespaced_tool(tools, "web", "run"));
+    assert!(!has_standalone_web_search(tools));
     assert!(!has_hosted_tool(tools, "web_search"));
 
     Ok(())
@@ -528,7 +538,7 @@ async fn responses_lite_does_not_expose_standalone_web_search_for_bedrock_provid
 async fn assert_responses_lite_custom_provider_web_search(
     web_search_mode: WebSearchMode,
     supports_standalone_web_search: bool,
-    expect_web_run: bool,
+    expect_web_search: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -570,7 +580,7 @@ async fn assert_responses_lite_custom_provider_web_search(
     let body = request.body_json();
     assert!(body.get("tools").is_none());
     let tools = additional_tools(&body)?;
-    assert_eq!(has_namespaced_tool(tools, "web", "run"), expect_web_run);
+    assert_eq!(has_standalone_web_search(tools), expect_web_search);
     assert!(!has_hosted_tool(tools, "web_search"));
 
     Ok(())
@@ -710,6 +720,7 @@ async fn non_lite_uses_standalone_image_generation_by_default() -> Result<()> {
         .as_array()
         .context("Responses request tools should be an array")?;
     assert!(has_hosted_tool(tools, "web_search"));
+    assert!(!tools.iter().any(|tool| tool["name"] == "WebSearch"));
     assert!(!has_hosted_tool(tools, "image_generation"));
 
     Ok(())

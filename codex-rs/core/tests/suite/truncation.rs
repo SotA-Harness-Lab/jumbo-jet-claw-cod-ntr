@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -25,8 +25,8 @@ use core_test_support::TempDirExt;
 use core_test_support::assert_regex_match;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
@@ -58,97 +58,15 @@ fn assert_wall_time_header(output: &str) {
     assert_eq!(marker, "Output:");
 }
 
-// Verifies that a standard tool call (exec_command) exceeding the model formatting
-// limits is truncated before being sent back to the model.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn tool_call_output_configured_limit_chars_type() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    // Use a model that exposes the exec_command tool.
-    let mut builder = test_codex().with_model("gpt-5.2").with_config(|config| {
-        config.tool_output_token_limit = Some(100_000);
-    });
-
-    let fixture = builder.build(&server).await?;
-
-    let call_id = "shell-too-large";
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        "for ($i=1; $i -le 100000; $i++) { Write-Output $i }"
-    } else {
-        "seq 1 100000"
-    };
-    let args = serde_json::json!({
-        "cmd": command,
-        "yield_time_ms": 5_000,
-        "max_output_tokens": 100_000,
-    });
-
-    // First response: model tells us to run the tool; second: complete the turn.
-    mount_sse_once(
-        &server,
-        sse(vec![
-            responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            responses::ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    let mock2 = mount_sse_once(
-        &server,
-        sse(vec![
-            responses::ev_assistant_message("msg-1", "done"),
-            responses::ev_completed("resp-2"),
-        ]),
-    )
-    .await;
-
-    fixture
-        .submit_turn_with_permission_profile(
-            "trigger big shell output",
-            PermissionProfile::Disabled,
-        )
-        .await?;
-
-    // Inspect what we sent back to the model; it should contain a truncated
-    // function_call_output for the shell call.
-    let output = mock2
-        .single_request()
-        .function_call_output_text(call_id)
-        .context("function_call_output present for shell call")?;
-    let output = output.replace("\r\n", "\n");
-
-    // Expect plain text (not JSON) containing the entire shell output.
-    assert!(
-        serde_json::from_str::<Value>(&output).is_err(),
-        "expected truncated shell output to be plain text"
-    );
-
-    assert!(
-        (400_000..=401_000).contains(&output.len()),
-        "expected output near the configured 100k-token budget, got {} bytes",
-        output.len()
-    );
-
-    assert!(
-        output.contains("chars truncated"),
-        "unified exec should preserve the model's byte-based truncation policy"
-    );
-
-    Ok(())
-}
-
-// Verifies that a standard tool call (exec_command) exceeding the model formatting
-// limits is truncated before being sent back to the model.
+// Verifies that a `Bash` call exceeding the model formatting limits is truncated before
+// being sent back to the model.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tool_call_output_exceeds_limit_truncated_chars_limit() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
 
-    // Use a model that exposes the exec_command tool.
+    // Use a model whose truncation policy counts bytes.
     let mut builder = test_codex().with_model("gpt-5.2");
 
     let fixture = builder.build(&server).await?;
@@ -160,17 +78,12 @@ async fn tool_call_output_exceeds_limit_truncated_chars_limit() -> Result<()> {
     } else {
         "seq 1 100000"
     };
-    let args = serde_json::json!({
-        "cmd": command,
-        "yield_time_ms": 5_000,
-    });
-
     // First response: model tells us to run the tool; second: complete the turn.
     mount_sse_once(
         &server,
         sse(vec![
             responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, command),
             responses::ev_completed("resp-1"),
         ]),
     )
@@ -205,7 +118,7 @@ async fn tool_call_output_exceeds_limit_truncated_chars_limit() -> Result<()> {
         "expected truncated shell output to be plain text"
     );
 
-    let truncated_pattern = r#"(?s)^Chunk ID: [^\n]+\nWall time: [0-9]+(?:\.[0-9]+)? seconds\nProcess exited with code 0\nOriginal token count: \d+\nOutput:\nWarning: truncated output \(original token count: \d+\)\nTotal output lines: 100000\n\n.*?…\d+ chars truncated….*$"#;
+    let truncated_pattern = r#"(?s)^Warning: truncated output \(original token count: \d+\)\nTotal output lines: 100000\n\n.*?…\d+ chars truncated….*$"#;
 
     assert_regex_match(truncated_pattern, &output);
 
@@ -218,15 +131,15 @@ async fn tool_call_output_exceeds_limit_truncated_chars_limit() -> Result<()> {
     Ok(())
 }
 
-// Verifies that a standard tool call (exec_command) exceeding the model formatting
-// limits is truncated before being sent back to the model.
+// Verifies that a `Bash` call exceeding the model formatting limits is truncated before
+// being sent back to the model.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tool_call_output_exceeds_limit_truncated_for_model() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
 
-    // Use a model that exposes the exec_command tool.
+    // Use a model whose truncation policy counts tokens.
     let mut builder = test_codex().with_model("gpt-5.5");
     let fixture = builder.build(&server).await?;
 
@@ -237,17 +150,12 @@ async fn tool_call_output_exceeds_limit_truncated_for_model() -> Result<()> {
     } else {
         "seq 1 100000"
     };
-    let args = serde_json::json!({
-        "cmd": command,
-        "yield_time_ms": 5_000,
-    });
-
     // First response: model tells us to run the tool; second: complete the turn.
     mount_sse_once(
         &server,
         sse(vec![
             responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, command),
             responses::ev_completed("resp-1"),
         ]),
     )
@@ -281,12 +189,8 @@ async fn tool_call_output_exceeds_limit_truncated_for_model() -> Result<()> {
         serde_json::from_str::<Value>(&output).is_err(),
         "expected truncated shell output to be plain text"
     );
-    let truncated_pattern = r#"(?s)^Chunk ID: [^\n]+
-Wall time: [0-9]+(?:\.[0-9]+)? seconds
-Process exited with code 0
-Original token count: \d+
-Output:
-Warning: truncated output \(original token count: \d+\)
+    // The result ends where the output does, without the line end.
+    let truncated_pattern = r#"(?s)^Warning: truncated output \(original token count: \d+\)
 Total output lines: 100000
 
 1
@@ -297,14 +201,13 @@ Total output lines: 100000
 6
 .*…\d+ tokens truncated.*
 99999
-100000
-$"#;
+100000$"#;
     assert_regex_match(truncated_pattern, &output);
 
     Ok(())
 }
 
-// Ensures exec_command outputs that exceed the line limit are truncated only once.
+// Ensures `Bash` outputs that exceed the line limit are truncated only once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tool_call_output_truncated_only_once() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -320,16 +223,11 @@ async fn tool_call_output_truncated_only_once() -> Result<()> {
     } else {
         "seq 1 10000"
     };
-    let args = serde_json::json!({
-        "cmd": command,
-        "yield_time_ms": 5_000,
-    });
-
     mount_sse_once(
         &server,
         sse(vec![
             responses::ev_response_created("resp-1"),
-            responses::ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, command),
             responses::ev_completed("resp-1"),
         ]),
     )
@@ -613,16 +511,11 @@ async fn token_policy_marker_reports_tokens() -> Result<()> {
     let fixture = builder.build(&server).await?;
 
     let call_id = "shell-token-marker";
-    let args = json!({
-        "cmd": "seq 1 150",
-        "yield_time_ms": 5_000,
-    });
-
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, "seq 1 150"),
             ev_completed("resp-1"),
         ]),
     )
@@ -645,7 +538,7 @@ async fn token_policy_marker_reports_tokens() -> Result<()> {
         .function_call_output_text(call_id)
         .context("shell output present")?;
 
-    let pattern = r"(?s)^Chunk ID: [^\n]+\nWall time: [0-9]+(?:\.[0-9]+)? seconds\nProcess exited with code 0\nOriginal token count: \d+\nOutput:\nWarning: truncated output \(original token count: \d+\)\nTotal output lines: 150\n\n1\n2\n3\n.*…\d+ tokens truncated….*149\n150\n$";
+    let pattern = r"(?s)^Warning: truncated output \(original token count: \d+\)\nTotal output lines: 150\n\n1\n2\n3\n.*…\d+ tokens truncated….*149\n150$";
 
     assert_regex_match(pattern, &output);
     assert_eq!(output.matches("tokens truncated").count(), 1);
@@ -666,16 +559,11 @@ async fn byte_policy_marker_reports_bytes() -> Result<()> {
     let fixture = builder.build(&server).await?;
 
     let call_id = "shell-byte-marker";
-    let args = json!({
-        "cmd": "seq 1 150",
-        "yield_time_ms": 5_000,
-    });
-
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, "seq 1 150"),
             ev_completed("resp-1"),
         ]),
     )
@@ -698,7 +586,7 @@ async fn byte_policy_marker_reports_bytes() -> Result<()> {
         .function_call_output_text(call_id)
         .context("shell output present")?;
 
-    let pattern = r"(?s)^Chunk ID: [^\n]+\nWall time: [0-9]+(?:\.[0-9]+)? seconds\nProcess exited with code 0\nOriginal token count: \d+\nOutput:\nWarning: truncated output \(original token count: \d+\)\nTotal output lines: 150\n\n1\n2\n3\n.*…\d+ chars truncated….*149\n150\n$";
+    let pattern = r"(?s)^Warning: truncated output \(original token count: \d+\)\nTotal output lines: 150\n\n1\n2\n3\n.*…\d+ chars truncated….*149\n150$";
 
     assert_regex_match(pattern, &output);
     assert_eq!(output.matches("chars truncated").count(), 1);
@@ -707,7 +595,7 @@ async fn byte_policy_marker_reports_bytes() -> Result<()> {
     Ok(())
 }
 
-// exec_command output should remain intact when the config opts into a large token budget.
+// `Bash` output should remain intact when the config opts into a large token budget.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exec_command_output_not_truncated_with_custom_limit() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -719,17 +607,13 @@ async fn exec_command_output_not_truncated_with_custom_limit() -> Result<()> {
     let fixture = builder.build(&server).await?;
 
     let call_id = "shell-no-trunc";
-    let args = json!({
-        "cmd": "seq 1 1000",
-        "yield_time_ms": 5_000,
-    });
     let expected_body: String = (1..=1000).map(|i| format!("{i}\n")).collect();
 
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, "seq 1 1000"),
             ev_completed("resp-1"),
         ]),
     )
@@ -755,9 +639,11 @@ async fn exec_command_output_not_truncated_with_custom_limit() -> Result<()> {
         .function_call_output_text(call_id)
         .context("shell output present")?;
 
-    assert!(
-        output.ends_with(&expected_body),
-        "expected entire shell output when budget increased: {output}"
+    // The result ends where the output does, without the line end.
+    assert_eq!(
+        output,
+        expected_body.trim_end(),
+        "expected entire shell output when budget increased"
     );
     assert!(
         !output.contains("truncated"),

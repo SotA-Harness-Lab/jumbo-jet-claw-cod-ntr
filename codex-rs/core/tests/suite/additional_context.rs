@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_core::TurnInputRequest;
 use codex_core::config::Config;
@@ -25,6 +30,7 @@ use codex_protocol::user_input::UserInput;
 use core_test_support::context_snapshot;
 use core_test_support::context_snapshot::ContextSnapshotOptions;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
@@ -364,10 +370,9 @@ async fn guardian_filters_additional_context_after_restart(
         vec![
             sse(vec![ev_completed("recorded")]),
             sse(vec![
-                ev_function_call(
+                ev_bash_call_with_args(
                     "inspect",
-                    "exec_command",
-                    r#"{"cmd":"true","sandbox_permissions":"require_escalated"}"#,
+                    &json!({"command": "true", "dangerouslyDisableSandbox": true}),
                 ),
                 ev_completed("actor"),
             ]),

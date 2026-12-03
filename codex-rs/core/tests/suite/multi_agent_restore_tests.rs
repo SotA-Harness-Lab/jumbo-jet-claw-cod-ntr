@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises read overlap, ordered identities, and revision-aware history on cold V2 resumes.
 
 use super::ROLE_MODEL;
@@ -199,9 +204,14 @@ async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_o
             &server,
             prompt,
             call_id,
-            "spawn_agent",
-            &json!({ "message": task, "task_name": name, "agent_type": ROLE_NAME, "fork_turns": "none" })
-                .to_string(),
+            "Agent",
+            &json!({
+                "description": name,
+                "prompt": task,
+                "subagent_type": ROLE_NAME,
+                "run_in_background": true,
+            })
+            .to_string(),
         )
         .await;
         mount_sse_once_match(

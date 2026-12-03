@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Catalog resource-tool text reaches direct calls and Code Mode without changing MCP execution.
 
 use super::super::rmcp_client::remote_aware_environment_id;
@@ -37,15 +42,20 @@ async fn mcp_resource_messages(tool_mode: ToolMode) -> Result<()> {
     let server = responses::start_mock_server().await;
     let command = remote_aware_stdio_server_bin()?;
     let calls = [
-        ("list_mcp_resources", r#"{"server":"resources"}"#),
+        ("ListMcpResourcesTool", r#"{"server":"resources"}"#),
         ("list_mcp_resource_templates", r#"{"server":"resources"}"#),
         (
-            "read_mcp_resource",
+            "ReadMcpResourceTool",
             r#"{"server":"resources","uri":"memo://codex/example-note"}"#,
         ),
     ];
+    // The catalog names the resource tools as Codex does.
     let mut messages = serde_json::Map::new();
-    for (name, _) in calls {
+    for name in [
+        "list_mcp_resources",
+        "list_mcp_resource_templates",
+        "read_mcp_resource",
+    ] {
         let mut parameters = json!({
             "type": "object",
             "properties": {"server": {"type": "string", "description": format!("Catalog server for {name}.")}},
@@ -123,7 +133,7 @@ async fn mcp_resource_messages(tool_mode: ToolMode) -> Result<()> {
         responses::sse(events)
     };
     let broad = [
-        ("list_mcp_resources", "{}"),
+        ("ListMcpResourcesTool", "{}"),
         ("list_mcp_resource_templates", "{}"),
     ];
     let mock = responses::mount_sse_sequence(
@@ -151,21 +161,44 @@ async fn mcp_resource_messages(tool_mode: ToolMode) -> Result<()> {
     let requests = mock.requests();
     assert_eq!(requests.len(), 4);
     if tool_mode == ToolMode::Direct {
-        for (tool, key) in [
-            ("list_mcp_resources", "resources"),
-            ("list_mcp_resource_templates", "resourceTemplates"),
-        ] {
-            let output = requests[1]
-                .function_call_output_text(&format!("broad-{tool}"))
-                .expect("aggregate result");
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&output)?,
-                json!({key: [], "deferredServers": ["resources"]})
+        let output = requests[1]
+            .function_call_output_text("broad-list_mcp_resource_templates")
+            .expect("aggregate result");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&output)?,
+            json!({"resourceTemplates": [], "deferredServers": ["resources"]})
+        );
+        // `ListMcpResourcesTool` has a result text of its own, which names the dormant server.
+        let output = requests[1]
+            .function_call_output_text("broad-ListMcpResourcesTool")
+            .expect("aggregate result");
+        let dormant = format!(
+            codex_prompt_texts::text!("claude-compat/tools/mcp_resources/deferred_servers_note.md"),
+            servers = "resources",
+            tool = "ListMcpResourcesTool"
+        );
+        assert!(output.ends_with(&dormant), "{output}");
+    }
+    let body = requests[0].body_json();
+    // `ListMcpResourcesTool` and `ReadMcpResourceTool` carry Claude Code's own text.
+    for name in ["ListMcpResourcesTool", "ReadMcpResourceTool"] {
+        if tool_mode == ToolMode::CodeModeOnly {
+            assert!(requests[0].body_contains_text(&format!("### `{name}`")));
+        } else {
+            assert!(
+                body["tools"]
+                    .as_array()
+                    .expect("tools")
+                    .iter()
+                    .any(|tool| tool["name"] == name)
             );
         }
     }
-    let body = requests[0].body_json();
-    for (name, message) in &messages {
+    // The catalog's text reaches the resource tool that stays Codex's.
+    for (name, message) in messages
+        .iter()
+        .filter(|(name, _)| *name == "list_mcp_resource_templates")
+    {
         if tool_mode == ToolMode::CodeModeOnly {
             assert!(
                 requests[0]
@@ -228,10 +261,10 @@ async fn resource_helpers_across_server_changes() -> Result<()> {
         })
         .build_with_auto_env(&server)
         .await?;
-    let script = r#"text(await tools.list_mcp_resources({}));
+    let script = r#"text(await tools.ListMcpResourcesTool({}));
     text(await tools.list_mcp_resource_templates({}));
     try {
-      await tools.read_mcp_resource({ server: "missing", uri: "memo://missing" });
+      await tools.ReadMcpResourceTool({ server: "missing", uri: "memo://missing" });
     } catch (error) {
       text(String(error));
     }"#;
@@ -295,7 +328,8 @@ async fn resource_helpers_across_server_changes() -> Result<()> {
             .zip(["before", "registered", "removed"])
     {
         let output = request.custom_tool_call_output(phase).to_string();
-        assert!(output.contains(r#"{\"resources\":[]}"#), "{output}");
+        // `ListMcpResourcesTool` says in a sentence that there is no resource.
+        assert!(output.contains("No resources found."), "{output}");
         assert!(output.contains(r#"{\"resourceTemplates\":[]}"#), "{output}");
         assert!(output.contains("unknown MCP server 'missing'"), "{output}");
     }

@@ -1,10 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 #![allow(clippy::unwrap_used)]
 
 use anyhow::Context;
 use anyhow::Result;
 use codex_core::TurnInputRequest;
 use codex_core::config::Constrained;
-use codex_core::sandboxing::SandboxPermissions;
 use codex_features::Feature;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
@@ -30,10 +34,13 @@ use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::user_input::UserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
+use core_test_support::responses::ev_edit_call;
 use core_test_support::responses::ev_function_call;
+use core_test_support::responses::ev_read_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_response_once_match;
 use core_test_support::responses::mount_sse_once;
@@ -52,7 +59,6 @@ use core_test_support::test_codex::test_codex;
 use core_test_support::test_codex::turn_permission_fields;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
-use regex_lite::Regex;
 use serde_json::Value;
 use serde_json::json;
 use std::fs;
@@ -65,46 +71,26 @@ fn absolute_path(path: &Path) -> AbsolutePathBuf {
 }
 
 struct CommandResult {
+    /// The exit code of a command that failed; `None` for one that succeeded.
     exit_code: Option<i64>,
     stdout: String,
 }
 
-fn parse_result(item: &Value) -> CommandResult {
-    let output_str = item
-        .get("output")
-        .and_then(Value::as_str)
-        .expect("shell output payload");
-    match serde_json::from_str::<Value>(output_str) {
-        Ok(parsed) => {
-            let exit_code = parsed["metadata"]["exit_code"].as_i64();
-            let stdout = parsed["output"].as_str().unwrap_or_default().to_string();
-            CommandResult { exit_code, stdout }
+/// Reads what a `Bash` call told the model: a failed command's exit code (`Exit code N` on
+/// the first line) with the output after it, or the output alone.
+fn parse_result(output: &str) -> CommandResult {
+    if let Some(rest) = output.strip_prefix("Exit code ") {
+        let (code, stdout) = rest.split_once('\n').unwrap_or((rest, ""));
+        if let Ok(exit_code) = code.trim().parse::<i64>() {
+            return CommandResult {
+                exit_code: Some(exit_code),
+                stdout: stdout.to_string(),
+            };
         }
-        Err(_) => {
-            let structured = Regex::new(r"(?s)^Exit code:\s*(-?\d+).*?Output:\n(.*)$").unwrap();
-            let regex =
-                Regex::new(r"(?s)^.*?Process exited with code (\d+)\n.*?Output:\n(.*)$").unwrap();
-            if let Some(captures) = structured.captures(output_str) {
-                let exit_code = captures.get(1).unwrap().as_str().parse::<i64>().unwrap();
-                let output = captures.get(2).unwrap().as_str();
-                CommandResult {
-                    exit_code: Some(exit_code),
-                    stdout: output.to_string(),
-                }
-            } else if let Some(captures) = regex.captures(output_str) {
-                let exit_code = captures.get(1).unwrap().as_str().parse::<i64>().unwrap();
-                let output = captures.get(2).unwrap().as_str();
-                CommandResult {
-                    exit_code: Some(exit_code),
-                    stdout: output.to_string(),
-                }
-            } else {
-                CommandResult {
-                    exit_code: None,
-                    stdout: output_str.to_string(),
-                }
-            }
-        }
+    }
+    CommandResult {
+        exit_code: None,
+        stdout: output.to_string(),
     }
 }
 
@@ -121,41 +107,17 @@ fn request_permissions_tool_event(
     Ok(ev_function_call(call_id, "request_permissions", &args_str))
 }
 
-fn exec_command_event(call_id: &str, command: &str) -> Result<Value> {
-    let args = json!({
-        "cmd": command,
-        "yield_time_ms": 10_000_u64,
-    });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "exec_command", &args_str))
-}
-
-fn exec_command_event_with_request_permissions<S: serde::Serialize>(
+/// A `Bash` call that asks for `additional_permissions` inside the sandbox.
+fn bash_event_with_additional_permissions<S: serde::Serialize>(
     call_id: &str,
     command: &str,
     additional_permissions: &S,
 ) -> Result<Value> {
     let args = json!({
-        "cmd": command,
-        "yield_time_ms": 10_000_u64,
-        "sandbox_permissions": SandboxPermissions::WithAdditionalPermissions,
+        "command": command,
         "additional_permissions": additional_permissions,
     });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "exec_command", &args_str))
-}
-
-fn exec_command_event_with_missing_additional_permissions(
-    call_id: &str,
-    command: &str,
-) -> Result<Value> {
-    let args = json!({
-        "cmd": command,
-        "yield_time_ms": 1_000_u64,
-        "sandbox_permissions": SandboxPermissions::WithAdditionalPermissions,
-    });
-    let args_str = serde_json::to_string(&args)?;
-    Ok(ev_function_call(call_id, "exec_command", &args_str))
+    Ok(ev_bash_call_with_args(call_id, &args))
 }
 
 async fn submit_turn(
@@ -328,8 +290,7 @@ async fn with_additional_permissions_requires_approval_under_on_request() -> Res
         )),
         ..Default::default()
     };
-    let event =
-        exec_command_event_with_request_permissions(call_id, command, &requested_permissions)?;
+    let event = bash_event_with_additional_permissions(call_id, command, &requested_permissions)?;
 
     let _ = mount_sse_once(
         &server,
@@ -364,7 +325,12 @@ async fn with_additional_permissions_requires_approval_under_on_request() -> Res
         .await?;
     wait_for_completion(&test).await;
 
-    let result = parse_result(&results.single_request().function_call_output(call_id));
+    let result = parse_result(
+        &results
+            .single_request()
+            .function_call_output_text(call_id)
+            .expect("expected Bash output"),
+    );
     assert!(
         result.exit_code.is_none() || result.exit_code == Some(0),
         "unexpected exit code/output: {:?} {}",
@@ -758,43 +724,39 @@ async fn relative_additional_permissions_resolve_against_tool_workdir() -> Resul
 
     let call_id = "request_permissions_relative_workdir";
     let command = "touch relative-write.txt";
-    let workdir = "nested";
     let additional_permissions = json!({
         "file_system": {
             "write": ["."],
         },
     });
+    // `Bash` reports the directory a `cd` ends in by its physical path.
     let expected_permissions = PermissionProfile {
         file_system: Some(FileSystemPermissions::from_read_write_roots(
             /*read*/ None,
-            Some(vec![absolute_path(&nested_dir)]),
+            Some(vec![absolute_path(&nested_dir.canonicalize()?)]),
         )),
         ..Default::default()
     };
-    let tool_name = "exec_command";
-    let arguments = json!({
-        "cmd": command,
-        "workdir": workdir,
-        "sandbox_permissions": SandboxPermissions::WithAdditionalPermissions,
-        "additional_permissions": additional_permissions,
-    });
-    let event = ev_function_call(call_id, tool_name, &serde_json::to_string(&arguments)?);
 
-    let _ = mount_sse_once(
+    // `Bash` has no working-directory argument: an earlier `cd` puts the command there.
+    let results = mount_sse_sequence(
         &server,
-        sse(vec![
-            ev_response_created("resp-relative-1"),
-            event,
-            ev_completed("resp-relative-1"),
-        ]),
-    )
-    .await;
-    let results = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-relative-1", "done"),
-            ev_completed("resp-relative-2"),
-        ]),
+        vec![
+            sse(vec![
+                ev_response_created("resp-relative-cd"),
+                ev_bash_call("request_permissions_relative_cd", "cd nested"),
+                ev_completed("resp-relative-cd"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-relative-1"),
+                bash_event_with_additional_permissions(call_id, command, &additional_permissions)?,
+                ev_completed("resp-relative-1"),
+            ]),
+            sse(vec![
+                ev_assistant_message("msg-relative-1", "done"),
+                ev_completed("resp-relative-2"),
+            ]),
+        ],
     )
     .await;
 
@@ -814,13 +776,12 @@ async fn relative_additional_permissions_resolve_against_tool_workdir() -> Resul
         .await?;
     wait_for_completion(&test).await;
 
-    let result = parse_result(&results.single_request().function_call_output(call_id));
-    assert!(
-        result.exit_code.is_none() || result.exit_code == Some(0),
-        "unexpected exit code/output: {:?} {}",
-        result.exit_code,
-        result.stdout
+    let result = parse_result(
+        &results
+            .function_call_output_text(call_id)
+            .expect("expected Bash output"),
     );
+    assert_eq!(result.exit_code, None, "{}", result.stdout);
     assert!(
         requested_write.exists(),
         "touch command should create requested path"
@@ -875,8 +836,7 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_cwd
         )),
         ..Default::default()
     };
-    let event =
-        exec_command_event_with_request_permissions(call_id, &command, &requested_permissions)?;
+    let event = bash_event_with_additional_permissions(call_id, &command, &requested_permissions)?;
 
     let _ = mount_sse_once(
         &server,
@@ -912,9 +872,14 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_cwd
         .await?;
     wait_for_completion(&test).await;
 
-    let result = parse_result(&results.single_request().function_call_output(call_id));
+    let result = parse_result(
+        &results
+            .single_request()
+            .function_call_output_text(call_id)
+            .expect("expected Bash output"),
+    );
     assert!(
-        result.exit_code != Some(0),
+        result.exit_code.is_some_and(|exit_code| exit_code != 0),
         "unrequested cwd write should stay denied: {:?} {}",
         result.exit_code,
         result.stdout
@@ -980,8 +945,7 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_tmp
         )),
         ..Default::default()
     };
-    let event =
-        exec_command_event_with_request_permissions(call_id, &command, &requested_permissions)?;
+    let event = bash_event_with_additional_permissions(call_id, &command, &requested_permissions)?;
 
     let _ = mount_sse_once(
         &server,
@@ -1017,9 +981,14 @@ async fn read_only_with_additional_permissions_does_not_widen_to_unrequested_tmp
         .await?;
     wait_for_completion(&test).await;
 
-    let result = parse_result(&results.single_request().function_call_output(call_id));
+    let result = parse_result(
+        &results
+            .single_request()
+            .function_call_output_text(call_id)
+            .expect("expected Bash output"),
+    );
     assert!(
-        result.exit_code != Some(0),
+        result.exit_code.is_some_and(|exit_code| exit_code != 0),
         "unrequested tmp write should stay denied: {:?} {}",
         result.exit_code,
         result.stdout
@@ -1084,8 +1053,7 @@ async fn workspace_write_with_additional_permissions_can_write_outside_cwd() -> 
         ..RequestPermissionProfile::default()
     };
     let normalized_requested_permissions = requested_permissions.clone();
-    let event =
-        exec_command_event_with_request_permissions(call_id, &command, &requested_permissions)?;
+    let event = bash_event_with_additional_permissions(call_id, &command, &requested_permissions)?;
 
     let _ = mount_sse_once(
         &server,
@@ -1121,7 +1089,12 @@ async fn workspace_write_with_additional_permissions_can_write_outside_cwd() -> 
         .await?;
     wait_for_completion(&test).await;
 
-    let result = parse_result(&results.single_request().function_call_output(call_id));
+    let result = parse_result(
+        &results
+            .single_request()
+            .function_call_output_text(call_id)
+            .expect("expected Bash output"),
+    );
     assert!(
         result.exit_code.is_none() || result.exit_code == Some(0),
         "unexpected exit code/output: {:?} {}",
@@ -1182,8 +1155,7 @@ async fn with_additional_permissions_denied_approval_blocks_execution() -> Resul
         ..Default::default()
     };
     let normalized_requested_permissions = requested_permissions.clone();
-    let event =
-        exec_command_event_with_request_permissions(call_id, &command, &requested_permissions)?;
+    let event = bash_event_with_additional_permissions(call_id, &command, &requested_permissions)?;
 
     let _ = mount_sse_once(
         &server,
@@ -1219,7 +1191,12 @@ async fn with_additional_permissions_denied_approval_blocks_execution() -> Resul
         .await?;
     wait_for_completion(&test).await;
 
-    let result = parse_result(&results.single_request().function_call_output(call_id));
+    let result = parse_result(
+        &results
+            .single_request()
+            .function_call_output_text(call_id)
+            .expect("expected Bash output"),
+    );
     assert_ne!(
         result.exit_code,
         Some(0),
@@ -1240,7 +1217,7 @@ async fn with_additional_permissions_denied_approval_blocks_execution() -> Resul
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn request_permissions_grants_apply_to_later_exec_command_calls() -> Result<()> {
+async fn request_permissions_grants_apply_to_later_bash_calls() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
 
@@ -1294,7 +1271,7 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls() -> Resul
             ]),
             sse(vec![
                 ev_response_created("resp-sticky-2"),
-                exec_command_event("exec-call", &command)?,
+                ev_bash_call("exec-call", &command),
                 ev_completed("resp-sticky-2"),
             ]),
             sse(vec![
@@ -1347,10 +1324,9 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls() -> Resul
 
     let exec_output = responses
         .function_call_output_text("exec-call")
-        .map(|output| json!({ "output": output }))
         .expect("expected exec-call output");
     let result = parse_result(&exec_output);
-    assert_eq!(result.exit_code, Some(0));
+    assert_eq!(result.exit_code, None, "{}", result.stdout);
     assert_eq!(result.stdout.trim(), "sticky-grant-ok");
     assert_eq!(fs::read_to_string(&outside_write)?, "sticky-grant-ok");
 
@@ -1408,7 +1384,7 @@ async fn request_permissions_preapprove_explicit_exec_permissions_outside_on_req
             ]),
             sse(vec![
                 ev_response_created("resp-sticky-explicit-2"),
-                exec_command_event_with_request_permissions(
+                bash_event_with_additional_permissions(
                     "exec-call",
                     &command,
                     &requested_permissions,
@@ -1461,7 +1437,6 @@ async fn request_permissions_preapprove_explicit_exec_permissions_outside_on_req
 
     let exec_output = responses
         .function_call_output_text("exec-call")
-        .map(|output| json!({ "output": output }))
         .expect("expected exec-call output");
     let result = parse_result(&exec_output);
     assert!(
@@ -1526,7 +1501,7 @@ async fn granular_write_grant_still_requires_dangerous_command_approval(
         harness.server(),
         sse(vec![
             ev_response_created("resp-delete"),
-            exec_command_event("delete", &command)?,
+            ev_bash_call("delete", &command),
             ev_completed("resp-delete"),
         ]),
     )
@@ -1572,14 +1547,20 @@ async fn granular_write_grant_still_requires_dangerous_command_approval(
         })
         .await?;
     wait_for_completion(test).await;
-    let result = parse_result(&result_mock.single_request().function_call_output("delete"));
-    assert_eq!(result.exit_code, Some(0), "{}", result.stdout);
+    let result = parse_result(
+        &result_mock
+            .single_request()
+            .function_call_output_text("delete")
+            .expect("expected Bash output"),
+    );
+    assert_eq!(result.exit_code, None, "{}", result.stdout);
+    assert_eq!(result.stdout, "(Bash completed with no output)");
     assert!(!harness.path_exists("recordings/recording.mp4").await?);
     Ok(())
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn request_permissions_grants_apply_to_later_exec_command_calls_without_inline_permission_feature()
+async fn request_permissions_grants_apply_to_later_bash_calls_without_exec_permission_approvals()
 -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
@@ -1627,7 +1608,7 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls_without_in
             ]),
             sse(vec![
                 ev_response_created("resp-sticky-shell-independent-2"),
-                exec_command_event("shell-call", &command)?,
+                ev_bash_call("shell-call", &command),
                 ev_completed("resp-sticky-shell-independent-2"),
             ]),
             sse(vec![
@@ -1676,7 +1657,6 @@ async fn request_permissions_grants_apply_to_later_exec_command_calls_without_in
 
     let shell_output = responses
         .function_call_output_text("shell-call")
-        .map(|output| json!({ "output": output }))
         .expect("expected shell-call output");
     let result = parse_result(&shell_output);
     assert!(
@@ -1758,7 +1738,7 @@ async fn partial_request_permissions_grants_do_not_preapprove_new_permissions() 
             ]),
             sse(vec![
                 ev_response_created("resp-partial-2"),
-                exec_command_event_with_request_permissions(
+                bash_event_with_additional_permissions(
                     "exec-call",
                     &command,
                     &second_dir_permissions,
@@ -1839,10 +1819,9 @@ async fn partial_request_permissions_grants_do_not_preapprove_new_permissions() 
 
     let exec_output = responses
         .function_call_output_text("exec-call")
-        .map(|output| json!({ "output": output }))
         .expect("expected exec-call output");
     let result = parse_result(&exec_output);
-    assert_eq!(result.exit_code, Some(0));
+    assert_eq!(result.exit_code, None, "{}", result.stdout);
     assert_eq!(result.stdout.trim(), "partial-grant-ok");
     assert_eq!(fs::read_to_string(&second_write)?, "partial-grant-ok");
 
@@ -1850,6 +1829,7 @@ async fn partial_request_permissions_grants_do_not_preapprove_new_permissions() 
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[cfg(target_os = "macos")]
 async fn request_permissions_grants_do_not_carry_across_turns() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
@@ -1877,6 +1857,11 @@ async fn request_permissions_grants_do_not_carry_across_turns() -> Result<()> {
     let test = builder.build(&server).await?;
 
     let outside_dir = tempfile::tempdir()?;
+    let outside_write = outside_dir.path().join("turn-grant-write.txt");
+    let command = format!(
+        "printf {:?} > {:?} && cat {:?}",
+        "turn-grant-carried", outside_write, outside_write
+    );
     let requested_permissions = requested_directory_write_permissions(outside_dir.path());
     let normalized_requested_permissions =
         requested_directory_write_permissions(outside_dir.path());
@@ -1932,10 +1917,7 @@ async fn request_permissions_grants_do_not_carry_across_turns() -> Result<()> {
         vec![
             sse(vec![
                 ev_response_created("resp-turn-3"),
-                exec_command_event_with_missing_additional_permissions(
-                    "exec-call",
-                    "printf 'should not run'",
-                )?,
+                ev_bash_call("exec-call", &command),
                 ev_completed("resp-turn-3"),
             ]),
             sse(vec![
@@ -1954,12 +1936,27 @@ async fn request_permissions_grants_do_not_carry_across_turns() -> Result<()> {
         permission_profile,
     )
     .await?;
-    wait_for_completion(&test).await;
+    // The grant ended with its turn: nothing is left to ask about, and the sandbox refuses
+    // the write.
+    assert!(
+        wait_for_exec_approval_or_completion(&test).await.is_none(),
+        "a later turn should not be asked about the earlier turn's grant"
+    );
 
     let output = second_turn
         .function_call_output_text("exec-call")
         .expect("expected exec-call output");
-    assert!(output.contains("missing `additional_permissions`"));
+    let result = parse_result(&output);
+    assert!(
+        result.exit_code.is_some_and(|exit_code| exit_code != 0),
+        "write outside the workspace should be denied again: {:?} {}",
+        result.exit_code,
+        result.stdout
+    );
+    assert!(
+        !outside_write.exists(),
+        "the earlier turn's grant should not let a later turn write"
+    );
 
     Ok(())
 }
@@ -2053,7 +2050,7 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
         vec![
             sse(vec![
                 ev_response_created("resp-session-turn-3"),
-                exec_command_event("exec-call", &command)?,
+                ev_bash_call("exec-call", &command),
                 ev_completed("resp-session-turn-3"),
             ]),
             sse(vec![
@@ -2093,10 +2090,9 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
 
     let exec_output = second_turn
         .function_call_output_text("exec-call")
-        .map(|output| json!({ "output": output }))
         .expect("expected exec-call output");
     let result = parse_result(&exec_output);
-    assert_eq!(result.exit_code, Some(0));
+    assert_eq!(result.exit_code, None, "{}", result.stdout);
     assert_eq!(result.stdout.trim(), "session-sticky-ok");
     assert_eq!(fs::read_to_string(&outside_write)?, "session-sticky-ok");
 
@@ -2106,12 +2102,16 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
 const SENTINEL_PATH: &str = "denied-child-permissions/secrets/nested/sentinel.txt";
 const SENTINEL_CONTENT: &str = "untouched\n";
 const PERMISSIONS_CALL_ID: &str = "denied-child-permissions-grant";
+const READ_CALL_ID: &str = "denied-child-permissions-read";
 const WRITE_CALL_ID: &str = "denied-child-permissions-write";
 
+/// How the model tries to write the denied child of its grant.
 #[derive(Clone, Copy, Debug)]
 enum WriteTool {
-    ExecCommand,
-    ApplyPatch,
+    /// A `Bash` command that asks for write access to the child with it.
+    Bash,
+    /// An `Edit` of the file, after the `Read` that `Edit` requires.
+    Edit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2121,12 +2121,12 @@ enum ApprovalMode {
     InlineFeatureDisabled,
 }
 
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Turn, ApprovalMode::Prompt; "exec_command_turn")]
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::Prompt; "exec_command_session")]
-#[test_case(WriteTool::ApplyPatch, PermissionGrantScope::Turn, ApprovalMode::Prompt; "apply_patch_turn")]
-#[test_case(WriteTool::ApplyPatch, PermissionGrantScope::Session, ApprovalMode::Prompt; "apply_patch_session")]
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::Never; "exec_command_session_never")]
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::InlineFeatureDisabled; "exec_command_inline_feature_disabled")]
+#[test_case(WriteTool::Bash, PermissionGrantScope::Turn, ApprovalMode::Prompt; "bash_turn")]
+#[test_case(WriteTool::Bash, PermissionGrantScope::Session, ApprovalMode::Prompt; "bash_session")]
+#[test_case(WriteTool::Edit, PermissionGrantScope::Turn, ApprovalMode::Prompt; "edit_turn")]
+#[test_case(WriteTool::Edit, PermissionGrantScope::Session, ApprovalMode::Prompt; "edit_session")]
+#[test_case(WriteTool::Bash, PermissionGrantScope::Session, ApprovalMode::Never; "bash_session_never")]
+#[test_case(WriteTool::Bash, PermissionGrantScope::Session, ApprovalMode::InlineFeatureDisabled; "bash_inline_feature_disabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn denied_child_permissions_require_fresh_approval(
     tool: WriteTool,
@@ -2188,21 +2188,8 @@ async fn denied_child_permissions_require_fresh_approval(
         strict_auto_review: false,
     };
     let fresh_permissions = requested_directory_write_permissions(target.as_path());
+    let target_path = target.as_path().to_string_lossy().to_string();
     let command = format!("printf changed > {:?}", target.as_path());
-    let write_event = match tool {
-        WriteTool::ExecCommand => exec_command_event_with_request_permissions(
-            WRITE_CALL_ID,
-            &command,
-            &fresh_permissions,
-        )?,
-        WriteTool::ApplyPatch => ev_apply_patch_custom_tool_call(
-            WRITE_CALL_ID,
-            &format!(
-                "*** Begin Patch\n*** Update File: {}\n@@\n-untouched\n+changed\n*** End Patch\n",
-                target.display()
-            ),
-        ),
-    };
     let response = |id, event| sse(vec![ev_response_created(id), event, ev_completed(id)]);
     let mut response_sequence = vec![response(
         "grant",
@@ -2218,10 +2205,23 @@ async fn denied_child_permissions_require_fresh_approval(
             ev_assistant_message("grant-message", "grant recorded"),
         ));
     }
-    response_sequence.extend([
-        response("write", write_event),
-        response("complete", ev_assistant_message("done-message", "done")),
-    ]);
+    match tool {
+        WriteTool::Bash => response_sequence.push(response(
+            "write",
+            bash_event_with_additional_permissions(WRITE_CALL_ID, &command, &fresh_permissions)?,
+        )),
+        WriteTool::Edit => response_sequence.extend([
+            response("read", ev_read_call(READ_CALL_ID, &target_path)),
+            response(
+                "write",
+                ev_edit_call(WRITE_CALL_ID, &target_path, "untouched", "changed"),
+            ),
+        ]),
+    }
+    response_sequence.push(response(
+        "complete",
+        ev_assistant_message("done-message", "done"),
+    ));
     let responses = mount_sse_sequence(harness.server(), response_sequence).await;
 
     test.codex
@@ -2282,7 +2282,7 @@ async fn denied_child_permissions_require_fresh_approval(
         );
         let output = responses
             .function_call_output_text(WRITE_CALL_ID)
-            .context("rejected exec output")?;
+            .context("rejected Bash output")?;
         assert!(
             output.contains(expected_error),
             "unexpected rejection: {output}"
@@ -2295,7 +2295,7 @@ async fn denied_child_permissions_require_fresh_approval(
     }
 
     let (decision, reason) = match (tool, event) {
-        (WriteTool::ExecCommand, EventMsg::ExecApprovalRequest(approval)) => {
+        (WriteTool::Bash, EventMsg::ExecApprovalRequest(approval)) => {
             assert_eq!(approval.call_id, WRITE_CALL_ID);
             let expected_permissions = PermissionProfile {
                 file_system: Some(FileSystemPermissions {
@@ -2318,7 +2318,7 @@ async fn denied_child_permissions_require_fresh_approval(
                 approval.reason,
             )
         }
-        (WriteTool::ApplyPatch, EventMsg::ApplyPatchApprovalRequest(approval)) => {
+        (WriteTool::Edit, EventMsg::ApplyPatchApprovalRequest(approval)) => {
             assert_eq!(approval.call_id, WRITE_CALL_ID);
             (
                 Op::PatchApproval {

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Executor skill selection survives subagent spawning independently of forked history.
 
 use std::sync::Arc;
@@ -151,17 +156,18 @@ async fn spawned_agent_inherits_selected_executor_skill(
                     r#"{"package":"e0/skills/deploy"}"#,
                 )
             } else if parent && !completed("spawn-worker") {
-                responses::ev_function_call_with_namespace(
-                    "spawn-worker",
-                    "collaboration",
-                    "spawn_agent",
-                    &json!({
-                        "task_name": "worker",
-                        "message": "List the executor skills and read the deploy skill.",
-                        "fork_turns": fork_turns,
-                    })
-                    .to_string(),
-                )
+                // `Agent` copies the whole history for the `fork` type and none of it
+                // otherwise.
+                let mut arguments = json!({
+                    "name": "worker",
+                    "description": "worker",
+                    "prompt": "List the executor skills and read the deploy skill.",
+                    "run_in_background": true,
+                });
+                if fork_turns == "all" {
+                    arguments["subagent_type"] = json!("fork");
+                }
+                responses::ev_claude_tool_call("spawn-worker", "Agent", &arguments)
             } else {
                 if !parent {
                     notify_child_read.notify_one();

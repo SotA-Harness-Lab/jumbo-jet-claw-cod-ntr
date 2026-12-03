@@ -260,9 +260,6 @@ pub(crate) fn remove_denied_tools(
     turn_context: &TurnContext,
     registry: &mut ToolRegistry,
 ) {
-    if !super::enabled(turn_context) {
-        return;
-    }
     let rules = rules_for(
         session,
         turn_context.config.cwd.as_path(),
@@ -299,9 +296,6 @@ pub(super) fn remove_tools_denied_by(rules: &PermissionRules, registry: &mut Too
 /// path, which `rg` runs in) out of the files Claude Code's `Read` deny rules cover, as
 /// Claude Code's own tools add them. Empty when no such rule applies.
 pub(crate) fn read_deny_args(invocation: &ToolInvocation, search_dir: &str) -> Vec<String> {
-    if !super::enabled(&invocation.turn) {
-        return Vec::new();
-    }
     let rules = rules_for(
         &invocation.session,
         invocation.turn.config.cwd.as_path(),
@@ -325,7 +319,9 @@ pub(crate) async fn check_permission(
     input: PermissionInput<'_>,
 ) -> Result<PermissionGuard, FunctionCallError> {
     let mut guard = PermissionGuard::new(&invocation.session);
-    if !super::enabled(&invocation.turn) {
+    // The automatic reviewer looks around with its own read-only tools; the user's rules
+    // are about what the agent does, and asking the user for the reviewer would defeat it.
+    if crate::guardian::is_basic_session_source(&invocation.turn.session_source) {
         return Ok(guard);
     }
     let rules = rules_for(

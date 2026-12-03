@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Board tools share MAv2 namespace metadata through the production installation path.
 
 use anyhow::Context;
@@ -82,9 +87,19 @@ async fn board_tools_share_multi_agent_namespace(
     assert_eq!(requests.len(), 2);
     // Strict collision checking rejects different descriptions before sampling.
     // Both tool families must also be advertised under the configured name.
-    for name in ["spawn_agent", "get_channels", "post"] {
+    // `Agent` stands for `spawn_agent` outside the namespace; the other multi-agent tools
+    // stay in it.
+    for name in ["interrupt_agent", "get_channels", "post"] {
         assert!(requests[0].tool_by_name(namespace, name).is_some());
     }
+    assert!(requests[0].tool_by_name(namespace, "spawn_agent").is_none());
+    assert!(
+        requests[0].body_json()["tools"]
+            .as_array()
+            .context("model-visible tools")?
+            .iter()
+            .any(|tool| tool["name"] == "Agent")
+    );
     let result: Value = serde_json::from_str(
         &requests[1]
             .function_call_output_text("list-channels")

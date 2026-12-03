@@ -1,7 +1,15 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: recognise a handoff made through the Agent tool
+
 //! Best-effort handoff windows plus recent root context, without saved handoff state.
 //! History position approximates dispatch order; absent calls leave the existing context unchanged.
 //! User inputs bypass relevance filtering; only assistant context is narrowed.
 
+use codex_claude_compat::tools::AGENT;
+use codex_claude_compat::tools::agent::chosen_task_name;
+use codex_claude_compat::tools::agent::task_name;
 use codex_history::ResponseItemEnvelope;
 use codex_history::RetainedContextOrder;
 use codex_protocol::AgentPath;
@@ -38,6 +46,7 @@ pub(super) fn handoff_boundaries(
                 name,
                 namespace,
                 arguments,
+                call_id,
                 ..
             } if namespace.as_deref().is_none_or(|namespace| {
                 namespace == "collaboration"
@@ -47,7 +56,7 @@ pub(super) fn handoff_boundaries(
             {
                 serde_json::from_str(arguments)
                     .ok()
-                    .is_some_and(|args| is_handoff(name, &args, worker))
+                    .is_some_and(|args| is_handoff(name, Some(call_id.as_str()), &args, worker))
             }
             _ => false,
         };
@@ -66,7 +75,8 @@ pub(super) fn handoff_boundaries(
                             (recorded_name == &call.name).then_some(*name)
                         })
                         .unwrap_or(&call.name);
-                    is_handoff(name, args, worker)
+                    // A nested call is recorded without its call id.
+                    is_handoff(name, /*call_id*/ None, args, worker)
                 })
             });
         if (direct || nested)
@@ -78,12 +88,18 @@ pub(super) fn handoff_boundaries(
     boundaries
 }
 
-fn is_handoff(name: &str, args: &serde_json::Value, worker: &AgentPath) -> bool {
+fn is_handoff(
+    name: &str,
+    call_id: Option<&str>,
+    args: &serde_json::Value,
+    worker: &AgentPath,
+) -> bool {
     let name = name
         .strip_prefix("collaboration.")
         .or_else(|| name.strip_prefix("collaboration__"))
         .unwrap_or(name);
     let field = match name {
+        AGENT => return is_agent_handoff(call_id, args, worker),
         "spawn_agent" => "task_name",
         "send_message" | "followup_task" => "target",
         _ => return false,
@@ -95,9 +111,59 @@ fn is_handoff(name: &str, args: &serde_json::Value, worker: &AgentPath) -> bool 
     else {
         return false;
     };
-    worker == &recipient
+    is_worker_or_ancestor(&recipient, worker)
+}
+
+/// Whether an `Agent` call started `worker` or one of its ancestors. `Agent` names the task
+/// of the agent it starts with the call's `name`, or else after its `description` and the
+/// end of its call id ([`chosen_task_name`]). A nested call has no call id on record, so
+/// one without a `name` is matched by the part of the task name the description gives.
+fn is_agent_handoff(call_id: Option<&str>, args: &serde_json::Value, worker: &AgentPath) -> bool {
+    let Some(description) = args["description"].as_str() else {
+        return false;
+    };
+    let name = args["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let exact_call_id = match (name, call_id) {
+        // A given name does not depend on the call id.
+        (Some(_), _) => Some(call_id.unwrap_or_default()),
+        (None, call_id) => call_id,
+    };
+    match exact_call_id {
+        Some(call_id) => AgentPath::root()
+            .resolve(&chosen_task_name(name, description, call_id))
+            .ok()
+            .filter(|recipient| !recipient.is_root())
+            .is_some_and(|recipient| is_worker_or_ancestor(&recipient, worker)),
+        None => {
+            let stem = task_name(description, /*call_id*/ "");
+            worker
+                .as_str()
+                .strip_prefix(AgentPath::ROOT)
+                .and_then(|path| path.strip_prefix('/'))
+                .and_then(|path| path.split('/').next())
+                .and_then(|child| child.strip_prefix(stem.as_str()))
+                .is_some_and(|rest| {
+                    rest.is_empty()
+                        || rest.strip_prefix('_').is_some_and(|suffix| {
+                            (1..=6).contains(&suffix.len())
+                                && suffix.chars().all(|ch| ch.is_ascii_alphanumeric())
+                        })
+                })
+        }
+    }
+}
+
+fn is_worker_or_ancestor(recipient: &AgentPath, worker: &AgentPath) -> bool {
+    worker == recipient
         || worker
             .as_str()
             .strip_prefix(recipient.as_str())
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
+
+#[cfg(test)]
+#[path = "root_handoff_tests.rs"]
+mod tests;

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use crate::session::tests::update_turn_settings_for_test;
 use codex_mcp::McpServerKey;
@@ -489,19 +489,16 @@ fn has_parameter(spec: &ToolSpec, parameter_name: &str) -> bool {
         .is_some()
 }
 
-fn has_windows_shell_guidance(spec: &ToolSpec) -> bool {
-    let ToolSpec::Function(tool) = spec else {
-        return false;
-    };
-    tool.description.contains("Windows safety rules:")
-}
-
-fn apply_patch_accepts_environment_id(spec: &ToolSpec) -> bool {
-    match spec {
-        ToolSpec::Freeform(tool) if tool.name == "apply_patch" => {
-            tool.format.definition.contains("Environment ID")
-        }
-        _ => false,
+/// `Agent` is offered by itself, with Claude Code's parameters, in place of `spawn_agent`.
+fn assert_agent_tool_replaces_spawn_agent(plan: &ToolPlanProbe, namespace: &str) {
+    plan.assert_visible_contains(&["Agent"]);
+    plan.assert_registered_contains(&["Agent"]);
+    plan.assert_registered_lacks(&[&ToolName::namespaced(namespace, "spawn_agent").to_string()]);
+    for property in ["description", "prompt", "subagent_type", "model", "effort"] {
+        assert!(
+            has_parameter(plan.visible_spec("Agent"), property),
+            "expected Agent to expose `{property}`"
+        );
     }
 }
 
@@ -619,7 +616,7 @@ async fn reviewer_tool_policy_exclude_optional_core_tools() {
             .iter()
             .map(codex_tools::ToolSpec::name)
             .collect::<Vec<_>>(),
-        vec!["exec_command", "write_stdin", "view_image"]
+        vec!["Bash", "write_stdin", "Read"]
     );
 }
 
@@ -676,7 +673,7 @@ async fn reviewer_tool_policy_respect_managed_shell_restrictions() {
             vec![
                 codex_code_mode::PUBLIC_TOOL_NAME,
                 codex_code_mode::WAIT_TOOL_NAME,
-                "view_image",
+                "Read",
             ],
             "disabled feature: {disabled_feature:?}, shell type: {shell_type:?}"
         );
@@ -723,7 +720,7 @@ async fn reviewer_tool_policy_require_managed_secondary_environments() {
     for (secondary_profile, expected_tools) in [
         (
             codex_protocol::models::PermissionProfile::workspace_write(),
-            vec!["exec_command", "write_stdin", "view_image"],
+            vec!["Bash", "write_stdin", "Read"],
         ),
         (
             codex_protocol::models::PermissionProfile::Disabled,
@@ -910,12 +907,13 @@ async fn wait_for_environment_falls_back_for_oversized_host_configuration() {
 }
 
 #[tokio::test]
-async fn request_user_input_tool_respects_experimental_config_gate() {
+async fn ask_user_question_tool_respects_request_user_input_config_gate() {
     let enabled = probe(|_| {}).await;
-    enabled.assert_visible_contains(&["request_user_input"]);
-    enabled.assert_registered_contains(&["request_user_input"]);
+    enabled.assert_visible_contains(&["AskUserQuestion"]);
+    enabled.assert_registered_contains(&["AskUserQuestion"]);
+    enabled.assert_registered_lacks(&["request_user_input"]);
     assert_eq!(
-        enabled.exposure("request_user_input"),
+        enabled.exposure("AskUserQuestion"),
         ToolExposure::DirectModelOnly
     );
 
@@ -925,52 +923,52 @@ async fn request_user_input_tool_respects_experimental_config_gate() {
         });
     })
     .await;
-    disabled.assert_visible_lacks(&["request_user_input"]);
-    disabled.assert_registered_lacks(&["request_user_input"]);
+    disabled.assert_visible_lacks(&["AskUserQuestion", "request_user_input"]);
+    disabled.assert_registered_lacks(&["AskUserQuestion", "request_user_input"]);
 }
 
 #[tokio::test]
-async fn update_plan_tool_respects_config_gate() {
-    let disabled = probe(|_| {}).await;
-    disabled.assert_visible_lacks(&["update_plan"]);
-    disabled.assert_registered_lacks(&["update_plan"]);
-
-    let enabled = probe(|turn| {
-        update_config(turn, |config| {
-            config.update_plan_enabled = true;
-        });
-    })
-    .await;
-    enabled.assert_visible_contains(&["update_plan"]);
-    enabled.assert_registered_contains(&["update_plan"]);
+async fn todo_write_is_offered_with_and_without_the_update_plan_config_gate() {
+    for update_plan_enabled in [false, true] {
+        let plan = probe(|turn| {
+            update_config(turn, |config| {
+                config.update_plan_enabled = update_plan_enabled;
+            });
+        })
+        .await;
+        plan.assert_visible_contains(&["TodoWrite"]);
+        plan.assert_registered_contains(&["TodoWrite"]);
+        plan.assert_visible_lacks(&["update_plan"]);
+        plan.assert_registered_lacks(&["update_plan"]);
+    }
 }
 
 #[tokio::test]
-async fn request_user_input_stays_direct_in_code_mode_only() {
+async fn ask_user_question_stays_direct_in_code_mode_only() {
     let plan = probe(|turn| {
         set_features(turn, &[Feature::CodeMode, Feature::CodeModeOnly]);
     })
     .await;
 
     plan.assert_visible_contains(&[
-        "request_user_input",
+        "AskUserQuestion",
         codex_code_mode::PUBLIC_TOOL_NAME,
         codex_code_mode::WAIT_TOOL_NAME,
     ]);
-    plan.assert_registered_contains(&["request_user_input"]);
+    plan.assert_registered_contains(&["AskUserQuestion"]);
     assert_eq!(
-        plan.exposure("request_user_input"),
+        plan.exposure("AskUserQuestion"),
         ToolExposure::DirectModelOnly
     );
 
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(!exec.description.contains("request_user_input"));
+    assert!(!exec.description.contains("AskUserQuestion"));
 }
 
 #[tokio::test]
-async fn shell_family_registers_only_unified_exec_tools() {
+async fn shell_family_registers_bash_with_unified_exec_controls() {
     let plan = probe(|turn| {
         set_features(turn, &[Feature::ShellTool]);
         update_turn_settings_for_test(turn, |settings| {
@@ -979,51 +977,14 @@ async fn shell_family_registers_only_unified_exec_tools() {
     })
     .await;
 
-    plan.assert_visible_contains(&["exec_command", "write_stdin"]);
-    plan.assert_registered_contains(&["exec_command", "write_stdin"]);
+    plan.assert_visible_contains(&["Bash", "write_stdin"]);
+    plan.assert_registered_contains(&["Bash", "write_stdin"]);
+    plan.assert_registered_lacks(&["exec_command"]);
     assert!(plan.has_terminal_controls);
-    assert!(has_parameter(plan.visible_spec("exec_command"), "shell"));
-}
-
-#[tokio::test]
-async fn exec_command_guidance_follows_executor_platform_and_fallbacks() {
-    // WINDOWS-REMNANT
-    let opposite_host_os = if cfg!(windows) { "linux" } else { "windows" };
-    for (platform_os, multiple_environments, expect_windows_guidance) in [
-        (Some("windows"), false, true),
-        (Some("linux"), false, false),
-        // WINDOWS-REMNANT
-        (None, false, cfg!(windows)),
-        // WINDOWS-REMNANT
-        (Some(opposite_host_os), true, cfg!(windows)),
-    ] {
-        let plan = probe(|turn| {
-            set_features(turn, &[Feature::ShellTool, Feature::UnifiedExec]);
-            update_turn_settings_for_test(turn, |settings| {
-                Arc::make_mut(&mut settings.model_info).shell_type =
-                    ConfigShellToolType::UnifiedExec;
-            });
-            let TurnEnvironmentState::Ready(environment) = turn
-                .initial_environments
-                .environments
-                .first_mut()
-                .expect("primary environment")
-            else {
-                panic!("primary environment should be ready");
-            };
-            environment.executor_platform_os = platform_os.map(str::to_string);
-            if multiple_environments {
-                duplicate_primary_environment(turn);
-            }
-        })
-        .await;
-
-        assert_eq!(
-            has_windows_shell_guidance(plan.visible_spec("exec_command")),
-            expect_windows_guidance,
-            "unexpected guidance for executor platform {platform_os:?} with multiple_environments={multiple_environments}"
-        );
-    }
+    assert!(has_parameter(
+        plan.visible_spec("Bash"),
+        "run_in_background"
+    ));
 }
 
 #[tokio::test]
@@ -1055,8 +1016,8 @@ async fn disabling_shell_tools_disables_command_tools_for_all_environments() {
         environment.attachment = attachment;
     })
     .await;
-    remote_environment.assert_visible_lacks(&["exec_command", "write_stdin"]);
-    remote_environment.assert_registered_lacks(&["exec_command", "write_stdin"]);
+    remote_environment.assert_visible_lacks(&["Bash", "write_stdin"]);
+    remote_environment.assert_registered_lacks(&["Bash", "exec_command", "write_stdin"]);
     assert!(!remote_environment.has_terminal_controls);
 
     let multiple_local_environments = probe(|turn| {
@@ -1067,8 +1028,8 @@ async fn disabling_shell_tools_disables_command_tools_for_all_environments() {
         duplicate_primary_environment(turn);
     })
     .await;
-    multiple_local_environments.assert_visible_lacks(&["exec_command", "write_stdin"]);
-    multiple_local_environments.assert_registered_lacks(&["exec_command", "write_stdin"]);
+    multiple_local_environments.assert_visible_lacks(&["Bash", "write_stdin"]);
+    multiple_local_environments.assert_registered_lacks(&["Bash", "exec_command", "write_stdin"]);
 }
 
 #[tokio::test]
@@ -1089,9 +1050,11 @@ async fn dynamic_tools_cannot_reclaim_the_reserved_exec_command_name() {
     )
     .await;
 
-    plan.assert_visible_contains(&["exec_command"]);
-    plan.assert_registered_contains(&["exec_command"]);
-    plan.assert_visible_contains(&["client"]);
+    // The plain dynamic tool is skipped: the name stays reserved for the command runtime
+    // that `Bash` runs on.
+    plan.assert_visible_lacks(&["exec_command"]);
+    plan.assert_registered_lacks(&["exec_command"]);
+    plan.assert_visible_contains(&["Bash", "client"]);
     plan.assert_registered_contains(&[&ToolName::namespaced("client", "exec_command").to_string()]);
     assert_eq!(
         plan.namespace_function_names("client"),
@@ -1100,35 +1063,52 @@ async fn dynamic_tools_cannot_reclaim_the_reserved_exec_command_name() {
 }
 
 #[tokio::test]
-async fn multiple_environments_expose_environment_selectors() {
-    let multiple_environments = probe(|turn| {
-        duplicate_primary_environment(turn);
+async fn multiple_environments_keep_command_and_file_tools() {
+    fn configure(turn: &mut TurnContext) {
         set_feature(turn, Feature::ShellTool, /*enabled*/ true);
         set_feature(turn, Feature::RequestPermissionsTool, /*enabled*/ true);
         update_turn_settings_for_test(turn, |settings| {
             Arc::make_mut(&mut settings.model_info).apply_patch_tool_type =
                 Some(ApplyPatchToolType::Freeform);
         });
+    }
+    let multiple_environments = probe(|turn| {
+        duplicate_primary_environment(turn);
+        configure(turn);
     })
     .await;
     multiple_environments.assert_visible_contains(&[
-        "exec_command",
-        "apply_patch",
-        "view_image",
+        "Bash",
+        "Edit",
+        "Write",
+        "Read",
         "request_permissions",
     ]);
+    multiple_environments.assert_registered_lacks(&["exec_command", "apply_patch", "view_image"]);
     assert!(multiple_environments.has_terminal_controls);
-    assert!(has_parameter(
-        multiple_environments.visible_spec("exec_command"),
-        "environment_id"
-    ));
-    assert!(apply_patch_accepts_environment_id(
-        multiple_environments.visible_spec("apply_patch")
-    ));
-    assert!(has_parameter(
-        multiple_environments.visible_spec("view_image"),
-        "environment_id"
-    ));
+
+    // The Claude tools that work in an environment let the model name it, as the Codex tools
+    // they stand for do, and only in a turn that has several.
+    let single_environment = probe(configure).await;
+    for name in [
+        "Bash",
+        "Read",
+        "Write",
+        "Edit",
+        "NotebookEdit",
+        "Glob",
+        "Grep",
+        "WebFetch",
+    ] {
+        assert!(
+            has_parameter(multiple_environments.visible_spec(name), "environment_id"),
+            "{name} should take `environment_id` in a turn with several environments"
+        );
+        assert!(
+            !has_parameter(single_environment.visible_spec(name), "environment_id"),
+            "{name} should not take `environment_id` in a turn with one environment"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1166,7 +1146,7 @@ async fn environment_tools_follow_the_step_context() {
         &Default::default(),
     ));
 
-    plan.assert_visible_contains(&["exec_command", "apply_patch", "view_image"]);
+    plan.assert_visible_contains(&["Bash", "Edit", "Write", "Read"]);
 }
 
 #[tokio::test]
@@ -1691,8 +1671,8 @@ async fn candidate_model_plan_leaves_selected_model_and_inventory_unchanged() {
     ));
 
     candidate.assert_visible_contains(&["exec", "wait"]);
-    candidate.assert_visible_lacks(&["exec_command", "write_stdin", "apply_patch"]);
-    candidate.assert_registered_contains(&["exec_command", "write_stdin", "apply_patch"]);
+    candidate.assert_visible_lacks(&["Bash", "write_stdin", "Edit"]);
+    candidate.assert_registered_contains(&["Bash", "write_stdin", "Edit"]);
     assert_eq!(candidate.tool_mode, ToolMode::CodeModeOnly);
     assert!(candidate.requires_code_mode_worker);
     assert!(candidate.has_terminal_controls);
@@ -1701,11 +1681,11 @@ async fn candidate_model_plan_leaves_selected_model_and_inventory_unchanged() {
             .tool_namespaces_info
             .as_ref()
             .expect("candidate inventory")["functions"]
-            .functions["apply_patch"],
+            .functions["Edit"],
         TurnToolFunctionInfo {
-            name: "apply_patch".to_string(),
+            name: "Edit".to_string(),
             direct: false,
-            code_mode_name: Some("apply_patch".to_string()),
+            code_mode_name: Some("Edit".to_string()),
             deferred: false,
             source: TurnToolSource::Harness,
         }
@@ -1827,7 +1807,7 @@ async fn unified_tool_runtimes_preserve_source_order_and_collision_priority() {
     .await;
 
     let expected_source_order = [
-        "exec_command",
+        "Bash",
         "mcp__registry",
         "registry_extension",
         "registry_dynamic",
@@ -1844,7 +1824,7 @@ async fn unified_tool_runtimes_preserve_source_order_and_collision_priority() {
     let extension_tool_name = ToolName::namespaced("registry_extension", "lookup").to_string();
     let dynamic_tool_name = ToolName::namespaced("registry_dynamic", "lookup").to_string();
     plan.assert_registered_contains(&[
-        "exec_command",
+        "Bash",
         &mcp_tool_name,
         &extension_tool_name,
         &dynamic_tool_name,
@@ -1885,11 +1865,11 @@ async fn strict_tool_collisions_reject_external_and_synthetic_duplicates() {
             false,
         ),
         (
-            "functions.update_plan",
+            "functions.TodoWrite",
             ToolPlanInputs {
                 dynamic_tools: vec![dynamic_tool(
                     /*namespace*/ None,
-                    "update_plan",
+                    "TodoWrite",
                     /*defer_loading*/ false,
                 )],
                 ..ToolPlanInputs::default()
@@ -2685,13 +2665,13 @@ async fn code_mode_only_exposes_default_namespace_tools_directly() {
     })
     .await;
 
-    plan.assert_visible_contains(&["update_plan"]);
-    assert_eq!(plan.exposure("update_plan"), ToolExposure::DirectModelOnly);
+    plan.assert_visible_contains(&["TodoWrite"]);
+    assert_eq!(plan.exposure("TodoWrite"), ToolExposure::DirectModelOnly);
 
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(!exec.description.contains("update_plan(args:"));
+    assert!(!exec.description.contains("TodoWrite(args:"));
 }
 
 #[tokio::test]
@@ -2743,14 +2723,14 @@ async fn code_mode_excludes_default_namespace_tools() {
     })
     .await;
 
-    plan.assert_visible_contains(&["update_plan"]);
-    plan.assert_registered_contains(&["update_plan"]);
-    assert_eq!(plan.exposure("update_plan"), ToolExposure::Direct);
+    plan.assert_visible_contains(&["TodoWrite"]);
+    plan.assert_registered_contains(&["TodoWrite"]);
+    assert_eq!(plan.exposure("TodoWrite"), ToolExposure::Direct);
 
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(!exec.description.contains("update_plan(args:"));
+    assert!(!exec.description.contains("TodoWrite(args:"));
 }
 
 #[tokio::test]
@@ -2780,41 +2760,13 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
             "close_agent".to_string(),
             "resume_agent".to_string(),
             "send_input".to_string(),
-            "spawn_agent".to_string(),
             "wait_agent".to_string(),
         ]
     );
-    let ToolSpec::Namespace(namespace) = v1.visible_spec(MULTI_AGENT_V1_NAMESPACE) else {
-        panic!("expected v1 multi-agent namespace");
-    };
-    let Some(ResponsesApiNamespaceTool::Function(spawn_agent)) =
-        namespace.tools.iter().find(|tool| {
-            matches!(
-                tool,
-                ResponsesApiNamespaceTool::Function(tool) if tool.name == "spawn_agent"
-            )
-        })
-    else {
-        panic!("expected v1 spawn_agent function");
-    };
-    let properties = spawn_agent
-        .parameters
-        .properties
-        .as_ref()
-        .expect("spawn_agent should use object params");
-    for property in ["model", "reasoning_effort"] {
-        assert!(
-            properties.contains_key(property),
-            "expected v1 spawn_agent to expose `{property}`"
-        );
-    }
-    assert!(!properties.contains_key("agent_type"));
+    assert_agent_tool_replaces_spawn_agent(&v1, MULTI_AGENT_V1_NAMESPACE);
 
     let v2 = probe(|turn| {
         set_feature(turn, Feature::MultiAgentV2, /*enabled*/ true);
-        update_config(turn, |config| {
-            config.multi_agent_v2.max_concurrent_threads_per_session = 17;
-        });
     })
     .await;
     v2.assert_visible_contains(&[MULTI_AGENT_V2_NAMESPACE]);
@@ -2831,50 +2783,17 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
         "assign_task",
         "close_agent",
     ]);
-    for tool_name in [
-        "spawn_agent",
-        "send_message",
-        "followup_task",
-        "wait_agent",
-        "interrupt_agent",
-        "list_agents",
-    ] {
-        assert!(
-            v2.namespace_function_names(MULTI_AGENT_V2_NAMESPACE)
-                .iter()
-                .any(|name| name == tool_name),
-            "expected {tool_name} in {MULTI_AGENT_V2_NAMESPACE} namespace"
-        );
-    }
-    let ToolSpec::Namespace(namespace) = v2.visible_spec(MULTI_AGENT_V2_NAMESPACE) else {
-        panic!("expected {MULTI_AGENT_V2_NAMESPACE} namespace");
-    };
-    let Some(ResponsesApiNamespaceTool::Function(spawn_agent)) =
-        namespace.tools.iter().find(|tool| {
-            matches!(
-                tool,
-                ResponsesApiNamespaceTool::Function(tool) if tool.name == "spawn_agent"
-            )
-        })
-    else {
-        panic!("expected spawn_agent in {MULTI_AGENT_V2_NAMESPACE} namespace");
-    };
-    let spawn_agent_properties = spawn_agent
-        .parameters
-        .properties
-        .as_ref()
-        .expect("spawn_agent should use object params");
-    for property in ["model", "reasoning_effort"] {
-        assert!(spawn_agent_properties.contains_key(property));
-    }
-    for property in ["agent_type", "service_tier"] {
-        assert!(!spawn_agent_properties.contains_key(property));
-    }
-    let spawn_agent_description = spawn_agent.description.as_str();
-    assert!(!spawn_agent_description.contains("max_concurrent_threads_per_session"));
-    assert!(spawn_agent_description.contains(
-        "Note that passing `fork_turns=\"none\"` will not pass any surrounding context to the spawned subagent"
-    ));
+    assert_eq!(
+        v2.namespace_function_names(MULTI_AGENT_V2_NAMESPACE),
+        &[
+            "followup_task".to_string(),
+            "interrupt_agent".to_string(),
+            "list_agents".to_string(),
+            "send_message".to_string(),
+            "wait_agent".to_string(),
+        ]
+    );
+    assert_agent_tool_replaces_spawn_agent(&v2, MULTI_AGENT_V2_NAMESPACE);
 
     let direct_model_only = probe(|turn| {
         set_features(
@@ -2894,7 +2813,7 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
     direct_model_only.assert_visible_lacks(&["spawn_agent", "send_message", "wait_agent"]);
     assert_eq!(
         direct_model_only
-            .exposure(&ToolName::namespaced(MULTI_AGENT_V2_NAMESPACE, "spawn_agent").to_string()),
+            .exposure(&ToolName::namespaced(MULTI_AGENT_V2_NAMESPACE, "send_message").to_string()),
         ToolExposure::DirectModelOnly
     );
 }
@@ -2908,7 +2827,7 @@ async fn multi_agent_v2_message_schemas_are_encrypted() {
     let ToolSpec::Namespace(namespace) = plan.visible_spec(MULTI_AGENT_V2_NAMESPACE) else {
         panic!("expected {MULTI_AGENT_V2_NAMESPACE} namespace");
     };
-    for tool_name in ["spawn_agent", "send_message", "followup_task"] {
+    for tool_name in ["send_message", "followup_task"] {
         let Some(ResponsesApiNamespaceTool::Function(tool)) = namespace.tools.iter().find(|tool| {
             matches!(
                 tool,
@@ -2948,7 +2867,6 @@ async fn multi_agent_v2_can_disable_wait_agent() {
             "interrupt_agent".to_string(),
             "list_agents".to_string(),
             "send_message".to_string(),
-            "spawn_agent".to_string(),
         ]
     );
     plan.assert_visible_lacks(&["clock"]);
@@ -2996,13 +2914,7 @@ async fn v1_multi_agent_tools_defer_when_tool_search_available() {
         "close_agent",
         "interrupt_agent",
     ]);
-    for tool_name in [
-        "spawn_agent",
-        "send_input",
-        "resume_agent",
-        "wait_agent",
-        "close_agent",
-    ] {
+    for tool_name in ["send_input", "resume_agent", "wait_agent", "close_agent"] {
         let namespaced_tool_name = ToolName::namespaced(MULTI_AGENT_V1_NAMESPACE, tool_name);
         let namespaced_tool_name = namespaced_tool_name.to_string();
         assert!(
@@ -3021,6 +2933,9 @@ async fn v1_multi_agent_tools_defer_when_tool_search_available() {
         panic!("expected visible tool_search spec");
     };
     assert!(description.contains("- Multi-agent tools: Spawn and manage sub-agents."));
+    // `Agent` is offered at once; only the tools that manage running agents are deferred.
+    plan.assert_visible_contains(&["Agent"]);
+    assert_eq!(plan.exposure("Agent"), ToolExposure::Direct);
 }
 
 #[tokio::test]
@@ -3048,8 +2963,8 @@ async fn multi_agent_v2_can_use_configured_tool_namespace() {
             .any(|name| name == "assign_task"),
         "expected assign_task to be absent from agents namespace"
     );
+    assert_agent_tool_replaces_spawn_agent(&namespaced, "agents");
     for tool_name in [
-        "spawn_agent",
         "send_message",
         "followup_task",
         "wait_agent",
@@ -3095,12 +3010,13 @@ async fn multi_agent_v2_namespace_is_supported_by_bedrock_provider() {
     assert!(
         !plan
             .registered_names
-            .contains(&ToolName::plain("spawn_agent").to_string())
+            .contains(&ToolName::plain("send_message").to_string())
     );
     assert!(
         plan.registered_names
-            .contains(&ToolName::namespaced("agents", "spawn_agent").to_string())
+            .contains(&ToolName::namespaced("agents", "send_message").to_string())
     );
+    assert_agent_tool_replaces_spawn_agent(&plan, "agents");
 }
 
 #[tokio::test]
@@ -3139,15 +3055,14 @@ async fn multi_agent_v2_bedrock_workers_only_delegate_when_model_supports_v2() {
         })
         .await;
 
-        let spawn_agent_name = ToolName::namespaced("agents", "spawn_agent").to_string();
         let followup_task_name = ToolName::namespaced("agents", "followup_task").to_string();
         assert_eq!(plan.can_manage_children, supports_delegation);
         if supports_delegation {
-            plan.assert_visible_contains(&["agents"]);
-            plan.assert_registered_contains(&[&spawn_agent_name, &followup_task_name]);
+            plan.assert_visible_contains(&["agents", "Agent"]);
+            plan.assert_registered_contains(&["Agent", &followup_task_name]);
         } else {
-            plan.assert_visible_lacks(&["agents"]);
-            plan.assert_registered_lacks(&[&spawn_agent_name, &followup_task_name]);
+            plan.assert_visible_lacks(&["agents", "Agent"]);
+            plan.assert_registered_lacks(&["Agent", &followup_task_name]);
         }
     }
 }
@@ -3175,7 +3090,6 @@ async fn multi_agent_catalog_code_mode_follows_tool_mode_and_preserves_runtime_f
             })
             .await;
             for name in [
-                "spawn_agent",
                 "send_message",
                 "followup_task",
                 "wait_agent",
@@ -3224,8 +3138,10 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
         vec![
             "exec",
             "wait",
-            "request_user_input",
             "agents",
+            "AskUserQuestion",
+            // `Agent` stands for `agents.spawn_agent`, which stays a normal tool here.
+            "Agent",
             // Hosted Responses tool.
             "web_search",
         ]
@@ -3238,7 +3154,6 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
         "expected assign_task to be absent from agents namespace"
     );
     for tool_name in [
-        "spawn_agent",
         "send_message",
         "followup_task",
         "wait_agent",
@@ -3389,9 +3304,11 @@ async fn hosted_web_search_and_standalone_image_generation_follow_runtime_gates(
             // Code-mode entrypoints.
             codex_code_mode::PUBLIC_TOOL_NAME,
             codex_code_mode::WAIT_TOOL_NAME,
-            "request_user_input",
             // Multi-agent v2 tools.
             MULTI_AGENT_V2_NAMESPACE,
+            "AskUserQuestion",
+            // `Agent` stands for `spawn_agent` of that namespace.
+            "Agent",
             // Hosted Responses tools.
             "web_search",
         ]

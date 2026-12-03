@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies V2 catalog tool messages change only their selected description or parameter schema.
 
 use anyhow::Result;
@@ -200,13 +205,16 @@ async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
                 .as_array()
                 .expect("namespace tools")
         };
-        for name in TOOL_NAMES {
+        // `Agent` stands for `spawn_agent` and has its own description and parameters, so
+        // the catalog's `spawn_agent` message selects nothing the model is offered.
+        assert!(
+            actual_tools
+                .iter()
+                .all(|tool| tool["name"] != "spawn_agent")
+        );
+        for name in TOOL_NAMES.into_iter().filter(|name| *name != "spawn_agent") {
             let expected_tool = tools
                 .iter_mut()
-                .find(|tool| tool["name"] == name)
-                .expect(name);
-            let actual_tool = actual_tools
-                .iter()
                 .find(|tool| tool["name"] == name)
                 .expect(name);
             if let Some(description) = tool_messages["multi_agent"][name]["description"].as_str() {
@@ -223,32 +231,14 @@ async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
                         "Code Mode description for {name}: {bundled}"
                     );
                 }
-                let replacement = if name == "spawn_agent" {
-                    let actual_description = actual_tool["description"]
-                        .as_str()
-                        .expect("spawn description");
-                    assert!(actual_description.contains(description));
-                    assert!(
-                        !actual_description
-                            .contains("Spawns an agent to work on the specified task.")
-                    );
-                    assert!(
-                        actual_description
-                            .strip_suffix(declaration)
-                            .expect("unchanged declaration")
-                            .ends_with("Local delegation hint.")
-                    );
-                    actual_description.to_string()
-                } else {
-                    format!("{description}{declaration}")
-                };
+                let replacement = format!("{description}{declaration}");
                 expected_tool["description"] = json!(replacement);
             }
             if let Some(parameters) = expected_parameters
                 && tool_messages["multi_agent"][name]["parameters"].is_string()
             {
                 expected_tool["parameters"] = serde_json::from_str(parameters)?;
-                if matches!(name, "spawn_agent" | "send_message" | "followup_task") {
+                if matches!(name, "send_message" | "followup_task") {
                     expected_tool["parameters"]["properties"]["message"]["encrypted"] = json!(true);
                 }
                 if matches!(exposure, Exposure::CodeMode) {

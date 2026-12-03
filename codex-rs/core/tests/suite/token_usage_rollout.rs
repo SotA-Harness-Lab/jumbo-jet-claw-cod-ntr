@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies observed Responses API usage is durably recorded in rollout history.
 
 use anyhow::Result;
@@ -34,9 +39,10 @@ async fn observed_response_usage_accumulates_per_turn_and_thread() -> Result<()>
 
     let server = start_mock_server().await;
     let plan_args = json!({
-        "plan": [{
-            "step": "keep sampling",
-            "status": "in_progress"
+        "todos": [{
+            "content": "keep sampling",
+            "status": "in_progress",
+            "activeForm": "Sampling"
         }]
     })
     .to_string();
@@ -45,7 +51,7 @@ async fn observed_response_usage_accumulates_per_turn_and_thread() -> Result<()>
         vec![
             sse(vec![
                 ev_response_created("response-a"),
-                ev_function_call("call-a", "update_plan", &plan_args),
+                ev_function_call("call-a", "TodoWrite", &plan_args),
                 ev_completed_with_tokens("response-a", /*total_tokens*/ 120),
             ]),
             sse(vec![

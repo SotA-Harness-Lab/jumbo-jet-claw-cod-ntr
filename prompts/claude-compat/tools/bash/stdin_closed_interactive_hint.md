@@ -1,0 +1,1 @@
+ To give a program input, start it again with {BASH} and `interactive: true`.

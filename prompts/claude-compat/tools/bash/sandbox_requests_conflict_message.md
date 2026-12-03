@@ -1,0 +1,1 @@
+`dangerouslyDisableSandbox` and `additional_permissions` cannot be combined: ask for additional permissions to stay in the sandbox with wider access, or disable the sandbox, not both.

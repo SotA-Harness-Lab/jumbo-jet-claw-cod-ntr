@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! End-to-end command lifecycle with a snapshot of its complete model-visible history.
 
 use super::*;
@@ -58,8 +63,8 @@ async fn command_sessions_world_state_tracks_retained_processes() -> Result<()> 
     let command_json = serde_json::to_string(command)?;
     let script = format!(
         r#"// @exec: {{"yield_time_ms": 30000}}
-const result = await tools.exec_command({{cmd: {command_json}, login: false, yield_time_ms: 250}});
-text(result.output);"#
+const result = await tools.Bash({{command: {command_json}, run_in_background: true}});
+text(result);"#
     );
     let _mock = mount_sse_sequence(
         server,

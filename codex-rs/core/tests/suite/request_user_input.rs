@@ -1,10 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 #![allow(clippy::unwrap_used)]
 
 use codex_core::TurnInputRequest;
 use core_test_support::test_codex::local_requests;
 use std::collections::HashMap;
 
-use codex_features::Feature;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
@@ -20,9 +24,9 @@ use core_test_support::TempDirExt;
 use core_test_support::responses;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
@@ -51,21 +55,22 @@ fn call_output(req: &ResponsesRequest, call_id: &str) -> String {
     content_opt.expect("function_call_output content present")
 }
 
-fn call_output_content_and_success(
-    req: &ResponsesRequest,
-    call_id: &str,
-) -> (String, Option<bool>) {
-    let raw = req.function_call_output(call_id);
-    assert_eq!(
-        raw.get("call_id").and_then(Value::as_str),
-        Some(call_id),
-        "mismatched call_id in function_call_output"
-    );
-    let (content_opt, success) = req
-        .function_call_output_content_and_success(call_id)
-        .expect("function_call_output present");
-    let content = content_opt.expect("function_call_output content present");
-    (content, success)
+/// The `AskUserQuestion` arguments of one question with two choices.
+fn confirm_question_args() -> Value {
+    json!({
+        "questions": [{
+            "question": "Proceed with the plan?",
+            "header": "Confirm",
+            "options": [{
+                "label": "Yes (Recommended)",
+                "description": "Continue the current plan."
+            }, {
+                "label": "No",
+                "description": "Stop and revisit the approach."
+            }],
+            "multiSelect": false
+        }]
+    })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -78,45 +83,19 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> anyhow::Resul
 
     let server = start_mock_server().await;
 
-    let builder = test_codex();
     let TestCodex {
         codex,
         cwd,
         session_configured,
         ..
-    } = builder
-        .with_config(move |config| {
-            if mode == ModeKind::Default {
-                config
-                    .features
-                    .enable(Feature::DefaultModeRequestUserInput)
-                    .expect("test config should allow feature update");
-            }
-        })
-        .build(&server)
-        .await?;
+    } = test_codex().build(&server).await?;
 
     let call_id = "user-input-call";
     let expected_is_blocking = mode == ModeKind::Plan;
-    let request_args = json!({
-        "questions": [{
-            "id": "confirm_path",
-            "header": "Confirm",
-            "question": "Proceed with the plan?",
-            "options": [{
-                "label": "Yes (Recommended)",
-                "description": "Continue the current plan."
-            }, {
-                "label": "No",
-                "description": "Stop and revisit the approach."
-            }]
-        }]
-    });
-    let request_args = request_args.to_string();
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "request_user_input", &request_args),
+        ev_claude_tool_call(call_id, "AskUserQuestion", &confirm_question_args()),
         ev_rate_limits(),
         ev_completed("resp-1"),
     ]);
@@ -183,8 +162,10 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> anyhow::Resul
     );
 
     let mut answers = HashMap::new();
+    // `AskUserQuestion` hands its questions to the question panel under ids of its own.
+    assert_eq!(request.questions[0].id, "question_1");
     answers.insert(
-        "confirm_path".to_string(),
+        "question_1".to_string(),
         RequestUserInputAnswer {
             answers: vec!["yes".to_string()],
         },
@@ -202,14 +183,9 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> anyhow::Resul
 
     let req = second_mock.single_request();
     let output_text = call_output(&req, call_id);
-    let output_json: Value = serde_json::from_str(&output_text)?;
     assert_eq!(
-        output_json,
-        json!({
-            "answers": {
-                "confirm_path": { "answers": ["yes"] }
-            }
-        })
+        output_text,
+        "User has answered your questions: \"Proceed with the plan?\"=\"yes\". You can now continue with the user's answers in mind."
     );
 
     Ok(())
@@ -252,28 +228,13 @@ async fn request_user_input_interrupt_emits_deferred_token_count(
     } = test_codex().build(&server).await?;
 
     let call_id = "user-input-interrupt";
-    let request_args = json!({
-        "questions": [{
-            "id": "confirm_path",
-            "header": "Confirm",
-            "question": "Proceed with the plan?",
-            "options": [{
-                "label": "Yes (Recommended)",
-                "description": "Continue the current plan."
-            }, {
-                "label": "No",
-                "description": "Stop and revisit the approach."
-            }]
-        }]
-    })
-    .to_string();
 
     let mut terminal = ev_completed_with_tokens("resp-interrupt", /*total_tokens*/ 77);
     terminal["type"] = json!(terminal_type);
     terminal["response"]["incomplete_details"] = json!({"reason": "max_output_tokens"});
     let response = sse(vec![
         ev_response_created("resp-interrupt"),
-        ev_function_call(call_id, "request_user_input", &request_args),
+        ev_claude_tool_call(call_id, "AskUserQuestion", &confirm_question_args()),
         terminal,
     ]);
     responses::mount_sse_once(&server, response).await;
@@ -329,102 +290,7 @@ async fn request_user_input_interrupt_emits_deferred_token_count(
     Ok(())
 }
 
-async fn assert_request_user_input_rejected<F>(mode_name: &str, build_mode: F) -> anyhow::Result<()>
-where
-    F: FnOnce(String) -> CollaborationMode,
-{
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex();
-    let TestCodex {
-        codex,
-        cwd,
-        session_configured,
-        ..
-    } = builder.build(&server).await?;
-
-    let mode_slug = mode_name.to_lowercase().replace(' ', "-");
-    let call_id = format!("user-input-{mode_slug}-call");
-    let request_args = json!({
-        "questions": [{
-            "id": "confirm_path",
-            "header": "Confirm",
-            "question": "Proceed with the plan?",
-            "options": [{
-                "label": "Yes (Recommended)",
-                "description": "Continue the current plan."
-            }, {
-                "label": "No",
-                "description": "Stop and revisit the approach."
-            }]
-        }]
-    })
-    .to_string();
-
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(&call_id, "request_user_input", &request_args),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
-
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "thanks"),
-        ev_completed("resp-2"),
-    ]);
-    let second_mock = responses::mount_sse_once(&server, second_response).await;
-
-    let session_model = session_configured.model.clone();
-    let collaboration_mode = build_mode(session_model.clone());
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, cwd.path());
-
-    codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "please confirm".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(cwd.abs())),
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                collaboration_mode: Some(collaboration_mode),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-
-    let req = second_mock.single_request();
-    let (output, success) = call_output_content_and_success(&req, &call_id);
-    assert_eq!(success, None);
-    assert_eq!(
-        output,
-        format!("request_user_input is unavailable in {mode_name} mode")
-    );
-
-    Ok(())
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn request_user_input_rejected_in_default_mode_by_default() -> anyhow::Result<()> {
-    assert_request_user_input_rejected("Default", |model| CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort: None,
-            developer_instructions: None,
-        },
-    })
-    .await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn request_user_input_round_trip_in_default_mode_with_feature() -> anyhow::Result<()> {
+async fn ask_user_question_round_trip_in_default_mode() -> anyhow::Result<()> {
     request_user_input_round_trip_for_mode(ModeKind::Default).await
 }

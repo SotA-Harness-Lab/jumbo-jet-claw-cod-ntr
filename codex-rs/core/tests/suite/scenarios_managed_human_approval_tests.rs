@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 #![cfg(test)]
 
@@ -24,7 +24,7 @@ use codex_protocol::protocol::ReviewDecision;
 // WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
 use core_test_support::hooks::trust_discovered_hooks;
-use core_test_support::responses::ev_function_call;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::mount_sse_once;
 // WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
@@ -93,12 +93,7 @@ justification = "A person must approve this command."
             &server,
             sse(vec![
                 ev_response_created(&call_id),
-                ev_function_call(
-                    &call_id,
-                    "exec_command",
-                    &json!({"cmd": "echo checkpoint-ok", "login": false, "yield_time_ms": 10000})
-                        .to_string(),
-                ),
+                ev_bash_call(&call_id, "echo checkpoint-ok"),
                 ev_completed(&call_id),
             ]),
         )
@@ -155,8 +150,8 @@ justification = "A person must approve this command."
     // Direct Guardian review cannot substitute for the managed human checkpoint either.
     test.codex
         .inject_response_items(vec![serde_json::from_value(json!({
-            "type": "function_call", "name": "exec_command", "call_id": "direct-review",
-            "arguments": r#"{"cmd":"echo checkpoint-ok","login":false}"#,
+            "type": "function_call", "name": "Bash", "call_id": "direct-review",
+            "arguments": r#"{"command":"echo checkpoint-ok"}"#,
         }))?])
         .await?;
     let error = test
@@ -169,26 +164,11 @@ justification = "A person must approve this command."
         codex_protocol::error::CodexErrorDetails::InvalidRequest(message)
             if message == "Managed command policy requires human approval."
     ));
-    let mut snapshot = context_snapshot::format_request_history_snapshot(
+    let snapshot = context_snapshot::format_request_history_snapshot(
         "Managed command checkpoints override saved allow rules and automatic review. Reusable decisions are rejected, and each successful execution requires a fresh human decision.",
         &requests,
         &ContextSnapshotOptions::default().rewrite_known_segments(),
     );
-    for (pattern, replacement) in [
-        (r"Chunk ID: [a-z0-9]+", "Chunk ID: <CHUNK_ID>"),
-        (
-            r"Wall time: [0-9]+(?:\.[0-9]+)? seconds",
-            "Wall time: <DURATION> seconds",
-        ),
-        (
-            r"Original token count: [0-9]+",
-            "Original token count: <TOKEN_COUNT>",
-        ),
-    ] {
-        snapshot = regex_lite::Regex::new(pattern)?
-            .replace_all(&snapshot, replacement)
-            .into_owned();
-    }
     insta::assert_snapshot!(snapshot);
     Ok(())
 }

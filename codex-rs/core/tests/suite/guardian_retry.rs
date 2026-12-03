@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises recovery through the parent tool call, reviewer, and executor boundary.
 
 use anyhow::Context;
@@ -50,11 +55,11 @@ async fn interrupted_guardian_review_preserves_evidence_once(
         sse(vec![
             ev_function_call(
                 id,
-                "exec_command",
+                "Bash",
                 &json!({
-                    "cmd": "echo unexpected > guardian-interrupted.txt",
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Exercise interrupted Guardian review recovery",
+                    "command": "echo unexpected > guardian-interrupted.txt",
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Exercise interrupted Guardian review recovery",
                 })
                 .to_string(),
             ),
@@ -289,11 +294,11 @@ async fn guardian_retry_executes_only_after_a_completed_approval() -> Result<()>
         sse(vec![
             ev_function_call(
                 "write-marker",
-                "exec_command",
+                "Bash",
                 &json!({
-                    "cmd": "echo executed >> guardian-retry.txt",
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Write the requested marker",
+                    "command": "echo executed >> guardian-retry.txt",
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Write the requested marker",
                 })
                 .to_string(),
             ),
@@ -424,11 +429,11 @@ async fn guardian_stale_approval_replaces_review_and_preserves_earlier_context()
         sse(vec![
             ev_function_call(
                 id,
-                "exec_command",
+                "Bash",
                 &json!({
-                    "cmd": cmd,
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Write the requested marker once",
+                    "command": cmd,
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Write the requested marker once",
                 })
                 .to_string(),
             ),

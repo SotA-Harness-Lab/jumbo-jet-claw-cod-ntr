@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerTransportConfig;
@@ -767,14 +772,10 @@ async fn standalone_web_search_marks_thread_memory_mode_polluted_when_configured
         vec![
             responses::sse(vec![
                 ev_response_created("resp-1"),
-                responses::ev_function_call_with_namespace(
+                responses::ev_claude_tool_call(
                     "web-run-1",
-                    "web",
-                    "run",
-                    &json!({
-                        "search_query": [{"q": "standalone web search"}],
-                    })
-                    .to_string(),
+                    "WebSearch",
+                    &json!({ "query": "standalone web search" }),
                 ),
                 ev_completed("resp-1"),
             ]),
@@ -965,9 +966,7 @@ async fn tool_call_logs_include_thread_id() -> Result<()> {
     let server = start_mock_server().await;
     let call_id = "call-1";
     let args = json!({
-        "cmd": "echo hello",
-        "yield_time_ms": 1_000,
-        "login": false,
+        "command": "echo hello",
     });
     let args_json = serde_json::to_string(&args)?;
     mount_sse_sequence(
@@ -975,7 +974,7 @@ async fn tool_call_logs_include_thread_id() -> Result<()> {
         vec![
             responses::sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &args_json),
+                ev_function_call(call_id, "Bash", &args_json),
                 ev_completed("resp-1"),
             ]),
             responses::sse(vec![ev_completed("resp-2")]),
@@ -1002,7 +1001,7 @@ async fn tool_call_logs_include_thread_id() -> Result<()> {
     tracing::dispatcher::with_default(&dispatch, || {
         let span = tracing::info_span!("test_log_span", thread_id = %expected_thread_id);
         let _entered = span.enter();
-        tracing::info!("ToolCall: exec_command {{\"cmd\":\"echo hello\"}}");
+        tracing::info!("ToolCall: Bash {{\"command\":\"echo hello\"}}");
     });
     log_db_layer.flush().await;
 

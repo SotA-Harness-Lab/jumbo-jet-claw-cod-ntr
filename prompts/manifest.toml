@@ -65,6 +65,13 @@ item = "async_launched_text"
 synced = "9a618e091cb7ffee"
 
 [[text]]
+path = "claude-compat/tools/agent/async_launched_closed_note.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "ASYNC_LAUNCHED_CLOSED_NOTE"
+synced = "2e4887aebe4c3705"
+
+[[text]]
 path = "claude-compat/tools/agent/description.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/agent.rs"
@@ -86,11 +93,74 @@ item = "GENERAL_PURPOSE_DESCRIPTION"
 synced = "5d73f8e4a5b39204"
 
 [[text]]
+path = "claude-compat/tools/agent/locked_effort_note.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "note"
+synced = "66e1e6e8076e9e31"
+
+[[text]]
+path = "claude-compat/tools/agent/locked_model_and_effort_note.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "note"
+synced = "fa85c161005f735f"
+
+[[text]]
+path = "claude-compat/tools/agent/locked_model_note.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "note"
+synced = "34b70be664b71ea8"
+
+[[text]]
 path = "claude-compat/tools/agent/model_param_description.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/agent.rs"
 item = "MODEL_PARAM_DESCRIPTION"
 synced = "97d4b89dbfa9a886"
+
+[[text]]
+path = "claude-compat/tools/agent/name_param_description.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "NAME_PARAM_DESCRIPTION"
+synced = "f6b7fb3846474b53"
+
+[[text]]
+path = "claude-compat/tools/agent/selection.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "description"
+synced = "a9ce100c1268e286"
+
+[[text]]
+path = "claude-compat/tools/agent/selection_with_fork.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "description"
+synced = "5d76081e70ce10a9"
+
+[[text]]
+path = "claude-compat/tools/agent/starts_fresh.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "description"
+synced = "b42d5aa71808f8d0"
+
+[[text]]
+path = "claude-compat/tools/agent/starts_fresh_with_fork.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "description"
+synced = "ed650c4cd1f595d7"
+
+[[text]]
+path = "claude-compat/tools/agent/when_to_fork.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "WHEN_TO_FORK"
+synced = "dcd0a7917702dcf0"
 
 [[text]]
 path = "claude-compat/tools/agent/zero_tools_message.md"
@@ -147,6 +217,13 @@ origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/ask_user_question.rs"
 item = "QUESTION_PARAM_DESCRIPTION"
 synced = "edf66067879af7cf"
+
+[[text]]
+path = "claude-compat/tools/bash/additional_permissions_param_description.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/bash.rs"
+item = "ADDITIONAL_PERMISSIONS_PARAM_DESCRIPTION"
+synced = "3aeca66cc6a85bbd"
 
 [[text]]
 path = "claude-compat/tools/bash/background_cwd_note.md"
@@ -373,6 +450,13 @@ item = "description_with"
 synced = "4073cb4bded92de3"
 
 [[text]]
+path = "claude-compat/tools/bash/description/you_can_use_the_interactive.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/bash.rs"
+item = "description_for"
+synced = "9683b17a8c5e3c6d"
+
+[[text]]
 path = "claude-compat/tools/bash/description/you_can_use_the_run.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
@@ -394,6 +478,20 @@ item = "DESCRIPTION_PARAM_DESCRIPTION"
 synced = "a0dae6c6e0e6b013"
 
 [[text]]
+path = "claude-compat/tools/bash/interactive_param_description.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/bash.rs"
+item = "INTERACTIVE_PARAM_DESCRIPTION"
+synced = "b658ba77f8eb35e0"
+
+[[text]]
+path = "claude-compat/tools/bash/interactive_unavailable_message.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/bash.rs"
+item = "INTERACTIVE_UNAVAILABLE_MESSAGE"
+synced = "4e4ac71efa83d328"
+
+[[text]]
 path = "claude-compat/tools/bash/moved_to_background_message.md"
 origin = "jjcn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
@@ -401,11 +499,39 @@ item = "moved_to_background_message"
 synced = "045e0ce0f8f9c165"
 
 [[text]]
+path = "claude-compat/tools/bash/prefix_rule_param_description.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/bash.rs"
+item = "PREFIX_RULE_PARAM_DESCRIPTION"
+synced = "40e07435253f9a11"
+
+[[text]]
 path = "claude-compat/tools/bash/run_in_background_param_description.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
 item = "RUN_IN_BACKGROUND_PARAM_DESCRIPTION"
 synced = "4c6da6c4e9a8adfb"
+
+[[text]]
+path = "claude-compat/tools/bash/sandbox_requests_conflict_message.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/bash.rs"
+item = "SANDBOX_REQUESTS_CONFLICT_MESSAGE"
+synced = "28815f92536429c7"
+
+[[text]]
+path = "claude-compat/tools/bash/stdin_closed_interactive_hint.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/bash.rs"
+item = "stdin_closed_message"
+synced = "b3dcb7f78f6f137b"
+
+[[text]]
+path = "claude-compat/tools/bash/stdin_closed_message.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/bash.rs"
+item = "stdin_closed_message"
+synced = "32eec3f98e640fc4"
 
 [[text]]
 path = "claude-compat/tools/edit/description.md"
@@ -534,11 +660,25 @@ item = "QUERY_PARAM_DESCRIPTION"
 synced = "2eba1846fce06ea8"
 
 [[text]]
+path = "claude-compat/tools/mcp_resources/deferred_servers_note.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/mcp_resources.rs"
+item = "list_result_text"
+synced = "0bf60587809ae62d"
+
+[[text]]
 path = "claude-compat/tools/mcp_resources/list_description.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/mcp_resources.rs"
 item = "LIST_DESCRIPTION"
 synced = "a51a237f35f704e3"
+
+[[text]]
+path = "claude-compat/tools/mcp_resources/no_resources_started_message.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/mcp_resources.rs"
+item = "NO_RESOURCES_STARTED_MESSAGE"
+synced = "5f8bca419158a016"
 
 [[text]]
 path = "claude-compat/tools/mcp_resources/read_description.md"
@@ -1086,6 +1226,13 @@ origin = "upstream"
 source = "codex-rs/core/src/session/multi_agents.rs"
 item = "HOSTED_MULTI_AGENT_SKILL_GUIDANCE"
 synced = "2aecf62d1eb4b221"
+
+[[text]]
+path = "core/session/tool_names_note.md"
+origin = "jjcn"
+source = "codex-rs/core/src/session/mod.rs"
+item = "TOOL_NAMES_NOTE"
+synced = "3bcd82b2e14cf75f"
 
 [[text]]
 path = "core/session_prefix/error_next_action.md"

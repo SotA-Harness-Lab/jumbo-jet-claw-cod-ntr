@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Injected agent messages share native delivery boundaries while retaining their wire payloads.
 
 use codex_core::InputWaitOutcome;
@@ -41,8 +46,8 @@ async fn injected_mail_respects_delivery_boundaries() -> anyhow::Result<()> {
             chunk(Some(boundary_gate), vec![
                 responses::ev_reasoning_item("boundary", &["Preparing the plan"], &[]),
                 responses::ev_function_call(
-                    "stale-plan", "update_plan",
-                    r#"{"plan":[{"step":"Act before reading the worker update","status":"in_progress"}]}"#,
+                    "stale-plan", "TodoWrite",
+                    r#"{"todos":[{"content":"Act before reading the worker update","status":"in_progress","activeForm":"Acting before reading the worker update"}]}"#,
                 ),
                 responses::ev_completed("first"),
             ]),

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_config::types::Personality;
 use codex_core::CodexThread;
@@ -40,9 +45,9 @@ use codex_protocol::request_user_input::RequestUserInputAnswer;
 use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_image_generation_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_models_once;
@@ -473,12 +478,11 @@ async fn settings_update_during_active_turn_applies_to_next_turn_only() -> Resul
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
+                ev_claude_tool_call(
                     "pause-turn",
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({
                         "questions": [{
-                            "id": "continue",
                             "header": "Continue",
                             "question": "Continue after settings update?",
                             "options": [{
@@ -487,10 +491,10 @@ async fn settings_update_during_active_turn_applies_to_next_turn_only() -> Resul
                             }, {
                                 "label": "No",
                                 "description": "Stop the current turn."
-                            }]
+                            }],
+                            "multiSelect": false
                         }]
-                    })
-                    .to_string(),
+                    }),
                 ),
                 ev_completed("resp-1"),
             ]),
@@ -551,8 +555,9 @@ async fn settings_update_during_active_turn_applies_to_next_turn_only() -> Resul
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers its questions.
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },

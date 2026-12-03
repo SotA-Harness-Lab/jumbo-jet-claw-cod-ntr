@@ -96,6 +96,18 @@ impl ToolExecutor<ToolInvocation> for SkillHandler {
 }
 
 impl CoreToolRuntime for SkillHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolInvocation, FunctionCallError> {
+        super::with_validated_hook_input(None, invocation, updated_input, |arguments| {
+            super::claude_input::<SkillArgs>(SKILL, arguments)
+        })
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }

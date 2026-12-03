@@ -16,13 +16,21 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=97553b6375920580):
-        - namespace/functions; hash=aca887ef399aebba
-          - function/exec_command
+00:additional_tools/developer (3; hash=802728fe908aa55d):
+        - namespace/functions; hash=7c8a9c671791e0c1
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
-          - custom/apply_patch
-          - function/view_image
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
         - namespace/image_gen: Tools in the image_gen namespace.; hash=7f9a214246396279
           - function/imagegen
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7

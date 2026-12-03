@@ -93,15 +93,11 @@ pub fn claude_entrypoint(source: &codex_protocol::protocol::SessionSource) -> Op
 }
 
 impl ClaudeHookSettings {
-    /// The settings of the user's home directory and of `project_dir`, or nothing when
-    /// `CCN_CLAUDE_COMPAT=0` turns Claude Code compatibility off.
+    /// The settings of the user's home directory and of `project_dir`.
     pub fn discover(
         project_dir: Option<AbsolutePathBuf>,
         entrypoint: Option<String>,
     ) -> Option<Self> {
-        if std::env::var_os("CCN_CLAUDE_COMPAT").is_some_and(|value| value == "0") {
-            return None;
-        }
         let home_dir =
             dirs::home_dir().and_then(|dir| AbsolutePathBuf::from_absolute_path_checked(dir).ok());
         let user_dir = codex_claude_compat::user_config_dir()

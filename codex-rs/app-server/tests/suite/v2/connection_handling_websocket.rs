@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Context;
 use anyhow::Result;
@@ -493,8 +493,8 @@ async fn websocket_disconnect_cancels_guardian_review_and_releases_thread() -> R
     let thread_id = start_thread(&mut owner, /*id*/ 2).await?;
     send_request(&mut owner, "thread/inject_items", /*id*/ 3, Some(json!({
         "threadId":thread_id, "items":[{
-            "type":"function_call","name":"exec_command","call_id":"review",
-            "arguments":r#"{"cmd":"touch marker","sandbox_permissions":"require_escalated","justification":"create the marker"}"#
+            "type":"function_call","name":"Bash","call_id":"review",
+            "arguments":r#"{"command":"touch marker","dangerouslyDisableSandbox":true,"description":"create the marker"}"#
         }]
     }))).await?;
     read_response_for_id(&mut owner, /*id*/ 3).await?;

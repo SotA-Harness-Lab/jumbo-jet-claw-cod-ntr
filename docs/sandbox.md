@@ -215,8 +215,10 @@ network error. What happens next depends on the approval policy:
 The model can also request a run without the sandbox from the start, when it expects the command
 to need it (`git commit`, `npm install`).
 
-With the Claude tool set on, `Bash` with `dangerouslyDisableSandbox: true` is the same request, and
-it goes through the same approval.
+The model makes this request by calling `Bash` with `dangerouslyDisableSandbox: true`, and the
+call goes through the approval described here. Where `features.exec_permission_approvals` is on,
+`Bash` also takes `additional_permissions`: the command stays in the sandbox and asks only for
+the file or network access it names. The two cannot be combined in one call.
 
 Some commands cannot work in the sandbox at all. `sudo` is one: the sandbox is made of exactly
 what stops it (a user namespace, no capabilities, no new privileges). A call that runs one of the
@@ -445,17 +447,16 @@ path.
 The rules are `permissions.allow`, `permissions.ask` and `permissions.deny` in
 `~/.claude/settings.json`, `.claude/settings.json` and `.claude/settings.local.json`.
 
-### With the Claude tool set on
+### How a rule is applied
 
-With `[claude] tools = true` in `ccn-config.toml`, every call of a Claude tool is checked against
-the rules before it runs:
+Every call of a Claude tool is checked against the rules before it runs:
 
 | A rule says | What jjcn does |
 | --- | --- |
 | `deny` | The tool does not run. The model gets Claude Code's denial message. |
 | `allow` | A `Bash`, `Write` or `Edit` call that jjcn would ask about runs without asking. It runs in the sandbox. When the call asks to leave the sandbox (`dangerouslyDisableSandbox`), a rule of your own `~/.claude/settings.json` allows that too; a rule of the project's files does not, and you are asked. An MCP tool call skips its approval. |
 | `ask` | jjcn asks you, also where it would not ask otherwise and also under automatic review or Full Access, and gives the rule as the reason. The answer is not remembered for later calls. |
-| nothing | jjcn decides as for Codex's own tools. |
+| nothing | jjcn decides by the approval policy and the command rules, as described above. |
 
 Three points matter for safety:
 
@@ -478,21 +479,14 @@ Claude Code's `sandbox.*` settings, `defaultMode` and `additionalDirectories` ar
 sandbox is set by `config.toml` alone. To let edits into another directory, use `--add-dir` or
 `writable_roots`.
 
-### With the Claude tool set off
-
-Only the `Bash` rules of your own `~/.claude/settings.json` that name a command prefix are used.
-Each becomes a [command rule](./execpolicy.md): `allow` runs without asking, `ask` asks, `deny`
-forbids.
-
-As in the case above, such an `allow` rule settles the question only: the command runs in the
-sandbox, and leaves it only when the call itself asks to, which the rule then allows without a
-question. This is unlike an `allow` rule of your own `.rules` files, which lifts the sandbox by
-itself.
+An `allow` rule of Claude Code's settings settles the question only: the command runs in the
+sandbox, and leaves it only when the call itself asks to. This is unlike an `allow` rule of your
+own `.rules` files ([command rules](./execpolicy.md)), which lifts the sandbox by itself.
 
 ### A `PreToolUse` hook's decision
 
-A `PreToolUse` hook can return `permissionDecision`. jjcn treats it like a rule, for any tool and
-with the Claude tool set on or off:
+A `PreToolUse` hook can return `permissionDecision`. jjcn treats it like a rule, for any
+tool:
 
 - `allow`: like an `allow` rule of a project's files. The call runs without asking, in the
   sandbox; a request to leave the sandbox is still asked about.

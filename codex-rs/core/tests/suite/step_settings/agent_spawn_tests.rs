@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Children inherit captured model settings and persistent environment attachments.
 
 use super::*;
@@ -40,23 +45,19 @@ async fn spawn_inherits_captured_settings_after_a_turn_update(
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let mut spawn_arguments = json!({ "message": "Complete the delegated task." });
-    let namespace = if multi_agent_v2 {
-        spawn_arguments["task_name"] = json!("worker");
-        spawn_arguments["fork_turns"] =
-            json!(if matches!(inheritance, EnvironmentInheritanceCase::Fork) {
-                "all"
-            } else {
-                "none"
-            });
-        "collaboration"
-    } else {
-        spawn_arguments["fork_context"] =
-            json!(matches!(inheritance, EnvironmentInheritanceCase::Fork));
-        "multi_agent_v1"
-    };
+    // The agent runs in the background, so the parent turn goes on while the child works.
+    let mut agent_arguments = json!({
+        "description": "worker",
+        "name": "worker",
+        "prompt": "Complete the delegated task.",
+        "run_in_background": true,
+    });
     if let Some(effort) = &requested_effort {
-        spawn_arguments["reasoning_effort"] = json!(effort);
+        agent_arguments["effort"] = json!(effort);
+    }
+    if matches!(inheritance, EnvironmentInheritanceCase::Fork) {
+        // The agent starts with the parent's whole history.
+        agent_arguments["subagent_type"] = json!("fork");
     }
     let response_mock = mount_sse_sequence(
         &server,
@@ -64,12 +65,7 @@ async fn spawn_inherits_captured_settings_after_a_turn_update(
             paused_response("resp-original", "pause-before-spawn"),
             sse(vec![
                 ev_response_created("resp-spawn"),
-                ev_function_call_with_namespace(
-                    "spawn-worker",
-                    namespace,
-                    "spawn_agent",
-                    &spawn_arguments.to_string(),
-                ),
+                ev_claude_tool_call("spawn-worker", "Agent", &agent_arguments),
                 ev_completed("resp-spawn"),
             ]),
             sse_completed("resp-first-completion"),

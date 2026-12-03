@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::EnvironmentConfig;
@@ -48,6 +48,8 @@ use core_test_support::process::process_is_alive;
 use core_test_support::process::wait_for_pid_file;
 use core_test_support::process::wait_for_process_exit;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
@@ -85,7 +87,6 @@ fn extract_output_text(item: &Value) -> Option<&str> {
 #[derive(Debug)]
 struct ParsedUnifiedExecOutput {
     chunk_id: Option<String>,
-    wall_time_seconds: f64,
     process_id: Option<String>,
     exit_code: Option<i32>,
     original_token_count: Option<usize>,
@@ -116,7 +117,7 @@ fn parse_unified_exec_output(raw: &str) -> Result<ParsedUnifiedExecOutput> {
         .name("chunk_id")
         .map(|value| value.as_str().to_string());
 
-    let wall_time_seconds = captures
+    captures
         .name("wall_time")
         .expect("wall_time group present")
         .as_str()
@@ -155,7 +156,6 @@ fn parse_unified_exec_output(raw: &str) -> Result<ParsedUnifiedExecOutput> {
 
     Ok(ParsedUnifiedExecOutput {
         chunk_id,
-        wall_time_seconds,
         process_id,
         exit_code,
         original_token_count,
@@ -178,10 +178,10 @@ fn collect_tool_outputs(bodies: &[Value]) -> Result<HashMap<String, ParsedUnifie
                     if trimmed.is_empty() {
                         continue;
                     }
-                    let parsed = parse_unified_exec_output(content).with_context(|| {
-                        format!("failed to parse unified exec output for {call_id}")
-                    })?;
-                    outputs.insert(call_id.to_string(), parsed);
+                    // `Bash` results are plain text; only `write_stdin` results parse.
+                    if let Ok(parsed) = parse_unified_exec_output(content) {
+                        outputs.insert(call_id.to_string(), parsed);
+                    }
                 }
             }
         }
@@ -189,11 +189,50 @@ fn collect_tool_outputs(bodies: &[Value]) -> Result<HashMap<String, ParsedUnifie
     Ok(outputs)
 }
 
-async fn wait_for_raw_unified_exec_output(
-    test: &TestCodex,
-    call_id: &str,
-) -> Result<ParsedUnifiedExecOutput> {
-    let content = wait_for_event_match(&test.codex, |event| match event {
+/// The text of each tool output the model was given, by call id.
+fn collect_tool_output_texts(bodies: &[Value]) -> HashMap<String, String> {
+    let mut outputs = HashMap::new();
+    for body in bodies {
+        let Some(items) = body.get("input").and_then(Value::as_array) else {
+            continue;
+        };
+        for item in items {
+            if item.get("type").and_then(Value::as_str) != Some("function_call_output") {
+                continue;
+            }
+            if let (Some(call_id), Some(text)) = (
+                item.get("call_id").and_then(Value::as_str),
+                extract_output_text(item),
+            ) {
+                outputs.insert(call_id.to_string(), text.to_string());
+            }
+        }
+    }
+    outputs
+}
+
+/// The session id in the result of a `Bash` call that left its command running in the
+/// background.
+fn background_session_id(output: &str) -> Option<&str> {
+    output
+        .strip_prefix("Command running in background with ID: ")?
+        .split_once('.')
+        .map(|(id, _)| id)
+}
+
+/// The exit code a `Bash` result reports for a failed command.
+fn bash_exit_code(output: &str) -> Option<i32> {
+    output
+        .strip_prefix("Exit code ")?
+        .lines()
+        .next()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+async fn wait_for_raw_tool_output(test: &TestCodex, call_id: &str) -> String {
+    wait_for_event_match(&test.codex, |event| match event {
         EventMsg::RawResponseItem(raw) => match &raw.item {
             ResponseItem::FunctionCallOutput {
                 call_id: Some(output_call_id),
@@ -204,8 +243,14 @@ async fn wait_for_raw_unified_exec_output(
         },
         _ => None,
     })
-    .await;
+    .await
+}
 
+async fn wait_for_raw_unified_exec_output(
+    test: &TestCodex,
+    call_id: &str,
+) -> Result<ParsedUnifiedExecOutput> {
+    let content = wait_for_raw_tool_output(test, call_id).await;
     parse_unified_exec_output(&content)
         .with_context(|| format!("failed to parse raw unified exec output for {call_id}"))
 }
@@ -265,40 +310,36 @@ async fn create_workspace_directory(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_command_rejects_login_when_disabled() -> Result<()> {
+async fn exec_command_runs_without_tty_when_tty_disabled() -> Result<()> {
     skip_if_no_network!(Ok(()));
+    skip_if_wine_exec!(
+        Ok(()),
+        "basic PowerShell execution through Wine is unavailable"
+    );
 
-    let builder = test_codex().with_model("gpt-5.4").with_config(|config| {
-        config.permissions.allow_login_shell = false;
-    });
-    let harness = TestCodexHarness::with_builder(builder).await?;
-    let call_id = "exec-command-login-disabled";
-    let arguments = json!({
-        "cmd": "echo should not run",
-        "login": true,
-    });
+    let builder = test_codex().with_model("gpt-5.4").with_cloud_config_bundle(
+        CloudConfigBundleFixture::loader_with_enterprise_requirement(
+            "[features]\nunified_exec_tty = false\n",
+        ),
+    );
+    let harness = TestCodexHarness::with_auto_env_builder(builder).await?;
+    let call_id = "tty-disabled";
     mount_sse_sequence(
         harness.server(),
         vec![
             sse(vec![
-                ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&arguments)?),
-                ev_completed("resp-1"),
+                ev_response_created(call_id),
+                ev_bash_call(call_id, "echo pipe-ok"),
+                ev_completed(call_id),
             ]),
-            sse(vec![
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-2"),
-            ]),
+            sse(vec![ev_completed("done")]),
         ],
     )
     .await;
 
-    harness.submit("run the command with login").await?;
+    harness.submit("run a command without a terminal").await?;
 
-    assert_eq!(
-        harness.function_call_stdout(call_id).await,
-        "login shell is disabled by config; omit `login` or set it to false."
-    );
+    assert_eq!(harness.function_call_stdout(call_id).await, "pipe-ok");
 
     Ok(())
 }
@@ -314,13 +355,16 @@ async fn exec_command_hides_and_rejects_tty_when_disabled() -> Result<()> {
     );
     let harness = TestCodexHarness::with_auto_env_builder(builder).await?;
     let call_id = "tty-denied";
-    let arguments = json!({"cmd": "echo should-not-run > tty-disabled-rejected", "tty": true});
+    let arguments = json!({
+        "command": "echo should-not-run > tty-disabled-rejected",
+        "interactive": true,
+    });
     let request_log = mount_sse_sequence(
         harness.server(),
         vec![
             sse(vec![
                 ev_response_created(call_id),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&arguments)?),
+                ev_bash_call_with_args(call_id, &arguments),
                 ev_completed(call_id),
             ]),
             sse(vec![ev_completed("done")]),
@@ -333,62 +377,26 @@ async fn exec_command_hides_and_rejects_tty_when_disabled() -> Result<()> {
         .await?;
 
     let rejection = harness.function_call_stdout("tty-denied").await;
-    insta::assert_snapshot!("exec_command_tty_disabled", rejection);
+    assert_eq!(
+        rejection,
+        "<tool_use_error>`interactive` is not available in this session: commands cannot be started in a terminal here. Run the command without it.</tool_use_error>"
+    );
     assert!(!harness.path_exists("tty-disabled-rejected").await?);
 
     let request = request_log.requests()[0].body_json();
     let tools = request["tools"]
         .as_array()
         .expect("tools should be an array");
-    let exec_tool = tools
+    let bash_tool = tools
         .iter()
-        .find(|tool| tool["name"] == "exec_command")
-        .expect("exec_command should be available");
-    assert!(exec_tool["parameters"]["properties"].get("tty").is_none());
+        .find(|tool| tool["name"] == "Bash")
+        .expect("Bash should be available");
+    assert!(
+        bash_tool["parameters"]["properties"]
+            .get("interactive")
+            .is_none()
+    );
     assert!(tools.iter().any(|tool| tool["name"] == "write_stdin"));
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_command_runs_without_tty_when_tty_disabled() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "basic PowerShell execution through Wine is unavailable"
-    );
-
-    let builder = test_codex().with_model("gpt-5.4").with_cloud_config_bundle(
-        CloudConfigBundleFixture::loader_with_enterprise_requirement(
-            "[features]\nunified_exec_tty = false\n",
-        ),
-    );
-    let harness = TestCodexHarness::with_auto_env_builder(builder).await?;
-    let mut responses = Vec::new();
-    for (call_id, arguments) in [
-        ("tty-false", json!({"cmd": "echo pipe-ok", "tty": false})),
-        ("tty-omitted", json!({"cmd": "echo pipe-ok"})),
-    ] {
-        responses.push(sse(vec![
-            ev_response_created(call_id),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&arguments)?),
-            ev_completed(call_id),
-        ]));
-    }
-    responses.push(sse(vec![ev_completed("done")]));
-    mount_sse_sequence(harness.server(), responses).await;
-
-    harness
-        .submit("run commands with and without a terminal")
-        .await?;
-
-    for call_id in ["tty-false", "tty-omitted"] {
-        let output = parse_unified_exec_output(&harness.function_call_stdout(call_id).await)?;
-        assert_eq!(
-            (output.exit_code, output.output.trim()),
-            (Some(0), "pipe-ok")
-        );
-    }
 
     Ok(())
 }
@@ -421,13 +429,12 @@ async fn exec_command_does_not_expose_configured_noise_auth_token() -> Result<()
         }
     };
     let call_id = "exec-command-noise-auth-token";
-    let arguments = json!({ "cmd": command, "yield_time_ms": 5_000 });
     mount_sse_sequence(
         harness.server(),
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&arguments)?),
+                ev_bash_call(call_id, command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -441,8 +448,7 @@ async fn exec_command_does_not_expose_configured_noise_auth_token() -> Result<()
         .submit("check the remote execution auth token")
         .await?;
 
-    let output = parse_unified_exec_output(&harness.function_call_stdout(call_id).await)?;
-    assert_eq!(output.output.trim(), "unset");
+    assert_eq!(harness.function_call_stdout(call_id).await, "unset");
 
     Ok(())
 }
@@ -457,24 +463,24 @@ async fn exec_command_exports_originating_call_metadata_across_later_input() -> 
     let first_call_id = "exec-first-metadata";
     let second_call_id = "exec-second-metadata";
     let input_call_id = "exec-later-input";
-    let first_args = json!({
-        "cmd": "printf '%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" > first-metadata",
-        "yield_time_ms": 5_000,
-    });
+    // The command that waits for input is started first, so that it has the first session
+    // id.
     let second_args = json!({
-        "cmd": "printf '%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" > second-before; IFS= read -r _; printf '%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" > second-after",
-        "yield_time_ms": 100,
-        "tty": true,
+        "command": "printf '%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" > second-before; IFS= read -r _; printf '%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" > second-after",
+        "interactive": true,
+    });
+    let first_args = json!({
+        "command": "printf '%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" > first-metadata",
     });
     let input_args = json!({
         "chars": "continue\n",
-        "session_id": 1001,
+        "session_id": 1000,
         "yield_time_ms": 5_000,
     });
     let mut responses = Vec::new();
     for (response_id, call_id, tool, args) in [
-        ("resp-1", first_call_id, "exec_command", first_args),
-        ("resp-2", second_call_id, "exec_command", second_args),
+        ("resp-1", second_call_id, "Bash", second_args),
+        ("resp-2", first_call_id, "Bash", first_args),
         ("resp-3", input_call_id, "write_stdin", input_args),
     ] {
         responses.push(sse(vec![
@@ -492,11 +498,13 @@ async fn exec_command_exports_originating_call_metadata_across_later_input() -> 
 
     harness.submit("record execution metadata").await?;
 
-    let outputs = collect_tool_outputs(&harness.request_bodies().await)?;
-    let second_output = outputs
+    let bodies = harness.request_bodies().await;
+    let texts = collect_tool_output_texts(&bodies);
+    let second_output = texts
         .get(second_call_id)
-        .context("missing second exec_command output")?;
-    assert_eq!(second_output.process_id.as_deref(), Some("1001"));
+        .context("missing second Bash output")?;
+    assert_eq!(background_session_id(second_output), Some("1000"));
+    let outputs = collect_tool_outputs(&bodies)?;
     let input_output = outputs
         .get(input_call_id)
         .context("missing write_stdin output")?;
@@ -561,7 +569,9 @@ async fn exec_command_uses_installed_environment_shell_policy_with_explicit_over
             &selection,
             EnvironmentConfig {
                 environment_hooks: Default::default(),
-                allow_login_shell: true,
+                // The command runs outside a login shell, whose startup files could set
+                // the variables read below.
+                allow_login_shell: false,
                 workspace_roots: selection.workspace_roots.clone(),
                 permission_profile: PermissionProfileSnapshot::legacy(PermissionProfile::Disabled),
                 shell_environment_policy: ShellEnvironmentPolicy {
@@ -596,17 +606,12 @@ async fn exec_command_uses_installed_environment_shell_policy_with_explicit_over
             r#"if (Test-Path Env:DROP) { $drop = $env:DROP } else { $drop = 'missing' }; if (Test-Path Env:OWNER_ONLY) { $owner = $env:OWNER_ONLY } else { $owner = 'missing' }; Write-Output "${env:KEEP}:${drop}:${owner}:${env:CODEX_VERSION}""#
         }
     };
-    let arguments = json!({
-        "cmd": command,
-        "login": false,
-        "yield_time_ms": 5_000,
-    });
     mount_sse_sequence(
         harness.server(),
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&arguments)?),
+                ev_bash_call(call_id, command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -623,9 +628,8 @@ async fn exec_command_uses_installed_environment_shell_policy_with_explicit_over
             PermissionProfile::Disabled,
         )
         .await?;
-    let output = parse_unified_exec_output(&harness.function_call_stdout(call_id).await)?;
     assert_eq!(
-        output.output.trim(),
+        harness.function_call_stdout(call_id).await,
         concat!("preserved:missing:missing:", env!("CARGO_PKG_VERSION")),
     );
     Ok(())
@@ -644,17 +648,10 @@ async fn unified_exec_intercepts_apply_patch_exec_command() -> Result<()> {
         "*** Begin Patch\n*** Add File: uexec_apply.txt\n+hello from unified exec\n*** End Patch";
     let command = format!("apply_patch <<'EOF'\n{patch}\nEOF\n");
     let call_id = "uexec-apply-patch";
-    let args = json!({
-        "cmd": command,
-        // The intercepted apply_patch path spawns a helper process, which can
-        // take longer than a tiny unified-exec yield deadline on CI.
-        "yield_time_ms": 5_000,
-    });
-
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, &command),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -741,11 +738,11 @@ async fn unified_exec_intercepts_apply_patch_exec_command() -> Result<()> {
     );
     assert!(
         !saw_exec_begin,
-        "apply_patch should be intercepted before exec_command begin"
+        "apply_patch should be intercepted before the command begins"
     );
     assert!(
         !saw_exec_end,
-        "apply_patch should not emit exec_command end events"
+        "apply_patch should not emit command end events"
     );
 
     let output = harness.function_call_stdout(call_id).await;
@@ -760,72 +757,6 @@ async fn unified_exec_intercepts_apply_patch_exec_command() -> Result<()> {
     assert_eq!(
         fs::read_to_string(harness.path("uexec_apply.txt"))?,
         "hello from unified exec\n"
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_exec_rejects_justification_without_sandbox_permissions() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let mut builder = test_codex().with_model("gpt-5.2");
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let call_id = "uexec-missing-sandbox-permissions";
-    let args = json!({
-        "cmd": "echo should not run",
-        "justification": "Allow this command",
-    });
-    let mock = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-1", "finished"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
-
-    submit_unified_exec_turn(
-        &test,
-        "run the command with escalation",
-        PermissionProfile::Disabled,
-    )
-    .await?;
-
-    let mut saw_exec_begin = false;
-    wait_for_event(&test.codex, |event| match event {
-        EventMsg::ExecCommandBegin(event) if event.call_id == call_id => {
-            saw_exec_begin = true;
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
-    assert!(
-        !saw_exec_begin,
-        "rejected exec_command should not emit ExecCommandBegin"
-    );
-
-    let request = mock
-        .last_request()
-        .expect("model should receive the rejected tool call output");
-    let output_item = request.function_call_output(call_id);
-    let output = extract_output_text(&output_item)
-        .expect("rejected tool call should include model-visible text");
-    assert_eq!(
-        output,
-        "`justification` requires an explicit `sandbox_permissions`; use `sandbox_permissions: \"require_escalated\"` for unsandboxed execution, or omit `justification`."
     );
 
     Ok(())
@@ -848,16 +779,10 @@ async fn unified_exec_emits_exec_command_begin_event() -> Result<()> {
     let cwd = test.config.cwd.to_path_buf();
 
     let call_id = "uexec-begin-event";
-    let args = json!({
-        "shell": "bash".to_string(),
-        "cmd": "/bin/echo hello unified exec".to_string(),
-        "yield_time_ms": 250,
-    });
-
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, "/bin/echo hello unified exec"),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -906,23 +831,28 @@ async fn unified_exec_resolves_relative_workdir() -> Result<()> {
     let workdir_rel = std::path::PathBuf::from("uexec_relative_workdir");
     let workdir = create_workspace_directory(&test, &workdir_rel).await?;
 
+    // The directory a command changes to is where the next command starts.
+    let cd_call_id = "uexec-workdir-relative-cd";
     let call_id = "uexec-workdir-relative";
-    let args = json!({
-        "cmd": "pwd",
-        "yield_time_ms": 250,
-        "workdir": workdir_rel.to_string_lossy().to_string(),
-    });
 
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(
+                cd_call_id,
+                &format!("cd '{}'", workdir_rel.to_string_lossy()),
+            ),
             ev_completed("resp-1"),
         ]),
         sse(vec![
             ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "finished"),
+            ev_bash_call(call_id, "pwd"),
             ev_completed("resp-2"),
+        ]),
+        sse(vec![
+            ev_response_created("resp-3"),
+            ev_assistant_message("msg-1", "finished"),
+            ev_completed("resp-3"),
         ]),
     ];
     mount_sse_sequence(&server, responses).await;
@@ -940,10 +870,11 @@ async fn unified_exec_resolves_relative_workdir() -> Result<()> {
     })
     .await;
 
+    // The shell reports its physical directory.
     assert_eq!(
         begin_event.cwd,
-        PathUri::from_host_native_path(&workdir)?,
-        "exec_command cwd should resolve relative workdir against turn cwd",
+        PathUri::from_host_native_path(fs::canonicalize(&workdir)?)?,
+        "a relative `cd` should resolve against the turn cwd",
     );
 
     wait_for_event(&test.codex, |event| {
@@ -969,23 +900,25 @@ async fn unified_exec_respects_workdir_override() -> Result<()> {
 
     let workdir = create_workspace_directory(&test, "uexec_workdir_test").await?;
 
+    // The directory a command changes to is where the next command starts.
+    let cd_call_id = "uexec-workdir-cd";
     let call_id = "uexec-workdir";
-    let args = json!({
-        "cmd": "pwd",
-        "yield_time_ms": 250,
-        "workdir": workdir.to_string_lossy().to_string(),
-    });
 
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(cd_call_id, &format!("cd '{}'", workdir.to_string_lossy())),
             ev_completed("resp-1"),
         ]),
         sse(vec![
             ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "finished"),
+            ev_bash_call(call_id, "pwd"),
             ev_completed("resp-2"),
+        ]),
+        sse(vec![
+            ev_response_created("resp-3"),
+            ev_assistant_message("msg-1", "finished"),
+            ev_completed("resp-3"),
         ]),
     ];
     let request_log = mount_sse_sequence(&server, responses).await;
@@ -998,10 +931,11 @@ async fn unified_exec_respects_workdir_override() -> Result<()> {
     })
     .await;
 
+    // The shell reports its physical directory.
     assert_eq!(
         begin_event.cwd,
-        PathUri::from_host_native_path(&workdir)?,
-        "exec_command cwd should reflect the requested workdir override"
+        PathUri::from_host_native_path(fs::canonicalize(&workdir)?)?,
+        "the command should start in the directory the previous one changed to"
     );
 
     wait_for_event(&test.codex, |event| {
@@ -1032,15 +966,15 @@ async fn background_command_exit_wakes_the_idle_session() -> Result<()> {
 
     let call_id = "uexec-background-wake";
     let args = json!({
-        "cmd": "sleep 2; echo BACKGROUND-DONE",
-        "yield_time_ms": 250,
+        "command": "sleep 3; echo BACKGROUND-DONE",
+        "run_in_background": true,
     });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+                ev_bash_call_with_args(call_id, &args),
                 ev_completed("resp-1"),
             ]),
             // The model leaves the command running and ends its turn.
@@ -1059,8 +993,12 @@ async fn background_command_exit_wakes_the_idle_session() -> Result<()> {
     )
     .await;
 
-    submit_unified_exec_turn(&test, "run it in the background", PermissionProfile::Disabled)
-        .await?;
+    submit_unified_exec_turn(
+        &test,
+        "run it in the background",
+        PermissionProfile::Disabled,
+    )
+    .await?;
     for _ in 0..2 {
         wait_for_event(&test.codex, |event| {
             matches!(event, EventMsg::TurnComplete(_))
@@ -1140,7 +1078,10 @@ async fn monitor_event_wakes_the_idle_session() -> Result<()> {
     let started = requests[1]
         .function_call_output_text("monitor-call")
         .context("the Monitor call has an output")?;
-    assert!(started.starts_with("Monitor started for session_id "), "{started}");
+    assert!(
+        started.starts_with("Monitor started for session_id "),
+        "{started}"
+    );
     assert!(started.contains("STARTING"), "{started}");
     assert!(requests[2].has_content_kinds(&["unified_exec.monitor_event"]));
     let event = requests[2].body_json().to_string();
@@ -1168,7 +1109,11 @@ async fn cron_tools_schedule_and_list_jobs() -> Result<()> {
             sse(vec![
                 ev_response_created("resp-1"),
                 ev_function_call("create", "CronCreate", &serde_json::to_string(&create)?),
-                ev_function_call("bad", "CronCreate", r#"{"cron": "61 * * * *", "prompt": "x"}"#),
+                ev_function_call(
+                    "bad",
+                    "CronCreate",
+                    r#"{"cron": "61 * * * *", "prompt": "x"}"#,
+                ),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -1203,10 +1148,15 @@ async fn cron_tools_schedule_and_list_jobs() -> Result<()> {
         created.starts_with("Scheduled one-shot job ") && created.contains(" (0 0 1 1 *), at "),
         "{created}"
     );
-    assert!(output(1, "bad")?.contains("invalid minute"), "{}", output(1, "bad")?);
+    assert!(
+        output(1, "bad")?.contains("invalid minute"),
+        "{}",
+        output(1, "bad")?
+    );
     let listed = output(2, "list")?;
     assert!(
-        listed.contains(" - 0 0 1 1 * (one-shot), next at ") && listed.ends_with(": happy new year"),
+        listed.contains(" - 0 0 1 1 * (one-shot), next at ")
+            && listed.ends_with(": happy new year"),
         "{listed}"
     );
     assert_eq!(output(2, "delete")?, "No scheduled job with id 'nosuchid'");
@@ -1214,19 +1164,19 @@ async fn cron_tools_schedule_and_list_jobs() -> Result<()> {
     Ok(())
 }
 
-/// Runs one `exec_command` call with `args` and returns what the model was given for it.
-async fn run_one_exec_command(
+/// Runs one `Bash` call with `args` and returns what the model was given for it.
+async fn run_one_bash_command(
     test: &TestCodex,
     server: &wiremock::MockServer,
     call_id: &str,
     args: Value,
-) -> Result<ParsedUnifiedExecOutput> {
+) -> Result<String> {
     let request_log = mount_sse_sequence(
         server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+                ev_bash_call_with_args(call_id, &args),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -1246,9 +1196,9 @@ async fn run_one_exec_command(
         .into_iter()
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
-    collect_tool_outputs(&bodies)?
+    collect_tool_output_texts(&bodies)
         .remove(call_id)
-        .context("missing exec_command output")
+        .context("missing Bash output")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1258,27 +1208,32 @@ async fn foreground_wait_leaves_the_command_running_at_its_timeout() -> Result<(
     skip_if_sandbox!(Ok(()));
 
     let server = start_mock_server().await;
-    let mut builder = test_codex();
+    let mut builder = test_codex().with_config(|config| {
+        config.mod_config.harness.background_on_timeout = Some(true);
+    });
     let test = builder.build_with_auto_env(&server).await?;
 
-    // The wait is shorter than the command and far shorter than the yield the tool would
-    // otherwise clamp to, so only a wait that is honoured returns while the command runs.
-    let output = run_one_exec_command(
+    // The timeout is shorter than the command, so only a call that returns at its timeout
+    // and leaves the command running reports a session and no later output.
+    let output = run_one_bash_command(
         &test,
         &server,
         "uexec-foreground-wait",
         json!({
-            "cmd": "echo STARTED; sleep 5; echo FINISHED",
-            "foreground_wait_ms": 1_000,
+            "command": "echo STARTED; sleep 5; echo FINISHED",
+            "timeout": 1_000,
         }),
     )
     .await?;
 
-    assert!(output.process_id.is_some(), "the command is left running");
-    assert_eq!(output.exit_code, None);
-    assert!(output.output.contains("STARTED"), "{:?}", output.output);
-    assert!(!output.output.contains("FINISHED"), "{:?}", output.output);
-    assert!(output.wall_time_seconds < 4.0, "{}", output.wall_time_seconds);
+    assert!(
+        output.starts_with(
+            "Command did not complete within its 1s timeout and was moved to the background with ID: 1000."
+        ),
+        "the command is left running: {output:?}"
+    );
+    assert!(output.contains("STARTED"), "{output:?}");
+    assert!(!output.contains("FINISHED"), "{output:?}");
 
     Ok(())
 }
@@ -1295,20 +1250,15 @@ async fn output_too_long_for_the_model_is_kept_in_a_file() -> Result<()> {
     });
     let test = builder.build_with_auto_env(&server).await?;
 
-    let output = run_one_exec_command(
+    let output = run_one_bash_command(
         &test,
         &server,
         "uexec-spill",
-        json!({
-            "cmd": "seq 1 20000",
-            "yield_time_ms": 5_000,
-            "max_output_tokens": 200,
-        }),
+        json!({ "command": "seq 1 20000" }),
     )
     .await?;
 
     let footer = output
-        .output
         .lines()
         .last()
         .context("the output has a last line")?;
@@ -1319,8 +1269,11 @@ async fn output_too_long_for_the_model_is_kept_in_a_file() -> Result<()> {
         .with_context(|| format!("the last line names the file: {footer:?}"))?;
     let saved = std::fs::read_to_string(path)?;
     assert_eq!(saved.lines().count(), 20_000);
-    assert!(saved.contains("\n12345\n"), "the middle the model was not shown is in the file");
-    assert!(!output.output.contains("\n12345\n"));
+    assert!(
+        saved.contains("\n12345\n"),
+        "the middle the model was not shown is in the file"
+    );
+    assert!(!output.contains("\n12345\n"));
 
     Ok(())
 }
@@ -1338,10 +1291,6 @@ async fn unified_exec_emits_exec_command_end_event() -> Result<()> {
     let test = builder.build_with_auto_env(&server).await?;
 
     let call_id = "uexec-end-event";
-    let args = json!({
-        "cmd": "/bin/echo END-EVENT".to_string(),
-        "yield_time_ms": 250,
-    });
     let poll_call_id = "uexec-end-event-poll";
     let poll_args = json!({
         "chars": "",
@@ -1352,7 +1301,7 @@ async fn unified_exec_emits_exec_command_end_event() -> Result<()> {
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, "/bin/echo END-EVENT"),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -1407,9 +1356,8 @@ async fn unified_exec_emits_output_delta_for_exec_command() -> Result<()> {
 
     let call_id = "uexec-delta-1";
     let args = json!({
-        "cmd": "stty -echo; read start; printf 'HELLO-UEXEC\\303'; read finish; printf '\\251\\303'",
-        "yield_time_ms": 250,
-        "tty": true,
+        "command": "stty -echo; read start; printf 'HELLO-UEXEC\\303'; read finish; printf '\\251\\303'",
+        "interactive": true,
     });
     let start_call_id = "uexec-delta-start";
     let start_args = json!({
@@ -1427,7 +1375,7 @@ async fn unified_exec_emits_output_delta_for_exec_command() -> Result<()> {
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -1514,16 +1462,16 @@ async fn unified_exec_full_lifecycle_with_background_end_event() -> Result<()> {
     let test = builder.build_with_auto_env(&server).await?;
 
     let call_id = "uexec-full-lifecycle";
-    // Print before the subscriber attaches, then keep the process alive.
+    // Print before the subscriber attaches, then keep the process alive past the call.
     let args = json!({
-        "cmd": "printf 'EARLY-OUTPUT'; sleep 0.5; printf 'HELLO-FULL-LIFECYCLE'",
-        "yield_time_ms": 1000,
+        "command": "printf 'EARLY-OUTPUT'; sleep 3; printf 'HELLO-FULL-LIFECYCLE'",
+        "run_in_background": true,
     });
 
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -1602,8 +1550,8 @@ async fn unified_exec_network_denial_emits_failed_background_end_event() -> Resu
 
     let call_id = "uexec-network-denied";
     let args = json!({
-        "cmd": "python3 -c \"import os, socket, time, urllib.parse; time.sleep(0.3); proxy = urllib.parse.urlparse(os.environ['HTTP_PROXY']); sock = socket.create_connection((proxy.hostname, proxy.port), timeout=2); sock.sendall(b'GET http://codex-network-denied.invalid/ HTTP/1.1\\r\\nHost: codex-network-denied.invalid\\r\\n\\r\\n'); sock.recv(1024); time.sleep(5)\"",
-        "yield_time_ms": 50,
+        "command": "python3 -c \"import os, socket, time, urllib.parse; time.sleep(3); proxy = urllib.parse.urlparse(os.environ['HTTP_PROXY']); sock = socket.create_connection((proxy.hostname, proxy.port), timeout=2); sock.sendall(b'GET http://codex-network-denied.invalid/ HTTP/1.1\\r\\nHost: codex-network-denied.invalid\\r\\n\\r\\n'); sock.recv(1024); time.sleep(5)\"",
+        "run_in_background": true,
     });
     let response_mock =
         mount_unified_exec_network_denial_responses(&server, call_id, &args).await?;
@@ -1646,8 +1594,8 @@ async fn unified_exec_short_lived_network_denial_emits_failed_end_event() -> Res
 
     let call_id = "uexec-short-network-denied";
     let args = json!({
-        "cmd": "python3 -c \"import os, socket, urllib.parse; proxy = urllib.parse.urlparse(os.environ['HTTP_PROXY']); sock = socket.create_connection((proxy.hostname, proxy.port), timeout=2); sock.sendall(b'GET http://codex-short-network-denied.invalid/ HTTP/1.1\\r\\nHost: codex-short-network-denied.invalid\\r\\n\\r\\n'); sock.recv(1024)\"",
-        "yield_time_ms": 1000,
+        "command": "python3 -c \"import os, socket, urllib.parse; proxy = urllib.parse.urlparse(os.environ['HTTP_PROXY']); sock = socket.create_connection((proxy.hostname, proxy.port), timeout=2); sock.sendall(b'GET http://codex-short-network-denied.invalid/ HTTP/1.1\\r\\nHost: codex-short-network-denied.invalid\\r\\n\\r\\n'); sock.recv(1024)\"",
+        "run_in_background": true,
     });
     let response_mock =
         mount_unified_exec_network_denial_responses(&server, call_id, &args).await?;
@@ -1685,10 +1633,7 @@ async fn unified_exec_rejects_unelevated_windows_sandbox_with_managed_network() 
     let server = start_mock_server().await;
     let (test, permission_profile) = unified_exec_network_denial_test(&server).await?;
     let call_id = "uexec-unelevated-managed-network";
-    let args = json!({
-        "cmd": "echo should not run",
-        "yield_time_ms": 1_000,
-    });
+    let args = json!({ "command": "echo should not run" });
     let responses = mount_unified_exec_network_denial_responses(&server, call_id, &args).await?;
 
     submit_unified_exec_turn(
@@ -1774,7 +1719,7 @@ async fn mount_unified_exec_network_denial_responses(
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -1849,12 +1794,11 @@ async fn unified_exec_emits_terminal_interaction_for_write_stdin(
 
     let open_call_id = "uexec-open";
     let mut open_args = json!({
-        "cmd": "/bin/bash -i",
-        "yield_time_ms": 200,
-        "tty": true,
+        "command": "/bin/bash -i",
+        "interactive": true,
     });
     if stdin_approval {
-        open_args["sandbox_permissions"] = json!("require_escalated");
+        open_args["dangerouslyDisableSandbox"] = json!(true);
     }
 
     let stdin_call_id = "uexec-stdin-delta";
@@ -1867,11 +1811,7 @@ async fn unified_exec_emits_terminal_interaction_for_write_stdin(
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                open_call_id,
-                "exec_command",
-                &serde_json::to_string(&open_args)?,
-            ),
+            ev_bash_call_with_args(open_call_id, &open_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -1975,9 +1915,8 @@ async fn unified_exec_terminal_interaction_captures_delayed_output() -> Result<(
 
     let open_call_id = "uexec-delayed-open";
     let open_args = json!({
-        "cmd": r#"/bin/sh -c 'read -r input && read -r input && printf "MARKER1\n" && read -r input && printf "MARKER2\n"'"#,
-        "yield_time_ms": 10,
-        "tty": true,
+        "command": r#"/bin/sh -c 'read -r input && read -r input && printf "MARKER1\n" && read -r input && printf "MARKER2\n"'"#,
+        "interactive": true,
     });
 
     // The second and third input lines produce the markers. Waiting for the third
@@ -2006,11 +1945,7 @@ async fn unified_exec_terminal_interaction_captures_delayed_output() -> Result<(
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                open_call_id,
-                "exec_command",
-                &serde_json::to_string(&open_args)?,
-            ),
+            ev_bash_call_with_args(open_call_id, &open_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -2150,9 +2085,8 @@ async fn unified_exec_emits_one_begin_and_one_end_event() -> Result<()> {
 
     let open_call_id = "uexec-open-session";
     let open_args = json!({
-        "shell": "bash".to_string(),
-        "cmd": "sleep 0.1".to_string(),
-        "yield_time_ms": 10,
+        "command": "sleep 0.1",
+        "run_in_background": true,
     });
 
     let poll_call_id = "uexec-poll-empty";
@@ -2165,11 +2099,7 @@ async fn unified_exec_emits_one_begin_and_one_end_event() -> Result<()> {
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                open_call_id,
-                "exec_command",
-                &serde_json::to_string(&open_args)?,
-            ),
+            ev_bash_call_with_args(open_call_id, &open_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -2255,154 +2185,6 @@ async fn unified_exec_emits_one_begin_and_one_end_event() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_command_reports_chunk_and_exit_metadata() -> Result<()> {
-    // TODO(anp): Remove after unified-exec fixtures use target-native commands.
-    skip_if_target_windows!(Ok(()), "uses a POSIX-only command fixture");
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex();
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let call_id = "uexec-metadata";
-    let args = serde_json::json!({
-        "cmd": "printf 'token one token two token three token four token five token six token seven'",
-        "yield_time_ms": 500,
-        "max_output_tokens": 6,
-    });
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    ];
-    let request_log = mount_sse_sequence(&server, responses).await;
-
-    submit_unified_exec_turn(&test, "run metadata test", PermissionProfile::Disabled).await?;
-
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
-    let metadata = outputs
-        .get(call_id)
-        .expect("missing exec_command metadata output");
-
-    let chunk_id = metadata.chunk_id.as_ref().expect("missing chunk_id");
-    assert_eq!(chunk_id.len(), 6, "chunk id should be 6 hex characters");
-    assert!(
-        chunk_id.chars().all(|c| c.is_ascii_hexdigit()),
-        "chunk id should be hexadecimal: {chunk_id}"
-    );
-
-    let wall_time = metadata.wall_time_seconds;
-    assert!(
-        wall_time >= 0.0,
-        "wall_time_seconds should be non-negative, got {wall_time}"
-    );
-
-    assert!(
-        metadata.process_id.is_none(),
-        "exec_command for a completed process should not include process_id"
-    );
-
-    let exit_code = metadata.exit_code.expect("expected exit_code");
-    assert_eq!(exit_code, 0, "expected successful exit");
-
-    let output_text = &metadata.output;
-    assert!(
-        output_text.contains("tokens truncated"),
-        "expected truncation notice in output: {output_text:?}"
-    );
-
-    let original_tokens = metadata
-        .original_token_count
-        .expect("missing original_token_count") as usize;
-    assert!(
-        original_tokens > 6,
-        "original token count should exceed max_output_tokens"
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_command_clamps_model_requested_max_output_tokens_to_policy() -> Result<()> {
-    // TODO(anp): Remove after unified-exec fixtures use target-native commands.
-    skip_if_target_windows!(Ok(()), "uses a POSIX-only command fixture");
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex().with_model("gpt-5.5").with_config(|config| {
-        config.tool_output_token_limit = Some(50);
-    });
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let call_id = "uexec-clamped-max-output";
-    let args = serde_json::json!({
-        "cmd": "line_number=1; while [ \"$line_number\" -le 999 ]; do printf 'EXEC-LINE-%04d xxxxxxxxxxxxxxxxxxxx\\n' \"$line_number\"; line_number=$((line_number + 1)); done",
-        "yield_time_ms": 3_000,
-        "max_output_tokens": 70_000,
-    });
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    ];
-    mount_sse_sequence(&server, responses).await;
-
-    submit_unified_exec_turn(
-        &test,
-        "run clamped max output test",
-        PermissionProfile::Disabled,
-    )
-    .await?;
-
-    let output = wait_for_raw_unified_exec_output(&test, call_id).await?;
-    assert_eq!(output.original_token_count, Some(8_991));
-    let output_text = output.output.replace("\r\n", "\n");
-    assert_regex_match(
-        r"(?s)^Warning: truncated output \(original token count: 8991\)\nTotal output lines: 999\n\nEXEC-LINE-.*…\d+ tokens truncated…x+\n$",
-        &output_text,
-    );
-    assert_eq!(output_text.matches("tokens truncated").count(), 1);
-
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn write_stdin_clamps_model_requested_max_output_tokens_to_policy() -> Result<()> {
     // TODO(anp): Remove after unified-exec interactive fixtures support Windows/ConPTY.
     skip_if_target_windows!(Ok(()), "uses POSIX read/while and Unix TTY semantics");
@@ -2418,9 +2200,8 @@ async fn write_stdin_clamps_model_requested_max_output_tokens_to_policy() -> Res
 
     let start_call_id = "uexec-stdin-clamp-start";
     let start_args = serde_json::json!({
-        "cmd": "printf 'READY\\n'; read trigger; line_number=1; while [ \"$line_number\" -le 999 ]; do printf 'STDIN-LINE-%04d yyyyyyyyyyyyyyyyyyyy\\n' \"$line_number\"; line_number=$((line_number + 1)); done",
-        "yield_time_ms": 500,
-        "tty": true,
+        "command": "printf 'READY\\n'; read trigger; line_number=1; while [ \"$line_number\" -le 999 ]; do printf 'STDIN-LINE-%04d yyyyyyyyyyyyyyyyyyyy\\n' \"$line_number\"; line_number=$((line_number + 1)); done",
+        "interactive": true,
     });
 
     let stdin_call_id = "uexec-stdin-clamped-max-output";
@@ -2434,11 +2215,7 @@ async fn write_stdin_clamps_model_requested_max_output_tokens_to_policy() -> Res
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                start_call_id,
-                "exec_command",
-                &serde_json::to_string(&start_args)?,
-            ),
+            ev_bash_call_with_args(start_call_id, &start_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -2465,10 +2242,11 @@ async fn write_stdin_clamps_model_requested_max_output_tokens_to_policy() -> Res
     )
     .await?;
 
-    let start_output = wait_for_raw_unified_exec_output(&test, start_call_id).await?;
-    assert!(
-        start_output.process_id.is_some(),
-        "start command should leave a running process for write_stdin"
+    let start_output = wait_for_raw_tool_output(&test, start_call_id).await;
+    assert_eq!(
+        background_session_id(&start_output),
+        Some("1000"),
+        "start command should leave a running process for write_stdin: {start_output:?}"
     );
 
     let stdin_output = wait_for_raw_unified_exec_output(&test, stdin_call_id).await?;
@@ -2501,15 +2279,12 @@ async fn unified_exec_defaults_to_pipe() -> Result<()> {
     let test = builder.build_with_auto_env(&server).await?;
 
     let call_id = "uexec-default-pipe";
-    let args = serde_json::json!({
-        "cmd": "python3 -c \"import sys; print(sys.stdin.isatty())\"",
-        "yield_time_ms": 1500,
-    });
+    let command = "python3 -c \"import sys; print(sys.stdin.isatty())\"";
 
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, command),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -2539,17 +2314,16 @@ async fn unified_exec_defaults_to_pipe() -> Result<()> {
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_tool_output_texts(&bodies);
     let output = outputs
         .get(call_id)
-        .expect("missing default pipe unified exec output");
-    let normalized = output.output.replace("\r\n", "\n");
+        .expect("missing default pipe Bash output");
 
     assert!(
-        normalized.contains("False"),
-        "stdin should not be a tty by default: {normalized:?}"
+        output.contains("False"),
+        "stdin should not be a tty: {output:?}"
     );
-    assert_eq!(output.exit_code, Some(0));
+    assert_eq!(bash_exit_code(output), None, "{output:?}");
     Ok(())
 }
 
@@ -2567,15 +2341,14 @@ async fn unified_exec_can_enable_tty() -> Result<()> {
 
     let call_id = "uexec-tty-enabled";
     let args = serde_json::json!({
-        "cmd": "python3 -c \"import sys; print(sys.stdin.isatty())\"",
-        "yield_time_ms": 1500,
-        "tty": true,
+        "command": "python3 -c \"import sys; print(sys.stdin.isatty())\"",
+        "interactive": true,
     });
 
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -2600,18 +2373,21 @@ async fn unified_exec_can_enable_tty() -> Result<()> {
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_tool_output_texts(&bodies);
     let output = outputs
         .get(call_id)
-        .expect("missing tty-enabled unified exec output");
-    let normalized = output.output.replace("\r\n", "\n");
+        .expect("missing tty-enabled Bash output");
+    let normalized = output.replace("\r\n", "\n");
 
     assert!(
         normalized.contains("True"),
-        "stdin should be a tty when tty=true: {normalized:?}"
+        "stdin should be a tty for an interactive command: {normalized:?}"
     );
-    assert_eq!(output.exit_code, Some(0));
-    assert!(output.process_id.is_none(), "process should have exited");
+    assert_eq!(bash_exit_code(output), None, "{output:?}");
+    assert!(
+        background_session_id(output).is_none(),
+        "process should have exited: {output:?}"
+    );
     Ok(())
 }
 
@@ -2629,14 +2405,14 @@ async fn unified_exec_respects_early_exit_notifications() -> Result<()> {
 
     let call_id = "uexec-early-exit";
     let args = serde_json::json!({
-        "cmd": "sleep 0.05",
-        "yield_time_ms": 31415,
+        "command": "sleep 0.05",
+        "timeout": 31415,
     });
 
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -2653,6 +2429,12 @@ async fn unified_exec_respects_early_exit_notifications() -> Result<()> {
     )
     .await?;
 
+    let end_event = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::ExecCommandEnd(event) if event.call_id == call_id => Some(event.clone()),
+        _ => None,
+    })
+    .await;
+
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
@@ -2665,30 +2447,23 @@ async fn unified_exec_respects_early_exit_notifications() -> Result<()> {
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_tool_output_texts(&bodies);
     let output = outputs
         .get(call_id)
-        .expect("missing early exit unified_exec output");
+        .expect("missing early exit Bash output");
 
-    assert!(
-        output.process_id.is_none(),
-        "short-lived process should not keep a session alive"
-    );
     assert_eq!(
-        output.exit_code,
-        Some(0),
+        end_event.exit_code, 0,
         "short-lived process should exit successfully"
     );
-
-    let wall_time = output.wall_time_seconds;
     assert!(
-        wall_time < 0.75,
-        "wall_time should reflect early exit rather than the full yield time; got {wall_time}"
+        end_event.duration < Duration::from_millis(750),
+        "the command's duration should reflect early exit rather than the full timeout; got {:?}",
+        end_event.duration
     );
-    assert!(
-        output.output.is_empty(),
-        "sleep command should not emit output, got {:?}",
-        output.output
+    assert_eq!(
+        output, "(Bash completed with no output)",
+        "sleep command should not emit output and should leave no session"
     );
 
     Ok(())
@@ -2711,9 +2486,8 @@ async fn write_stdin_returns_exit_metadata_and_clears_session() -> Result<()> {
     let exit_call_id = "uexec-cat-exit";
 
     let start_args = serde_json::json!({
-        "cmd": "/bin/cat",
-        "yield_time_ms": 500,
-        "tty": true,
+        "command": "/bin/cat",
+        "interactive": true,
     });
     let send_args = serde_json::json!({
         "chars": "hello unified exec\n",
@@ -2729,11 +2503,7 @@ async fn write_stdin_returns_exit_metadata_and_clears_session() -> Result<()> {
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                start_call_id,
-                "exec_command",
-                &serde_json::to_string(&start_args)?,
-            ),
+            ev_bash_call_with_args(start_call_id, &start_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -2806,22 +2576,18 @@ async fn write_stdin_returns_exit_metadata_and_clears_session() -> Result<()> {
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
+    let texts = collect_tool_output_texts(&bodies);
     let outputs = collect_tool_outputs(&bodies)?;
 
-    let start_output = outputs
+    let start_output = texts
         .get(start_call_id)
-        .expect("missing start output for exec_command");
-    let process_id = start_output
-        .process_id
-        .clone()
-        .expect("expected process id from exec_command");
+        .expect("missing start output for Bash");
+    let process_id = background_session_id(start_output)
+        .expect("expected process id from Bash")
+        .to_string();
     assert!(
         process_id.len() > 3,
         "process_id should be at least 4 digits, got {process_id}"
-    );
-    assert!(
-        start_output.exit_code.is_none(),
-        "initial exec_command should not include exit_code while session is running"
     );
 
     let send_output = outputs
@@ -2918,10 +2684,9 @@ async fn assert_write_stdin_ctrl_c_interrupts_non_tty_session(
     let interrupt_call_id = format!("uexec-non-tty-interrupt-{test_name}");
 
     let start_args = serde_json::json!({
-        "cmd": command,
-        "yield_time_ms": 250,
-        "tty": false,
-        "sandbox_permissions": "require_escalated",
+        "command": command,
+        "run_in_background": true,
+        "dangerouslyDisableSandbox": true,
     });
     let interrupt_args = serde_json::json!({
         "chars": "\u{3}",
@@ -2932,11 +2697,7 @@ async fn assert_write_stdin_ctrl_c_interrupts_non_tty_session(
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                &start_call_id,
-                "exec_command",
-                &serde_json::to_string(&start_args)?,
-            ),
+            ev_bash_call_with_args(&start_call_id, &start_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -3000,24 +2761,16 @@ async fn assert_write_stdin_ctrl_c_interrupts_non_tty_session(
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
+    let texts = collect_tool_output_texts(&bodies);
     let outputs = collect_tool_outputs(&bodies)?;
 
-    let start_output = outputs
+    let start_output = texts
         .get(&start_call_id)
-        .with_context(|| format!("missing start output for exec_command {start_call_id}"))?;
+        .with_context(|| format!("missing start output for Bash {start_call_id}"))?;
     assert_eq!(
-        start_output.process_id.as_deref(),
+        background_session_id(start_output),
         Some("1000"),
-        "exec_command should leave a running non-TTY session"
-    );
-    assert!(
-        start_output.exit_code.is_none(),
-        "initial exec_command should not include exit_code while session is running"
-    );
-    assert!(
-        start_output.output.contains("READY"),
-        "start output should include command readiness marker, got {:?}",
-        start_output.output
+        "Bash should leave a running non-TTY session: {start_output:?}"
     );
 
     let interrupt_output = outputs
@@ -3063,9 +2816,8 @@ async fn write_stdin_ctrl_c_terminates_non_tty_session_on_windows() -> Result<()
     let interrupt_call_id = "uexec-windows-interrupt";
 
     let start_args = serde_json::json!({
-        "cmd": "Start-Sleep -Seconds 30",
-        "yield_time_ms": 250,
-        "tty": false,
+        "command": "Start-Sleep -Seconds 30",
+        "run_in_background": true,
     });
     let interrupt_args = serde_json::json!({
         "chars": "\u{3}",
@@ -3076,11 +2828,7 @@ async fn write_stdin_ctrl_c_terminates_non_tty_session_on_windows() -> Result<()
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                start_call_id,
-                "exec_command",
-                &serde_json::to_string(&start_args)?,
-            ),
+            ev_bash_call_with_args(start_call_id, &start_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -3116,12 +2864,11 @@ async fn write_stdin_ctrl_c_terminates_non_tty_session_on_windows() -> Result<()
 
     let start_output = request_log
         .function_call_output_text(start_call_id)
-        .expect("missing start output for exec_command");
-    let start_output = parse_unified_exec_output(&start_output)?;
+        .expect("missing start output for Bash");
     assert_eq!(
-        start_output.process_id.as_deref(),
+        background_session_id(&start_output),
         Some("1000"),
-        "exec_command should leave a running non-TTY session"
+        "Bash should leave a running non-TTY session"
     );
     let interrupt_output = request_log
         .function_call_output_text(interrupt_call_id)
@@ -3150,9 +2897,8 @@ async fn unified_exec_emits_end_event_when_session_dies_via_stdin() -> Result<()
 
     let start_call_id = "uexec-end-on-exit-start";
     let start_args = serde_json::json!({
-        "cmd": "/bin/cat",
-        "yield_time_ms": 200,
-        "tty": true,
+        "command": "/bin/cat",
+        "interactive": true,
     });
 
     let echo_call_id = "uexec-end-on-exit-echo";
@@ -3172,11 +2918,7 @@ async fn unified_exec_emits_end_event_when_session_dies_via_stdin() -> Result<()
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                start_call_id,
-                "exec_command",
-                &serde_json::to_string(&start_args)?,
-            ),
+            ev_bash_call_with_args(start_call_id, &start_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -3207,7 +2949,7 @@ async fn unified_exec_emits_end_event_when_session_dies_via_stdin() -> Result<()
 
     submit_unified_exec_turn(&test, "end on exit", PermissionProfile::Disabled).await?;
 
-    // We expect the ExecCommandEnd event to match the initial exec_command call_id.
+    // We expect the ExecCommandEnd event to match the call id of the `Bash` call.
     let end_event = wait_for_event_match(&test.codex, |msg| match msg {
         EventMsg::ExecCommandEnd(ev) if ev.call_id == start_call_id => Some(ev.clone()),
         _ => None,
@@ -3246,14 +2988,14 @@ async fn unified_exec_keeps_long_running_session_after_turn_end() -> Result<()> 
     let call_id = "uexec-long-running";
     let command = format!("printf '%s' $$ > '{pid_path_str}' && exec sleep 3000");
     let args = json!({
-        "cmd": command,
-        "yield_time_ms": 250,
+        "command": command,
+        "run_in_background": true,
     });
 
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -3347,15 +3089,24 @@ async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
     let call_id = "uexec-long-running-interrupt";
     let command = format!("printf '%s' $$ > '{pid_path_str}' && exec sleep 3000");
     let args = json!({
-        "cmd": command,
-        "yield_time_ms": 30000,
+        "command": command,
+        "run_in_background": true,
     });
+    // The turn is interrupted while it waits for this command.
+    let blocking_call_id = "uexec-blocking-interrupt";
 
-    let responses = vec![sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-        ev_completed("resp-1"),
-    ])];
+    let responses = vec![
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_bash_call_with_args(call_id, &args),
+            ev_completed("resp-1"),
+        ]),
+        sse(vec![
+            ev_response_created("resp-2"),
+            ev_bash_call(blocking_call_id, "sleep 30"),
+            ev_completed("resp-2"),
+        ]),
+    ];
     mount_sse_sequence(&server, responses).await;
 
     let session_model = session_configured.model.clone();
@@ -3399,6 +3150,12 @@ async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
         "expected numeric pid, got {pid:?}"
     );
 
+    wait_for_event_match(&codex, |msg| match msg {
+        EventMsg::ExecCommandBegin(ev) if ev.call_id == blocking_call_id => Some(()),
+        _ => None,
+    })
+    .await;
+
     codex.submit(Op::Interrupt).await?;
     wait_for_event(&codex, |event| matches!(event, EventMsg::TurnAborted(_))).await;
 
@@ -3427,9 +3184,8 @@ async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
 
     let first_call_id = "uexec-start";
     let first_args = serde_json::json!({
-        "cmd": "/bin/cat",
-        "yield_time_ms": 200,
-        "tty": true,
+        "command": "/bin/cat",
+        "interactive": true,
     });
 
     let second_call_id = "uexec-stdin";
@@ -3442,11 +3198,7 @@ async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                first_call_id,
-                "exec_command",
-                &serde_json::to_string(&first_args)?,
-            ),
+            ev_bash_call_with_args(first_call_id, &first_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -3479,17 +3231,18 @@ async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
+    let texts = collect_tool_output_texts(&bodies);
     let outputs = collect_tool_outputs(&bodies)?;
 
-    let start_output = outputs
-        .get(first_call_id)
-        .expect("missing first unified_exec output");
-    let process_id = start_output.process_id.clone().unwrap_or_default();
+    let start_output = texts.get(first_call_id).expect("missing first Bash output");
+    let process_id = background_session_id(start_output)
+        .unwrap_or_default()
+        .to_string();
     assert!(
         !process_id.is_empty(),
-        "expected process id in first unified_exec response"
+        "expected process id in first Bash response: {start_output:?}"
     );
-    assert!(start_output.output.is_empty());
+    assert!(!start_output.contains("Output so far"), "{start_output:?}");
 
     let reuse_output = outputs
         .get(second_call_id)
@@ -3510,7 +3263,10 @@ async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unified_exec_streams_after_lagged_output() -> Result<()> {
     // TODO(anp): Remove after output fixtures use target-native commands.
-    skip_if_target_windows!(Ok(()), "requires Python/Unix PTY support in the target");
+    skip_if_target_windows!(
+        Ok(()),
+        "requires Python and POSIX heredoc support in the target"
+    );
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
 
@@ -3528,7 +3284,7 @@ for _ in range(4):
     sys.stdout.buffer.write(chunk)
     sys.stdout.flush()
 
-time.sleep(0.2)
+time.sleep(2.5)
 for _ in range(5):
     sys.stdout.write("TAIL-MARKER\n")
     sys.stdout.flush()
@@ -3539,10 +3295,10 @@ PY
 "#;
 
     let first_call_id = "uexec-lag-start";
+    // The tail is written after the call that starts the command has returned.
     let first_args = serde_json::json!({
-        "cmd": script,
-        "yield_time_ms": 25,
-        "tty": true,
+        "command": script,
+        "run_in_background": true,
     });
 
     let second_call_id = "uexec-lag-poll";
@@ -3555,11 +3311,7 @@ PY
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                first_call_id,
-                "exec_command",
-                &serde_json::to_string(&first_args)?,
-            ),
+            ev_bash_call_with_args(first_call_id, &first_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -3595,15 +3347,15 @@ PY
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
+    let texts = collect_tool_output_texts(&bodies);
     let outputs = collect_tool_outputs(&bodies)?;
 
-    let start_output = outputs
+    let start_output = texts
         .get(first_call_id)
-        .expect("missing initial unified_exec output");
-    let process_id = start_output.process_id.clone().unwrap_or_default();
+        .expect("missing initial Bash output");
     assert!(
-        !process_id.is_empty(),
-        "expected session id from initial unified_exec response"
+        background_session_id(start_output).is_some(),
+        "expected session id from initial Bash response: {start_output:?}"
     );
 
     let poll_output = outputs
@@ -3632,8 +3384,8 @@ async fn unified_exec_timeout_and_followup_poll() -> Result<()> {
 
     let first_call_id = "uexec-timeout";
     let first_args = serde_json::json!({
-        "cmd": "sleep 0.5; echo ready",
-        "yield_time_ms": 10,
+        "command": "sleep 2; echo ready",
+        "run_in_background": true,
     });
 
     let second_call_id = "uexec-poll";
@@ -3646,11 +3398,7 @@ async fn unified_exec_timeout_and_followup_poll() -> Result<()> {
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                first_call_id,
-                "exec_command",
-                &serde_json::to_string(&first_args)?,
-            ),
+            ev_bash_call_with_args(first_call_id, &first_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -3685,11 +3433,15 @@ async fn unified_exec_timeout_and_followup_poll() -> Result<()> {
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
+    let texts = collect_tool_output_texts(&bodies);
     let outputs = collect_tool_outputs(&bodies)?;
 
-    let first_output = outputs.get(first_call_id).expect("missing timeout output");
-    assert!(first_output.process_id.is_some());
-    assert!(first_output.output.is_empty());
+    let first_output = texts.get(first_call_id).expect("missing timeout output");
+    assert!(
+        background_session_id(first_output).is_some(),
+        "{first_output:?}"
+    );
+    assert!(!first_output.contains("ready"), "{first_output:?}");
 
     let poll_output = outputs.get(second_call_id).expect("missing poll output");
     let output_text = poll_output.output.as_str();
@@ -3721,15 +3473,15 @@ shell_tool = true
     let late_marker = test.config.cwd.join("one-shot-late-marker");
     let call_id = "managed-one-shot";
     let args = json!({
-        "cmd": "sleep 1; printf late > one-shot-late-marker",
-        "timeout_ms": 10,
+        "command": "sleep 1; printf late > one-shot-late-marker",
+        "timeout": 10,
     });
     let request_log = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+                ev_bash_call_with_args(call_id, &args),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -3746,16 +3498,16 @@ shell_tool = true
     })
     .await;
 
-    let outputs = collect_tool_outputs(
+    let outputs = collect_tool_output_texts(
         &request_log
             .requests()
             .iter()
             .map(core_test_support::responses::ResponsesRequest::body_json)
             .collect::<Vec<_>>(),
-    )?;
+    );
     let output = outputs.get(call_id).expect("missing one-shot output");
-    assert_eq!(output.process_id, None);
-    assert_eq!(output.exit_code, Some(124));
+    // The command is stopped at its timeout and leaves no session behind.
+    assert_eq!(output, "Command timed out after 0s");
 
     tokio::time::sleep(Duration::from_millis(1_100)).await;
     assert!(
@@ -3791,14 +3543,14 @@ shell_tool = true
     );
     let call_id = "managed-one-shot-interrupt";
     let args = json!({
-        "cmd": command,
-        "timeout_ms": 30_000,
+        "command": command,
+        "timeout": 30_000,
     });
     mount_sse_sequence(
         &server,
         vec![sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-1"),
         ])],
     )
@@ -3861,16 +3613,10 @@ PY
     );
 
     let call_id = "uexec-large-output";
-    let args = serde_json::json!({
-        "cmd": script,
-        "max_output_tokens": 100,
-        "yield_time_ms": 3_000,
-    });
-
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, &script),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -3906,20 +3652,17 @@ PY
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_tool_output_texts(&bodies);
     let large_output = outputs.get(call_id).expect("missing large output summary");
 
-    let output_text = large_output.output.replace("\r\n", "\n");
+    let output_text = large_output.replace("\r\n", "\n");
     assert!(output_text.starts_with(&format!(
         "Warning: truncated output (original token count: {expected_original_token_count})\n"
     )));
     assert_regex_match(r"\.\.\. \d+ bytes omitted \.\.\.", &output_text);
     assert!(output_text.contains("HEAD\n"));
-    assert!(output_text.contains("TAIL\n"));
-    assert_eq!(
-        large_output.original_token_count,
-        Some(expected_original_token_count)
-    );
+    // The result ends where the output does, without the line end.
+    assert!(output_text.ends_with("\nTAIL"));
 
     Ok(())
 }
@@ -3941,15 +3684,10 @@ async fn unified_exec_runs_under_sandbox() -> Result<()> {
     } = builder.build(&server).await?;
 
     let call_id = "uexec";
-    let args = serde_json::json!({
-        "cmd": "echo 'hello'",
-        "yield_time_ms": 500,
-    });
-
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, "echo 'hello'"),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -3997,10 +3735,10 @@ async fn unified_exec_runs_under_sandbox() -> Result<()> {
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_tool_output_texts(&bodies);
     let output = outputs.get(call_id).expect("missing output");
 
-    assert_regex_match("hello[\r\n]+", &output.output);
+    assert_eq!(output, "hello");
 
     Ok(())
 }
@@ -4058,15 +3796,10 @@ async fn unified_exec_enforces_glob_deny_read_policy() -> Result<()> {
     let cmd = format!(
         "read_status=0; cat {denied_path:?} || read_status=$?; cat {allowed_path:?}; exit $read_status"
     );
-    let args = serde_json::json!({
-        "cmd": cmd,
-        "yield_time_ms": 5_000,
-    });
-
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, &cmd),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -4113,28 +3846,28 @@ async fn unified_exec_enforces_glob_deny_read_policy() -> Result<()> {
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_tool_output_texts(&bodies);
     let output = outputs.get(call_id).expect("missing output");
 
     assert!(
-        output.exit_code.is_some_and(|code| code != 0),
+        bash_exit_code(output).is_some_and(|code| code != 0),
         "glob deny-read should surface a non-zero exit code: {output:?}"
     );
     assert!(
-        output.output.contains(allowed),
-        "expected allowed file contents in unified exec output: {output:?}"
+        output.contains(allowed),
+        "expected allowed file contents in Bash output: {output:?}"
     );
     assert!(
-        !output.output.contains(secret),
-        "denied file contents leaked into unified exec output: {output:?}"
+        !output.contains(secret),
+        "denied file contents leaked into Bash output: {output:?}"
     );
-    let output_lower = output.output.to_lowercase();
+    let output_lower = output.to_lowercase();
     let has_denial = output_lower.contains("permission denied")
         || output_lower.contains("operation not permitted")
         || output_lower.contains("read-only file system");
     assert!(
         has_denial,
-        "expected sandbox denial details in unified exec output: {output:?}"
+        "expected sandbox denial details in Bash output: {output:?}"
     );
 
     Ok(())
@@ -4165,9 +3898,8 @@ async fn unified_exec_python_prompt_under_seatbelt() -> Result<()> {
 
     let startup_call_id = "uexec-python-seatbelt";
     let startup_args = serde_json::json!({
-        "cmd": format!("{} -i", python.display()),
-        "yield_time_ms": 1_500,
-        "tty": true,
+        "command": format!("{} -i", python.display()),
+        "interactive": true,
     });
 
     let exit_call_id = "uexec-python-exit";
@@ -4180,11 +3912,7 @@ async fn unified_exec_python_prompt_under_seatbelt() -> Result<()> {
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
-                startup_call_id,
-                "exec_command",
-                &serde_json::to_string(&startup_args)?,
-            ),
+            ev_bash_call_with_args(startup_call_id, &startup_args),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -4242,12 +3970,13 @@ async fn unified_exec_python_prompt_under_seatbelt() -> Result<()> {
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
+    let texts = collect_tool_output_texts(&bodies);
     let outputs = collect_tool_outputs(&bodies)?;
-    let startup_output = outputs
+    let startup_output = texts
         .get(startup_call_id)
         .expect("missing python startup output");
 
-    let output_text = startup_output.output.replace("\r\n", "\n");
+    let output_text = startup_output.replace("\r\n", "\n");
     // This assert that we are in a TTY.
     assert!(
         output_text.contains(">>>"),
@@ -4255,7 +3984,7 @@ async fn unified_exec_python_prompt_under_seatbelt() -> Result<()> {
     );
 
     assert_eq!(
-        startup_output.process_id.as_deref(),
+        background_session_id(startup_output),
         Some("1000"),
         "python session should stay alive for follow-up input"
     );
@@ -4289,14 +4018,10 @@ async fn unified_exec_runs_on_all_platforms() -> Result<()> {
     let test = builder.build_with_auto_env(&server).await?;
 
     let call_id = "uexec";
-    let args = serde_json::json!({
-        "cmd": "echo 'hello crossplat'",
-    });
-
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, "echo 'hello crossplat'"),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -4328,11 +4053,11 @@ async fn unified_exec_runs_on_all_platforms() -> Result<()> {
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
-    let outputs = collect_tool_outputs(&bodies)?;
+    let outputs = collect_tool_output_texts(&bodies);
     let output = outputs.get(call_id).expect("missing output");
 
     // TODO: Weaker match because windows produces control characters
-    assert_regex_match(".*hello crossplat.*", &output.output);
+    assert_regex_match(".*hello crossplat.*", output);
 
     Ok(())
 }
@@ -4346,11 +4071,10 @@ async fn write_stdin_calls_run_in_parallel_across_sessions() -> Result<()> {
     let mut builder = test_codex().with_model("gpt-5.4");
     let test = builder.build_with_auto_env(&server).await?;
 
-    let start_args = serde_json::to_string(&json!({
-        "cmd": "bash --noprofile --norc",
-        "tty": true,
-        "yield_time_ms": 250,
-    }))?;
+    let start_args = json!({
+        "command": "bash --noprofile --norc",
+        "interactive": true,
+    });
     let cross_session_a = serde_json::to_string(&json!({
         "session_id": 1000,
         "chars": ": > .write-stdin-a; while [ ! -e .write-stdin-b ]; do sleep 0.01; done; printf 'alpha-%s\\n' ready; exit\n",
@@ -4366,8 +4090,8 @@ async fn write_stdin_calls_run_in_parallel_across_sessions() -> Result<()> {
         vec![
             sse(vec![
                 ev_response_created("resp-start-1"),
-                ev_function_call("start-a", "exec_command", &start_args),
-                ev_function_call("start-b", "exec_command", &start_args),
+                ev_bash_call_with_args("start-a", &start_args),
+                ev_bash_call_with_args("start-b", &start_args),
                 ev_completed("resp-start-1"),
             ]),
             sse(vec![
@@ -4406,12 +4130,12 @@ async fn write_stdin_calls_run_in_parallel_across_sessions() -> Result<()> {
 fn assert_command(command: &[String], expected_args: &str, expected_cmd: &str) {
     assert_eq!(command.len(), 3);
     let shell_path = &command[0];
+    // `Bash` runs the command in the session's shell.
     assert!(
-        shell_path == "/bin/bash"
-            || shell_path == "/usr/bin/bash"
-            || shell_path == "/usr/local/bin/bash"
-            || shell_path.ends_with("/bash"),
-        "unexpected bash path: {shell_path}"
+        ["/bash", "/zsh", "/sh"]
+            .iter()
+            .any(|shell| shell_path.ends_with(shell)),
+        "unexpected shell path: {shell_path}"
     );
     assert_eq!(command[1], expected_args);
     assert_eq!(command[2], expected_cmd);

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises client attachment, approval routing, and cleanup across thread creation.
 
 use codex_app_server_protocol::TurnStartResponse;
@@ -246,12 +251,17 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
                 gate: Some(spawn_gate),
                 body: responses::sse(vec![
                     responses::ev_response_created("spawn"),
-                    responses::ev_function_call_with_namespace(
+                    // In the background `Agent` returns once the child has started, so
+                    // the parent's next request does not wait for the child.
+                    responses::ev_claude_tool_call(
                         "spawn",
-                        "collaboration",
-                        "spawn_agent",
-                        &json!({"task_name": "child", "message": "Reply done", "fork_turns": "none"})
-                            .to_string(),
+                        "Agent",
+                        &json!({
+                            "description": "reply done",
+                            "prompt": "Reply done",
+                            "name": "child",
+                            "run_in_background": true,
+                        }),
                     ),
                 ]),
             },
@@ -522,12 +532,15 @@ async fn child_human_approval_survives_attachment_and_rejects_unrelated_clients(
                 gate: None,
                 body: responses::sse(vec![
                     responses::ev_response_created("spawn"),
-                    responses::ev_function_call_with_namespace(
+                    responses::ev_claude_tool_call(
                         "spawn",
-                        "collaboration",
-                        "spawn_agent",
-                        &json!({"task_name": "child", "message": "Run echo", "fork_turns": "none"})
-                            .to_string(),
+                        "Agent",
+                        &json!({
+                            "description": "run echo",
+                            "prompt": "Run echo",
+                            "name": "child",
+                            "run_in_background": true,
+                        }),
                     ),
                 ]),
             },
@@ -540,11 +553,7 @@ async fn child_human_approval_survives_attachment_and_rejects_unrelated_clients(
             gate: None,
             body: responses::sse(vec![
                 responses::ev_response_created("command"),
-                responses::ev_function_call(
-                    "child-command",
-                    "exec_command",
-                    &json!({"cmd": "echo human-approved"}).to_string(),
-                ),
+                responses::ev_bash_call("child-command", "echo human-approved"),
                 responses::ev_completed("command"),
             ]),
         }],

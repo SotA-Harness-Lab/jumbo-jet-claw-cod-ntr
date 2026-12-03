@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 #![allow(clippy::expect_used)]
 
 mod analytics_server;
@@ -37,7 +42,6 @@ pub use mock_model_server::create_mock_responses_server_sequence;
 pub use mock_model_server::create_mock_responses_server_sequence_unchecked;
 pub use models_cache::write_models_cache;
 pub use models_cache::write_models_cache_with_models;
-pub use responses::create_apply_patch_sse_response;
 pub use responses::create_command_execution_sse_response;
 pub use responses::create_escalated_command_execution_sse_response;
 pub use responses::create_exec_command_sse_response;
@@ -55,6 +59,7 @@ pub use rollout::rollout_path;
 use serde::de::DeserializeOwned;
 pub use test_app_server::DEFAULT_APP_SERVER_TEST_ARGS;
 pub use test_app_server::DEFAULT_CLIENT_NAME;
+pub use test_app_server::MOD_CONFIG_FILE;
 pub use test_app_server::TestAppServer;
 pub use test_app_server::TestAppServerBuilder;
 

@@ -32,7 +32,6 @@ use serde_json::json;
 use super::PermissionInput;
 use super::check_permission;
 use super::delegated;
-use super::failed;
 use super::output::ClaudeToolOutput;
 use super::parse_claude_arguments;
 use super::rejected;
@@ -128,9 +127,32 @@ impl ToolExecutor<ToolInvocation> for WebSearchHandler {
 }
 
 impl CoreToolRuntime for WebSearchHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolInvocation, FunctionCallError> {
+        super::with_validated_hook_input(None, invocation, updated_input, |arguments| {
+            checked(super::claude_input(WEB_SEARCH, arguments)?)
+        })
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
+}
+
+/// The input of a call, checked as Claude Code checks it.
+fn checked(args: WebSearchArgs) -> Result<WebSearchArgs, FunctionCallError> {
+    web_search::validate(
+        &args.query,
+        args.allowed_domains.as_deref(),
+        args.blocked_domains.as_deref(),
+    )
+    .map_err(|message| rejected(&message))?;
+    Ok(args)
 }
 
 impl WebSearchHandler {
@@ -139,11 +161,9 @@ impl WebSearchHandler {
         invocation: ToolInvocation,
     ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
         let start = Instant::now();
-        let args: WebSearchArgs = parse_claude_arguments(WEB_SEARCH, &invocation)?;
+        let args = checked(parse_claude_arguments(WEB_SEARCH, &invocation)?)?;
         let allowed = args.allowed_domains.as_deref();
         let blocked = args.blocked_domains.as_deref();
-        web_search::validate(&args.query, allowed, blocked)
-            .map_err(|message| rejected(&message))?;
         let _permission = check_permission(&invocation, WEB_SEARCH, PermissionInput::Tool).await?;
         // Past the session's cap the search is not run, and the model is told to go on.
         let cap = web_search::max_searches_per_session(&crate::claude_env::claude_env_lookup(
@@ -180,7 +200,16 @@ impl WebSearchHandler {
             _ => (String::new(), None),
         };
         if success == Some(false) {
-            return Err(failed(text));
+            // A failed search may still carry text from outside (a remote server's error
+            // body), so the result is marked as such, as a successful one is.
+            let tool_response = json!({
+                "query": args.query,
+                "results": [text],
+                "durationSeconds": start.elapsed().as_secs_f64(),
+            });
+            return Ok(boxed_tool_output(
+                ClaudeToolOutput::error(text, tool_response).with_external_context(),
+            ));
         }
 
         let tool_response = json!({

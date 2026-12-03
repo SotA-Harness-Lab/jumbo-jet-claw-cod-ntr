@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use assert_matches::assert_matches;
 use codex_agent_graph_store::AgentGraphStore;
@@ -50,16 +55,14 @@ use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::assert_parent_turn;
 use core_test_support::responses::assert_root_turn;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
-use core_test_support::responses::ev_tool_search_call;
 use core_test_support::responses::mount_response_once_match;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::mount_sse_sequence;
-use core_test_support::responses::namespace_child_tool;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
@@ -174,27 +177,36 @@ fn log_field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
         .map(|value| value.trim_matches('"'))
 }
 
-fn tool_parameter_description(tool: &Value, parameter_name: &str) -> Option<String> {
-    tool.get("parameters")
-        .and_then(|parameters| parameters.get("properties"))
-        .and_then(|properties| properties.get(parameter_name))
-        .and_then(|parameter| parameter.get("description"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
+/// The arguments of an `Agent` call that starts an agent in the background: the call returns
+/// once the agent has started, and the parent's turn goes on while the agent works.
+fn background_agent_args(description: &str, prompt: &str) -> Value {
+    json!({
+        "description": description,
+        "prompt": prompt,
+        "run_in_background": true,
+    })
 }
 
-fn role_block(description: &str, role_name: &str) -> Option<String> {
-    let role_header = format!("{role_name}: {{");
-    let mut lines = description.lines().skip_while(|line| *line != role_header);
-    let first_line = lines.next()?;
-    let mut block = vec![first_line];
-    for line in lines {
-        if line.ends_with(": {") {
-            break;
-        }
-        block.push(line);
+/// The arguments of a background `Agent` call that gives the agent the task name `name` and,
+/// with `fork`, starts it as a fork of the caller, with the caller's whole history.
+fn named_agent_args(name: &str, prompt: &str, fork: bool) -> Value {
+    let mut args = background_agent_args(name, prompt);
+    args["name"] = json!(name);
+    if fork {
+        args["subagent_type"] = json!("fork");
     }
-    Some(block.join("\n"))
+    args
+}
+
+/// The description of the `Agent` tool a request offers the model.
+fn agent_tool_description(request: &ResponsesRequest) -> Option<String> {
+    request.body_json()["tools"]
+        .as_array()?
+        .iter()
+        .find(|tool| tool["name"] == "Agent")?
+        .get("description")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 fn write_home_skill(codex_home: &Path, dir: &str, name: &str, description: &str) -> Result<()> {
@@ -381,20 +393,14 @@ async fn wait_for_hook_log(
     }
 }
 
-async fn wait_for_spawned_thread_id(test: &TestCodex) -> Result<String> {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let ids = test.thread_manager.list_thread_ids().await;
-        if let Some(spawned_id) = ids
-            .iter()
-            .find(|id| **id != test.session_configured.thread_id)
-        {
-            return Ok(spawned_id.to_string());
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("timed out waiting for spawned thread id");
-        }
-        sleep(Duration::from_millis(10)).await;
+/// The next thread the manager creates. A multi-agent v1 agent started in the background is
+/// closed once it has finished, so the thread list may not hold it any more.
+async fn wait_for_spawned_thread_id(
+    created_threads: &mut tokio::sync::broadcast::Receiver<ThreadId>,
+) -> Result<ThreadId> {
+    match timeout(Duration::from_secs(10), created_threads.recv()).await {
+        Ok(thread_id) => Ok(thread_id?),
+        Err(_) => anyhow::bail!("timed out waiting for spawned thread id"),
     }
 }
 
@@ -437,24 +443,24 @@ async fn wait_for_request_with_model(
 async fn setup_turn_one_with_spawned_child(
     server: &MockServer,
     child_response_delay: Option<Duration>,
-) -> Result<(TestCodex, String)> {
-    let (test, spawned_id, _child_request_log) = setup_turn_one_with_custom_spawned_child(
+) -> Result<TestCodex> {
+    let (test, _spawned_thread, _child_request_log) = setup_turn_one_with_custom_spawned_child(
         server,
-        json!({
-            "message": CHILD_PROMPT,
-        }),
+        background_agent_args("child", CHILD_PROMPT),
         child_response_delay,
         /*wait_for_parent_notification*/ true,
         INHERITED_REASONING_EFFORT,
         |builder| builder,
     )
     .await?;
-    Ok((test, spawned_id))
+    Ok(test)
 }
 
+/// Runs a turn whose model starts an agent with `agent_args`, the arguments of an `Agent`
+/// call. Returns the agent's thread when it is still open once the manager has created it.
 async fn setup_turn_one_with_custom_spawned_child(
     server: &MockServer,
-    spawn_args: serde_json::Value,
+    agent_args: serde_json::Value,
     child_response_delay: Option<Duration>,
     wait_for_parent_notification: bool,
     turn_reasoning_effort: ReasoningEffort,
@@ -463,22 +469,15 @@ async fn setup_turn_one_with_custom_spawned_child(
     ) -> core_test_support::test_codex::TestCodexBuilder,
 ) -> Result<(
     TestCodex,
-    String,
+    Option<Arc<codex_core::CodexThread>>,
     core_test_support::responses::ResponseMock,
 )> {
-    let spawn_args = serde_json::to_string(&spawn_args)?;
-
     mount_sse_once_match(
         server,
         |req: &wiremock::Request| body_contains(req, TURN_1_PROMPT),
         sse(vec![
             ev_response_created("resp-turn1-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                MULTI_AGENT_V1_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &agent_args),
             ev_completed("resp-turn1-1"),
         ]),
     )
@@ -530,6 +529,7 @@ async fn setup_turn_one_with_custom_spawned_child(
         config.model_reasoning_effort = Some(configured_reasoning_effort);
     }));
     let test = builder.build_with_auto_env(server).await?;
+    let mut created_threads = test.thread_manager.subscribe_thread_created();
     test.codex
         .start_or_steer_turn(
             TurnInputRequest::user_input(vec![UserInput::Text {
@@ -542,6 +542,9 @@ async fn setup_turn_one_with_custom_spawned_child(
             }),
         )
         .await?;
+    // The agent's thread is taken while the agent works: it is closed once it has finished.
+    let spawned_id = wait_for_spawned_thread_id(&mut created_threads).await?;
+    let spawned_thread = test.thread_manager.get_thread(spawned_id).await.ok();
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
@@ -568,34 +571,31 @@ async fn setup_turn_one_with_custom_spawned_child(
             sleep(Duration::from_millis(10)).await;
         }
     }
-    let spawned_id = wait_for_spawned_thread_id(&test).await?;
 
-    Ok((test, spawned_id, child_request_log))
+    Ok((test, spawned_thread, child_request_log))
 }
 
+/// Starts an agent with `agent_args` and returns its settings. The agent's model request is
+/// answered late, so that its thread is still open when the settings are read.
 async fn spawn_child_and_capture_snapshot(
     server: &MockServer,
-    spawn_args: serde_json::Value,
+    agent_args: serde_json::Value,
     configure_test: impl FnOnce(
         core_test_support::test_codex::TestCodexBuilder,
     ) -> core_test_support::test_codex::TestCodexBuilder,
 ) -> Result<ThreadConfigSnapshot> {
-    let (test, spawned_id, _child_request_log) = setup_turn_one_with_custom_spawned_child(
+    let (_test, spawned_thread, _child_request_log) = setup_turn_one_with_custom_spawned_child(
         server,
-        spawn_args,
-        /*child_response_delay*/ None,
+        agent_args,
+        /*child_response_delay*/ Some(Duration::from_secs(1)),
         /*wait_for_parent_notification*/ false,
         INHERITED_REASONING_EFFORT,
         configure_test,
     )
     .await?;
-    let thread_id = ThreadId::from_string(&spawned_id)?;
-    Ok(test
-        .thread_manager
-        .get_thread(thread_id)
-        .await?
-        .config_snapshot()
-        .await)
+    let spawned_thread = spawned_thread
+        .ok_or_else(|| anyhow::anyhow!("spawned thread closed before its settings were read"))?;
+    Ok(spawned_thread.config_snapshot().await)
 }
 
 #[test_case(
@@ -616,9 +616,9 @@ async fn spawned_agent_uses_multi_agent_reasoning_effort_for_requests(
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let (_test, _spawned_id, child_request_log) = setup_turn_one_with_custom_spawned_child(
+    let (_test, _spawned_thread, child_request_log) = setup_turn_one_with_custom_spawned_child(
         &server,
-        json!({ "message": CHILD_PROMPT }),
+        background_agent_args("child", CHILD_PROMPT),
         /*child_response_delay*/ None,
         /*wait_for_parent_notification*/ false,
         selected_reasoning_effort,
@@ -648,14 +648,14 @@ async fn subagent_start_replaces_session_start_and_injects_context(
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let agent_type = (!fork_context).then_some("worker");
-    let expected_agent_type = agent_type.unwrap_or("default");
-    let spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_PROMPT,
-        "task_name": "child",
-        "agent_type": agent_type,
-        "fork_context": fork_context,
-    }))?;
+    // A fork takes no role: hooks see it as the default agent type.
+    let (subagent_type, expected_agent_type) = if fork_context {
+        ("fork", "default")
+    } else {
+        ("worker", "worker")
+    };
+    let mut spawn_args = background_agent_args("child", CHILD_PROMPT);
+    spawn_args["subagent_type"] = json!(subagent_type);
 
     mount_sse_once_match(
         &server,
@@ -664,12 +664,7 @@ async fn subagent_start_replaces_session_start_and_injects_context(
         },
         sse(vec![
             ev_response_created("resp-turn1-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                MULTI_AGENT_V1_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed("resp-turn1-1"),
         ]),
     )
@@ -718,8 +713,12 @@ async fn subagent_start_replaces_session_start_and_injects_context(
         // Command hooks run on the host and require a host-native working directory.
         .build(&server)
         .await?;
+    let mut created_threads = test.thread_manager.subscribe_thread_created();
 
     test.submit_turn(TURN_1_PROMPT).await?;
+    let spawned_id = wait_for_spawned_thread_id(&mut created_threads)
+        .await?
+        .to_string();
     let _ = wait_for_requests(&child_request_log).await?;
 
     let start_inputs = wait_for_hook_log(
@@ -733,7 +732,6 @@ async fn subagent_start_replaces_session_start_and_injects_context(
         start_inputs[0]["agent_type"].as_str(),
         Some(expected_agent_type)
     );
-    let spawned_id = wait_for_spawned_thread_id(&test).await?;
     assert_eq!(
         start_inputs[0]["agent_id"].as_str(),
         Some(spawned_id.as_str())
@@ -786,23 +784,15 @@ async fn subagent_stop_replaces_stop_and_skips_internal_subagents() -> Result<()
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_PROMPT,
-        "task_name": "child",
-        "agent_type": "worker",
-    }))?;
+    let mut spawn_args = background_agent_args("child", CHILD_PROMPT);
+    spawn_args["subagent_type"] = json!("worker");
 
     mount_sse_once_match(
         &server,
         |req: &wiremock::Request| body_contains(req, TURN_1_PROMPT),
         sse(vec![
             ev_response_created("resp-turn1-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                MULTI_AGENT_V1_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed("resp-turn1-1"),
         ]),
     )
@@ -982,8 +972,7 @@ async fn subagent_notification_is_included_without_wait() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let (test, _spawned_id) =
-        setup_turn_one_with_spawned_child(&server, /*child_response_delay*/ None).await?;
+    let test = setup_turn_one_with_spawned_child(&server, /*child_response_delay*/ None).await?;
 
     let turn2 = mount_sse_once_match(
         &server,
@@ -1028,20 +1017,15 @@ async fn spawned_child_receives_forked_parent_context(
     )
     .await;
 
-    let spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_PROMPT,
-        "fork_context": true,
-    }))?;
     let spawn_turn = mount_sse_once_match(
         &server,
         |req: &wiremock::Request| body_contains(req, TURN_1_PROMPT),
         sse(vec![
             ev_response_created("resp-turn1-1"),
-            ev_function_call_with_namespace(
+            ev_claude_tool_call(
                 SPAWN_CALL_ID,
-                MULTI_AGENT_V1_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
+                "Agent",
+                &named_agent_args("child", CHILD_PROMPT, /*fork*/ true),
             ),
             ev_completed("resp-turn1-1"),
         ]),
@@ -1140,14 +1124,22 @@ async fn spawned_child_receives_forked_parent_context(
         })
         .await?;
     assert!(serde_json::to_string(&persisted.items)?.contains(TURN_0_FORK_PROMPT));
-    let child_thread = test.thread_manager.get_thread(child_thread_id).await?;
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !matches!(child_thread.agent_status().await, AgentStatus::Completed(_)) {
-            sleep(Duration::from_millis(10)).await;
+    // A background agent is closed once it has finished and its parent has been told;
+    // `resume_agent` opens it again for `send_input`.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while test
+        .thread_manager
+        .get_thread(child_thread_id)
+        .await
+        .is_ok()
+    {
+        if Instant::now() >= deadline {
+            anyhow::bail!("timed out waiting for the finished child to be closed");
         }
-    })
-    .await?;
-    let args = serde_json::to_string(&json!({
+        sleep(Duration::from_millis(10)).await;
+    }
+    let resume_args = serde_json::to_string(&json!({ "id": child_thread_id.to_string() }))?;
+    let send_input_args = serde_json::to_string(&json!({
         "target": child_thread_id.to_string(),
         "message": "legacy child follow-up",
     }))?;
@@ -1155,20 +1147,32 @@ async fn spawned_child_receives_forked_parent_context(
         &server,
         |request: &wiremock::Request| body_contains(request, "reuse the legacy child"),
         sse(vec![
-            ev_response_created("resp-legacy-reuse"),
+            ev_response_created("resp-legacy-resume"),
             ev_function_call_with_namespace(
-                "legacy-reuse-call",
+                "legacy-resume-call",
                 MULTI_AGENT_V1_NAMESPACE,
-                "send_input",
-                &args,
+                "resume_agent",
+                &resume_args,
             ),
-            ev_completed("resp-legacy-reuse"),
+            ev_completed("resp-legacy-resume"),
         ]),
     )
     .await;
+    // The parent's request with the result of `resume_agent` comes first; the child's
+    // request and the parent's last one follow in either order.
     let followup = mount_sse_sequence(
         &server,
         vec![
+            sse(vec![
+                ev_response_created("resp-legacy-reuse"),
+                ev_function_call_with_namespace(
+                    "legacy-reuse-call",
+                    MULTI_AGENT_V1_NAMESPACE,
+                    "send_input",
+                    &send_input_args,
+                ),
+                ev_completed("resp-legacy-reuse"),
+            ]),
             sse(vec![ev_completed("resp-legacy-child-reuse")]),
             sse(vec![ev_completed("resp-legacy-reuse-complete")]),
         ],
@@ -1177,15 +1181,25 @@ async fn spawned_child_receives_forked_parent_context(
 
     submit_turn_with_trigger(&test, "reuse the legacy child", "automation_cron_scheduled").await?;
     let followup_parent_body = parent.single_request().body_json();
-    let reused_child_body = wait_for_request_with_model(&followup, REQUESTED_MODEL)
-        .await?
-        .body_json();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let reused_child_body = loop {
+        if let Some(body) = followup
+            .requests()
+            .iter()
+            .map(ResponsesRequest::body_json)
+            .find(|body| body["client_metadata"]["thread_id"] == json!(child_thread_id))
+        {
+            break body;
+        }
+        if Instant::now() >= deadline {
+            anyhow::bail!("timed out waiting for the reused child's request");
+        }
+        sleep(Duration::from_millis(10)).await;
+    };
     let followup_parent_turn_id = followup_parent_body["client_metadata"]["turn_id"]
         .as_str()
         .expect("legacy follow-up parent turn id");
     assert_ne!(followup_parent_turn_id, original_parent_turn_id);
-    let metadata = &reused_child_body["client_metadata"];
-    assert_eq!(metadata["thread_id"], json!(child_thread_id));
     assert_parent_turn(&followup_parent_body, /*expected*/ None)?;
     assert_parent_turn(&reused_child_body, Some(followup_parent_turn_id))?;
     assert_root_turn(&followup_parent_body, Some(followup_parent_turn_id))?;
@@ -1250,16 +1264,12 @@ async fn grandchild_full_fork_preserves_context_baseline(
     const PRELUDE_CALL: &str = "context-baseline-prelude-call";
 
     let server = start_mock_server().await;
-    let (parent_fork_turns, compact_parent) = match parent_context {
-        GrandchildParentContext::FullHistory => ("all", false),
-        GrandchildParentContext::NoHistory => ("none", false),
-        GrandchildParentContext::Compacted => ("all", true),
+    let (fork_parent, compact_parent) = match parent_context {
+        GrandchildParentContext::FullHistory => (true, false),
+        GrandchildParentContext::NoHistory => (false, false),
+        GrandchildParentContext::Compacted => (true, true),
     };
-    let root_spawn_args = serde_json::to_string(&json!({
-        "task_name": "child",
-        "message": CHILD_TASK,
-        "fork_turns": parent_fork_turns,
-    }))?;
+    let root_spawn_args = named_agent_args("child", CHILD_TASK, fork_parent);
     let root_log = mount_sse_once_match(
         &server,
         |req: &wiremock::Request| {
@@ -1270,21 +1280,12 @@ async fn grandchild_full_fork_preserves_context_baseline(
         },
         sse(vec![
             ev_response_created("baseline-root"),
-            ev_function_call_with_namespace(
-                ROOT_CALL,
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &root_spawn_args,
-            ),
+            ev_claude_tool_call(ROOT_CALL, "Agent", &root_spawn_args),
             ev_completed("baseline-root"),
         ]),
     )
     .await;
-    let child_spawn_args = serde_json::to_string(&json!({
-        "task_name": "grandchild",
-        "message": GRANDCHILD_TASK,
-        "fork_turns": "all",
-    }))?;
+    let child_spawn_args = named_agent_args("grandchild", GRANDCHILD_TASK, /*fork*/ true);
     if compact_parent {
         mount_sse_once_match(
             &server,
@@ -1296,10 +1297,14 @@ async fn grandchild_full_fork_preserves_context_baseline(
             },
             sse(vec![
                 ev_response_created("baseline-prelude"),
-                ev_function_call(
+                ev_claude_tool_call(
                     PRELUDE_CALL,
-                    "update_plan",
-                    r#"{"plan":[{"step":"Check inherited context","status":"in_progress"}]}"#,
+                    "TodoWrite",
+                    &json!({ "todos": [{
+                        "content": "Check inherited context",
+                        "status": "in_progress",
+                        "activeForm": "Checking inherited context",
+                    }] }),
                 ),
                 ev_completed_with_tokens("baseline-prelude", /*total_tokens*/ 250_000),
             ]),
@@ -1333,12 +1338,7 @@ async fn grandchild_full_fork_preserves_context_baseline(
         },
         sse(vec![
             ev_response_created("baseline-child"),
-            ev_function_call_with_namespace(
-                CHILD_CALL,
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &child_spawn_args,
-            ),
+            ev_claude_tool_call(CHILD_CALL, "Agent", &child_spawn_args),
             ev_completed("baseline-child"),
         ]),
     )
@@ -1491,17 +1491,13 @@ async fn grandchild_full_fork_preserves_context_baseline(
 #[derive(Clone, Copy)]
 enum FullHistoryV2ModelSelection {
     ConfiguredDefault,
-    ExplicitOverride(&'static str),
     WorldStateIdentity,
     CurrentTimeReminders,
     MultiAgentModeInstructions,
     MultiAgentModeTransitions,
 }
 
-#[test_case(FullHistoryV2ModelSelection::ConfiguredDefault; "configured default with omitted fork_turns")]
-#[test_case(FullHistoryV2ModelSelection::ExplicitOverride("all"); "explicit override with fork_turns all")]
-#[test_case(FullHistoryV2ModelSelection::ExplicitOverride("1"); "legacy one turn forks full history with explicit override")]
-#[test_case(FullHistoryV2ModelSelection::ExplicitOverride("3"); "legacy three turns forks full history with explicit override")]
+#[test_case(FullHistoryV2ModelSelection::ConfiguredDefault; "configured default")]
 #[test_case(FullHistoryV2ModelSelection::WorldStateIdentity; "world state appends context window when agent identity changes")]
 #[test_case(FullHistoryV2ModelSelection::CurrentTimeReminders; "full fork appends current-time reminders after inherited notices")]
 #[test_case(FullHistoryV2ModelSelection::MultiAgentModeInstructions; "full fork appends child multi-agent mode instructions")]
@@ -1523,32 +1519,11 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
         ]),
     )
     .await;
-    let (spawn_args, expected_model, expected_reasoning_effort) = match selection {
-        FullHistoryV2ModelSelection::ConfiguredDefault
-        | FullHistoryV2ModelSelection::WorldStateIdentity
-        | FullHistoryV2ModelSelection::CurrentTimeReminders
-        | FullHistoryV2ModelSelection::MultiAgentModeInstructions
-        | FullHistoryV2ModelSelection::MultiAgentModeTransitions => (
-            json!({
-                "message": CHILD_PROMPT,
-                "task_name": "worker",
-            }),
-            V2_DEFAULT_MODEL,
-            V2_DEFAULT_REASONING_EFFORT,
-        ),
-        FullHistoryV2ModelSelection::ExplicitOverride(fork_turns) => (
-            json!({
-                "message": CHILD_PROMPT,
-                "task_name": "worker",
-                "fork_turns": fork_turns,
-                "model": V2_REQUESTED_MODEL,
-                "reasoning_effort": V2_REQUESTED_REASONING_EFFORT,
-            }),
-            V2_REQUESTED_MODEL,
-            V2_REQUESTED_REASONING_EFFORT,
-        ),
-    };
-    let spawn_args = serde_json::to_string(&spawn_args)?;
+    // A fork takes the configured subagent defaults: `Agent` passes on neither a model nor
+    // an effort for one.
+    let spawn_args = named_agent_args("worker", CHILD_PROMPT, /*fork*/ true);
+    let (expected_model, expected_reasoning_effort) =
+        (V2_DEFAULT_MODEL, V2_DEFAULT_REASONING_EFFORT);
     let mode_transition_turns = if matches!(
         selection,
         FullHistoryV2ModelSelection::MultiAgentModeTransitions
@@ -1583,12 +1558,7 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
         |req: &wiremock::Request| body_contains(req, TURN_1_PROMPT),
         sse(vec![
             ev_response_created("resp-turn1-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed("resp-turn1-1"),
         ]),
     )
@@ -2047,6 +2017,147 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn spawned_fresh_v2_child_uses_explicit_model_override() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    // `Agent` names a task after its description and the end of its call id.
+    const CHILD_NAME: &str = "/root/worker_ncall1";
+
+    let server = start_mock_server().await;
+    // A fork runs with the configured defaults whatever the call asks for, so the call's
+    // model and effort are tested on an agent that starts fresh.
+    let mut spawn_args = background_agent_args("worker", CHILD_PROMPT);
+    spawn_args["model"] = json!(V2_REQUESTED_MODEL);
+    spawn_args["effort"] = json!(V2_REQUESTED_REASONING_EFFORT);
+    let (expected_model, expected_reasoning_effort) =
+        (V2_REQUESTED_MODEL, V2_REQUESTED_REASONING_EFFORT);
+    mount_sse_once_match(
+        &server,
+        |req: &wiremock::Request| body_contains(req, TURN_1_PROMPT),
+        sse(vec![
+            ev_response_created("resp-turn1-1"),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
+            ev_completed("resp-turn1-1"),
+        ]),
+    )
+    .await;
+    let child_request_log = mount_sse_once_match(
+        &server,
+        |req: &wiremock::Request| {
+            body_contains(req, CHILD_PROMPT)
+                && body_contains(req, &format!(r#"\"agent_name\":\"{CHILD_NAME}\""#))
+        },
+        sse(vec![
+            ev_response_created("resp-child-1"),
+            ev_assistant_message("msg-child-1", "child done"),
+            ev_completed("resp-child-1"),
+        ]),
+    )
+    .await;
+    let _turn1_followup = mount_sse_once_match(
+        &server,
+        |req: &wiremock::Request| {
+            body_contains(req, SPAWN_CALL_ID) && body_contains(req, r#"\"agent_name\":\"/root\""#)
+        },
+        sse(vec![
+            ev_response_created("resp-turn1-2"),
+            ev_assistant_message("msg-turn1-2", "parent done"),
+            ev_completed("resp-turn1-2"),
+        ]),
+    )
+    .await;
+    let mut builder = test_codex().with_config(|config| {
+        config
+            .features
+            .enable(Feature::Collab)
+            .expect("test config should allow feature update");
+        config
+            .features
+            .enable(Feature::MultiAgentV2)
+            .expect("test config should allow feature update");
+        let model_catalog = config.model_catalog.get_or_insert_with(|| {
+            bundled_models_response().expect("bundled models.json should parse")
+        });
+        for model in [INHERITED_MODEL, V2_DEFAULT_MODEL, V2_REQUESTED_MODEL] {
+            let model_info = model_catalog
+                .models
+                .iter_mut()
+                .find(|model_info| model_info.slug == model)
+                .unwrap_or_else(|| panic!("{model} should exist in bundled models.json"));
+            if model == INHERITED_MODEL {
+                model_info.comp_hash = None;
+            }
+            let multi_agent = model_info
+                .model_messages
+                .as_mut()
+                .expect("bundled model should include model messages")
+                .multi_agent
+                .get_or_insert_with(MultiAgentMessages::default);
+            multi_agent.role = Some(MultiAgentRoleMessages {
+                root: Some(format!("{model} root role.")),
+                subagent: Some(format!("{model} subagent role.")),
+            });
+        }
+        config.model = Some(INHERITED_MODEL.to_string());
+        config.model_reasoning_effort = Some(INHERITED_REASONING_EFFORT);
+        config.agent_default_subagent_model = Some(V2_DEFAULT_MODEL.to_string());
+        config.agent_default_subagent_reasoning_effort = Some(V2_DEFAULT_REASONING_EFFORT);
+    });
+    let test = builder.build_with_auto_env(&server).await?;
+
+    test.submit_turn(TURN_1_PROMPT).await?;
+
+    let child_request = wait_for_request_with_model(&child_request_log, expected_model).await?;
+    let misaligned_child_messages = child_request
+        .inputs_of_type("message")
+        .into_iter()
+        .filter(|message| {
+            message["internal_chat_message_metadata_passthrough"]["content_item_kinds"]
+                .as_array()
+                .is_some_and(|kinds| {
+                    message["content"]
+                        .as_array()
+                        .is_none_or(|content| content.len() != kinds.len())
+                })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(misaligned_child_messages, Vec::<Value>::new());
+    let child_developer_messages = child_request
+        .inputs_of_type("message")
+        .iter()
+        .filter(|item| item["role"] == "developer")
+        .flat_map(|item| item["content"].as_array().into_iter().flatten())
+        .filter(|part| part["type"] == "input_text")
+        .filter_map(|part| part["text"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    assert!(child_request.has_content_kinds(&["multi_agent.role_instructions"]));
+    assert_eq!(
+        child_developer_messages
+            .iter()
+            .filter(|message| message.contains(&format!("{expected_model} subagent role.")))
+            .count(),
+        1
+    );
+    assert!(!child_developer_messages.iter().any(|message| {
+        message.contains(&format!("{INHERITED_MODEL} root role."))
+            || message.contains(&format!("{INHERITED_MODEL} subagent role."))
+    }));
+    let child_body = child_request.body_json();
+    assert_eq!(
+        (
+            child_body["model"].clone(),
+            child_body["reasoning"]["effort"].clone(),
+        ),
+        (
+            json!(expected_model),
+            json!(expected_reasoning_effort.to_string()),
+        )
+    );
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawn_agent_requested_model_and_reasoning_override_inherited_settings_without_role()
 -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -2055,9 +2166,11 @@ async fn spawn_agent_requested_model_and_reasoning_override_inherited_settings_w
     let child_snapshot = spawn_child_and_capture_snapshot(
         &server,
         json!({
-            "message": CHILD_PROMPT,
+            "description": "child",
+            "prompt": CHILD_PROMPT,
+            "run_in_background": true,
             "model": REQUESTED_MODEL,
-            "reasoning_effort": REQUESTED_REASONING_EFFORT,
+            "effort": REQUESTED_REASONING_EFFORT,
         }),
         |builder| {
             builder.with_config(|config| {
@@ -2082,14 +2195,17 @@ async fn spawn_agent_uses_configured_subagent_defaults() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let child_snapshot =
-        spawn_child_and_capture_snapshot(&server, json!({ "message": CHILD_PROMPT }), |builder| {
+    let child_snapshot = spawn_child_and_capture_snapshot(
+        &server,
+        background_agent_args("child", CHILD_PROMPT),
+        |builder| {
             builder.with_config(|config| {
                 config.agent_default_subagent_model = Some(REQUESTED_MODEL.to_string());
                 config.agent_default_subagent_reasoning_effort = Some(REQUESTED_REASONING_EFFORT);
             })
-        })
-        .await?;
+        },
+    )
+    .await?;
 
     assert_eq!(
         (child_snapshot.model, child_snapshot.reasoning_effort),
@@ -2126,14 +2242,17 @@ async fn spawn_agent_uses_independent_configured_subagent_defaults(
 
     let server = start_mock_server().await;
     let default_model = default_model.map(str::to_string);
-    let child_snapshot =
-        spawn_child_and_capture_snapshot(&server, json!({ "message": CHILD_PROMPT }), |builder| {
+    let child_snapshot = spawn_child_and_capture_snapshot(
+        &server,
+        background_agent_args("child", CHILD_PROMPT),
+        |builder| {
             builder.with_config(move |config| {
                 config.agent_default_subagent_model = default_model;
                 config.agent_default_subagent_reasoning_effort = default_reasoning_effort;
             })
-        })
-        .await?;
+        },
+    )
+    .await?;
 
     assert_eq!(
         (child_snapshot.model, child_snapshot.reasoning_effort),
@@ -2165,10 +2284,12 @@ async fn spawned_agent_uses_summary_support_for_final_model(
         model.supports_reasoning_summary_parameter = supports_summary;
     }
 
-    let (_test, _spawned_id, child_request_log) = setup_turn_one_with_custom_spawned_child(
+    let (_test, _spawned_thread, child_request_log) = setup_turn_one_with_custom_spawned_child(
         &server,
         json!({
-            "message": CHILD_PROMPT,
+            "description": "child",
+            "prompt": CHILD_PROMPT,
+            "run_in_background": true,
             "model": REQUESTED_MODEL,
         }),
         /*child_response_delay*/ Some(Duration::from_secs(1)),
@@ -2234,13 +2355,11 @@ async fn spawn_v2_child_and_capture_requests(
         })
         .build_with_auto_env(&server)
         .await?;
-    let mut spawn = ev_function_call_with_namespace(
+    let spawn = ev_claude_tool_call(
         SPAWN_CALL_ID,
-        MULTI_AGENT_V2_NAMESPACE,
-        "spawn_agent",
-        &json!({ "message": CHILD_PROMPT, "task_name": "worker" }).to_string(),
+        "Agent",
+        &named_agent_args("worker", CHILD_PROMPT, /*fork*/ true),
     );
-    spawn["item"]["encrypted_function_args"] = json!([]);
     // The parent and child may request their final answers in either order.
     let finish_turn = |id| {
         sse(vec![
@@ -2311,10 +2430,10 @@ async fn spawned_multi_agent_v2_child_inherits_parent_developer_context() -> Res
     Ok(())
 }
 
-#[test_case(None, None, Some(ReasoningEffort::Ultra), Some("medium"), false, ThreadHistoryMode::Legacy; "encrypted")]
-#[test_case(None, None, Some(ReasoningEffort::Ultra), Some("medium"), true, ThreadHistoryMode::Paginated; "plaintext")]
-#[test_case(Some("gpt-5.6-luna"), None, Some(ReasoningEffort::Ultra), Some("medium"), false, ThreadHistoryMode::Legacy; "luna encrypted leaf")]
-#[test_case(Some("gpt-5.5"), Some(ReasoningEffort::High), Some(ReasoningEffort::Ultra), Some("high"), false, ThreadHistoryMode::Paginated; "legacy encrypted leaf")]
+#[test_case(None, None, Some(ReasoningEffort::Ultra), Some("medium"), false, ThreadHistoryMode::Legacy; "inherited model")]
+#[test_case(None, None, Some(ReasoningEffort::Ultra), Some("medium"), true, ThreadHistoryMode::Paginated; "tool call metadata")]
+#[test_case(Some("gpt-5.6-luna"), None, Some(ReasoningEffort::Ultra), Some("medium"), false, ThreadHistoryMode::Legacy; "luna leaf")]
+#[test_case(Some("gpt-5.5"), Some(ReasoningEffort::High), Some(ReasoningEffort::Ultra), Some("high"), false, ThreadHistoryMode::Paginated; "legacy leaf")]
 #[test_case(None, None, Some(ReasoningEffort::Persistent), Some("disabled"), false, ThreadHistoryMode::Paginated; "inherited persistent effort")]
 #[test_case(None, None, None, None, false, ThreadHistoryMode::Legacy; "unknown model without effort default")]
 #[tokio::test]
@@ -2323,7 +2442,7 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
     reasoning_effort: Option<ReasoningEffort>,
     parent_reasoning_effort: Option<ReasoningEffort>,
     expected_reasoning_effort: Option<&str>,
-    plaintext: bool,
+    tool_call_metadata_enabled: bool,
     history_mode: ThreadHistoryMode,
 ) -> Result<()> {
     let output: &'static Mutex<Vec<u8>> = Box::leak(Box::new(Mutex::new(Vec::new())));
@@ -2339,33 +2458,21 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
         tracing_subscriber::registry().with(tracing_subscriber::filter::LevelFilter::OFF),
     );
 
+    // `Agent` names a task after its description and the end of its call id.
+    const CHILD_NAME: &str = "/root/worker_ncall1";
+
     let server = start_mock_server().await;
-    let message = if plaintext {
-        "plaintext delegated task"
-    } else {
-        "opaque-encrypted-message"
-    };
-    let mut spawn_args = json!({
-        "message": message,
-        "task_name": "worker",
-    });
+    // The prompt of an `Agent` call reaches the child as plain text.
+    let message = "plaintext delegated task";
+    let mut spawn_args = background_agent_args("worker", message);
     if let Some(model) = model {
         spawn_args["model"] = json!(model);
-        if model == "gpt-5.5" {
-            spawn_args["fork_turns"] = json!("none");
-        }
     }
     if let Some(reasoning_effort) = reasoning_effort {
-        spawn_args["reasoning_effort"] = json!(reasoning_effort);
+        spawn_args["effort"] = json!(reasoning_effort);
     }
-    let spawn_args = serde_json::to_string(&spawn_args)?;
-    let mut spawn_event = ev_function_call_with_namespace(
-        SPAWN_CALL_ID,
-        MULTI_AGENT_V2_NAMESPACE,
-        "spawn_agent",
-        &spawn_args,
-    );
-    if plaintext {
+    let mut spawn_event = ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args);
+    if tool_call_metadata_enabled {
         spawn_event["item"]["encrypted_function_args"] = json!([]);
     }
     mount_sse_once_match(
@@ -2418,7 +2525,7 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
                 .features
                 .enable(Feature::MultiAgentV2)
                 .expect("test config should allow feature update");
-            if plaintext {
+            if tool_call_metadata_enabled {
                 config
                     .features
                     .enable(Feature::ExecutedToolCallMetadata)
@@ -2488,25 +2595,12 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
         ),
         expected_settings,
     );
-    let content = if plaintext {
-        vec![json!({
-            "type": "input_text",
-            "text": format!(
-                "Message Type: NEW_TASK\nTask name: /root/worker\nSender: /root\nPayload:\n{message}"
-            ),
-        })]
-    } else {
-        vec![
-            json!({
-                "type": "input_text",
-                "text": "Message Type: NEW_TASK\nTask name: /root/worker\nSender: /root\nPayload:\n",
-            }),
-            json!({
-                "type": "encrypted_content",
-                "encrypted_content": message,
-            }),
-        ]
-    };
+    let content = vec![json!({
+        "type": "input_text",
+        "text": format!(
+            "Message Type: NEW_TASK\nTask name: {CHILD_NAME}\nSender: /root\nPayload:\n{message}"
+        ),
+    })];
     assert_eq!(
         strip_response_item_ids_from_json(strip_metadata_from_json(Value::Array(
             child_request.inputs_of_type("agent_message"),
@@ -2514,7 +2608,7 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
         Value::Array(vec![json!({
             "type": "agent_message",
             "author": "/root",
-            "recipient": "/root/worker",
+            "recipient": CHILD_NAME,
             "content": content,
         })])
     );
@@ -2554,7 +2648,7 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
             );
         }
     }
-    if plaintext {
+    if tool_call_metadata_enabled {
         let parent_request = parent_request_log
             .requests()
             .into_iter()
@@ -2576,8 +2670,8 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
             tool_call_metadata(parent_request.function_call_output(SPAWN_CALL_ID)),
             json!({
                 "executed_tool_calls": [{
-                    "name": "collaboration__spawn_agent",
-                    "arguments": serde_json::from_str::<Value>(&spawn_args)?,
+                    "name": "Agent",
+                    "arguments": spawn_args,
                 }],
                 "tool_calls_complete": true,
             }),
@@ -2609,8 +2703,7 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
         .expect("spawn send event");
     assert!(send.contains(&format!("sender_thread_id={root_thread_id}")));
     assert!(send.contains(&format!("receiver_thread_id={child_thread_id}")));
-    let logged_message = if plaintext { "[plaintext]" } else { message };
-    assert!(send.contains(&format!("content=\"{logged_message}\"")));
+    assert!(send.contains("content=\"[plaintext]\""));
 
     let communication_id = log_field(send, "communication_id").expect("communication ID");
     logs.lines()
@@ -2650,20 +2743,15 @@ async fn plaintext_multi_agent_v2_completion_sends_agent_message(
     history_mode: ThreadHistoryMode,
 ) -> Result<()> {
     let server = start_mock_server().await;
-    let spawn_args = serde_json::to_string(&json!({
-        "message": "opaque-encrypted-message",
-        "task_name": "worker",
-    }))?;
     mount_sse_once_match(
         &server,
         |req: &wiremock::Request| body_contains(req, TURN_1_PROMPT),
         sse(vec![
             ev_response_created("resp-parent-1"),
-            ev_function_call_with_namespace(
+            ev_claude_tool_call(
                 SPAWN_CALL_ID,
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
+                "Agent",
+                &background_agent_args("worker", "delegated task"),
             ),
             ev_completed("resp-parent-1"),
         ]),
@@ -2720,7 +2808,7 @@ async fn plaintext_multi_agent_v2_completion_sends_agent_message(
         ),
     };
     let notification = format!(
-        "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/worker\nPayload:\n{payload}"
+        "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/worker_ncall1\nPayload:\n{payload}"
     );
     // If the child is still running when the parent turn starts, wait_agent blocks
     // until mailbox delivery. The follow-up request must then contain that delivery.
@@ -2882,7 +2970,7 @@ async fn plaintext_multi_agent_v2_completion_sends_agent_message(
         ))),
         Value::Array(vec![json!({
             "type": "agent_message",
-            "author": "/root/worker",
+            "author": "/root/worker_ncall1",
             "recipient": "/root",
             "content": [{
                 "type": "input_text",
@@ -2963,7 +3051,7 @@ async fn plaintext_multi_agent_v2_completion_sends_agent_message(
                 kind: SubAgentActivityKind::Completed,
                 agent_thread_id: child_thread_id,
                 agent_path: codex_protocol::AgentPath::root()
-                    .join("worker")
+                    .join("worker_ncall1")
                     .expect("worker path"),
             }
         );
@@ -2990,6 +3078,8 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
     const WORKER_CALL_ID: &str = "spawn-routing-worker";
     const REQUESTER_CALL_ID: &str = "spawn-routing-requester";
     const FOLLOWUP_CALL_ID: &str = "request-peer-followup";
+    // `Agent` names a task after its description and the end of its call id.
+    const WORKER_NAME: &str = "/root/worker_worker";
 
     let server = start_mock_server().await;
     let mut builder = test_codex()
@@ -3009,11 +3099,6 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
     let root_thread_id = test.session_configured.thread_id;
     let mut created_threads = test.thread_manager.subscribe_thread_created();
 
-    let worker_spawn_args = serde_json::to_string(&json!({
-        "message": WORKER_INITIAL_TASK,
-        "task_name": "worker",
-        "fork_turns": "none",
-    }))?;
     mount_sse_once_match(
         &server,
         |request: &wiremock::Request| {
@@ -3021,11 +3106,10 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
         },
         sse(vec![
             ev_response_created("resp-spawn-routing-worker"),
-            ev_function_call_with_namespace(
+            ev_claude_tool_call(
                 WORKER_CALL_ID,
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &worker_spawn_args,
+                "Agent",
+                &background_agent_args("worker", WORKER_INITIAL_TASK),
             ),
             ev_completed("resp-spawn-routing-worker"),
         ]),
@@ -3068,11 +3152,6 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
     })
     .await;
 
-    let requester_spawn_args = serde_json::to_string(&json!({
-        "message": REQUESTER_TASK,
-        "task_name": "requester",
-        "fork_turns": "none",
-    }))?;
     mount_sse_once_match(
         &server,
         |request: &wiremock::Request| {
@@ -3081,18 +3160,17 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
         },
         sse(vec![
             ev_response_created("resp-spawn-routing-requester"),
-            ev_function_call_with_namespace(
+            ev_claude_tool_call(
                 REQUESTER_CALL_ID,
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &requester_spawn_args,
+                "Agent",
+                &background_agent_args("requester", REQUESTER_TASK),
             ),
             ev_completed("resp-spawn-routing-requester"),
         ]),
     )
     .await;
     let followup_args = serde_json::to_string(&json!({
-        "target": "/root/worker",
+        "target": WORKER_NAME,
         "message": WORKER_FOLLOWUP_TASK,
     }))?;
     mount_sse_once_match(
@@ -3231,7 +3309,7 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
             .submit(Op::InterAgentCommunication {
                 communication: codex_protocol::protocol::InterAgentCommunication::new(
                     codex_protocol::AgentPath::root(),
-                    codex_protocol::AgentPath::try_from("/root/worker").expect("worker path"),
+                    codex_protocol::AgentPath::try_from(WORKER_NAME).expect("worker path"),
                     Vec::new(),
                     "wake sleeping peer work".to_string(),
                     /*trigger_turn*/ false,
@@ -3280,9 +3358,7 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
                 id: format!("subagent-completed-{worker_followup_turn_id}"),
                 kind: SubAgentActivityKind::Completed,
                 agent_thread_id: worker_thread_id,
-                agent_path: codex_protocol::AgentPath::root()
-                    .join("worker")
-                    .expect("worker path"),
+                agent_path: codex_protocol::AgentPath::try_from(WORKER_NAME).expect("worker path"),
             },
         )
     );
@@ -3302,7 +3378,7 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
         &server,
         |request: &wiremock::Request| {
             body_contains(request, READ_RESULT_PROMPT)
-                && body_contains(request, "Sender: /root/worker")
+                && body_contains(request, &format!("Sender: {WORKER_NAME}"))
                 && body_contains(request, "peer follow-up finished")
         },
         sse(vec![
@@ -3327,7 +3403,7 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
             .inputs_of_type("agent_message")
             .iter()
             .any(|item| {
-                item["author"] == "/root/worker"
+                item["author"] == WORKER_NAME
                     && item["recipient"] == "/root"
                     && item.to_string().contains("peer follow-up finished")
             })
@@ -3396,10 +3472,12 @@ async fn spawn_agent_role_overrides_requested_model_and_reasoning_settings() -> 
     let child_snapshot = spawn_child_and_capture_snapshot(
         &server,
         json!({
-            "message": CHILD_PROMPT,
-            "agent_type": "custom",
+            "description": "child",
+            "prompt": CHILD_PROMPT,
+            "run_in_background": true,
+            "subagent_type": "custom",
             "model": REQUESTED_MODEL,
-            "reasoning_effort": REQUESTED_REASONING_EFFORT,
+            "effort": REQUESTED_REASONING_EFFORT,
         }),
         |builder| {
             builder.with_config(|config| {
@@ -3438,8 +3516,10 @@ async fn spawn_agent_preserves_configured_defaults_through_unrelated_role() -> R
     let child_snapshot = spawn_child_and_capture_snapshot(
         &server,
         json!({
-            "message": CHILD_PROMPT,
-            "agent_type": "custom",
+            "description": "child",
+            "prompt": CHILD_PROMPT,
+            "run_in_background": true,
+            "subagent_type": "custom",
         }),
         |builder| {
             builder.with_config(|config| {
@@ -3523,18 +3603,16 @@ async fn failed_spawn_edge_leaves_no_child_history(fork_context: bool) -> Result
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let spawn_args = json!({ "message": CHILD_PROMPT, "fork_context": fork_context }).to_string();
+    let mut spawn_args = background_agent_args("child", CHILD_PROMPT);
+    if fork_context {
+        spawn_args["subagent_type"] = json!("fork");
+    }
     mount_sse_once_match(
         &server,
         |request: &wiremock::Request| body_contains(request, TURN_1_PROMPT),
         sse(vec![
             ev_response_created("spawn"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                MULTI_AGENT_V1_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed("spawn"),
         ]),
     )
@@ -3658,21 +3736,14 @@ async fn spawn_agent_rejects_reasoning_effort_unsupported_by_role_model() -> Res
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_PROMPT,
-        "agent_type": "custom",
-    }))?;
+    let mut spawn_args = background_agent_args("child", CHILD_PROMPT);
+    spawn_args["subagent_type"] = json!("custom");
     mount_sse_once_match(
         &server,
         |request: &wiremock::Request| body_contains(request, TURN_1_PROMPT),
         sse(vec![
             ev_response_created("resp-turn1-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                MULTI_AGENT_V1_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed("resp-turn1-1"),
         ]),
     )
@@ -3715,7 +3786,7 @@ async fn spawn_agent_rejects_reasoning_effort_unsupported_by_role_model() -> Res
     let (output, _) = tool_output
         .single_request()
         .function_call_output_content_and_success(SPAWN_CALL_ID)
-        .expect("spawn_agent output");
+        .expect("Agent output");
     assert_eq!(
         output.as_deref(),
         Some(
@@ -3726,31 +3797,17 @@ async fn spawn_agent_rejects_reasoning_effort_unsupported_by_role_model() -> Res
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn spawn_agent_tool_description_mentions_role_locked_settings() -> Result<()> {
+async fn agent_tool_description_mentions_role_locked_settings() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let call_id = "tool-search-spawn-agent";
     let resp_mock = mount_sse_sequence(
         &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-turn1-1"),
-                ev_tool_search_call(
-                    call_id,
-                    &json!({
-                        "query": "spawn agent custom role",
-                        "limit": 1,
-                    }),
-                ),
-                ev_completed("resp-turn1-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-turn1-2"),
-                ev_assistant_message("msg-turn1-2", "done"),
-                ev_completed("resp-turn1-2"),
-            ]),
-        ],
+        vec![sse(vec![
+            ev_response_created("resp-turn1-1"),
+            ev_assistant_message("msg-turn1-1", "done"),
+            ev_completed("resp-turn1-1"),
+        ])],
     )
     .await;
 
@@ -3759,7 +3816,6 @@ async fn spawn_agent_tool_description_mentions_role_locked_settings() -> Result<
             .features
             .enable(Feature::Collab)
             .expect("test config should allow feature update");
-        config.multi_agent_v2.hide_spawn_agent_metadata = false;
         let role_path = config.codex_home.join("custom-role.toml");
         std::fs::write(
             &role_path,
@@ -3781,18 +3837,21 @@ async fn spawn_agent_tool_description_mentions_role_locked_settings() -> Result<
 
     test.submit_turn(TURN_1_PROMPT).await?;
 
-    let requests = resp_mock.requests();
-    assert_eq!(requests.len(), 2);
-    let output = requests[1].tool_search_output(call_id);
-    let spawn_agent = namespace_child_tool(&output, "multi_agent_v1", "spawn_agent")
-        .expect("tool_search should return multi_agent_v1.spawn_agent");
-    let agent_type_description = tool_parameter_description(spawn_agent, "agent_type")
-        .expect("spawn_agent agent_type description");
-    let custom_role_description =
-        role_block(&agent_type_description, "custom").expect("custom role description");
-    assert_eq!(
-        custom_role_description,
-        "custom: {\nCustom role\n- This role's model is set to `gpt-5.5` and its reasoning effort is set to `high`. These settings cannot be changed.\n}"
+    // `Agent` lists the agent types in its description; a role whose file sets the model and
+    // the reasoning effort says that a call cannot change them.
+    let description = agent_tool_description(&resp_mock.single_request())
+        .expect("the request should offer the Agent tool");
+    assert!(
+        description
+            .lines()
+            .any(|line| line.starts_with("- custom: Custom role")),
+        "the Agent description should list the custom role: {description}"
+    );
+    assert!(
+        description.contains(
+            "This role's model is set to `gpt-5.5` and its reasoning effort is set to `high`. These settings cannot be changed."
+        ),
+        "the Agent description should name the custom role's locked settings: {description}"
     );
 
     Ok(())

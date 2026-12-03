@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 #![allow(clippy::unwrap_used)]
 
@@ -23,6 +23,7 @@ use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::PermissionProfileSnapshot;
+use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::GranularApprovalConfig;
@@ -31,9 +32,9 @@ use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_exec_command_call;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_sequence;
@@ -133,12 +134,12 @@ async fn git_status_requires_approval_under_unless_trusted() -> Result<()> {
     });
     let test = builder.build_with_auto_env(&server).await?;
     let call_id = "git-status-approval";
-    let args = json!({"cmd": "git status", "yield_time_ms": 1_000});
+    let args = json!({ "command": "git status" });
     let initial_mock = mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-git-status-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-git-status-1"),
         ]),
     )
@@ -256,16 +257,13 @@ async fn never_complex_forced_rm_denial_explains_why_the_command_was_rejected() 
     let mut builder = test_codex();
     let test = builder.build_with_auto_env(&server).await?;
     let call_id = "forced-rm-denied";
-    let args = json!({
-        "cmd": COMPLEX_FORCED_RM_COMMAND,
-        "yield_time_ms": 1_000,
-    });
+    let args = json!({ "command": COMPLEX_FORCED_RM_COMMAND });
 
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-forced-rm-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-forced-rm-1"),
         ]),
     )
@@ -343,16 +341,13 @@ async fn granular_dangerous_command_approval_preserves_permissions(
         .await?;
     let command = "for target in forced-rm-sentinel; do rm -rf \"$target\"; done";
     let call_id = "forced-rm-approval";
-    let args = json!({
-        "cmd": command,
-        "yield_time_ms": 1_000,
-    });
+    let args = json!({ "command": command });
 
     mount_sse_once(
         harness.server(),
         sse(vec![
             ev_response_created("resp-forced-rm-approval-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-forced-rm-approval-1"),
         ]),
     )
@@ -421,15 +416,14 @@ async fn deeply_nested_forced_rm_is_rejected_before_execution_when_approvals_are
     fs::write(&sentinel, "must not be deleted")?;
     let call_id = "deeply-nested-forced-rm";
     let args = json!({
-        "cmd": "env env env env env env env env env rm -rf forced-rm-sentinel",
-        "yield_time_ms": 1_000,
+        "command": "env env env env env env env env env rm -rf forced-rm-sentinel",
     });
 
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-deeply-nested-forced-rm-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-deeply-nested-forced-rm-1"),
         ]),
     )
@@ -447,7 +441,11 @@ async fn deeply_nested_forced_rm_is_rejected_before_execution_when_approvals_are
         &test,
         "run the deeply nested forced rm",
         AskForApproval::Never,
-        PermissionProfile::Disabled,
+        // No sandbox of Codex's own, in a session that cannot ask. With
+        // `PermissionProfile::Disabled` this would be Full Access, which runs the command.
+        PermissionProfile::External {
+            network: NetworkSandboxPolicy::Enabled,
+        },
         /*collaboration_mode*/ None,
     )
     .await?;
@@ -494,16 +492,13 @@ async fn unified_exec_disabled_windows_sandbox_rejects_managed_read_only_command
     });
     let test = builder.build(&server).await?;
     let call_id = "unified-exec-disabled-windows-sandbox-read-only";
-    let args = json!({
-        "cmd": "cmd.exe /c dir",
-        "yield_time_ms": 1_000,
-    });
+    let args = json!({ "command": "cmd.exe /c dir" });
 
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-disabled-windows-sandbox-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-disabled-windows-sandbox-1"),
         ]),
     )
@@ -592,12 +587,12 @@ async fn powershell_independent_literal_commands_preserve_url_launch_checks() ->
             });
         let test = builder.build_with_auto_env(&server).await?;
         let call_id = "powershell-policy";
-        let args = json!({ "cmd": script, "login": false, "yield_time_ms": 10_000 });
+        let args = json!({ "command": script });
         mount_sse_once(
             &server,
             sse(vec![
                 ev_response_created("powershell-command"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+                ev_bash_call_with_args(call_id, &args),
                 ev_completed("powershell-command"),
             ]),
         )
@@ -618,10 +613,7 @@ async fn powershell_independent_literal_commands_preserve_url_launch_checks() ->
             .expect("shell call should produce a tool response");
         match expected_output {
             Some(expected_output) => {
-                assert!(
-                    output.contains("Process exited with code 0"),
-                    "{script}: {output}"
-                );
+                assert!(!output.starts_with("Exit code"), "{script}: {output}");
                 assert!(output.contains(expected_output), "{script}: {output}");
             }
             None => assert!(
@@ -653,16 +645,13 @@ async fn execpolicy_blocks_shell_invocation() -> Result<()> {
     let test = builder.build(&server).await?;
 
     let call_id = "shell-forbidden";
-    let args = json!({
-        "cmd": "bAſh --version",
-        "yield_time_ms": 1_000,
-    });
+    let args = json!({ "command": "bAſh --version" });
 
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-1"),
         ]),
     )
@@ -758,8 +747,8 @@ prefix_rules = [{ pattern = [{ token = "touch" }, { token = "denied-ma\u0301rker
         vec![
             sse(vec![
                 ev_response_created("commands"),
-                ev_exec_command_call("allowed", "touch allowed-marker"),
-                ev_exec_command_call("denied", "touch Denied-MárKer"),
+                ev_bash_call("allowed", "touch allowed-marker"),
+                ev_bash_call("denied", "touch Denied-MárKer"),
                 ev_completed("commands"),
             ]),
             sse_completed("done"),
@@ -837,16 +826,13 @@ prefix_rules = [
     let server = start_mock_server().await;
     let test = builder.build_with_auto_env(&server).await?;
     let call_id = "managed-shell-forbidden";
-    let args = json!({
-        "cmd": "echo blocked",
-        "yield_time_ms": 1_000,
-    });
+    let args = json!({ "command": "echo blocked" });
 
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-managed-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-managed-1"),
         ]),
     )
@@ -962,15 +948,12 @@ async fn environment_command_restrictions_override_saved_prefix_approvals() -> R
         .await?;
 
     let call_id = "environment-managed-command";
-    let args = json!({
-        "cmd": "echo blocked",
-        "yield_time_ms": 1_000,
-    });
+    let args = json!({ "command": "echo blocked" });
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-environment-managed-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-environment-managed-1"),
         ]),
     )
@@ -1071,12 +1054,12 @@ async fn environment_command_policy_changes_invalidate_session_approvals() -> Re
                 .await?;
         }
 
-        let args = json!({ "cmd": "echo approval", "yield_time_ms": 1_000 });
+        let args = json!({ "command": "echo approval" });
         mount_sse_once(
             &server,
             sse(vec![
                 ev_response_created(attempt),
-                ev_function_call(attempt, "exec_command", &serde_json::to_string(&args)?),
+                ev_bash_call_with_args(attempt, &args),
                 ev_completed(attempt),
             ]),
         )
@@ -1137,16 +1120,13 @@ async fn unified_exec_empty_script_with_collaboration_mode_does_not_panic() -> R
     });
     let test = builder.build(&server).await?;
     let call_id = "unified-exec-empty-script-collab";
-    let args = json!({
-        "cmd": "",
-        "yield_time_ms": 1_000,
-    });
+    let args = json!({ "command": "" });
 
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-empty-unified-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-empty-unified-1"),
         ]),
     )
@@ -1196,16 +1176,13 @@ async fn unified_exec_whitespace_script_with_collaboration_mode_does_not_panic()
     });
     let test = builder.build(&server).await?;
     let call_id = "unified-exec-whitespace-script-collab";
-    let args = json!({
-        "cmd": " \n \t",
-        "yield_time_ms": 1_000,
-    });
+    let args = json!({ "command": " \n \t" });
 
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-whitespace-unified-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call_with_args(call_id, &args),
             ev_completed("resp-whitespace-unified-1"),
         ]),
     )

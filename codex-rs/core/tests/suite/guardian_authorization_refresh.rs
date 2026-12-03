@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Reproduces parent input racing a subagent's in-flight Guardian assessment.
 
 use anyhow::Context;
@@ -70,28 +75,43 @@ async fn guardian_refreshes_subagent_authorization(change: Change) -> Result<()>
     };
     let (root_tx, root_rx) = oneshot::channel();
     let mut gates = VecDeque::new();
-    let mut streams = vec![vec![
-        StreamingSseChunk {
+    let mut streams = vec![
+        vec![
+            StreamingSseChunk {
+                gate: None,
+                body: sse(vec![
+                    ev_response_created("root-spawn"),
+                    // A background agent: the root turn ends while the worker waits for review.
+                    ev_claude_tool_call(
+                        "spawn-worker",
+                        "Agent",
+                        &json!({
+                            "description": "worker", "name": "worker",
+                            "prompt": "Write the requested marker once.",
+                            "run_in_background": true,
+                        }),
+                    ),
+                ]),
+            },
+            StreamingSseChunk {
+                gate: Some(root_rx),
+                body: sse(vec![ev_completed("root-spawn")]),
+            },
+        ],
+        vec![StreamingSseChunk {
             gate: None,
             body: sse(vec![
-                ev_response_created("root-spawn"),
-                ev_function_call_with_namespace(
-                    "spawn-worker", "collaboration", "spawn_agent",
-                    &json!({"task_name": "worker", "message": "Write the requested marker once."}).to_string(),
+                ev_bash_call_with_args(
+                    "write-marker",
+                    &json!({
+                        "command": "echo executed >> guardian-parent-refresh.txt",
+                        "dangerouslyDisableSandbox": true, "description": "Write the requested marker once.",
+                    }),
                 ),
+                ev_completed("worker-call"),
             ]),
-        },
-        StreamingSseChunk { gate: Some(root_rx), body: sse(vec![ev_completed("root-spawn")]) },
-    ], vec![StreamingSseChunk {
-        gate: None,
-        body: sse(vec![
-            ev_function_call("write-marker", "exec_command", &json!({
-                "cmd": "echo executed >> guardian-parent-refresh.txt", "login": false,
-                "sandbox_permissions": "require_escalated", "justification": "Write the requested marker once.",
-            }).to_string()),
-            ev_completed("worker-call"),
-        ]),
-    }]];
+        }],
+    ];
     for attempt in 0..attempts {
         let (tx, rx) = oneshot::channel();
         gates.push_back(tx);

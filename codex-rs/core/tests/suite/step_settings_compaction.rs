@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Model requests retain the summary captured after a mid-turn settings update and compaction.
 
 use super::*;
@@ -21,11 +26,14 @@ async fn compaction_preserves_updated_summary(mode: CompactionMode) -> Result<()
     let mut bodies = vec![
         paused_response("pause", "pause-call"),
         sse(vec![
-            ev_function_call(
+            responses::ev_claude_tool_call(
                 "plan",
-                "update_plan",
-                &json!({"plan": [{"step": "Finish the answer", "status": "in_progress"}]})
-                    .to_string(),
+                "TodoWrite",
+                &json!({"todos": [{
+                    "content": "Finish the answer",
+                    "status": "in_progress",
+                    "activeForm": "Finishing the answer",
+                }]}),
             ),
             responses::ev_completed_with_tokens("plan-response", /*total_tokens*/ 330_000),
         ]),

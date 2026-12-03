@@ -52,30 +52,35 @@ use serde_json::json;
 use super::PermissionInput;
 use super::ToolSwap;
 use super::check_permission;
+use super::environment::EnvironmentSelector;
 use super::failed;
 use super::files::FileTarget;
 use super::output::ClaudeToolOutput;
-use super::parse_claude_arguments;
 use super::rejected;
 use crate::context::ContextualUserFragment;
 use crate::context::LspDiagnostics;
 use crate::function_tool::FunctionCallError;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
+use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::registry::CoreToolRuntime;
-use crate::tools::registry::ToolExposure;
 use crate::tools::registry::ToolExecutor;
+use crate::tools::registry::ToolExposure;
 
 /// Offers `LSP` when a plugin in use declares a language server, as Claude Code keeps the
 /// tool inactive until one is installed, with the Claude tool set on or off. It replaces no
 /// Codex tool. Like Claude Code's, the tool is deferred: found through tool search when the
 /// model has it, and offered directly otherwise, as Claude Code loads deferred tools when
 /// its tool search is off.
-pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
+pub(super) fn install(
+    swap: &mut ToolSwap<'_>,
+    turn_context: &TurnContext,
+    environment: EnvironmentSelector,
+) {
     let servers = declared_servers(turn_context);
     if servers.is_empty() {
         return;
@@ -87,7 +92,7 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
     } else {
         ToolExposure::Direct
     };
-    swap.add_with_exposure(LspHandler, exposure);
+    swap.add_with_exposure(LspHandler { environment }, exposure);
 }
 
 /// The language servers of the plugins in use, read once for each set of plugins: the
@@ -200,14 +205,6 @@ pub(super) fn file_edited(invocation: &ToolInvocation, file_path: &str) {
     tokio::spawn(async move { manager.file_edited(&path).await });
 }
 
-/// Run after every tool call: the files of an `apply_patch` call (the Claude tool set off)
-/// are told to their servers, as `Write` and `Edit` tell theirs.
-pub(super) fn after_tool_call(invocation: &ToolInvocation, edited: &[String]) {
-    for file_path in edited {
-        file_edited(invocation, file_path);
-    }
-}
-
 /// Before each request to the model, as Claude Code gathers its attachments before each
 /// request of its loop (after a turn's input, and after each round of tool results): what the
 /// language servers reported that the model was not told yet is added to the conversation as
@@ -253,7 +250,10 @@ pub(crate) async fn record_diagnostics(session: &Session, turn_context: &TurnCon
         .await;
 }
 
-struct LspHandler;
+struct LspHandler {
+    /// Whether a call may name its environment.
+    environment: EnvironmentSelector,
+}
 
 impl ToolExecutor<ToolInvocation> for LspHandler {
     fn tool_name(&self) -> ToolName {
@@ -263,7 +263,7 @@ impl ToolExecutor<ToolInvocation> for LspHandler {
     fn spec(&self) -> ToolSpec {
         let integer = |description: &str| JsonSchema::integer(Some(description.to_string()));
         let string = |description: &str| JsonSchema::string(Some(description.to_string()));
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             (
                 "operation".to_string(),
                 JsonSchema::string_enum(
@@ -285,6 +285,7 @@ impl ToolExecutor<ToolInvocation> for LspHandler {
             ),
             ("query".to_string(), string(lsp::QUERY_PARAM_DESCRIPTION)),
         ]);
+        self.environment.add_parameter(&mut properties);
         ToolSpec::Function(ResponsesApiTool {
             name: LSP.to_string(),
             description: lsp::DESCRIPTION.to_string(),
@@ -325,6 +326,28 @@ impl ToolExecutor<ToolInvocation> for LspHandler {
 }
 
 impl CoreToolRuntime for LspHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolInvocation, FunctionCallError> {
+        super::with_validated_hook_input(
+            Some(self.environment),
+            invocation,
+            updated_input,
+            |arguments| LspInput::parse(arguments).map_err(|message| rejected(&message)),
+        )
+    }
+
+    fn environments_for_input(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<ToolEnvironments, FunctionCallError> {
+        self.environment.environments_for_input(LSP, invocation)
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
@@ -335,7 +358,7 @@ impl LspHandler {
         &self,
         invocation: ToolInvocation,
     ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
-        let arguments: Value = parse_claude_arguments(LSP, &invocation)?;
+        let arguments = self.environment.arguments(LSP, &invocation)?;
         let input = LspInput::parse(arguments).map_err(|message| rejected(&message))?;
         let target = FileTarget::resolve(&invocation, &input.file_path)?;
         if target.environment.environment().is_remote() {

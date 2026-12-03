@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Uploaded audio references remain intact across model requests and user-message history.
 
 use super::super::audio_duration_store::TestAudioDurationStore;
@@ -149,7 +154,13 @@ async fn tool_audio_store_id_survives_rollout_and_next_request(
     let mock = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![ev_response_created("r1"), call, ev_completed("r1")]),
+            // The reply reports its usage, so that the limit is measured against the clip and
+            // not against the tool definitions before it.
+            sse(vec![
+                ev_response_created("r1"),
+                call,
+                ev_completed_with_tokens("r1", /*total_tokens*/ 100),
+            ]),
             sse(vec![
                 ev_assistant_message("heard", "I received the clip."),
                 ev_completed("r2"),

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_config::Constrained;
 use codex_core::CodexThread;
@@ -45,7 +50,6 @@ use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::mount_sse_sequence;
@@ -339,7 +343,10 @@ async fn root_and_spawned_subagent_receive_distinct_mcp_session_sources() -> Res
     const SPAWN_CALL_ID: &str = "mcp-session-source-spawn";
 
     let server = responses::start_mock_server().await;
-    let spawn_args = serde_json::to_string(&json!({ "message": CHILD_PROMPT }))?;
+    let spawn_args = serde_json::to_string(&json!({
+        "description": "Verify the MCP session source",
+        "prompt": CHILD_PROMPT,
+    }))?;
     mount_sse_once_match(
         &server,
         |request: &Request| {
@@ -348,12 +355,7 @@ async fn root_and_spawned_subagent_receive_distinct_mcp_session_sources() -> Res
         },
         sse(vec![
             ev_response_created("resp-parent-spawn"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "multi_agent_v1",
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_function_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed("resp-parent-spawn"),
         ]),
     )
@@ -1625,10 +1627,9 @@ async fn apps_guidance_and_deferred_namespace_appear_after_recovery_within_a_tur
                 ev_response_created("resp-1"),
                 ev_function_call(
                     call_id,
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({
                         "questions": [{
-                            "id": "continue",
                             "header": "Continue",
                             "question": "Continue after Apps recovers?",
                             "options": [{
@@ -1720,7 +1721,8 @@ async fn apps_guidance_and_deferred_namespace_appear_after_recovery_within_a_tur
             id: request.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    // `AskUserQuestion` numbers the questions it passes on.
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },
@@ -1838,7 +1840,6 @@ async fn code_mode_discovered_apps_tool_survives_startup_failure_and_recovers() 
     let test = builder().restart_with_auto_env(&server, &warm).await?;
     let question = json!({
         "questions": [{
-            "id": "continue",
             "header": "Continue",
             "question": "Continue the tool call?",
             "options": [
@@ -1862,11 +1863,7 @@ async fn code_mode_discovered_apps_tool_survives_startup_failure_and_recovers() 
             ]),
             sse(vec![
                 ev_response_created("after-discovery"),
-                ev_function_call(
-                    "after-discovery",
-                    "request_user_input",
-                    &question.to_string(),
-                ),
+                ev_function_call("after-discovery", "AskUserQuestion", &question.to_string()),
                 ev_completed("after-discovery"),
             ]),
             sse(vec![
@@ -1882,11 +1879,7 @@ async fn code_mode_discovered_apps_tool_survives_startup_failure_and_recovers() 
             ]),
             sse(vec![
                 ev_response_created("after-invocation"),
-                ev_function_call(
-                    "after-invocation",
-                    "request_user_input",
-                    &question.to_string(),
-                ),
+                ev_function_call("after-invocation", "AskUserQuestion", &question.to_string()),
                 ev_completed("after-invocation"),
             ]),
         ],
@@ -1926,7 +1919,8 @@ async fn code_mode_discovered_apps_tool_survives_startup_failure_and_recovers() 
             id: discovered.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    // `AskUserQuestion` numbers the questions it passes on.
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },
@@ -1976,7 +1970,8 @@ async fn code_mode_discovered_apps_tool_survives_startup_failure_and_recovers() 
             id: invoked.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    // `AskUserQuestion` numbers the questions it passes on.
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },

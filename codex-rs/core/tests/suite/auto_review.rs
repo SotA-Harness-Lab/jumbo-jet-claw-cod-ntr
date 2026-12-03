@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use codex_core::TurnInputRequest;
 use core_test_support::test_codex::local_requests;
 use std::sync::Arc;
@@ -34,11 +39,11 @@ use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::user_input::UserInput;
 use core_test_support::TempDirExt;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
+use core_test_support::responses::ev_write_call;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
@@ -204,7 +209,7 @@ async fn approval_review_contributor_skips_existing_guardian_model_call() -> Res
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn require_escalated_bypasses_extension_approval_and_runs_guardian() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "exec_command requires host-native paths");
+    skip_if_wine_exec!(Ok(()), "Bash requires host-native paths");
 
     let server = MockServer::start().await;
     let call_id = "require-escalated-command";
@@ -216,11 +221,11 @@ async fn require_escalated_bypasses_extension_approval_and_runs_guardian() -> Re
                 ev_response_created("resp-parent-1"),
                 ev_function_call(
                     call_id,
-                    "exec_command",
+                    "Bash",
                     &json!({
-                        "cmd": "pwd",
-                        "sandbox_permissions": "require_escalated",
-                        "justification": justification,
+                        "command": "pwd",
+                        "dangerouslyDisableSandbox": true,
+                        "description": justification,
                     })
                     .to_string(),
                 ),
@@ -291,7 +296,7 @@ async fn require_escalated_bypasses_extension_approval_and_runs_guardian() -> Re
     assert!(
         responses
             .function_call_output_text(call_id)
-            .context("expected exec_command output")?
+            .context("expected Bash output")?
             .contains("not authorized")
     );
 
@@ -465,8 +470,31 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
             },
         },
     });
+    let mut builder = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_config(|config| {
+            config.model = Some("gpt-5.4".to_string());
+            config.approvals_reviewer = ApprovalsReviewer::User;
+            config
+                .features
+                .enable(Feature::ExecPermissionApprovals)
+                .expect("test config should allow feature update");
+            config
+                .features
+                .enable(Feature::RequestPermissionsTool)
+                .expect("test config should allow feature update");
+        });
+    let TestCodex {
+        codex,
+        cwd,
+        config,
+        thread_manager,
+        ..
+    } = builder.build(&server).await?;
+
     let patch_call_id = "auto-review-patch-call";
-    let patch = "*** Begin Patch\n*** Add File: auto-review-model-override.txt\n+exercise Guardian model selection\n*** End Patch\n";
+    // `Write` takes an absolute path, so the responses are mounted once the workspace exists.
+    let written_file = cwd.path().join("auto-review-model-override.txt");
     let responses = mount_sse_sequence(
         &server,
         vec![
@@ -481,7 +509,11 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
             ]),
             sse(vec![
                 ev_response_created("resp-parent-2"),
-                ev_apply_patch_custom_tool_call(patch_call_id, patch),
+                ev_write_call(
+                    patch_call_id,
+                    &written_file.to_string_lossy(),
+                    "exercise Guardian model selection\n",
+                ),
                 ev_completed("resp-parent-2"),
             ]),
             sse(vec![
@@ -506,28 +538,6 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
         ],
     )
     .await;
-
-    let mut builder = test_codex()
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| {
-            config.model = Some("gpt-5.4".to_string());
-            config.approvals_reviewer = ApprovalsReviewer::User;
-            config
-                .features
-                .enable(Feature::ExecPermissionApprovals)
-                .expect("test config should allow feature update");
-            config
-                .features
-                .enable(Feature::RequestPermissionsTool)
-                .expect("test config should allow feature update");
-        });
-    let TestCodex {
-        codex,
-        cwd,
-        config,
-        thread_manager,
-        ..
-    } = builder.build(&server).await?;
 
     let models_manager = thread_manager.get_models_manager();
     timeout(
@@ -619,7 +629,7 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
             request.body_contains_text("auto-review-model-override.txt")
                 && request.body_json()["client_metadata"]["x-openai-subagent"] == "guardian"
         })
-        .expect("expected Guardian request for apply_patch");
+        .expect("expected Guardian request for the file write");
     assert_eq!(
         guardian_request.body_json()["model"].as_str(),
         Some(review_model)

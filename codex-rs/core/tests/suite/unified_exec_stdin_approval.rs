@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises retained terminal grants and strict stdin review through the agent API.
 
 use anyhow::Context;
@@ -99,8 +104,8 @@ async fn stdin_reviews_retained_grants_after_turn_permissions_expire() -> Result
     let opened = mount_function_call_agent_response(
         harness.server(),
         "open",
-        &json!({"cmd":"/bin/bash --noprofile --norc", "tty":true, "yield_time_ms":200}).to_string(),
-        "exec_command",
+        &json!({"command":"/bin/bash --noprofile --norc", "interactive":true}).to_string(),
+        "Bash",
     )
     .await;
     test.codex
@@ -136,7 +141,7 @@ async fn stdin_reviews_retained_grants_after_turn_permissions_expire() -> Result
     assert!(
         output
             .to_string()
-            .contains("Process running with session ID 1000"),
+            .contains("Command running in background with ID: 1000"),
         "{output}"
     );
 
@@ -235,8 +240,8 @@ async fn stdin_reviews_escalated_terminal_with_denied_reads_before_delivering_in
     let _open = mount_function_call_agent_response(
         harness.server(),
         "open",
-        &json!({"cmd":"/bin/bash --noprofile --norc", "tty":true, "yield_time_ms":200, "sandbox_permissions":"require_escalated", "justification":"open an escalated terminal"}).to_string(),
-        "exec_command",
+        &json!({"command":"/bin/bash --noprofile --norc", "interactive":true, "dangerouslyDisableSandbox":true, "description":"open an escalated terminal"}).to_string(),
+        "Bash",
     ).await;
     codex
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
@@ -349,8 +354,8 @@ async fn strict_stdin_review_reaches_guardian_with_sandbox_prompts_disabled() ->
         vec![
             tool_response(
                 "open",
-                "exec_command",
-                json!({"cmd":original_command, "tty":true, "yield_time_ms":200}),
+                "Bash",
+                json!({"command":original_command, "interactive":true}),
             ),
             tool_response(
                 "baseline",
@@ -583,8 +588,8 @@ async fn stdin_reviews_current_grants_with_sandbox_prompts_disabled(
     }
     responses.push(tool_response(
         "open",
-        "exec_command",
-        json!({"cmd":"/bin/bash --noprofile --norc", "tty":true, "yield_time_ms":200}),
+        "Bash",
+        json!({"command":"/bin/bash --noprofile --norc", "interactive":true}),
     ));
     if matches!(reviewer, StdinReviewer::Guardian) {
         responses.push(decision("allow"));

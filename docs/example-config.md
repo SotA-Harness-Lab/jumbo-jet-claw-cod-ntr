@@ -252,10 +252,6 @@ Save as `~/.codex/ccn-config.toml`. This file holds the settings that only `jjcn
 single file: there is no project or profile version of it.
 
 ```toml
-[claude]
-# true: offer the model Claude Code's tool set in place of Codex's tools.
-tools = false
-
 [claude.plugins]
 # Claude Code plugins to use even when jjcn finds them incompatible.
 # Each entry is "<PLUGIN>@<MARKETPLACE>".
@@ -303,7 +299,6 @@ enable = []
 # Do not edit it.
 ```
 
-Two environment variables are stronger than this file: `CCN_CLAUDE_COMPAT=0` turns off the
-`[claude]` keys together with the rest of the Claude Code compatibility, and `CCN_LANGUAGE` is
-used in place of `ui.language`. See [Configuration](./config.md#the-forks-own-file-ccn-configtoml)
+One environment variable is stronger than this file: `CCN_LANGUAGE` is used in place of
+`ui.language`. See [Configuration](./config.md#the-forks-own-file-ccn-configtoml)
 and [Claude Code compatibility](./claude-compat.md#the-forks-own-settings-ccn-configtoml).

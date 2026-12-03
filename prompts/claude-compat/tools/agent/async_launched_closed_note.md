@@ -1,0 +1,1 @@
+ The agent is closed once it has finished: to give it more work after that, call resume_agent with its id first, then send_input.

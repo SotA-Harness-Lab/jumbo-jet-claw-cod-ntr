@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: recognise an answer given through AskUserQuestion
+
 //! Reads recent rollout evidence and selects v2 input by provenance in chronological order.
 //! Human replies retain their questions; message media is replaced with placeholders.
 //! Budgets use the same token estimate as the rest of the memory pipeline.
@@ -101,6 +106,25 @@ enum Tier {
     Tool,
 }
 
+/// Whether the result of a question to the user carries an answer: `request_user_input`'s
+/// JSON with a non-empty answer, or `AskUserQuestion`'s text with at least one answer.
+fn carries_user_answer(text: &str) -> bool {
+    if let Some(answers) =
+        text.strip_prefix(codex_protocol::claude_tools::ASK_USER_QUESTION_ANSWERS_PREFIX)
+    {
+        // Without an answer the list is empty and the sentence ends at once.
+        return !answers.starts_with('.');
+    }
+    serde_json::from_str::<RequestUserInputResponse>(text)
+        .ok()
+        .is_some_and(|reply| {
+            reply
+                .answers
+                .values()
+                .any(|answer| answer.answers.iter().any(|text| !text.trim().is_empty()))
+        })
+}
+
 /// Select newest evidence first within each tier, but render in source order.
 pub(crate) fn serialize_tiered_input(
     items: &[RolloutItem],
@@ -149,7 +173,8 @@ pub(crate) fn serialize_tiered_input(
                 call_id,
                 arguments,
                 ..
-            } if name == "request_user_input"
+            } if codex_protocol::claude_tools::codex_tool_for(name).unwrap_or(name)
+                == "request_user_input"
                 && ToolName::new(namespace.clone(), name).is_default_namespace() =>
             {
                 user_input_calls.insert(call_id.clone(), arguments.clone());
@@ -160,15 +185,7 @@ pub(crate) fn serialize_tiered_input(
                 output,
                 ..
             } if user_input_calls.contains_key(call_id)
-                && output
-                    .text_content()
-                    .and_then(|text| serde_json::from_str::<RequestUserInputResponse>(text).ok())
-                    .is_some_and(|reply| {
-                        reply
-                            .answers
-                            .values()
-                            .any(|answer| answer.answers.iter().any(|text| !text.trim().is_empty()))
-                    }) =>
+                && output.text_content().is_some_and(carries_user_answer) =>
             {
                 user_input_calls.remove(call_id)
             }

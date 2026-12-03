@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: show Claude Code tool calls in the review transcript
+
 //! Collects original conversation evidence before consumer-specific preparation.
 //!
 //! Both Guardian consumers receive the same role and tool-source attribution,
@@ -298,22 +303,29 @@ fn collect_transcript_for_review(
                     continue;
                 }
                 let kind = ConversationTranscriptEntryKind::ToolCall(format!("tool {name} call"));
+                let call_namespace = namespace
+                    .as_deref()
+                    .filter(|namespace| !namespace.is_empty())
+                    .unwrap_or("functions");
                 if matches!(item, ResponseItem::FunctionCall { .. })
                     && config
                         .options
                         .native_multi_agent_namespace
                         .as_deref()
                         .is_some_and(|configured| {
-                            namespace
-                                .as_deref()
-                                .filter(|namespace| !namespace.is_empty())
-                                .unwrap_or("functions")
-                                == configured
+                            // `Agent` starts an agent as `spawn_agent` does and is a plain
+                            // tool whatever the configured namespace is.
+                            (call_namespace == configured
+                                && matches!(
+                                    name.as_str(),
+                                    "spawn_agent"
+                                        | "send_message"
+                                        | "followup_task"
+                                        | "interrupt_agent"
+                                ))
+                                || (call_namespace == "functions"
+                                    && name == codex_protocol::claude_tools::AGENT)
                         })
-                    && matches!(
-                        name.as_str(),
-                        "spawn_agent" | "send_message" | "followup_task" | "interrupt_agent"
-                    )
                 {
                     entries.push(ConversationTranscriptEntry {
                         kind,

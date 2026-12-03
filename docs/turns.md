@@ -42,8 +42,7 @@ when it finds it, sends the model back to work:
 - **Commentary with nothing after it.** The model labels the text it writes before tool
   calls as commentary, and its answers as final. A request whose last message is commentary,
   with no tool call after it, did not do what it announced.
-- **A plan with steps left.** The plan kept with `update_plan` (`TodoWrite` in the Claude tool
-  set), when it was updated in this turn and still has steps that are not completed. Each
+- **A plan with steps left.** The plan kept with `TodoWrite`, when it was updated in this turn and still has steps that are not completed. Each
   version of the plan sends the turn back once: a model that answers again without changing
   the plan (because the step waits on the user, say) ends its turn.
 - **An answer that leaves work.** In a turn that used tools, a model reads the user's latest

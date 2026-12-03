@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use codex_core::TurnInputRequest;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
@@ -19,6 +24,7 @@ use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 use test_case::test_case;
 
+const TOOL_NAMES_NOTE: &str = codex_prompt_texts::text!("core/session/tool_names_note.md");
 const CUSTOM_INSTRUCTIONS: &str = "Custom instructions\n# Personality\nThis must remain\n## Writing Style\nThis must also remain\n# General\nGeneral instructions";
 
 fn read_only_text_turn(
@@ -97,6 +103,8 @@ async fn config_personality_controls_baked_personality_section(
     } else {
         "Base instructions\n# Personality\nBaked personality\n## Writing Style\nNested writing style\n# General\nGeneral instructions"
     };
+    // The model's own instructions end with the note on tool names.
+    let expected = format!("{expected}\n\n{}", TOOL_NAMES_NOTE.trim_start());
     assert_eq!(resp_mock.single_request().instructions_text(), expected);
 
     Ok(())

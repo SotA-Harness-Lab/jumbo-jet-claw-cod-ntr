@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -216,18 +221,14 @@ async fn turn_model_context_uses_selected_environment() -> Result<()> {
 
 #[tokio::test]
 async fn command_execution_notifications_preserve_selected_environment_paths() -> Result<()> {
-    let command_arguments = serde_json::to_string(&json!({
-        "cmd": "cat main.rs",
-        "yield_time_ms": 10_000,
-    }))?;
+    let command_arguments = json!({
+        "command": "cat main.rs",
+        "timeout": 10_000,
+    });
     let server = create_mock_responses_server_sequence(vec![
         responses::sse(vec![
             responses::ev_response_created("resp-1"),
-            responses::ev_function_call(
-                "selected-environment-read",
-                "exec_command",
-                &command_arguments,
-            ),
+            responses::ev_bash_call_with_args("selected-environment-read", &command_arguments),
             responses::ev_completed("resp-1"),
         ]),
         create_final_assistant_message_sse_response("done")?,

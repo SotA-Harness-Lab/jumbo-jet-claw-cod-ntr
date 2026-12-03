@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Checks Guardian persistence boundaries without blocking unrelated turn progress.
 
 use codex_core::TurnInputRequest;
@@ -183,15 +188,15 @@ async fn guardian_saves_each_completed_review_before_releasing_its_action() -> a
         .build_with_auto_env(&server)
         .await?;
     let command = json!({
-        "cmd": "true", "sandbox_permissions": "require_escalated",
-        "justification": "Run the authorized command.",
+        "command": "true", "dangerouslyDisableSandbox": true,
+        "description": "Run the authorized command.",
     })
     .to_string();
     let approval = r#"{"risk_level":"low","user_authorization":"high","outcome":"allow"}"#;
     let mut turns = Vec::new();
     for index in 0..2 {
         turns.push(responses::sse(vec![
-            responses::ev_function_call(&format!("command-{index}"), "exec_command", &command),
+            responses::ev_function_call(&format!("command-{index}"), "Bash", &command),
             responses::ev_completed(&format!("parent-{index}")),
         ]));
         turns.push(responses::sse(vec![

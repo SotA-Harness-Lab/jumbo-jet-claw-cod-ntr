@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: decide on shell snapshots by the shell tool offered, whatever its name
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -33,12 +38,16 @@ impl Session {
         self: &Arc<Self>,
         step_context: &StepContext,
     ) -> Option<AbortOnDropHandle<()>> {
-        if !self.features().enabled(Feature::ShellSnapshotV2)
-            || step_context
-                .tool_router
-                .registered_tool(&ToolName::plain("exec_command"))
-                .is_none()
-        {
+        // The turn runs shell commands when it has the shell tool, under either of its names.
+        let has_shell_tool = ["exec_command", codex_claude_compat::tools::BASH]
+            .into_iter()
+            .any(|name| {
+                step_context
+                    .tool_router
+                    .registered_tool(&ToolName::plain(name))
+                    .is_some()
+            });
+        if !self.features().enabled(Feature::ShellSnapshotV2) || !has_shell_tool {
             return None;
         }
 

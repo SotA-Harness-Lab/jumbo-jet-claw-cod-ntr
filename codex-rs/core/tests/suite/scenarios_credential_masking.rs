@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Remote credential masking and its effects on model-visible context.
 
 use super::*;
@@ -5,7 +10,7 @@ use anyhow::Context;
 use codex_protocol::models::PermissionProfile;
 use core_test_support::exec_server::ExecServerProcess;
 use core_test_support::managed_network_requirements_loader;
-use core_test_support::responses::ev_function_call;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::skip_if_sandbox;
 use pretty_assertions::assert_eq;
 use pretty_assertions::assert_ne;
@@ -29,6 +34,8 @@ async fn remote_credential_masking_request_history(
     }
     let expect_masking = !use_login_shell && executor_startup_env.is_none();
     let use_zsh_snapshot = shell.name() == "zsh" && expect_masking;
+    // `Bash` starts a login shell wherever the configuration allows one.
+    let allow_login_shell = use_login_shell || use_zsh_snapshot;
     let home = Arc::new(TempDir::new()?);
     if let Some(warning) =
         codex_sandboxing::system_bwrap_warning(&PermissionProfile::workspace_write(), home.path())
@@ -76,6 +83,7 @@ auth = ["bearer"]
                 home.join("config.toml"),
                 format!(
                     r#"default_permissions = "brokered"
+allow_login_shell = {allow_login_shell}
 
 [permissions.brokered]
 extends = ":workspace"
@@ -130,17 +138,7 @@ credential_masking = true
         vec![
             sse(vec![
                 ev_response_created("credential-response"),
-                ev_function_call(
-                    CALL_ID,
-                    "exec_command",
-                    &json!({
-                        "cmd": command,
-                        "environment_id": "remote",
-                        "login": use_login_shell || use_zsh_snapshot,
-                        "yield_time_ms": 1000,
-                    })
-                    .to_string(),
-                ),
+                ev_bash_call(CALL_ID, &command),
                 ev_completed("credential-response"),
             ]),
             sse(vec![
@@ -180,41 +178,24 @@ credential_masking = true
     let output = requests[1]
         .function_call_output_text(CALL_ID)
         .context("model follow-up should include the executor output")?;
-    assert!(output.contains("Process exited with code 0"), "{output}");
+    // `Bash` returns what a successful command printed, and nothing else.
     if !expect_masking {
-        assert!(output.ends_with("Output:\nunmasked fallback"), "{output}");
+        assert_eq!(output, "unmasked fallback");
         return Ok(());
     }
-    let (_, placeholder) = output
-        .split_once("Output:\n")
-        .context("executor output should contain a credential placeholder")?;
-    assert!(placeholder.starts_with(prefix));
+    let placeholder = output.as_str();
+    assert!(placeholder.starts_with(prefix), "{output}");
     assert_eq!(placeholder.len(), credential.len());
     assert_ne!(placeholder, credential);
 
     // Share the full-history snapshots after normalizing the provider-specific variable name.
-    let mut snapshot = context_snapshot::format_request_history_snapshot(
+    let snapshot = context_snapshot::format_request_history_snapshot(
         "A remote executor masks its credential before the command output reaches the model.",
         &requests,
         &ContextSnapshotOptions::default().rewrite_known_segments(),
     )
     .replace(placeholder, "<CREDENTIAL_PLACEHOLDER>")
     .replace(credential_env, "<CREDENTIAL_ENV>");
-    for (pattern, replacement) in [
-        (r"Chunk ID: [a-z0-9]+", "Chunk ID: <CHUNK_ID>"),
-        (
-            r"Wall time: [0-9]+(?:\.[0-9]+)? seconds",
-            "Wall time: <DURATION> seconds",
-        ),
-        (
-            r"Original token count: [0-9]+",
-            "Original token count: <TOKEN_COUNT>",
-        ),
-    ] {
-        snapshot = regex_lite::Regex::new(pattern)?
-            .replace_all(&snapshot, replacement)
-            .into_owned();
-    }
     let snapshot_name = if use_zsh_snapshot {
         "remote_credential_masking_zsh"
     } else {

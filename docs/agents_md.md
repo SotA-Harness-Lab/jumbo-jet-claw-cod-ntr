@@ -146,9 +146,9 @@ file they cover:
   `.claude/CLAUDE.md`, `CLAUDE.local.md` and rule files. For example, `web/CLAUDE.md` is shown
   when the model first works on a file in `web/` or deeper.
 
-"Works on a file" means a tool call: a shell command that reads the file (`cat`, `head`,
-`sed -n` and similar), a `grep` or `rg` of that single file, a patch that adds, changes or
-moves to it, and, with the Claude tool set, `Read`, `Write` or `Edit`. Each file is shown once
+"Works on a file" means a tool call: `Read`, `Write` or `Edit` on the file, a `Bash` command
+that reads the file (`cat`, `head`, `sed -n` and similar), and a `grep` or `rg` of that single
+file. Each file is shown once
 in a session, and again after the conversation was compacted. A file shown this way is cut
 after 40,000 characters, with a line that says so. A rule with `paths:` matches only files
 inside the directory its patterns are relative to. The session must run on this machine.
@@ -299,19 +299,6 @@ If a file seems to be missing, check these first:
 - Did you change a project file during the session? Project files are read at the start of a
   session and again after the conversation was compacted. Start a new session to be sure.
 
-## Turning the Claude Code side off
-
-Set `CCN_CLAUDE_COMPAT=0` in the environment:
-
-```shell
-CCN_CLAUDE_COMPAT=0 jjcn
-```
-
-Then only `AGENTS.md` files are read, as in Codex. This switch turns off all of Claude Code's
-configuration, not only instruction files: skills, hooks, settings, subagents, MCP servers and
-plugins from Claude Code are left out as well. There is no switch for instruction files alone.
-To leave out single files, use `claudeMdExcludes`.
-
 ## Auto memory
 
 Claude Code keeps notes per project in `~/.claude/projects/<project>/memory/`, with an index
@@ -328,8 +315,8 @@ it and when it is writable in the sandbox, see the "Auto memory" sections of
 - A file that is shown later (a rule with `paths:`, a subdirectory's file) and is larger than the
   context that is left is not shown at all. The model gets a line that starts with `Not shown:`,
   and the file counts as shown until the conversation is compacted.
-- A patch sent through the shell does not count as working on a file. Only the `apply_patch`
-  tool, the Claude tools `Read`, `Edit` and `Write`, and the read commands listed above do.
+- A patch sent through the shell does not count as working on a file. Only `Read`, `Edit` and
+  `Write`, and the read commands listed above do.
 - A rule whose `paths:` is empty is shown always, like a rule without `paths:`. Rule folders are
   followed 16 levels deep at most. A rule file that is empty once its frontmatter and comments
   are taken out is left out.

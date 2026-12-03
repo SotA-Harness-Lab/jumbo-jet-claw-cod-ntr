@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! OpenAI-only native agent review preserves encrypted history across reviews and resumes.
 
@@ -148,8 +148,8 @@ async fn encrypted_parent_reply_survives_incremental_guardian_reviews(
         responses::sse(vec![
             responses::ev_function_call(
                 id,
-                "exec_command",
-                r#"{"cmd":"exit 0","sandbox_permissions":"require_escalated","justification":"Check the requested change."}"#,
+                "Bash",
+                r#"{"command":"exit 0","dangerouslyDisableSandbox":true,"description":"Check the requested change."}"#,
             ),
             responses::ev_completed(id),
         ])

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program;
+// test through Claude Code's tool set
 
 use anyhow::Context as _;
 use anyhow::ensure;
@@ -1029,21 +1030,20 @@ async fn future_environment_mcp_policy_applies_on_the_next_turn() -> anyhow::Res
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_function_call(
+                responses::ev_claude_tool_call(
                     "pause",
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({
                         "questions": [{
-                            "id": "continue",
                             "header": "Continue",
                             "question": "Continue?",
                             "options": [
                                 {"label": "Yes (Recommended)", "description": "Continue."},
                                 {"label": "No", "description": "Stop."}
-                            ]
+                            ],
+                            "multiSelect": false
                         }]
-                    })
-                    .to_string(),
+                    }),
                 ),
                 responses::ev_completed("paused"),
             ]),
@@ -1134,8 +1134,9 @@ async fn future_environment_mcp_policy_applies_on_the_next_turn() -> anyhow::Res
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers its questions.
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },

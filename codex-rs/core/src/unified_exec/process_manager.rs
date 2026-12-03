@@ -927,8 +927,7 @@ impl UnifiedExecProcessManager {
         if spills_long_output(&context.step_context.turn)
             && !prepared.turn_environment.environment().is_remote()
         {
-            super::output_spill::spill_long_output(&mut response, context.session.thread_id)
-                .await;
+            super::output_spill::spill_long_output(&mut response, context.session.thread_id).await;
         }
 
         Ok(response)
@@ -1193,8 +1192,7 @@ impl UnifiedExecProcessManager {
         };
         // Only the output of a command on this machine: `tool_cwd` is set for those.
         if response.tool_cwd.is_some() && spills_long_output(&context.step_context.turn) {
-            super::output_spill::spill_long_output(&mut response, context.session.thread_id)
-                .await;
+            super::output_spill::spill_long_output(&mut response, context.session.thread_id).await;
         }
 
         let should_emit_interaction = !request.input.is_empty() || response.process_id.is_some();
@@ -1601,7 +1599,7 @@ impl UnifiedExecProcessManager {
             step_context: Arc::clone(&context.step_context),
             cancellation_token: context.cancellation_token.clone(),
             call_id: context.call_id.clone(),
-            tool_name: ToolName::plain("exec_command"),
+            tool_name: context.tool_name.clone(),
         };
         let result = orchestrator
             .run(&mut runtime, &req, &tool_ctx)

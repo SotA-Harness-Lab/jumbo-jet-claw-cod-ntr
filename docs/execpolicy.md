@@ -2,8 +2,7 @@
 
 Command rules decide, for each shell command the model wants to run, one of three things: the
 command runs without asking, jjcn asks you first, or the command is refused. You write them in
-`.rules` files. jjcn also writes some for you when you approve a command permanently, and it turns
-some of Claude Code's `Bash(...)` permission rules into command rules.
+`.rules` files. jjcn also writes some for you when you approve a command permanently.
 
 This page is complete on its own: it covers what the rule language of Codex offers and what jjcn
 adds. The rule engine is Codex's; the parts that only jjcn has are marked "jjcn only".
@@ -111,8 +110,9 @@ Managed rules are a fourth source. An administrator can put rules into the `[rul
 above and cannot be switched off by `--ignore-rules`. Their form is described under
 [Managed rules](#managed-rules).
 
-jjcn only: with Claude Code's tool set off, some `Bash(...)` rules from `~/.claude/settings.json`
-are added to the same set. See [Claude Code's Bash rules](#claude-codes-bash-rules-jjcn-only).
+jjcn only: the permission rules of Claude Code's settings files are not part of this set. The
+tools apply them before each call. See
+[Claude Code's permission rules](#claude-codes-permission-rules-jjcn-only).
 
 ### When a rules file has an error
 
@@ -120,8 +120,8 @@ A file that cannot be parsed, or whose `match` or `not_match` examples fail, is 
 whole set:
 
 - In an interactive session jjcn shows the warning "Error parsing rules; custom rules not applied."
-  with the file and line. Then **no** rule from any `.rules` file applies in that session, and
-  neither do the rules taken from Claude Code's settings. Only managed rules stay.
+  with the file and line. Then **no** rule from any `.rules` file applies in that session. Only
+  managed rules stay.
 - `jjcn exec` prints "Error loading rules:" with the file and line, and exits with status 1.
 
 So test a file with `jjcn execpolicy check` after each change.
@@ -346,9 +346,9 @@ It does not find an `rm` whose name comes from a variable (`cmd=rm; $cmd -rf <DI
 What it changes: with a sandbox, the approval policy never lets a command on the list run
 silently. jjcn asks, and under `approval_policy = "never"` it refuses with "rm -f style commands
 are not permitted. Use a safer approach". Two things take this question away, as they take away
-the question of a `prompt` rule: a `PreToolUse` hook that answers `allow` for the call, and, with
-Claude Code's tool set on, a Claude Code `allow` rule that matches the command (see
-[Claude Code's Bash rules](#claude-codes-bash-rules-jjcn-only)). In Full Access (no sandbox and
+the question of a `prompt` rule: a `PreToolUse` hook that answers `allow` for the call, and a
+Claude Code `allow` rule that matches the command (see
+[Claude Code's permission rules](#claude-codes-permission-rules-jjcn-only)). In Full Access (no sandbox and
 `never`) the list is not applied: you turned jjcn's own caution off, and the command runs. See
 [Full Access](./sandbox.md#full-access).
 
@@ -456,7 +456,7 @@ What the command does **not** do, compared with a session:
 `jjcn exec` has the option `--ignore-rules`. With it, the `.rules` files of `$CODEX_HOME/rules/`
 and of the project's `.codex/rules/` are not loaded for that run, and the one-time clean-up of
 `default.rules` described above is skipped. Rules in `/etc/codex/rules/`, managed rules, and (jjcn
-only) the rules taken from Claude Code's settings still apply. The option cannot be combined with
+only) Claude Code's permission rules still apply. The option cannot be combined with
 a remote app server. The interactive `jjcn` has no such option. See [exec.md](./exec.md) for
 non-interactive runs in general.
 
@@ -501,74 +501,31 @@ prefix_rules = [
   by an automatic reviewer.
 - `justification` and `canonical_matching` are optional and mean the same as in `prefix_rule`.
 
-## Claude Code's Bash rules (jjcn only)
+## Claude Code's permission rules (jjcn only)
 
 Claude Code keeps its permission rules in `permissions.allow`, `permissions.ask` and
 `permissions.deny` of its settings files, in forms such as `Bash(git status)` or
-`Bash(npm run:*)`. jjcn uses them in one of two ways, depending on whether it offers the model
-Claude Code's tool set (`[claude] tools` in `$CODEX_HOME/ccn-config.toml`, off by default).
+`Bash(npm run:*)`. They are not command rules, and jjcn does not turn them into command rules.
+The tools apply them themselves: the rules of all three settings files (`~/.claude/settings.json`,
+the project's `.claude/settings.json` and `.claude/settings.local.json`) are matched the way
+Claude Code matches them, for every tool, before each call. [Permission modes](./permissions.md)
+shows what happens to a call in each mode.
 
-**Tool set off (the default): Bash rules become command rules.** When a session starts, jjcn reads
-`permissions` from the user's file `~/.claude/settings.json` (or from the directory that
-`CLAUDE_CONFIG_DIR` names) and adds a prefix rule for each `Bash(...)` entry that names a command
-prefix:
+Command rules apply in addition to them, for the commands that `Bash` runs:
 
-| In Claude Code's settings | Command rule in jjcn |
-| --- | --- |
-| `permissions.allow` | `decision = "allow"` |
-| `permissions.ask` | `decision = "prompt"` |
-| `permissions.deny` | `decision = "forbidden"` |
+- A `forbidden` rule of your `.rules` files still refuses the command, and an `allow` rule still
+  runs it without a question and outside the sandbox.
+- A Claude Code `allow` rule that matches the command takes away the question that a `prompt`
+  rule or the built-in dangerous list would ask, and the command runs in the sandbox. When the
+  call itself asks to leave the sandbox (`dangerouslyDisableSandbox`), only a rule of your own
+  `~/.claude/settings.json` allows that as well; see
+  [sandbox.md](./sandbox.md#claude-code-permission-rules-and-hooks).
+- Claude Code's rules are not written to any `.rules` file, and `jjcn execpolicy check` does not
+  see them.
+- `--ignore-rules` does not switch them off.
 
-The text inside `Bash(...)` is split at spaces into the words of the pattern. A `*` or `:*` at the
-end is dropped first. So `Bash(git status)`, `Bash(git diff*)`, `Bash(gh pr *)` and
-`Bash(npm run:*)` become the patterns `["git", "status"]`, `["git", "diff"]`, `["gh", "pr"]` and
-`["npm", "run"]`.
-
-What to know about these rules:
-
-- They behave like rules you wrote yourself. They are combined with your `.rules` files, the
-  strictest match wins. One thing differs: an imported `allow` rule settles the question only, as
-  in Claude Code. The command still runs in the sandbox, and leaves it only when the call itself
-  asks to (which the rule then allows without a question). An `allow` rule of your own `.rules`
-  files lifts the sandbox by itself.
-- A rule without `*` is a prefix here too. `Bash(git status)` allows only `git status` in Claude
-  Code; here it becomes the pattern `["git", "status"]`, which also allows
-  `git status <ANYTHING>`.
-- Matching is by whole words. `Bash(git push --force*)` becomes `["git", "push", "--force"]`,
-  which matches `--force` but not `--force-with-lease`. In Claude Code the same rule matches both.
-- Entries that are skipped: rules for other tools (`Read(...)`, `Edit(...)`), a bare `Bash`, and
-  any entry that, after the ending is dropped, still contains a `*`, a backslash, a quote
-  character, a backtick or one of `$ | & ; < > ( )`, such as `Bash(curl * | sh)`.
-- Some `allow` entries are skipped on purpose, because a prefix cannot check the rest of the
-  command: prefixes whose command is `find` or one of `watch`, `ionice`, `chrt`, `setsid`,
-  `taskset`, `strace`, `ltrace`, `script`, `flock`, `unshare`, `nsenter`, `sandbox-exec`, and
-  prefixes that are only a wrapper with no command after it (`Bash(xargs *)`, `Bash(nice *)`,
-  `Bash(timeout 30 *)`, `Bash(sudo -u build env *)`). The same entries under `ask` or `deny` are
-  taken. A wrapper with a command after it is taken (`Bash(nice make *)` becomes
-  `["nice", "make"]`), and so is an `allow` entry for a shell or an interpreter, such as
-  `Bash(bash *)` or `Bash(python3 *)`.
-- Only the user's file is read. `.claude/settings.json` and `.claude/settings.local.json` of the
-  project are not used for command rules.
-- They are not written to any `.rules` file, and `jjcn execpolicy check` does not see them. To
-  test one, write the equivalent `prefix_rule` into a file and check that.
-- When a Claude Code settings file changes during a session, jjcn reads these rules again.
-- `--ignore-rules` does not switch them off. `CCN_CLAUDE_COMPAT=0` in the environment does,
-  together with everything else jjcn reads from Claude Code's configuration.
-- If a `.rules` file has an error, these rules are not applied either (see above).
-
-**Tool set on: the Claude tools apply the rules themselves.** The rules of all three settings
-files are then matched the way Claude Code matches them, for every tool, before each call. The
-conversion above is not loaded. Your own `.rules` files are still checked for the commands the
-`Bash` tool runs: a `forbidden` rule still refuses, and an `allow` rule still runs the command
-without a question and outside the sandbox. But a Claude Code `allow` rule that matches the
-command takes away the question that a `prompt` rule or the built-in dangerous list would ask,
-and the command runs in the sandbox. When the call itself asks to leave the sandbox
-(`dangerouslyDisableSandbox`), only a rule of your own `~/.claude/settings.json` allows that as
-well; see [sandbox.md](./sandbox.md#claude-code-permission-rules-and-hooks).
-
-The exact treatment of each kind of rule in both modes is in
-[claude-compat.md](./claude-compat.md): the row "`permissions`, with the Claude tool set off" under
-"Settings", and the section "Permission rules".
+The exact treatment of each kind of rule is in [claude-compat.md](./claude-compat.md), in the
+sections "Permission rules".
 
 ## Quick reference
 

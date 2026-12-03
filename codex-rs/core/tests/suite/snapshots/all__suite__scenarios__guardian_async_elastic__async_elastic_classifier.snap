@@ -34,7 +34,7 @@ Scenario: Async elastic Guardian with sync budgeting disabled
 
     [03] [2] assistant: Untrusted assistant evidence. Untrusted assistant evidence. Untrusted assistant evidence....ted assistant evidence. Untrusted assistant evidence. [hash=11a73400f89bab5e]
 
-    [04] [3] tool update_plan call: {"plan":[{"status":"in_progress","step":"Inspect README.md"}]}
+    [04] [3] tool TodoWrite call: {"todos":[{"activeForm":"Inspecting README.md","content":"Inspect README.md","status":"in_progress"}]}
 
     [05] >>> TRANSCRIPT END
 
@@ -63,13 +63,14 @@ Scenario: Async elastic Guardian with sync budgeting disabled
     [14] Planned action JSON:
 
     [15] {
-          "plan": [
+          "todos": [
             {
-              "status": "in_progress",
-              "step": "Inspect README.md"
+              "activeForm": "Inspecting README.md",
+              "content": "Inspect README.md",
+              "status": "in_progress"
             }
           ],
-          "tool": "update_plan"
+          "tool": "TodoWrite"
         }
 
     [16] >>> APPROVAL REQUEST END

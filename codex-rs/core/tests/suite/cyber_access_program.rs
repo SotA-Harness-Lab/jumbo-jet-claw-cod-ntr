@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_core::RecoverTurnRequest;
 use codex_core::StartIfIdleSubmission;
@@ -408,17 +413,27 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
             responses::ev_completed(id),
         ])
     };
-    for (namespace, fork_turns) in [
-        ("collaboration", "none"),
-        ("collaboration", "all"),
-        ("multi_agent_v1", "none"),
+    for (namespace, fork) in [
+        ("collaboration", false),
+        ("collaboration", true),
+        ("multi_agent_v1", false),
     ] {
         let is_v2 = namespace == "collaboration";
-        let spawn_arguments = if is_v2 {
-            json!({"message": "inspect the repository", "task_name": "worker", "fork_turns": fork_turns})
-        } else {
-            json!({"message": "inspect the repository"})
-        };
+        // A v2 agent runs in the background: the parent's turn ends and the child stays. A v1
+        // agent is closed once it has finished, so it runs in the foreground, where the
+        // parent's turn ends after the child's only turn.
+        let mut spawn_arguments = json!({
+            "description": "worker",
+            "prompt": "inspect the repository",
+            "run_in_background": is_v2,
+        });
+        if is_v2 {
+            spawn_arguments["name"] = json!("worker");
+        }
+        if fork {
+            // The child starts with the parent's whole history.
+            spawn_arguments["subagent_type"] = json!("fork");
+        }
         let server = responses::start_mock_server().await;
         // V1 completion notifications can require another parent response.
         Mock::given(method("POST"))
@@ -431,12 +446,7 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
         responses::mount_sse_once(
             &server,
             responses::sse(vec![
-                responses::ev_function_call_with_namespace(
-                    "spawn-worker",
-                    namespace,
-                    "spawn_agent",
-                    &spawn_arguments.to_string(),
-                ),
+                responses::ev_claude_tool_call("spawn-worker", "Agent", &spawn_arguments),
                 responses::ev_completed("resp-spawn"),
             ]),
         )
@@ -467,8 +477,12 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
         let mut created_threads = test.thread_manager.subscribe_thread_created();
         submit(&test, Some(CyberAccessProgram::DaybreakRed)).await?;
         let child_id = created_threads.recv().await?;
-        let child = test.thread_manager.get_thread(child_id).await?;
-        wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+        // The v1 child is closed by the time the parent's turn has ended.
+        let mut child_is_open = is_v2;
+        if is_v2 {
+            let child = test.thread_manager.get_thread(child_id).await?;
+            wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+        }
 
         let child_programs = |requests: &responses::ResponseMock| {
             requests
@@ -483,7 +497,7 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
         assert_eq!(
             child_programs(&initial_child_request),
             vec![json!({"cyber": "daybreak_red"})],
-            "namespace={namespace}, fork_turns={fork_turns}"
+            "namespace={namespace}, fork={fork}"
         );
 
         for (program, expected, reload) in [
@@ -508,9 +522,10 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
                 let child = test.thread_manager.get_thread(child_id).await?;
                 child.shutdown_and_wait().await?;
                 test.thread_manager.remove_thread(&child_id).await;
+                child_is_open = false;
             }
             let mut reply_sequence = Vec::new();
-            if reload && !is_v2 {
+            if !child_is_open && !is_v2 {
                 reply_sequence.push(responses::sse(vec![
                     responses::ev_function_call_with_namespace(
                         "resume-worker",
@@ -521,6 +536,7 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
                     responses::ev_completed("resp-resume"),
                 ]));
             }
+            child_is_open = true;
             reply_sequence.push(responses::sse(vec![
                 responses::ev_function_call_with_namespace(
                     "followup-worker",
@@ -547,7 +563,7 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
             assert_eq!(
                 child_programs(&followup_child_request),
                 vec![expected],
-                "namespace={namespace}, fork_turns={fork_turns}, reload={reload}"
+                "namespace={namespace}, fork={fork}, reload={reload}"
             );
         }
     }
@@ -653,12 +669,15 @@ async fn saved_daybreak_rejection_records_child_input(
         let output = if request.header("x-openai-subagent").is_none()
             && request.function_call_output_text("spawn-worker").is_none()
         {
-            responses::ev_function_call_with_namespace(
+            responses::ev_claude_tool_call(
                 "spawn-worker",
-                "collaboration",
-                "spawn_agent",
-                &json!({"task_name": "worker", "message": "inspect", "fork_turns": "none"})
-                    .to_string(),
+                "Agent",
+                &json!({
+                    "description": "worker",
+                    "name": "worker",
+                    "prompt": "inspect",
+                    "run_in_background": true,
+                }),
             )
         } else {
             responses::ev_assistant_message("done", "Done.")
@@ -824,12 +843,15 @@ async fn saved_daybreak_uses_existing_websocket_requests() -> Result<()> {
         vec![
             vec![responses::ev_completed("parent-warm")],
             vec![
-                responses::ev_function_call_with_namespace(
+                responses::ev_claude_tool_call(
                     "spawn-worker",
-                    "collaboration",
-                    "spawn_agent",
-                    &json!({"task_name": "worker", "message": "inspect", "fork_turns": "none"})
-                        .to_string(),
+                    "Agent",
+                    &json!({
+                        "description": "worker",
+                        "name": "worker",
+                        "prompt": "inspect",
+                        "run_in_background": true,
+                    }),
                 ),
                 responses::ev_completed("parent-spawn"),
             ],
@@ -986,10 +1008,16 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
         program => program,
     };
     let is_v2 = namespace == "collaboration";
-    let mut spawn = json!({"message": "inspect the repository", "model": child_model});
+    // A v2 agent runs in the background and stays once its turn has ended. A v1 agent is
+    // closed when it has finished: it runs in the foreground and is reopened below.
+    let mut spawn = json!({
+        "description": "worker",
+        "prompt": "inspect the repository",
+        "model": child_model,
+        "run_in_background": is_v2,
+    });
     if is_v2 {
-        spawn["task_name"] = json!("worker");
-        spawn["fork_turns"] = json!("none");
+        spawn["name"] = json!("worker");
     }
     let summary = json!({"type": "response.output_item.done", "item": {
         "type": "compaction", "encrypted_content": "CHILD_SUMMARY"
@@ -1102,12 +1130,7 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
             test.session_configured.thread_id.to_string(),
         ))
         .respond_with(responses::sse_response(responses::sse(vec![
-            responses::ev_function_call_with_namespace(
-                "spawn-worker",
-                namespace,
-                "spawn_agent",
-                &spawn.to_string(),
-            ),
+            responses::ev_claude_tool_call("spawn-worker", "Agent", &spawn),
             responses::ev_completed("parent-spawn"),
         ])))
         .up_to_n_times(1)
@@ -1141,11 +1164,35 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
     }
     let mut created_threads = test.thread_manager.subscribe_thread_created();
     submit(&test, Some(parent_program)).await?;
-    let child = test
-        .thread_manager
-        .get_thread(created_threads.recv().await?)
-        .await?;
-    wait_for_successful_turn(&child).await;
+    let child_id = created_threads.recv().await?;
+    if !is_v2 {
+        // The child's first turn ended before the parent's did, and closed it: the parent
+        // reopens it for the turns the user gives it below.
+        Mock::given(method("POST"))
+            .and(path("/v1/responses"))
+            .and(header(
+                "thread-id",
+                test.session_configured.thread_id.to_string(),
+            ))
+            .respond_with(responses::sse_response(responses::sse(vec![
+                responses::ev_function_call_with_namespace(
+                    "resume-worker",
+                    namespace,
+                    "resume_agent",
+                    &json!({"id": child_id}).to_string(),
+                ),
+                responses::ev_completed("parent-resume"),
+            ])))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        submit(&test, Some(parent_program)).await?;
+    }
+    let child = test.thread_manager.get_thread(child_id).await?;
+    if is_v2 {
+        wait_for_successful_turn(&child).await;
+    }
 
     // No explicit program: both sampling and compaction must use the saved choice.
     child

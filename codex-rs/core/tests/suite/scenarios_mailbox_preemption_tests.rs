@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Mailbox scheduling preserves deferred responses and drains graceful interrupts.
 //! Queued mail reaches the next request without losing completed response items.
 
@@ -74,8 +79,8 @@ async fn mailbox_preemption_preserves_response_when_deferred(
                     done,
                     responses::ev_function_call(
                         "planned-action",
-                        "update_plan",
-                        r#"{"plan":[{"step":"Reply to the user","status":"in_progress"}]}"#,
+                        "TodoWrite",
+                        r#"{"todos":[{"content":"Reply to the user","status":"in_progress","activeForm":"Replying to the user"}]}"#,
                     ),
                     responses::ev_completed("first"),
                 ]),
@@ -174,7 +179,9 @@ async fn mailbox_preemption_preserves_response_when_deferred(
         .find(|item| item["type"] == "function_call_output" && item["call_id"] == "planned-action");
     assert_eq!(
         output.map(|item| &item["output"]),
-        defer_mailbox_preemption.then_some(&json!("Plan updated")),
+        defer_mailbox_preemption.then_some(&json!(
+            codex_claude_compat::tools::todo_write::RESULT_MESSAGE
+        )),
     );
     let messages = input
         .iter()
@@ -229,8 +236,8 @@ async fn mailbox_preemption_drains_websocket(scenario: MailboxDrain) -> anyhow::
         MailboxDrain::BufferedItems | MailboxDrain::UserSteering => {
             let mut call = responses::ev_function_call(
                 "buffered-tool",
-                "update_plan",
-                r#"{"plan":[{"step":"Must not run before reading mail","status":"in_progress"}]}"#,
+                "TodoWrite",
+                r#"{"todos":[{"content":"Must not run before reading mail","status":"in_progress","activeForm":"Running before reading mail"}]}"#,
             );
             call["item"]["id"] = json!("buffered-tool-item");
             completed["type"] = json!("response.incomplete");
@@ -398,8 +405,8 @@ async fn mailbox_preemption_preserves_mail_on_content_filter_retry() -> anyhow::
                 responses::ev_response_created("recovery"),
                 responses::ev_function_call(
                     "planned-action",
-                    "update_plan",
-                    r#"{"plan":[{"step":"Reply after reading mail","status":"in_progress"}]}"#,
+                    "TodoWrite",
+                    r#"{"todos":[{"content":"Reply after reading mail","status":"in_progress","activeForm":"Replying after reading mail"}]}"#,
                 ),
                 responses::ev_completed("recovery"),
             ],

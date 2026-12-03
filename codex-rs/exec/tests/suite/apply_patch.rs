@@ -1,17 +1,19 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 #![allow(clippy::unwrap_used, unused_imports)]
 
 use anyhow::Context;
 use assert_cmd::prelude::*;
 use codex_apply_patch::CODEX_CORE_APPLY_PATCH_ARG1;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_exec_command_call_with_args;
+use core_test_support::responses::ev_edit_call;
+use core_test_support::responses::ev_read_call;
+use core_test_support::responses::ev_write_call;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
@@ -19,6 +21,12 @@ use pretty_assertions::assert_eq;
 use std::fs;
 use std::process::Command;
 use tempfile::tempdir;
+
+/// A `Bash` call whose command hands `patch` to `apply_patch` in a heredoc. The shell tool
+/// applies such a command itself as a patch instead of running it.
+fn ev_apply_patch_bash_call(call_id: &str, patch: &str) -> serde_json::Value {
+    ev_bash_call(call_id, &format!("apply_patch <<'EOF'\n{patch}\nEOF\n"))
+}
 
 /// While we may add an `apply-patch` subcommand to the `codex` CLI multitool
 /// at some point, we must ensure that the smaller `codex-exec` CLI can still
@@ -55,7 +63,7 @@ fn test_standalone_exec_cli_can_use_apply_patch() -> anyhow::Result<()> {
 // WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn test_apply_patch_tool() -> anyhow::Result<()> {
+async fn test_write_and_edit_tools() -> anyhow::Result<()> {
     use core_test_support::skip_if_no_network;
     use core_test_support::test_codex_exec::test_codex_exec;
 
@@ -63,23 +71,14 @@ async fn test_apply_patch_tool() -> anyhow::Result<()> {
 
     let test = test_codex_exec();
     let tmp_path = test.cwd_path().to_path_buf();
-    let add_patch = r#"*** Begin Patch
-*** Add File: test.md
-+Hello world
-*** End Patch"#;
-    let update_patch = r#"*** Begin Patch
-*** Update File: test.md
-@@
--Hello world
-+Final text
-*** End Patch"#;
+    let file = tmp_path.join("test.md").to_string_lossy().into_owned();
     let response_streams = vec![
         sse(vec![
-            ev_apply_patch_custom_tool_call("request_0", add_patch),
+            ev_write_call("request_0", &file, "Hello world\n"),
             ev_completed("request_0"),
         ]),
         sse(vec![
-            ev_apply_patch_custom_tool_call("request_1", update_patch),
+            ev_edit_call("request_1", &file, "Hello world", "Final text"),
             ev_completed("request_1"),
         ]),
         sse(vec![ev_completed("request_2")]),
@@ -137,33 +136,28 @@ async fn human_output_prints_unchanged_turn_diff_once() -> anyhow::Result<()> {
         .assert()
         .success();
 
-    // Replay the reported single edit, unrelated command, and final response.
+    // Replay the reported single edit (the read `Edit` asks for comes first), unrelated
+    // command, and final response.
+    let probe = run_dir.join("probe.txt").to_string_lossy().into_owned();
     let server = start_mock_server().await;
     let mock = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
-                ev_apply_patch_custom_tool_call(
-                    "patch",
-                    "*** Begin Patch\n*** Update File: probe.txt\n@@\n-value=1\n+value=2\n*** End Patch",
-                ),
+                ev_read_call("read", &probe),
                 ev_completed("response-1"),
             ]),
             sse(vec![
-                ev_exec_command_call_with_args(
-                    "command",
-                    &serde_json::json!({
-                        "cmd": "printf 'DIAG_CMD_OK\\n'",
-                        "shell": "/bin/sh",
-                        "login": false,
-                        "yield_time_ms": 10_000,
-                    }),
-                ),
+                ev_edit_call("patch", &probe, "value=1", "value=2"),
                 ev_completed("response-2"),
             ]),
             sse(vec![
-                ev_assistant_message("message", "DIAG_DONE"),
+                ev_bash_call("command", "printf 'DIAG_CMD_OK\\n'"),
                 ev_completed("response-3"),
+            ]),
+            sse(vec![
+                ev_assistant_message("message", "DIAG_DONE"),
+                ev_completed("response-4"),
             ]),
         ],
     )
@@ -189,7 +183,7 @@ async fn human_output_prints_unchanged_turn_diff_once() -> anyhow::Result<()> {
         .stdout("DIAG_DONE\n");
     let stderr = String::from_utf8_lossy(&result.get_output().stderr);
     assert_eq!(fs::read_to_string(run_dir.join("probe.txt"))?, "value=2\n");
-    assert_eq!(mock.requests().len(), 3);
+    assert_eq!(mock.requests().len(), 4);
     assert_eq!(stderr.matches("patch: completed").count(), 1, "{stderr}");
     assert_eq!(
         stderr.lines().filter(|line| *line == "DIAG_CMD_OK").count(),
@@ -253,15 +247,7 @@ shell_snapshot_v2 = false
         &server,
         vec![
             sse(vec![
-                ev_exec_command_call_with_args(
-                    "nested-patch",
-                    &serde_json::json!({
-                        "cmd": "/bin/sh patch.sh",
-                        "shell": "/bin/sh",
-                        "login": false,
-                        "yield_time_ms": 10_000,
-                    }),
-                ),
+                ev_bash_call("nested-patch", "/bin/sh patch.sh"),
                 ev_completed("response-1"),
             ]),
             sse(vec![ev_completed("response-2")]),
@@ -290,8 +276,11 @@ shell_snapshot_v2 = false
     let output = mock
         .function_call_output_text("nested-patch")
         .expect("tool output");
+    // A command that fails starts its result with `Exit code <N>`; one that succeeds gives
+    // its output alone, here what the nested `apply_patch` prints.
     assert!(
-        output.contains("Process exited with code 0"),
+        !output.starts_with("Exit code")
+            && output.contains("Success. Updated the following files:\nA patched.txt"),
         "{output}\n{}",
         String::from_utf8_lossy(&run.get_output().stderr)
     );
@@ -305,7 +294,7 @@ shell_snapshot_v2 = false
 // WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn test_apply_patch_freeform_tool() -> anyhow::Result<()> {
+async fn test_apply_patch_through_bash_heredoc() -> anyhow::Result<()> {
     use core_test_support::skip_if_no_network;
     use core_test_support::test_codex_exec::test_codex_exec;
 
@@ -327,11 +316,11 @@ async fn test_apply_patch_freeform_tool() -> anyhow::Result<()> {
 *** End Patch"#;
     let response_streams = vec![
         sse(vec![
-            ev_apply_patch_custom_tool_call("request_0", freeform_add_patch),
+            ev_apply_patch_bash_call("request_0", freeform_add_patch),
             ev_completed("request_0"),
         ]),
         sse(vec![
-            ev_apply_patch_custom_tool_call("request_1", freeform_update_patch),
+            ev_apply_patch_bash_call("request_1", freeform_update_patch),
             ev_completed("request_1"),
         ]),
         sse(vec![ev_completed("request_2")]),
@@ -442,14 +431,12 @@ async fn shutdown_flushes_completed_turn_and_file_diff() -> anyhow::Result<()> {
         .expect(3..)
         .mount(&server)
         .await;
+    let flushed = run_dir.join("flushed.md").to_string_lossy().into_owned();
     mount_sse_sequence(
         &server,
         vec![
             sse(vec![
-                ev_apply_patch_custom_tool_call(
-                    "request_0",
-                    "*** Begin Patch\n*** Add File: flushed.md\n+persist this line\n*** End Patch",
-                ),
+                ev_write_call("request_0", &flushed, "persist this line\n"),
                 ev_completed("request_0"),
             ]),
             sse(vec![ev_completed("request_1")]),
@@ -479,7 +466,7 @@ async fn shutdown_flushes_completed_turn_and_file_diff() -> anyhow::Result<()> {
         .success();
 
     let persisted = std::fs::read_to_string(run_dir.join("flushed.md"))
-        .context("read file written by apply_patch")?;
+        .context("read file written by Write")?;
     assert_eq!(persisted, "persist this line\n");
 
     let requests = server

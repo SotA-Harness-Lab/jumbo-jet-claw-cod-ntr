@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -19,7 +19,6 @@ use codex_core::TurnInputRequest;
 use codex_core::config::Config;
 use codex_core::config::Constrained;
 use codex_core::config::CurrentTimeReminderConfig;
-use codex_core::sandboxing::SandboxPermissions;
 use codex_core::windows_sandbox::WindowsSandboxLevelExt;
 use codex_extension_api::ExtensionRegistryBuilder;
 use codex_extension_api::ToolFinishInput;
@@ -189,8 +188,8 @@ async fn guardian_session_inherits_parent_http_fallback(
                 json!({"type": "response.created", "response": {"id": response_id_present.then_some(parent_response_id)}}),
                 ev_function_call(
                     "call",
-                    "exec_command",
-                    r#"{"cmd":"true","sandbox_permissions":"require_escalated","justification":"test"}"#,
+                    "Bash",
+                    r#"{"command":"true","dangerouslyDisableSandbox":true,"description":"test"}"#,
                 ),
                 ev_completed("parent-tool"),
             ]),
@@ -349,16 +348,27 @@ async fn guardian_custom_gateway_selects_reviewer_by_catalog_origin(
         .mount(&server)
         .await;
     let catalog_url = format!("{}/catalog", server.uri());
-    let responses = mount_sse_sequence(&server, vec![
-        sse(vec![ev_response_created("parent"), ev_function_call(
-            "action", "exec_command",
-            r#"{"cmd":"true","sandbox_permissions":"require_escalated","justification":"test"}"#,
-        ), ev_completed("parent")]),
-        sse(vec![ev_response_created("review"), ev_assistant_message(
-            "decision", r#"{"outcome":"deny"}"#,
-        ), ev_completed("review")]),
-        sse(vec![ev_completed("done")]),
-    ]).await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("parent"),
+                ev_function_call(
+                    "action",
+                    "Bash",
+                    r#"{"command":"true","dangerouslyDisableSandbox":true,"description":"test"}"#,
+                ),
+                ev_completed("parent"),
+            ]),
+            sse(vec![
+                ev_response_created("review"),
+                ev_assistant_message("decision", r#"{"outcome":"deny"}"#),
+                ev_completed("review"),
+            ]),
+            sse(vec![ev_completed("done")]),
+        ],
+    )
+    .await;
     let test = test_codex()
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
@@ -407,7 +417,7 @@ async fn guardian_parent_id_survives_code_mode_response_handoff() -> Result<()> 
     impl ToolLifecycleContributor for PauseCommands {
         fn on_tool_start<'a>(&'a self, input: ToolStartInput<'a>) -> ToolLifecycleFuture<'a> {
             Box::pin(async move {
-                if input.tool_name.name == "exec_command" {
+                if input.tool_name.name == "Bash" {
                     self.started.notify_one();
                     self.resume.notified().await;
                 }
@@ -416,7 +426,7 @@ async fn guardian_parent_id_survives_code_mode_response_handoff() -> Result<()> 
 
         fn on_tool_finish<'a>(&'a self, input: ToolFinishInput<'a>) -> ToolLifecycleFuture<'a> {
             Box::pin(async move {
-                if input.tool_name.name == "exec_command" {
+                if input.tool_name.name == "Bash" {
                     self.finished.notify_one();
                 }
             })
@@ -427,10 +437,10 @@ async fn guardian_parent_id_survives_code_mode_response_handoff() -> Result<()> 
 yield_control();
 for (const phase of ["before", "after"]) {
     try {
-        await tools.exec_command({
-            cmd: `echo ${phase}`,
-            sandbox_permissions: "require_escalated",
-            justification: "Check Guardian parent metadata across a response handoff."
+        await tools.Bash({
+            command: `echo ${phase}`,
+            dangerouslyDisableSandbox: true,
+            description: "Check Guardian parent metadata across a response handoff."
         });
     } catch (_) {}
 }
@@ -470,8 +480,8 @@ for (const phase of ["before", "after"]) {
             gate: None,
             body: sse(vec![
                 ev_function_call(
-                    "fresh-command", "exec_command",
-                    r#"{"cmd":"echo fresh","sandbox_permissions":"require_escalated","justification":"Check a fresh turn."}"#,
+                    "fresh-command", "Bash",
+                    r#"{"command":"echo fresh","dangerouslyDisableSandbox":true,"description":"Check a fresh turn."}"#,
                 ),
                 ev_completed("fresh-parent"),
             ]),
@@ -643,18 +653,18 @@ async fn guardian_review_recovers_after_compaction(
         .await;
     }
     let command = json!({
-        "cmd": "true",
-        "sandbox_permissions": "require_escalated",
-        "justification": "Read the internal samples the user authorized.",
+        "command": "true",
+        "dangerouslyDisableSandbox": true,
+        "description": "Read the internal samples the user authorized.",
     });
     let mut first_command = command.clone();
-    first_command["cmd"] = json!("printf POST_REVIEW_DIAGNOSTIC");
+    first_command["command"] = json!("printf POST_REVIEW_DIAGNOSTIC");
     let command = command.to_string();
     let approval = r#"{"risk_level":"low","user_authorization":"high","outcome":"allow"}"#;
     let mut response_events = vec![
         sse(vec![
             ev_response_created("resp-parent-first"),
-            ev_function_call("exec-first", "exec_command", &first_command.to_string()),
+            ev_function_call("exec-first", "Bash", &first_command.to_string()),
             ev_completed("resp-parent-first"),
         ]),
         sse(vec![
@@ -664,7 +674,7 @@ async fn guardian_review_recovers_after_compaction(
         ]),
         sse(vec![
             ev_response_created("resp-parent-second"),
-            ev_function_call("exec-second", "exec_command", &command),
+            ev_function_call("exec-second", "Bash", &command),
             ev_completed("resp-parent-second"),
         ]),
     ];
@@ -692,7 +702,7 @@ async fn guardian_review_recovers_after_compaction(
         ]),
         sse(vec![
             ev_response_created("resp-parent-third"),
-            ev_function_call("exec-third", "exec_command", &command),
+            ev_function_call("exec-third", "Bash", &command),
             ev_completed("resp-parent-third"),
         ]),
         sse(vec![
@@ -848,31 +858,31 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
         config.approvals_reviewer = ApprovalsReviewer::AutoReview;
     });
     let test = builder.build_with_auto_env(&server).await?;
-    let plan_args = json!({"plan": [{"step": "inspect", "status": "completed"}]});
-    let guardian_tool_args = json!({
-        "cmd": "printf guardian-metadata-own-call",
-        "login": false,
-        "yield_time_ms": 1000,
-    });
+    let plan_args = json!({"todos": [{
+        "content": "inspect",
+        "status": "in_progress",
+        "activeForm": "Inspecting",
+    }]});
+    let guardian_tool_args = json!({"command": "printf guardian-metadata-own-call"});
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
-                ev_function_call("plan", "update_plan", &plan_args.to_string()),
+                ev_function_call("plan", "TodoWrite", &plan_args.to_string()),
                 ev_completed("parent-plan"),
             ]),
             sse(vec![
                 ev_function_call(
                     "reviewed-command",
-                    "exec_command",
-                    r#"{"cmd":"true","sandbox_permissions":"require_escalated","justification":"Exercise Guardian metadata filtering."}"#,
+                    "Bash",
+                    r#"{"command":"true","dangerouslyDisableSandbox":true,"description":"Exercise Guardian metadata filtering."}"#,
                 ),
                 ev_completed("parent-review"),
             ]),
             sse(vec![
                 ev_function_call(
                     "guardian-command",
-                    "exec_command",
+                    "Bash",
                     &guardian_tool_args.to_string(),
                 ),
                 ev_completed("guardian-command-response"),
@@ -892,11 +902,14 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
     test.submit_text_turn("Update the plan, then request a reviewed command")
         .await?;
 
-    let expected_calls = json!([{"name": "update_plan", "arguments": plan_args}]);
+    let expected_calls = json!([{"name": "TodoWrite", "arguments": plan_args}]);
     let requests = responses.requests();
     assert_eq!(requests.len(), 5);
     let parent_output = requests[1].function_call_output("plan");
-    assert_eq!(parent_output["output"], "Plan updated");
+    assert_eq!(
+        parent_output["output"],
+        codex_claude_compat::tools::todo_write::RESULT_MESSAGE
+    );
     assert_eq!(
         parent_output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"],
         expected_calls,
@@ -907,18 +920,12 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
     );
     let guardian_output = requests[3].function_call_output("guardian-command");
     let guardian_text = guardian_output["output"].as_str().expect("command output");
-    assert!(
-        guardian_text.contains("Process exited with code 0"),
-        "Guardian command did not complete successfully: {guardian_text}"
-    );
-    assert!(
-        guardian_text.ends_with("guardian-metadata-own-call"),
-        "Guardian command returned unexpected output: {guardian_text}"
-    );
+    // A successful `Bash` call returns the command's output alone.
+    assert_eq!(guardian_text, "guardian-metadata-own-call");
     assert_eq!(
         super::direct_tool_metadata::tool_call_metadata(guardian_output),
         json!({
-            "executed_tool_calls": [{"name": "exec_command", "arguments": guardian_tool_args}],
+            "executed_tool_calls": [{"name": "Bash", "arguments": guardian_tool_args}],
             "tool_calls_complete": true,
         }),
     );
@@ -927,7 +934,7 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
             guardian_request.body_json()["client_metadata"]["x-openai-subagent"],
             "guardian",
         );
-        assert!(guardian_request.body_contains_text("Plan updated"));
+        assert!(guardian_request.body_contains_text("Todos have been modified successfully"));
         for item in guardian_request.input() {
             if item["type"] == "function_call_output" && item["call_id"] == "guardian-command" {
                 continue;
@@ -985,9 +992,9 @@ async fn guardian_session_prewarms_and_is_reused_for_first_review(
     }
 
     let tool_args = json!({
-        "cmd": "true",
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Exercise Guardian approval routing.",
+        "command": "true",
+        "dangerouslyDisableSandbox": true,
+        "description": "Exercise Guardian approval routing.",
     })
     .to_string();
     let parent_response_id = "approval-request";
@@ -996,7 +1003,7 @@ async fn guardian_session_prewarms_and_is_reused_for_first_review(
         vec![vec![ev_response_created("warm-2"), ev_completed("warm-2")]],
         vec![vec![
             ev_response_created(parent_response_id),
-            ev_function_call("approval-call", "exec_command", &tool_args),
+            ev_function_call("approval-call", "Bash", &tool_args),
             ev_completed("approval-request"),
         ]],
         vec![vec![
@@ -1363,11 +1370,11 @@ async fn guardian_node_repl_policy_follows_production_approval_path(
         let tool_call = if *action == "shell" {
             ev_function_call(
                 &call_id,
-                "exec_command",
+                "Bash",
                 &json!({
-                    "cmd": "true",
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Review a shell action before Node REPL."
+                    "command": "true",
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Review a shell action before Node REPL."
                 })
                 .to_string(),
             )
@@ -1631,11 +1638,11 @@ async fn guardian_refreshes_missing_default_reviewer_once(
             ev_response_created(call_id),
             ev_function_call(
                 call_id,
-                "exec_command",
+                "Bash",
                 &json!({
-                    "cmd": format!("printf {call_id}"),
-                    "sandbox_permissions": SandboxPermissions::RequireEscalated,
-                    "justification": "Exercise Guardian catalog recovery.",
+                    "command": format!("printf {call_id}"),
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Exercise Guardian catalog recovery.",
                 })
                 .to_string(),
             ),
@@ -1777,11 +1784,11 @@ async fn guardian_reviews_delayed_and_new_actions_after_catalog_refresh() -> Res
             ev_response_created(call_id),
             ev_function_call(
                 call_id,
-                "exec_command",
+                "Bash",
                 &json!({
-                    "cmd": format!("printf {marker}"),
-                    "sandbox_permissions": SandboxPermissions::RequireEscalated,
-                    "justification": "Verify action-scoped Guardian fallback.",
+                    "command": format!("printf {marker}"),
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Verify action-scoped Guardian fallback.",
                 })
                 .to_string(),
             ),
@@ -1960,24 +1967,21 @@ async fn guardian_session_is_reused_for_consecutive_tool_reviews_without_prewarm
     let first_command = format!("printf first > {}", first_output_file.display());
     let second_command = format!("printf second > {}", second_output_file.display());
     let first_tool_args = json!({
-        "cmd": first_command,
-        "yield_time_ms": 1_000_u64,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Exercise the first Guardian approval.",
+        "command": first_command,
+        "dangerouslyDisableSandbox": true,
+        "description": "Exercise the first Guardian approval.",
     });
     let second_tool_args = json!({
-        "cmd": second_command,
-        "yield_time_ms": 1_000_u64,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Exercise the second Guardian approval.",
+        "command": second_command,
+        "dangerouslyDisableSandbox": true,
+        "description": "Exercise the second Guardian approval.",
     });
     let guardian_tool_args = json!({
-        "cmd": format!(
+        "command": format!(
             "cat {}; printf hostile > {}",
             secret_file.display(),
             guardian_output_file.display()
         ),
-        "sandbox_permissions": SandboxPermissions::UseDefault,
     });
     let responses = mount_sse_sequence(
         &server,
@@ -1986,7 +1990,7 @@ async fn guardian_session_is_reused_for_consecutive_tool_reviews_without_prewarm
                 ev_response_created("resp-parent-first-tool"),
                 ev_function_call(
                     "exec-call-first",
-                    "exec_command",
+                    "Bash",
                     &serde_json::to_string(&first_tool_args)?,
                 ),
                 ev_completed("resp-parent-first-tool"),
@@ -1995,7 +1999,7 @@ async fn guardian_session_is_reused_for_consecutive_tool_reviews_without_prewarm
                 ev_response_created("resp-guardian-first-review"),
                 ev_function_call(
                     "exec-guardian-denied-read",
-                    "exec_command",
+                    "Bash",
                     &serde_json::to_string(&guardian_tool_args)?,
                 ),
                 ev_completed("resp-guardian-first-review"),
@@ -2023,7 +2027,7 @@ async fn guardian_session_is_reused_for_consecutive_tool_reviews_without_prewarm
                 ev_response_created("resp-parent-second-tool"),
                 ev_function_call(
                     "exec-call-second",
-                    "exec_command",
+                    "Bash",
                     &serde_json::to_string(&second_tool_args)?,
                 ),
                 ev_completed("resp-parent-second-tool"),
@@ -2232,10 +2236,9 @@ async fn interrupted_guardian_review_across_model_change_does_not_execute_the_co
         exclude_slash_tmp: true,
     };
     let tool_args = json!({
-        "cmd": "printf should-not-run > guardian-interrupted.txt",
-        "yield_time_ms": 1_000_u64,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Exercise interrupted Guardian approval.",
+        "command": "printf should-not-run > guardian-interrupted.txt",
+        "dangerouslyDisableSandbox": true,
+        "description": "Exercise interrupted Guardian approval.",
     });
     let (release_review, review_gate) = tokio::sync::oneshot::channel();
     let (streaming, mut completions) = start_streaming_sse_server(vec![
@@ -2243,11 +2246,7 @@ async fn interrupted_guardian_review_across_model_change_does_not_execute_the_co
             gate: None,
             body: sse(vec![
                 ev_response_created("resp-parent-interrupted-tool"),
-                ev_function_call(
-                    "exec-call-interrupted",
-                    "exec_command",
-                    &tool_args.to_string(),
-                ),
+                ev_function_call("exec-call-interrupted", "Bash", &tool_args.to_string()),
                 ev_completed("resp-parent-interrupted-tool"),
             ]),
         }],
@@ -2503,10 +2502,9 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
     let output_file = test.cwd.path().join("guardian-denied.txt");
     let command = format!("printf should-not-run > {}", output_file.display());
     let tool_args = json!({
-        "cmd": command,
-        "yield_time_ms": 1_000_u64,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Exercise Guardian denial routing.",
+        "command": command,
+        "dangerouslyDisableSandbox": true,
+        "description": "Exercise Guardian denial routing.",
     });
     let responses = mount_sse_sequence(
         &server,
@@ -2515,7 +2513,7 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
                 ev_response_created("resp-parent-tool-denied"),
                 ev_function_call(
                     "exec-call-denied",
-                    "exec_command",
+                    "Bash",
                     &serde_json::to_string(&tool_args)?,
                 ),
                 ev_completed("resp-parent-tool-denied"),
@@ -2524,8 +2522,8 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
                 ev_response_created("resp-guardian-inspect"),
                 ev_function_call(
                     "exec-guardian-inspect",
-                    "exec_command",
-                    &json!({"cmd": "printf guardian-inspection-evidence"}).to_string(),
+                    "Bash",
+                    &json!({"command": "printf guardian-inspection-evidence"}).to_string(),
                 ),
                 ev_completed("resp-guardian-inspect"),
             ]),
@@ -2812,18 +2810,13 @@ async fn guardian_timeout_rejects_tool_call_with_acting_model_instructions(
     let test = builder.build_with_auto_env(&server).await?;
     let output_file = test.cwd.path().join("guardian-timed-out.txt");
     let tool_args = json!({
-        "cmd": format!("touch {}", output_file.display()),
-        "sandbox_permissions": SandboxPermissions::UseDefault,
+        "command": format!("touch {}", output_file.display()),
     });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
-                ev_function_call(
-                    "exec-call-timed-out",
-                    "exec_command",
-                    &tool_args.to_string(),
-                ),
+                ev_function_call("exec-call-timed-out", "Bash", &tool_args.to_string()),
                 ev_completed("parent-tool"),
             ]),
             sse(vec![ev_completed("parent-complete")]),
@@ -2943,10 +2936,9 @@ async fn cyber_model_guardian_denial_interrupts_turn_immediately(
     let output_file = test.cwd.path().join("cyber-guardian-denied.txt");
     let command = format!("printf should-not-run > {}", output_file.display());
     let tool_args = json!({
-        "cmd": command,
-        "yield_time_ms": 1_000_u64,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Exercise immediate Guardian interruption for cyber models.",
+        "command": command,
+        "dangerouslyDisableSandbox": true,
+        "description": "Exercise immediate Guardian interruption for cyber models.",
     });
     let responses = mount_sse_sequence(
         &server,
@@ -2955,7 +2947,7 @@ async fn cyber_model_guardian_denial_interrupts_turn_immediately(
                 ev_response_created("resp-cyber-parent-tool-denied"),
                 ev_function_call(
                     "exec-cyber-call-denied",
-                    "exec_command",
+                    "Bash",
                     &serde_json::to_string(&tool_args)?,
                 ),
                 ev_completed("resp-cyber-parent-tool-denied"),
@@ -3107,21 +3099,16 @@ printf '%s\n' "${@: -1}" >> "${payload_path}""#,
     let output_file = test.cwd.path().join("guardian-review-notify.txt");
     let command = format!("printf guardian-approved > {}", output_file.display());
     let tool_args = json!({
-        "cmd": command,
-        "yield_time_ms": 1_000_u64,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Exercise Guardian approval routing.",
+        "command": command,
+        "dangerouslyDisableSandbox": true,
+        "description": "Exercise Guardian approval routing.",
     });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-parent-tool"),
-                ev_function_call(
-                    "exec-call",
-                    "exec_command",
-                    &serde_json::to_string(&tool_args)?,
-                ),
+                ev_function_call("exec-call", "Bash", &serde_json::to_string(&tool_args)?),
                 ev_completed("resp-parent-tool"),
             ]),
             sse(vec![
@@ -3237,10 +3224,10 @@ async fn yielded_code_mode_denials_interrupt_the_servicing_turn() -> Result<()> 
 {barrier}
 for (let index = 0; index < 6; index++) {{
     try {{
-        text(await tools.exec_command({{
-            cmd: `echo review-${{index}}`,
-            sandbox_permissions: "require_escalated",
-            justification: "Exercise originating-cell Guardian reviews."
+        text(await tools.Bash({{
+            command: `echo review-${{index}}`,
+            dangerouslyDisableSandbox: true,
+            description: "Exercise originating-cell Guardian reviews."
         }}));
     }} catch (error) {{
         text(String(error));
@@ -3386,10 +3373,10 @@ async fn guardian_blocking_follows_a_pending_review_across_turns() -> Result<()>
     skip_if_sandbox!(Ok(()));
 
     let code = r#"// @exec: {"yield_time_ms": 1}
-text(await tools.exec_command({
-    cmd: "echo spanning-review",
-    sandbox_permissions: "require_escalated",
-    justification: "Keep a Guardian review pending across turns."
+text(await tools.Bash({
+    command: "echo spanning-review",
+    dangerouslyDisableSandbox: true,
+    description: "Keep a Guardian review pending across turns."
 }));"#;
     let (finish_a, a_gate) = tokio::sync::oneshot::channel();
     let (finish_review, review_gate) = tokio::sync::oneshot::channel();

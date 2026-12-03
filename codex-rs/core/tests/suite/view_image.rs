@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -11,7 +11,6 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_core::TurnInputRequest;
 use codex_exec_server::CreateDirectoryOptions;
-use codex_exec_server::LOCAL_ENVIRONMENT_ID;
 use codex_exec_server::REMOTE_ENVIRONMENT_ID;
 use codex_exec_server::RemoveOptions;
 use codex_features::Feature;
@@ -45,8 +44,9 @@ use core_test_support::PathExt;
 use core_test_support::is_remote_test_environment;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
+use core_test_support::responses::ev_read_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_models_once;
 use core_test_support::responses::mount_sse_sequence;
@@ -209,6 +209,13 @@ async fn write_workspace_file(
         )
         .await?;
     Ok(abs_path_uri.to_path_buf())
+}
+
+/// The absolute path of a workspace file as the executor writes it, as `Read` takes it.
+fn workspace_native_path(test: &TestCodex, rel_path: &str) -> anyhow::Result<String> {
+    Ok(test
+        .workspace_path_uri(rel_path)?
+        .inferred_native_path_string())
 }
 
 async fn write_workspace_png(
@@ -451,11 +458,11 @@ async fn view_image_tool_attaches_local_image() -> anyhow::Result<()> {
     .await?;
 
     let call_id = "view-image-call";
-    let arguments = serde_json::json!({ "path": rel_path }).to_string();
+    let file_path = workspace_native_path(&test, rel_path)?;
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
+        ev_read_call(call_id, &file_path),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -608,15 +615,9 @@ async fn view_image_routes_to_selected_local_environment() -> anyhow::Result<()>
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
-                    call_id,
-                    "view_image",
-                    &json!({
-                        "path": "local.png",
-                        "environment_id": LOCAL_ENVIRONMENT_ID,
-                    })
-                    .to_string(),
-                ),
+                // A turn with one environment offers no `environment_id`: the call goes to
+                // the environment the turn selected.
+                ev_read_call(call_id, &workspace_native_path(&test, "local.png")?),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -676,11 +677,7 @@ async fn view_image_tool_applies_local_sandbox_read_denies() -> anyhow::Result<(
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
-                    call_id,
-                    "view_image",
-                    &json!({ "path": rel_path }).to_string(),
-                ),
+                ev_read_call(call_id, &workspace_native_path(&test, rel_path)?),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -771,27 +768,25 @@ async fn view_image_routes_to_selected_remote_environment() -> anyhow::Result<()
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
+                ev_claude_tool_call(
                     relative_call_id,
-                    "view_image",
+                    "Read",
                     &json!({
-                        "path": "remote.png",
+                        "file_path": "remote.png",
                         "environment_id": REMOTE_ENVIRONMENT_ID,
-                    })
-                    .to_string(),
+                    }),
                 ),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
                 ev_response_created("resp-2"),
-                ev_function_call(
+                ev_claude_tool_call(
                     absolute_call_id,
-                    "view_image",
+                    "Read",
                     &json!({
-                        "path": absolute_image_path,
+                        "file_path": absolute_image_path,
                         "environment_id": REMOTE_ENVIRONMENT_ID,
-                    })
-                    .to_string(),
+                    }),
                 ),
                 ev_completed("resp-2"),
             ]),
@@ -873,11 +868,12 @@ async fn view_image_tool_can_preserve_original_resolution_when_requested_on_gpt5
     .await?;
 
     let call_id = "view-image-original";
-    let arguments = serde_json::json!({ "path": rel_path, "detail": "original" }).to_string();
+    let file_path = workspace_native_path(&test, rel_path)?;
+    let arguments = json!({ "file_path": file_path, "detail": "original" });
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
+        ev_claude_tool_call(call_id, "Read", &arguments),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -960,10 +956,13 @@ async fn view_image_unified_budget_hides_detail_but_accepts_legacy_hints() -> an
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(
+            ev_claude_tool_call(
                 call_id,
-                "view_image",
-                &serde_json::json!({ "path": rel_path, "detail": "high" }).to_string(),
+                "Read",
+                &json!({
+                    "file_path": workspace_native_path(&test, rel_path)?,
+                    "detail": "high",
+                }),
             ),
             ev_completed("resp-1"),
         ]),
@@ -981,12 +980,12 @@ async fn view_image_unified_budget_hides_detail_but_accepts_legacy_hints() -> an
     test.submit_turn("show the screenshot").await?;
 
     let first_request = first_mock.single_request().body_json();
-    let view_image_tool = first_request["tools"]
+    let read_tool = first_request["tools"]
         .as_array()
-        .and_then(|tools| tools.iter().find(|tool| tool["name"] == "view_image"))
-        .context("view_image tool should be available")?;
+        .and_then(|tools| tools.iter().find(|tool| tool["name"] == "Read"))
+        .context("Read tool should be available")?;
     assert!(
-        view_image_tool["parameters"]["properties"]
+        read_tool["parameters"]["properties"]
             .get("detail")
             .is_none(),
         "the unified image budget should not advertise detail"
@@ -1038,11 +1037,12 @@ async fn view_image_tool_errors_clearly_for_unsupported_detail_values() -> anyho
     .await?;
 
     let call_id = "view-image-unsupported-detail";
-    let arguments = serde_json::json!({ "path": rel_path, "detail": "low" }).to_string();
+    let file_path = workspace_native_path(&test, rel_path)?;
+    let arguments = json!({ "file_path": file_path, "detail": "low" });
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
+        ev_claude_tool_call(call_id, "Read", &arguments),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -1081,7 +1081,7 @@ async fn view_image_tool_errors_clearly_for_unsupported_detail_values() -> anyho
         .expect("output text present");
     assert_eq!(
         output_text,
-        "view_image.detail only supports `high` or `original`; omit `detail` for default high resized behavior, got `low`"
+        "<tool_use_error>InputValidationError: Read failed due to the following issue:\nThe parameter `detail` is expected as one of \"high\", \"original\"</tool_use_error>"
     );
 
     assert!(
@@ -1120,11 +1120,12 @@ async fn view_image_tool_treats_null_detail_as_omitted() -> anyhow::Result<()> {
     .await?;
 
     let call_id = "view-image-null-detail";
-    let arguments = serde_json::json!({ "path": rel_path, "detail": null }).to_string();
+    let file_path = workspace_native_path(&test, rel_path)?;
+    let arguments = json!({ "file_path": file_path, "detail": null });
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
+        ev_claude_tool_call(call_id, "Read", &arguments),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -1229,11 +1230,11 @@ async fn assert_view_image_tool_resizes_without_original_support(
     .await?;
 
     let call_id = "view-image-original-lower-model";
-    let arguments = serde_json::json!({ "path": rel_path }).to_string();
+    let file_path = workspace_native_path(&test, rel_path)?;
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
+        ev_read_call(call_id, &file_path),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -1325,11 +1326,11 @@ async fn view_image_tool_does_not_force_original_resolution_with_capability_only
     .await?;
 
     let call_id = "view-image-capability-only";
-    let arguments = serde_json::json!({ "path": rel_path }).to_string();
+    let file_path = workspace_native_path(&test, rel_path)?;
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
+        ev_read_call(call_id, &file_path),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -1403,15 +1404,16 @@ async fn view_image_tool_errors_when_path_is_directory() -> anyhow::Result<()> {
         ..
     } = &test;
 
-    let rel_path = "assets";
+    // `Read` shows a path as an image by its extension.
+    let rel_path = "assets.png";
     let abs_path = create_workspace_directory(&test, rel_path).await?;
 
     let call_id = "view-image-directory";
-    let arguments = serde_json::json!({ "path": rel_path }).to_string();
+    let file_path = workspace_native_path(&test, rel_path)?;
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
+        ev_read_call(call_id, &file_path),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -1473,16 +1475,17 @@ async fn view_image_tool_rejects_invalid_image_before_tool_output() -> anyhow::R
         ..
     } = &test;
 
-    let rel_path = "assets/invalid-image.json";
+    // `Read` shows a path as an image by its extension.
+    let rel_path = "assets/invalid-image.png";
     write_workspace_file(&test, rel_path, br#"{ "message": "hello" }"#.to_vec()).await?;
     let call_id = "view-image-invalid-placeholder";
-    let arguments = serde_json::json!({ "path": rel_path }).to_string();
+    let file_path = workspace_native_path(&test, rel_path)?;
 
     responses::mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "view_image", &arguments),
+            ev_read_call(call_id, &file_path),
             ev_completed("resp-1"),
         ]),
     )
@@ -1551,11 +1554,11 @@ async fn view_image_tool_errors_when_file_missing() -> anyhow::Result<()> {
         .inferred_native_path_string();
 
     let call_id = "view-image-missing";
-    let arguments = serde_json::json!({ "path": rel_path }).to_string();
+    let file_path = workspace_native_path(&test, rel_path)?;
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
+        ev_read_call(call_id, &file_path),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -1699,10 +1702,10 @@ async fn view_image_tool_returns_unsupported_message_for_text_only_model() -> an
     .await?;
 
     let call_id = "view-image-unsupported-model";
-    let arguments = serde_json::json!({ "path": rel_path }).to_string();
+    let file_path = workspace_native_path(&test, rel_path)?;
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
+        ev_read_call(call_id, &file_path),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -1738,7 +1741,7 @@ async fn view_image_tool_returns_unsupported_message_for_text_only_model() -> an
         .expect("output text present");
     assert_eq!(
         output_text,
-        "view_image is not allowed because you do not support image inputs"
+        "Read cannot show image files because you do not support image inputs"
     );
 
     Ok(())

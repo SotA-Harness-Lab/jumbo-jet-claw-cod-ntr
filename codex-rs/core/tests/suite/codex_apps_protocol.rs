@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies hosted Apps discovery and prepared-call authority across sessions.
 
 use std::sync::Arc;
@@ -222,7 +227,7 @@ async fn next_model_step_uses_the_in_flight_apps_refresh() -> anyhow::Result<()>
     let first_gate = std::sync::Mutex::new(Some(first_gate));
     let first = responses::sse_response(responses::sse(vec![
         responses::ev_response_created("first"),
-        responses::ev_function_call("plan", "update_plan", r#"{"plan":[]}"#),
+        responses::ev_claude_tool_call("plan", "TodoWrite", &json!({ "todos": [] })),
         responses::ev_completed("first"),
     ]));
     let response = responses::mount_response_handler(&model, move |_| {

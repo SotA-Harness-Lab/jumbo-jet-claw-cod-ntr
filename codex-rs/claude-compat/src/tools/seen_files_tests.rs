@@ -24,7 +24,8 @@ fn call(tool: &'static str, arguments: serde_json::Value, output: impl Into<Stri
     }
 }
 
-/// The files `calls` leave known, with paths taken as they are given.
+/// The files `calls` leave known, with paths taken as they are given, after the environment
+/// a call names.
 fn seen(calls: &[Call]) -> Vec<(String, String)> {
     seen_files(
         calls.iter().map(|call| PastCall {
@@ -32,7 +33,10 @@ fn seen(calls: &[Call]) -> Vec<(String, String)> {
             arguments: &call.arguments,
             output: &call.output,
         }),
-        |file_path| Some(file_path.to_string()),
+        |environment_id, file_path| match environment_id {
+            Some(environment_id) => Some(format!("{environment_id}:{file_path}")),
+            None => Some(file_path.to_string()),
+        },
     )
 }
 
@@ -140,4 +144,33 @@ fn an_edit_of_a_file_never_seen_whole_leaves_it_unknown() {
         ),
     ];
     assert_eq!(seen(&calls), Vec::new());
+}
+
+#[test]
+fn a_file_is_known_in_the_environment_its_calls_name() {
+    let calls = [
+        call(
+            "Read",
+            json!({ "file_path": "/a.rs", "environment_id": "remote" }),
+            "1\tremote",
+        ),
+        call("Read", json!({ "file_path": "/a.rs" }), "1\tprimary"),
+        call(
+            "Edit",
+            json!({
+                "file_path": "/a.rs",
+                "old_string": "remote",
+                "new_string": "changed",
+                "environment_id": "remote",
+            }),
+            success_message("/a.rs", false),
+        ),
+    ];
+    assert_eq!(
+        seen(&calls),
+        vec![
+            ("/a.rs".to_string(), "primary".to_string()),
+            ("remote:/a.rs".to_string(), "changed".to_string()),
+        ]
+    );
 }

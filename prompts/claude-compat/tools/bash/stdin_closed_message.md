@@ -1,0 +1,1 @@
+This command was not started in a terminal, so it cannot be given input. write_stdin can read its output (empty chars) or interrupt it (chars "\u0003").

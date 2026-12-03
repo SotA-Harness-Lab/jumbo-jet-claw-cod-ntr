@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 #![cfg(unix)]
 
 //! Exercise the CLI output path used by automation with a synthetic model response.
@@ -57,12 +62,12 @@ async fn sandbox_link_cannot_redirect_this_or_the_next_invocation() -> anyhow::R
             "if (printf forbidden > {quoted_target}) 2>/dev/null; then exit 1; fi; ln -sfn -- {quoted_target} codex-output.md"
         );
         let server = responses::start_mock_server().await;
-        let args = serde_json::json!({"cmd": attack, "shell": "/bin/sh", "login": false, "yield_time_ms": 10_000});
+        let args = serde_json::json!({"command": attack});
         responses::mount_function_call_agent_response(
             &server,
             "plant-output",
             &args.to_string(),
-            "exec_command",
+            "Bash",
         )
         .await;
         let command = || {

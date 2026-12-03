@@ -197,7 +197,6 @@ exit    quit    :q    :q!    :wq    :wq!    /exit    /quit
   it asks only when a turn is running, and offers a menu: cancel the turn, leave it running in
   the background, or stop it and quit. Connected to a remote server, it quits at once.
 - In shell mode (a line that starts with `!`) the words are not read as exit words.
-- These words also work with `CCN_CLAUDE_COMPAT=0`.
 
 ## Model, mode and permissions
 
@@ -371,9 +370,6 @@ invoked and filled in the same way:
   the popup, and `/<name>` is an unknown command. `$<name>` still attaches it.
 - Only the first name counts. In `/skill-a /skill-b text`, `skill-a` is invoked and the rest
   of the line is its arguments.
-
-With `CCN_CLAUDE_COMPAT=0`, `/<name>` still attaches a skill, but the skill's text is not
-filled in, and Claude Code's skills and custom commands are not loaded.
 
 The full comparison with Claude Code, field by field, is in
 [claude-compat.md](./claude-compat.md#skills-slash-commands-and-invoking-them), under

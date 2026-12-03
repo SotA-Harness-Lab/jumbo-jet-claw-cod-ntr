@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use super::*;
 use pretty_assertions::assert_eq;
 use std::io::Write;
@@ -113,4 +118,21 @@ fn classifies_memory_excluded_fragments() {
             "{text}",
         );
     }
+}
+
+#[test]
+fn a_question_s_result_is_a_human_reply_when_it_carries_an_answer() {
+    assert!(carries_user_answer(
+        r#"{"answers":{"question_1":{"answers":["Yes"]}}}"#
+    ));
+    assert!(!carries_user_answer(
+        r#"{"answers":{"question_1":{"answers":[" "]}}}"#
+    ));
+    assert!(carries_user_answer(
+        "User has answered your questions: \"Ship it?\"=\"Yes\". You can now continue with the user's answers in mind."
+    ));
+    assert!(!carries_user_answer(
+        "User has answered your questions: . You can now continue with the user's answers in mind."
+    ));
+    assert!(!carries_user_answer("The user did not answer."));
 }

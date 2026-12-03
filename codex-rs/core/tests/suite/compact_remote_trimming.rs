@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Checks request-history trimming at the streamed remote compaction boundary.
 
 use super::*;
@@ -149,8 +154,11 @@ async fn remote_compact_v2_trim_estimate_uses_session_base_instructions(
     skip_if_no_network!(Ok(()));
 
     let short_instructions = "session base instructions";
-    let medium_instructions = format!("{short_instructions} {}", "x".repeat(16_000));
-    let long_instructions = format!("{short_instructions} {}", "x".repeat(40_000));
+    // The window leaves room for the tool declarations a session with incremental tools keeps
+    // in its history: the medium instructions fit beside them and the trailing output, and the
+    // long ones fill the window alone.
+    let medium_instructions = format!("{short_instructions} {}", "x".repeat(120_000));
+    let long_instructions = format!("{short_instructions} {}", "x".repeat(400_000));
     let trailing_output = "x".repeat(12_000);
     for (instructions, expected_output) in [
         (short_instructions, trailing_output.as_str()),
@@ -169,7 +177,7 @@ async fn remote_compact_v2_trim_estimate_uses_session_base_instructions(
                 .with_config({
                     let instructions = instructions.to_string();
                     move |config| {
-                        config.model_context_window = Some(12_000);
+                        config.model_context_window = Some(100_000);
                         config.base_instructions = Some(instructions);
                         if incremental_tools {
                             config

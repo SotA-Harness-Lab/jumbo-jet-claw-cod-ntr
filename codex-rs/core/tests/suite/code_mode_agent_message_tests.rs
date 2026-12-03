@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exec-spawned tasks reach the child model as attributed plaintext.
 
 use anyhow::Result;
@@ -59,7 +64,7 @@ async fn code_mode_spawn_delivers_plaintext() -> Result<()> {
             ev_custom_tool_call(
                 "spawn-worker",
                 "exec",
-                r#"text(await tools.collaboration__spawn_agent({task_name: "worker", message: "Summarize the three stories.", fork_turns: "all"}));"#,
+                r#"text(await tools.Agent({description: "worker", name: "worker", subagent_type: "fork", prompt: "Summarize the three stories.", run_in_background: true}));"#,
             ),
             ev_completed("spawn"),
         ]),

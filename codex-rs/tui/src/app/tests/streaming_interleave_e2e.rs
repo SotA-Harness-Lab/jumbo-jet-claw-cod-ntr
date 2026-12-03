@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Real Responses-to-app-server-to-TUI coverage for interleaved assistant output and commands.
 
 use super::*;
@@ -31,8 +36,8 @@ async fn command_start_before_message_completion_does_not_duplicate_preamble() -
                     responses::ev_output_text_delta(" the **relevant streaming path"),
                     responses::ev_function_call(
                         "command-1",
-                        "exec_command",
-                        r#"{"cmd":"echo fixture-output","login":false}"#,
+                        "Bash",
+                        r#"{"command":"echo fixture-output"}"#,
                     ),
                 ]),
             },

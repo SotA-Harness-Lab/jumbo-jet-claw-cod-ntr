@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_core::TurnInputRequest;
 use codex_features::Feature;
@@ -31,19 +36,18 @@ async fn ordinary_settings_updates_keep_the_running_turn_snapshot() -> Result<()
         vec![
             responses::sse(vec![
                 responses::ev_response_created("response-1"),
-                responses::ev_function_call(
+                responses::ev_claude_tool_call(
                     "pause",
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({ "questions": [{
-                        "id": "continue",
-                        "header": "Continue",
                         "question": "Continue after the settings update?",
+                        "header": "Continue",
                         "options": [
                             { "label": "Yes", "description": "Continue the turn." },
                             { "label": "No", "description": "Stop the turn." }
-                        ]
-                    }] })
-                    .to_string(),
+                        ],
+                        "multiSelect": false
+                    }] }),
                 ),
                 responses::ev_completed("response-1"),
             ]),
@@ -124,7 +128,8 @@ async fn ordinary_settings_updates_keep_the_running_turn_snapshot() -> Result<()
             id: paused.turn_id.clone(),
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    // The id the first question's answer is filed under.
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes".to_string()],
                     },

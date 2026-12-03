@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Active settings keep environment selection and model changes scoped to the running turn.
 
 use super::*;
@@ -13,6 +18,7 @@ use codex_protocol::models::PermissionProfileSnapshot;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::protocol::TurnEnvironmentSelection;
+use core_test_support::responses::ev_write_call;
 use core_test_support::submit_thread_settings;
 use core_test_support::test_codex::environment_config_for_selection;
 use pretty_assertions::assert_eq;
@@ -307,13 +313,11 @@ async fn model_update_preserves_active_environment_and_next_turn_uses_new_select
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let patch_response = |id, contents| {
+    // A relative path resolves against the working directory of the step's environment.
+    let write_response = |id, contents| {
         sse(vec![
             ev_response_created(id),
-            ev_apply_patch_custom_tool_call(
-                id,
-                &format!("*** Begin Patch\n*** Add File: marker.txt\n+{contents}\n*** End Patch\n"),
-            ),
+            ev_write_call(id, "marker.txt", contents),
             ev_completed(id),
         ])
     };
@@ -321,9 +325,9 @@ async fn model_update_preserves_active_environment_and_next_turn_uses_new_select
         &server,
         vec![
             paused_response("resp-a", "pause-a"),
-            patch_response("active-patch", "active step"),
+            write_response("active-write", "active step\n"),
             sse_completed("active-done"),
-            patch_response("next-turn-patch", "next turn"),
+            write_response("next-turn-write", "next turn\n"),
             sse_completed("next-turn-done"),
         ],
     )
@@ -334,9 +338,6 @@ async fn model_update_preserves_active_environment_and_next_turn_uses_new_select
                 .permissions
                 .set_permission_profile(PermissionProfile::Disabled)
                 .expect("test permissions");
-            for model in &mut config.model_catalog.as_mut().expect("models").models {
-                model.apply_patch_tool_type = Some(ApplyPatchToolType::Freeform);
-            }
         })
         .build_with_auto_env(&server)
         .await?;
@@ -422,10 +423,9 @@ async fn combined_active_model_and_environment_updates_apply_or_reject_together(
             paused_response("pause-before-valid-update", "pause-again"),
             sse(vec![
                 ev_response_created("write-in-new-environment"),
-                ev_apply_patch_custom_tool_call(
-                    "write-in-new-environment",
-                    "*** Begin Patch\n*** Add File: marker.txt\n+selected B\n*** End Patch\n",
-                ),
+                // A relative path resolves against the working directory of the step's
+                // environment.
+                ev_write_call("write-in-new-environment", "marker.txt", "selected B\n"),
                 ev_completed("write-in-new-environment"),
             ]),
             sse_completed("after-valid-update"),

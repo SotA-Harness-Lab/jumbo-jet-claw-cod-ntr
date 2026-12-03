@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises owned thread startup and shutdown through the real runtime and persistence store.
 
 use std::future::Future;
@@ -249,10 +254,17 @@ async fn owner_cancellation_closes_agent_and_preserves_history_and_parent() -> a
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[test_case(vec![ToolName::namespaced("functions", "update_plan")]; "selected_tool")]
-#[test_case(vec![]; "no_tools")]
+// `TodoWrite` is offered when the policy allows both it and `update_plan`, whose runtime it
+// delegates to.
+#[test_case(
+    vec![ToolName::namespaced("functions", "update_plan"), ToolName::plain("TodoWrite")],
+    vec!["TodoWrite"];
+    "selected_tool"
+)]
+#[test_case(vec![], vec![]; "no_tools")]
 async fn startup_allowlist_controls_advertising_and_execution(
     tools: Vec<ToolName>,
+    advertised: Vec<&'static str>,
 ) -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -283,23 +295,26 @@ async fn startup_allowlist_controls_advertising_and_execution(
         .await?;
     // Replacing extension state after startup must not change the captured ceiling.
     agent.thread.thread_extension_data().insert(ToolPolicy {
-        allowed_tools: Some(vec![ToolName::plain("exec_command")]),
+        allowed_tools: Some(vec![
+            ToolName::plain("exec_command"),
+            ToolName::plain("Bash"),
+        ]),
         ..Default::default()
     });
     let response = responses::mount_sse_sequence(
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_function_call(
+                responses::ev_claude_tool_call(
                     "plan",
-                    "update_plan",
-                    r#"{"plan":[{"step":"inspect","status":"completed"}]}"#,
+                    "TodoWrite",
+                    &json!({"todos": [{
+                        "content": "inspect",
+                        "status": "in_progress",
+                        "activeForm": "Inspecting",
+                    }]}),
                 ),
-                responses::ev_function_call(
-                    "excluded",
-                    "exec_command",
-                    r#"{"cmd":"echo should-not-run"}"#,
-                ),
+                responses::ev_bash_call("excluded", "echo should-not-run"),
                 responses::ev_completed("tools"),
             ]),
             responses::sse(vec![responses::ev_completed("done")]),
@@ -326,21 +341,18 @@ async fn startup_allowlist_controls_advertising_and_execution(
             .iter()
             .map(|tool| tool["name"].as_str().expect("plain tool name"))
             .collect::<Vec<_>>(),
-        tools
-            .iter()
-            .map(|tool| tool.name.as_str())
-            .collect::<Vec<_>>(),
+        advertised,
     );
     assert_eq!(
         requests[1].function_call_output("excluded")["output"],
-        "unsupported call: exec_command"
+        "unsupported call: Bash"
     );
     assert_eq!(
         requests[1].function_call_output("plan")["output"],
         if tools.is_empty() {
-            "unsupported call: update_plan"
+            "unsupported call: TodoWrite"
         } else {
-            "Plan updated"
+            codex_claude_compat::tools::todo_write::RESULT_MESSAGE
         }
     );
     cancelled.cancel();
@@ -419,24 +431,16 @@ async fn startup_tool_policy_controls_additional_permission_parameters(
         .as_array()
         .expect("tool list")
         .iter()
-        .find(|tool| tool["name"] == "exec_command")
+        .find(|tool| tool["name"] == "Bash")
         .expect("shell tool")["parameters"]["properties"];
+    // `Bash` asks for access inside the sandbox with `additional_permissions`, offered as
+    // the policy says, and for a run outside it with `dangerouslyDisableSandbox`, always.
     assert_eq!(
         properties.get("additional_permissions").is_some(),
         expose_additional_permissions
     );
-    assert_eq!(
-        properties["sandbox_permissions"]["enum"],
-        if expose_additional_permissions {
-            json!([
-                "use_default",
-                "with_additional_permissions",
-                "require_escalated"
-            ])
-        } else {
-            json!(["use_default", "require_escalated"])
-        }
-    );
+    assert!(properties.get("dangerouslyDisableSandbox").is_some());
+    assert!(properties.get("sandbox_permissions").is_none());
     cancelled.cancel();
     tasks.close();
     tasks.wait().await;

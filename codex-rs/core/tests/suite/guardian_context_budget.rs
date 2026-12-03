@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Review requests preserve required evidence while fitting the aggregate budget.
 //! Parent token-budget mode must not replace Guardian's summary compaction.
 
@@ -90,16 +95,16 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
         GuardianContextMode::Independent,
     );
     let command = json!({
-        "cmd": "echo complete-instructions",
-        "sandbox_permissions": "require_escalated",
-        "justification": "Run the requested command."
+        "command": "echo complete-instructions",
+        "dangerouslyDisableSandbox": true,
+        "description": "Run the requested command."
     })
     .to_string();
     let events = (0..2)
         .flat_map(|turn| {
             let mut events = vec![
                 sse(vec![
-                    ev_function_call(&format!("exec-{turn}"), "exec_command", &command),
+                    ev_function_call(&format!("exec-{turn}"), "Bash", &command),
                     ev_completed(&format!("parent-{turn}")),
                 ]),
                 sse(vec![
@@ -206,6 +211,39 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
     Ok(())
 }
 
+/// What each request of a failed run was, for an assertion's message: its model, whether the
+/// reviewer sent it, the size of its input, and the text it carries for each of `call_ids`.
+fn request_outline(requests: &[responses::ResponsesRequest], call_ids: &[&str]) -> Vec<String> {
+    requests
+        .iter()
+        .map(|request| {
+            let body = request.body_json();
+            let outputs = call_ids
+                .iter()
+                .filter_map(|call_id| {
+                    request.function_call_output_text(call_id).map(|text| {
+                        format!("{call_id}: {}", text.chars().take(400).collect::<String>())
+                    })
+                })
+                .collect::<Vec<_>>();
+            format!(
+                "model={} sender={} thread={} compaction={} input_bytes={} outputs={outputs:?}",
+                body["model"],
+                body["client_metadata"]["x-openai-subagent"],
+                body["client_metadata"]["thread_id"],
+                !request.inputs_of_type("compaction_trigger").is_empty(),
+                body["input"].to_string().len(),
+            )
+        })
+        .collect()
+}
+
+/// An allowance in a reviewer window for the descriptions of the reviewer's own shell and file
+/// tools (`Bash` and `Read`, listed in the description of code mode's `exec`): 3,218 tokens of
+/// every request, at the 95% of a window that input may fill. The windows below are the room
+/// each scenario needs plus this allowance.
+const REVIEWER_TOOL_TEXT: i64 = 3_388;
+
 #[derive(Clone, Copy)]
 enum ReviewerResponse {
     Decision,
@@ -219,12 +257,12 @@ enum ReviewerResponse {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_case(1, ReviewerResponse::Decision; "required_context_fails_closed")]
-#[test_case(4_500, ReviewerResponse::ToolContinuation; "oversized_tool_continuation_compacts")]
-#[test_case(7_000, ReviewerResponse::CachedCompactionContinuation; "cached_compaction_fits_reviewer_budget")]
-#[test_case(4_500, ReviewerResponse::FileImageContinuation; "uploaded_original_image_history_compacts")]
-#[test_case(5_000, ReviewerResponse::UncompactableContinuation; "ineffective_compaction_fails_closed")]
-#[test_case(5_000, ReviewerResponse::CompactionError; "compaction_service_error_does_not_request_user_approval")]
-#[test_case(6_000, ReviewerResponse::NextReview; "incoming_review_compacts_existing_history")]
+#[test_case(4_500 + REVIEWER_TOOL_TEXT, ReviewerResponse::ToolContinuation; "oversized_tool_continuation_compacts")]
+#[test_case(7_000 + REVIEWER_TOOL_TEXT, ReviewerResponse::CachedCompactionContinuation; "cached_compaction_fits_reviewer_budget")]
+#[test_case(4_500 + REVIEWER_TOOL_TEXT, ReviewerResponse::FileImageContinuation; "uploaded_original_image_history_compacts")]
+#[test_case(5_000 + REVIEWER_TOOL_TEXT, ReviewerResponse::UncompactableContinuation; "ineffective_compaction_fails_closed")]
+#[test_case(5_000 + REVIEWER_TOOL_TEXT, ReviewerResponse::CompactionError; "compaction_service_error_does_not_request_user_approval")]
+#[test_case(6_000 + REVIEWER_TOOL_TEXT, ReviewerResponse::NextReview; "incoming_review_compacts_existing_history")]
 async fn review_respects_complete_context_budget(
     window: i64,
     reviewer_response: ReviewerResponse,
@@ -303,7 +341,7 @@ async fn review_respects_complete_context_budget(
         builder = builder.with_image_store(image_store.clone());
     }
     let test = builder.build_with_auto_env(&server).await?;
-    let command = json!({"cmd": "echo guardian-budget-test", "sandbox_permissions": "require_escalated", "justification": "Run the requested command."}).to_string();
+    let command = json!({"command": "echo guardian-budget-test", "dangerouslyDisableSandbox": true, "description": "Run the requested command."}).to_string();
     let mut commentary =
         ev_assistant_message("commentary", &"optional old commentary ".repeat(/*n*/ 900));
     commentary["item"]["phase"] = json!("commentary");
@@ -311,7 +349,7 @@ async fn review_respects_complete_context_budget(
         sse(vec![
             ev_response_created("parent-action"),
             commentary,
-            ev_function_call("exec-over-budget", "exec_command", &command),
+            ev_function_call("exec-over-budget", "Bash", &command),
             ev_completed("parent-action"),
         ]),
         sse(vec![
@@ -391,7 +429,7 @@ async fn review_respects_complete_context_budget(
     ) {
         events.extend([
             sse(vec![
-                ev_function_call("retry-command", "exec_command", &command),
+                ev_function_call("retry-command", "Bash", &command),
                 ev_completed("retry-action"),
             ]),
             sse(vec![
@@ -415,7 +453,9 @@ async fn review_respects_complete_context_budget(
             reviewer_response,
             ReviewerResponse::UncompactableContinuation
         ) {
-            "still oversized ".repeat(/*n*/ 4_000)
+            // An opaque summary counts twelve bytes a token: this one alone is larger than
+            // the reviewer's window.
+            "still oversized ".repeat(/*n*/ 8_000)
         } else if matches!(
             reviewer_response,
             ReviewerResponse::CachedCompactionContinuation
@@ -482,7 +522,12 @@ async fn review_respects_complete_context_budget(
                 | ReviewerResponse::CachedCompactionContinuation
                 | ReviewerResponse::FileImageContinuation
         );
-        assert_eq!(requests.len(), if recovered { 4 } else { 3 });
+        assert_eq!(
+            requests.len(),
+            if recovered { 4 } else { 3 },
+            "requests: {:#?}",
+            request_outline(&responses.requests(), &["exec-over-budget"])
+        );
         assert_eq!(guardian_requests.len(), if recovered { 2 } else { 1 });
         if recovered {
             assert_eq!(compact_requests.len(), 1);
@@ -595,11 +640,15 @@ async fn review_respects_complete_context_budget(
             assert_eq!(
                 requests.len(),
                 6,
-                "parent resumed with: {}",
+                "parent resumed with: {}\nrequests: {:#?}",
                 requests
                     .last()
                     .expect("parent resumes after the retry")
-                    .function_call_output("retry-command")
+                    .function_call_output("retry-command"),
+                request_outline(
+                    &responses.requests(),
+                    &["exec-over-budget", "retry-command"]
+                )
             );
             assert_eq!(compact_requests.len(), 1);
             if matches!(reviewer_response, ReviewerResponse::NextReview) {
@@ -672,15 +721,20 @@ async fn oversized_action_preserves_review_policy_and_next_review(
             model.context_window = Some(if matches!(review, OversizedActionReview::Fits) {
                 160_000
             } else {
-                16_000
+                16_000 + REVIEWER_TOOL_TEXT
             });
         })
         .with_config(|config| {
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
         });
+    if !matches!(review, OversizedActionReview::Fits) {
+        // The small window is the reviewer's: the parent runs on a model whose window holds
+        // its own request.
+        builder = builder.with_model("gpt-5.5");
+    }
     if matches!(review, OversizedActionReview::RequiredGuardian) {
-        builder = builder.with_model("gpt-5.5").with_cloud_config_bundle(
+        builder = builder.with_cloud_config_bundle(
             CloudConfigBundleFixture::loader_with_enterprise_requirement(
                 "[auto_review]\nrequired_on_models = [\"gpt-5.5\"]\n",
             ),
@@ -690,15 +744,15 @@ async fn oversized_action_preserves_review_policy_and_next_review(
     let oversized_command =
         "echo ".to_owned() + &"large-action".repeat(/*n*/ 20_000) + "required suffix";
     let oversized = json!({
-        "cmd": oversized_command,
-        "sandbox_permissions": "require_escalated",
-        "justification": "Run the requested command.",
+        "command": oversized_command,
+        "dangerouslyDisableSandbox": true,
+        "description": "Run the requested command.",
     })
     .to_string();
     let next = json!({
-        "cmd": "echo complete-action-review",
-        "sandbox_permissions": "require_escalated",
-        "justification": "Run the requested command.",
+        "command": "echo complete-action-review",
+        "dangerouslyDisableSandbox": true,
+        "description": "Run the requested command.",
     })
     .to_string();
     let assistant_evidence = [
@@ -716,13 +770,13 @@ async fn oversized_action_preserves_review_policy_and_next_review(
         ));
     }
     parent_events.extend([
-        ev_function_call("oversized", "exec_command", &oversized),
+        ev_function_call("oversized", "Bash", &oversized),
         ev_completed("oversized"),
     ]);
     let mut events = vec![
         sse(parent_events),
         sse(vec![
-            ev_function_call("next", "exec_command", &next),
+            ev_function_call("next", "Bash", &next),
             ev_completed("next"),
         ]),
         sse(vec![
@@ -756,6 +810,8 @@ async fn oversized_action_preserves_review_policy_and_next_review(
         }]))
         .await?;
     let mut terminal_assessment = None;
+    // What the turn reports once the user has answered, for the message of a failed count.
+    let mut after_approval = Vec::new();
     let event = wait_for_event(&test.codex, |event| {
         if let EventMsg::GuardianAssessment(assessment) = event
             && assessment.status != codex_protocol::protocol::GuardianAssessmentStatus::InProgress
@@ -789,6 +845,17 @@ async fn oversized_action_preserves_review_policy_and_next_review(
             })
             .await?;
         wait_for_event(&test.codex, |event| {
+            match event {
+                EventMsg::GuardianAssessment(assessment) => after_approval.push(format!(
+                    "review {:?}: {:?}",
+                    assessment.status, assessment.rationale
+                )),
+                EventMsg::Error(error) => after_approval.push(format!("error: {error:?}")),
+                EventMsg::ExecApprovalRequest(approval) => {
+                    after_approval.push(format!("approval asked for call {}", approval.call_id))
+                }
+                _ => {}
+            }
             matches!(event, EventMsg::TurnComplete(_))
         })
         .await;
@@ -800,7 +867,12 @@ async fn oversized_action_preserves_review_policy_and_next_review(
     }
     let requests = response.requests();
     let fits = matches!(review, OversizedActionReview::Fits);
-    assert_eq!(requests.len(), if fits { 5 } else { 4 });
+    assert_eq!(
+        requests.len(),
+        if fits { 5 } else { 4 },
+        "after the approval: {after_approval:#?}\nrequests: {:#?}",
+        request_outline(&requests, &["oversized", "next"])
+    );
     assert!(
         requests[if fits { 2 } else { 1 }]
             .function_call_output("oversized")
@@ -842,7 +914,7 @@ async fn oversized_action_preserves_review_policy_and_next_review(
     assert!(context.contains("echo complete-action-review"));
     let historical_arguments =
         codex_guardian_context::truncate_text(&oversized, /*max_tokens*/ 1_000);
-    assert!(context.contains(&format!("tool exec_command call: {historical_arguments}\n")));
+    assert!(context.contains(&format!("tool Bash call: {historical_arguments}\n")));
     assert!(
         requests
             .last()

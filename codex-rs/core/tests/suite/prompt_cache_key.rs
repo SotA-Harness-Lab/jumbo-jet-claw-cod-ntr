@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use std::time::Duration;
 
 use anyhow::Result;
@@ -8,8 +13,8 @@ use codex_features::Feature;
 use codex_login::CodexAuth;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
@@ -24,7 +29,6 @@ use serde_json::json;
 const ROOT_PROMPT: &str = "delegate the cache audit";
 const CHILD_TASK: &str = "inspect the repository";
 const SPAWN_CALL_ID: &str = "spawn-worker";
-const COLLABORATION_NAMESPACE: &str = "collaboration";
 
 async fn start_with_prompt_cache_key(test: &mut TestCodex, policy: PromptCacheKey) -> Result<()> {
     let thread = test
@@ -102,10 +106,12 @@ fn request_has_input_type(request: &wiremock::Request, input_type: &str) -> bool
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn api_key_subagent_inherits_prompt_cache_key_policy(policy: PromptCacheKey) -> Result<()> {
     let server = start_mock_server().await;
-    let spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_TASK,
-        "task_name": "worker",
-    }))?;
+    // A background agent: the call returns before the worker has answered.
+    let spawn_args = json!({
+        "description": "worker",
+        "prompt": CHILD_TASK,
+        "run_in_background": true,
+    });
     let root_request = mount_sse_once_match(
         &server,
         |request: &wiremock::Request| {
@@ -115,12 +121,7 @@ async fn api_key_subagent_inherits_prompt_cache_key_policy(policy: PromptCacheKe
         },
         sse(vec![
             ev_response_created("root-response-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                COLLABORATION_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed("root-response-1"),
         ]),
     )

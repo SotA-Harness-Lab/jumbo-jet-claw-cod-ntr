@@ -1,6 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: let the calling tool cut a resource result to the model's budget
+
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -13,7 +21,6 @@ use codex_protocol::items::McpToolCallItem;
 use codex_protocol::items::McpToolCallStatus;
 use codex_protocol::items::TurnItem;
 use codex_protocol::mcp::CallToolResult;
-use codex_protocol::models::function_call_output_content_items_to_text;
 use codex_protocol::protocol::TruncationPolicy;
 use codex_utils_output_truncation::truncate_text;
 use codex_utils_output_truncation::with_serialization_allowance;
@@ -483,6 +490,40 @@ async fn emit_tool_call_end(
     session.emit_turn_item_completed(turn, item).await;
 }
 
+/// Resource calls whose result the caller cuts to the model's budget itself, by call id.
+#[derive(Default)]
+struct WholeResults(Mutex<HashSet<String>>);
+
+impl ReadMcpResourceHandler {
+    /// Asks the resource operation of `call_id` for its result as the server gave it, not
+    /// cut to the model's budget: the caller gives the model the result in another shape and
+    /// holds that to the budget. The operation takes the request when it runs; a caller
+    /// whose operation may not have run takes it back with
+    /// [`Self::take_whole_result_request`].
+    pub(crate) fn request_whole_result(session: &Session, call_id: &str) {
+        session
+            .services
+            .session_extension_data
+            .get_or_init::<WholeResults>(WholeResults::default)
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(call_id.to_string());
+    }
+
+    /// Whether the result of `call_id` was asked for whole; takes the request.
+    pub(crate) fn take_whole_result_request(session: &Session, call_id: &str) -> bool {
+        session
+            .services
+            .session_extension_data
+            .get_or_init::<WholeResults>(WholeResults::default)
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(call_id)
+    }
+}
+
 async fn run_resource_operation<T>(
     session: &Arc<Session>,
     step_context: &StepContext,
@@ -496,24 +537,28 @@ where
     let turn = &step_context.turn;
     emit_tool_call_begin(session, turn, call_id, invocation.clone()).await;
     let start = Instant::now();
-    let result = operation.await.and_then(|payload| {
-        serialize_function_output(
-            payload,
-            step_context.settings.model_info.truncation_policy.into(),
-        )
-    });
+    let whole = ReadMcpResourceHandler::take_whole_result_request(session, call_id);
+    let result = operation.await.and_then(serialize_payload);
 
     match result {
-        Ok(output) => {
-            let content =
-                function_call_output_content_items_to_text(&output.body).unwrap_or_default();
+        Ok(content) => {
+            // The event of the call holds the bounded copy also when the caller gets the
+            // result whole.
+            let bounded = bounded_content(
+                &content,
+                step_context.settings.model_info.truncation_policy.into(),
+            );
+            let output = FunctionToolOutput::from_text(
+                if whole { content } else { bounded.clone() },
+                Some(true),
+            );
             emit_tool_call_end(
                 session,
                 turn,
                 call_id,
                 invocation,
                 start.elapsed(),
-                Ok(call_tool_result_from_content(&content, output.success)),
+                Ok(call_tool_result_from_content(&bounded, output.success)),
             )
             .await;
             Ok(boxed_tool_output(output))
@@ -553,6 +598,7 @@ fn normalize_required_string(field: &str, value: String) -> Result<String, Funct
     }
 }
 
+#[cfg(test)]
 fn serialize_function_output<T>(
     payload: T,
     truncation_policy: TruncationPolicy,
@@ -560,16 +606,26 @@ fn serialize_function_output<T>(
 where
     T: Serialize,
 {
-    let content = serde_json::to_string(&payload).map_err(|err| {
+    let content = bounded_content(&serialize_payload(payload)?, truncation_policy);
+
+    Ok(FunctionToolOutput::from_text(content, Some(true)))
+}
+
+fn serialize_payload<T>(payload: T) -> Result<String, FunctionCallError>
+where
+    T: Serialize,
+{
+    serde_json::to_string(&payload).map_err(|err| {
         FunctionCallError::RespondToModel(format!(
             "failed to serialize MCP resource response: {err}"
         ))
-    })?;
-    // Match regular MCP tool outputs by bounding the copy persisted to the
-    // rollout and injected into model context.
-    let content = truncate_text(&content, with_serialization_allowance(truncation_policy));
+    })
+}
 
-    Ok(FunctionToolOutput::from_text(content, Some(true)))
+// Match regular MCP tool outputs by bounding the copy persisted to the
+// rollout and injected into model context.
+fn bounded_content(content: &str, truncation_policy: TruncationPolicy) -> String {
+    truncate_text(content, with_serialization_allowance(truncation_policy))
 }
 
 fn parse_arguments(raw_args: &str) -> Result<Option<Value>, FunctionCallError> {

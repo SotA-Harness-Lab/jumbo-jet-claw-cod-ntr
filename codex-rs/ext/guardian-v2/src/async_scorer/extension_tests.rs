@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -613,6 +618,23 @@ async fn sandboxed_shell_classification_respects_review_scope() -> Result<()> {
             computer_use_only: Some(false),
             sandboxed_exec_commands: Some(true),
         })),
+    ));
+    // `Bash` is the shell tool the model is offered; it asks to leave the sandbox with
+    // `dangerouslyDisableSandbox`.
+    let bash = ToolName::plain("Bash");
+    assert!(!should_classify_tool(
+        &bash,
+        &ToolPayload::Function {
+            arguments: r#"{"command":"pwd"}"#.to_owned(),
+        },
+        standard_scope.clone(),
+    ));
+    assert!(should_classify_tool(
+        &bash,
+        &ToolPayload::Function {
+            arguments: r#"{"command":"pwd","dangerouslyDisableSandbox":true}"#.to_owned(),
+        },
+        standard_scope.clone(),
     ));
     assert!(should_classify_tool(
         &ToolName::plain("read_file"),

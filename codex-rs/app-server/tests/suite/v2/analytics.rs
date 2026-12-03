@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Result;
 use app_test_support::ChatGptAuthFixture;
@@ -282,15 +282,13 @@ async fn guardian_review_turns_and_tools_reach_analytics() -> Result<()> {
     let parent_tool = |id: &str| {
         responses::sse_response(responses::sse(vec![
             responses::ev_response_created(id),
-            responses::ev_function_call(
+            responses::ev_bash_call_with_args(
                 id,
-                "exec_command",
                 &json!({
-                    "cmd": format!("echo {id} > {id}.txt"),
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Exercise Guardian analytics",
-                })
-                .to_string(),
+                    "command": format!("echo {id} > {id}.txt"),
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Exercise Guardian analytics",
+                }),
             ),
             responses::ev_completed(id),
         ]))
@@ -475,10 +473,18 @@ async fn guardian_review_turns_and_tools_reach_analytics() -> Result<()> {
 async fn multi_agent_v2_tools_emit_collaborator_analytics() -> Result<()> {
     const PARENT_PROMPT: &str = "exercise collaborator analytics";
     const READ_TIMEOUT: Duration = Duration::from_secs(30);
+    // The model starts the worker with `Agent`, in the background and without the parent's
+    // history; analytics reports the `spawn_agent` operation it runs. The other calls go to
+    // the collaboration tools by name.
     let calls = [
         (
             "spawn_agent",
-            json!({"task_name": "worker", "message": "PRIVATE_CHILD", "fork_turns": "none"}),
+            json!({
+                "name": "worker",
+                "description": "Start the worker",
+                "prompt": "PRIVATE_CHILD",
+                "run_in_background": true,
+            }),
         ),
         (
             "send_message",
@@ -505,6 +511,17 @@ async fn multi_agent_v2_tools_emit_collaborator_analytics() -> Result<()> {
     let server = responses::start_mock_server().await;
     for (index, (tool, args)) in calls.iter().enumerate() {
         let response_id = format!("parent-response-{index}");
+        let call_id = format!("call-{index}");
+        let call = if index == 0 {
+            responses::ev_function_call(&call_id, "Agent", &args.to_string())
+        } else {
+            responses::ev_function_call_with_namespace(
+                &call_id,
+                "collaboration",
+                tool,
+                &args.to_string(),
+            )
+        };
         responses::mount_sse_once_match(
             &server,
             |request: &wiremock::Request| {
@@ -512,12 +529,7 @@ async fn multi_agent_v2_tools_emit_collaborator_analytics() -> Result<()> {
             },
             responses::sse(vec![
                 responses::ev_response_created(&response_id),
-                responses::ev_function_call_with_namespace(
-                    &format!("call-{index}"),
-                    "collaboration",
-                    tool,
-                    &args.to_string(),
-                ),
+                call,
                 responses::ev_completed(&response_id),
             ]),
         )
@@ -981,13 +993,14 @@ async fn assert_plugin_measurement_analytics(remote: bool, background: bool) -> 
         command.push(release_path.to_string_lossy().into_owned());
     }
     let call_id = "curated-plugin-metrics";
-    let arguments = serde_json::to_string(&json!({
-        "cmd": shlex::try_join(command.iter().map(String::as_str))?,
-        "yield_time_ms": if background { 10 } else { 1_000 },
-    }))?;
+    // A background command is left running when the call returns; the other runs to its end.
+    let arguments = json!({
+        "command": shlex::try_join(command.iter().map(String::as_str))?,
+        "run_in_background": background,
+    });
     let command_response = responses::sse(vec![
         responses::ev_response_created("resp-1"),
-        responses::ev_function_call(call_id, "exec_command", &arguments),
+        responses::ev_bash_call_with_args(call_id, &arguments),
         responses::ev_completed("resp-1"),
     ]);
     let final_response = create_final_assistant_message_sse_response("done")?;
@@ -996,10 +1009,10 @@ async fn assert_plugin_measurement_analytics(remote: bool, background: bool) -> 
             responses::ev_response_created(id),
             responses::ev_function_call(
                 id,
-                "request_user_input",
+                "AskUserQuestion",
                 &json!({
                     "questions": [{
-                        "id": "continue", "header": "Continue", "question": "Continue?",
+                        "header": "Continue", "question": "Continue?",
                         "options": [
                             {"label": "Yes", "description": "Continue the turn."},
                             {"label": "No", "description": "Stop the turn."}
@@ -1130,7 +1143,7 @@ enabled = true
         )
         .await??;
         let ServerRequest::ToolRequestUserInput { request_id, .. } = request else {
-            anyhow::bail!("expected request_user_input, received {request:?}");
+            anyhow::bail!("expected a question for the user, received {request:?}");
         };
         let response: TurnSettingsUpdateResponse = mcp
             .request(|request_id| ClientRequest::TurnSettingsUpdate {
@@ -1144,9 +1157,10 @@ enabled = true
             })
             .await?;
         assert_eq!(response.status, TurnSettingsUpdateStatus::Applied);
+        // `AskUserQuestion` numbers the questions it passes on.
         mcp.send_response(
             request_id,
-            json!({"answers": {"continue": {"answers": ["Yes"]}}}),
+            json!({"answers": {"question_1": {"answers": ["Yes"]}}}),
         )
         .await?;
     }

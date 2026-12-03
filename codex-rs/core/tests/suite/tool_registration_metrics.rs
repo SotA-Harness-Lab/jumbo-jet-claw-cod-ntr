@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies registration telemetry on real sampling requests, including stream retries.
 
 use anyhow::Result;
@@ -69,7 +74,7 @@ async fn sampling_records_tool_registrations_once_across_stream_retry() -> Resul
                 .features
                 .enable(Feature::IncrementalTools)
                 .expect("enable incremental tools");
-            // Keep request_user_input as the only model-only registration.
+            // Keep AskUserQuestion as the only model-only registration.
             for feature in [
                 Feature::Collab,
                 Feature::SleepTool,
@@ -137,11 +142,7 @@ async fn sampling_records_tool_registrations_once_across_stream_retry() -> Resul
     );
     let tools = body["tools"].as_array().expect("request tools");
     assert!(tools.iter().any(|tool| tool["type"] == "web_search"));
-    assert!(
-        tools
-            .iter()
-            .any(|tool| tool["name"] == "request_user_input")
-    );
+    assert!(tools.iter().any(|tool| tool["name"] == "AskUserQuestion"));
     // The direct-mode request exposes every direct registration, plus the one
     // model-only registration and hosted web search. Namespace children count separately.
     let direct_count = tools

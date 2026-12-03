@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: report a command under the name of the tool the model called
+
 //! One-shot execution over the shared unified-exec lifecycle.
 //!
 //! The caller never receives a resumable process. Timeout and cancellation
@@ -48,7 +53,8 @@ impl UnifiedExecProcessManager {
             Arc::clone(&context.step_context),
             context.cancellation_token.child_token(),
             context.call_id.clone(),
-        );
+        )
+        .with_tool_name(context.tool_name.clone());
         let _cancel_on_drop = context.cancellation_token.clone().drop_guard();
         let task = async move {
             let manager = &context.session.services.unified_exec_manager;

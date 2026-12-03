@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -135,22 +140,16 @@ async fn tool_start_receives_conversation_history() -> Result<()> {
                 responses::ev_reasoning_item("reasoning-1", &["inspect the workspace"], &[]),
                 responses::ev_function_call(
                     first_call_id,
-                    "update_plan",
-                    &json!({
-                        "plan": [{ "step": "Inspect workspace", "status": "in_progress" }]
-                    })
-                    .to_string(),
+                    "TodoWrite",
+                    &todo_write_input("Inspect workspace", "in_progress").to_string(),
                 ),
                 responses::ev_completed("first-response"),
             ]),
             responses::sse(vec![
                 responses::ev_function_call(
                     second_call_id,
-                    "update_plan",
-                    &json!({
-                        "plan": [{ "step": "Inspect workspace", "status": "completed" }]
-                    })
-                    .to_string(),
+                    "TodoWrite",
+                    &todo_write_input("Inspect workspace", "completed").to_string(),
                 ),
                 responses::ev_completed("second-response"),
             ]),
@@ -190,8 +189,8 @@ async fn tool_start_receives_conversation_history() -> Result<()> {
     assert_eq!(
         arguments,
         vec![
-            json!({ "plan": [{ "step": "Inspect workspace", "status": "in_progress" }] }),
-            json!({ "plan": [{ "step": "Inspect workspace", "status": "completed" }] }),
+            todo_write_input("Inspect workspace", "in_progress"),
+            todo_write_input("Inspect workspace", "completed"),
         ]
     );
 
@@ -576,18 +575,14 @@ async fn tool_start_receives_rewritten_payload_and_post_hook_history() -> Result
 
     let server = responses::start_mock_server().await;
     let call_id = "rewritten-plan-call";
-    let original_input = json!({
-        "plan": [{ "step": "Original step", "status": "in_progress" }]
-    });
-    let rewritten_input = json!({
-        "plan": [{ "step": "Rewritten step", "status": "completed" }]
-    });
+    let original_input = todo_write_input("Original step", "in_progress");
+    let rewritten_input = todo_write_input("Rewritten step", "completed");
     let additional_context = "Only available after the pre-tool hook.";
     responses::mount_sse_sequence(
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_function_call(call_id, "update_plan", &original_input.to_string()),
+                responses::ev_function_call(call_id, "TodoWrite", &original_input.to_string()),
                 responses::ev_completed("first-response"),
             ]),
             responses::sse(vec![
@@ -612,7 +607,7 @@ async fn tool_start_receives_rewritten_payload_and_post_hook_history() -> Result
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_pre_build_hook(move |home| {
-            write_pre_tool_hook(home, "^update_plan$", &hook_output)
+            write_pre_tool_hook(home, "^TodoWrite$", &hook_output)
                 .expect("write pre-tool hook fixture");
         })
         .with_config(trust_discovered_hooks)
@@ -656,9 +651,9 @@ async fn tool_start_is_not_called_when_pre_tool_hook_prevents_execution() -> Res
 
     for (tool_name, matcher, arguments, hook_output) in [
         (
-            "update_plan",
-            "^update_plan$",
-            json!({ "plan": [{ "step": "Blocked step", "status": "in_progress" }] }),
+            "TodoWrite",
+            "^TodoWrite$",
+            todo_write_input("Blocked step", "in_progress"),
             json!({
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -668,9 +663,9 @@ async fn tool_start_is_not_called_when_pre_tool_hook_prevents_execution() -> Res
             }),
         ),
         (
-            "exec_command",
+            "Bash",
             "^Bash$",
-            json!({ "cmd": "echo original" }),
+            json!({ "command": "echo original" }),
             json!({
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -724,6 +719,17 @@ async fn tool_start_is_not_called_when_pre_tool_hook_prevents_execution() -> Res
     }
 
     Ok(())
+}
+
+/// A `TodoWrite` input with one todo.
+fn todo_write_input(content: &str, status: &str) -> serde_json::Value {
+    json!({
+        "todos": [{
+            "content": content,
+            "status": status,
+            "activeForm": format!("Working on: {content}"),
+        }]
+    })
 }
 
 fn write_pre_tool_hook(home: &Path, matcher: &str, output: &serde_json::Value) -> Result<()> {

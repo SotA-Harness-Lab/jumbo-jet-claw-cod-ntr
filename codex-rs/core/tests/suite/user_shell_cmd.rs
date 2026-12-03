@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Context;
 use codex_core::TurnInputRequest;
@@ -27,8 +27,8 @@ use core_test_support::PathExt;
 use core_test_support::assert_regex_match;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
@@ -294,20 +294,14 @@ async fn user_shell_command_does_not_replace_active_turn() -> anyhow::Result<()>
 
     let call_id = "active-turn-shell-call";
     // WINDOWS-REMNANT
-    let args = if cfg!(windows) {
-        serde_json::json!({
-            "cmd": "Start-Sleep -Seconds 2; Write-Output model-shell",
-            "yield_time_ms": 10_000,
-        })
+    let command = if cfg!(windows) {
+        "Start-Sleep -Seconds 2; Write-Output model-shell"
     } else {
-        serde_json::json!({
-            "cmd": "sleep 2; echo model-shell",
-            "yield_time_ms": 10_000,
-        })
+        "sleep 2; echo model-shell"
     };
     let first = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+        ev_bash_call(call_id, command),
         ev_completed("resp-1"),
     ]);
     let second = sse(vec![
@@ -627,23 +621,17 @@ async fn user_shell_command_is_truncated_only_once() -> anyhow::Result<()> {
 
     let call_id = "user-shell-double-truncation";
     // WINDOWS-REMNANT
-    let args = if cfg!(windows) {
-        serde_json::json!({
-            "cmd": "for ($i=1; $i -le 2000; $i++) { Write-Output $i }",
-            "yield_time_ms": 5_000,
-        })
+    let command = if cfg!(windows) {
+        "for ($i=1; $i -le 2000; $i++) { Write-Output $i }"
     } else {
-        serde_json::json!({
-            "cmd": "seq 1 2000",
-            "yield_time_ms": 5_000,
-        })
+        "seq 1 2000"
     };
 
     mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, command),
             ev_completed("resp-1"),
         ]),
     )
@@ -658,22 +646,19 @@ async fn user_shell_command_is_truncated_only_once() -> anyhow::Result<()> {
     .await;
 
     fixture
-        .submit_turn_with_permission_profile(
-            "trigger big exec_command output",
-            PermissionProfile::Disabled,
-        )
+        .submit_turn_with_permission_profile("trigger big Bash output", PermissionProfile::Disabled)
         .await?;
 
     let output = mock2
         .single_request()
         .function_call_output_text(call_id)
-        .context("function_call_output present for exec_command call")?;
+        .context("function_call_output present for Bash call")?;
 
     let truncation_headers = output.matches("Total output lines:").count();
 
     assert_eq!(
         truncation_headers, 1,
-        "exec_command output should carry only one truncation header: {output}"
+        "Bash output should carry only one truncation header: {output}"
     );
 
     Ok(())

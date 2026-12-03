@@ -24,7 +24,8 @@ codex-utils-string = { workspace = true }
 deno_core_icudata = { workspace = true }
 futures = { workspace = true, features = ["executor", "std"] }
 opentelemetry = { workspace = true }
-serde_json = { workspace = true }
+# Objects reach scripts with their keys in the order the caller wrote them, in every build.
+serde_json = { workspace = true, features = ["preserve_order"] }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-util = { workspace = true, features = ["codec", "compat", "rt"] }
 tracing = { workspace = true }

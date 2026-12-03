@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use super::*;
 use crate::shell::ShellType;
@@ -607,6 +607,17 @@ async fn exec_command_pre_tool_use_payload_skips_write_stdin() {
     );
 }
 
+/// The `tool_response` of a command that ran to its end and wrote `stdout`, as `Bash`
+/// reports it.
+fn bash_tool_response(stdout: &str) -> serde_json::Value {
+    serde_json::json!({
+        "stdout": stdout,
+        "stderr": "",
+        "interrupted": false,
+        "isImage": false,
+    })
+}
+
 #[tokio::test]
 async fn exec_command_post_tool_use_payload_uses_output_for_noninteractive_one_shot_commands() {
     let payload = ToolPayload::Function {
@@ -634,7 +645,7 @@ async fn exec_command_post_tool_use_payload_uses_output_for_noninteractive_one_s
             tool_name: HookToolName::bash(),
             tool_use_id: "call-43".to_string(),
             tool_input: serde_json::json!({ "command": "echo three" }),
-            tool_response: serde_json::json!("three"),
+            tool_response: bash_tool_response("three"),
         })
     );
 }
@@ -667,7 +678,7 @@ async fn exec_command_post_tool_use_payload_uses_output_for_interactive_completi
             tool_name: HookToolName::bash(),
             tool_use_id: "call-44".to_string(),
             tool_input: serde_json::json!({ "command": "echo three" }),
-            tool_response: serde_json::json!("three"),
+            tool_response: bash_tool_response("three"),
         })
     );
 }
@@ -727,7 +738,7 @@ async fn write_stdin_post_tool_use_payload_uses_original_exec_call_id_and_comman
             tool_name: HookToolName::bash(),
             tool_use_id: "exec-call-45".to_string(),
             tool_input: serde_json::json!({ "command": "sleep 1; echo finished" }),
-            tool_response: serde_json::json!("finished\n"),
+            tool_response: bash_tool_response("finished"),
         })
     );
 }
@@ -782,7 +793,7 @@ async fn write_stdin_post_tool_use_payload_keeps_parallel_session_metadata_separ
                 tool_name: HookToolName::bash(),
                 tool_use_id: "exec-call-b".to_string(),
                 tool_input: serde_json::json!({ "command": "sleep 1; echo beta" }),
-                tool_response: serde_json::json!("beta\n"),
+                tool_response: bash_tool_response("beta"),
             }),
             Some(crate::tools::registry::PostToolUsePayload {
                 tool_cwd: Some(
@@ -791,7 +802,7 @@ async fn write_stdin_post_tool_use_payload_keeps_parallel_session_metadata_separ
                 tool_name: HookToolName::bash(),
                 tool_use_id: "exec-call-a".to_string(),
                 tool_input: serde_json::json!({ "command": "sleep 2; echo alpha" }),
-                tool_response: serde_json::json!("alpha\n"),
+                tool_response: bash_tool_response("alpha"),
             }),
         ]
     );

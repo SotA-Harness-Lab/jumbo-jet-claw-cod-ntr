@@ -1,0 +1,1 @@
+Each non-fork {AGENT} invocation starts without context — provide a complete task description.

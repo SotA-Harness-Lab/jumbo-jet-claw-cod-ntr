@@ -6,20 +6,20 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=86cfbda56956ab71):
-        - namespace/functions; hash=81846de5bc4e7474
+00:additional_tools/developer (3; hash=02442d037d067f7b):
+        - namespace/functions; hash=b907fb3a87b75214
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
+          - function/AskUserQuestion
+          - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=97cc486e5cf7761a
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -41,12 +41,12 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
 07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
 08:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
-    const result = await tools.exec_command({cmd: "while [ ! -f release-command ]; do sleep 0.02; done; prin...inished; exit 7", login: false, yield_time_ms: 250}); [hash=836937cabebedcb5]
-    text(result.output);
+    const result = await tools.Bash({command: "while [ ! -f release-command ]; do sleep 0.02; done; printf finished; exit 7", run_in_background: true});
+    text(result);
 09:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
-
+     | {"stdout":"","stderr":"","interrupted":false,"isImage":false,"backgroundTaskId":"1000"}
 10:message/developer:
     <command_sessions>
     Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results ... busy with a tool interaction or result finalization. [hash=e247ea1c0c96e976]
@@ -58,20 +58,20 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
 
 ## Window 2 (after request 3: settings changed (model))
 -- request 4 (turn) --
-00:additional_tools/developer (3; hash=86cfbda56956ab71):
-        - namespace/functions; hash=81846de5bc4e7474
+00:additional_tools/developer (3; hash=02442d037d067f7b):
+        - namespace/functions; hash=b907fb3a87b75214
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
+          - function/AskUserQuestion
+          - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=97cc486e5cf7761a
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -92,12 +92,12 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
     Start the command and print only its output.
 07:configuration_update:reasoning={"effort":"low"}
 08:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
-    const result = await tools.exec_command({cmd: "while [ ! -f release-command ]; do sleep 0.02; done; prin...inished; exit 7", login: false, yield_time_ms: 250}); [hash=836937cabebedcb5]
-    text(result.output);
+    const result = await tools.Bash({command: "while [ ! -f release-command ]; do sleep 0.02; done; printf finished; exit 7", run_in_background: true});
+    text(result);
 09:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
-
+     | {"stdout":"","stderr":"","interrupted":false,"isImage":false,"backgroundTaskId":"1000"}
 10:message/developer:
     <command_sessions>
     Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results ... busy with a tool interaction or result finalization. [hash=e247ea1c0c96e976]
@@ -113,8 +113,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
     </command_sessions>
 13:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-14:additional_tools/developer (1; hash=2a7a524a5c95d741):
-        - namespace/functions; hash=429e5891e0f9c86b
+14:additional_tools/developer (1; hash=09086dc2f327cb8c):
+        - namespace/functions; hash=eba4420a1be4a312
           - custom/exec
 15:message/developer:
     <model_instructions>
@@ -130,20 +130,20 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
 
 ## Window 3 (after request 5: input diverged at item 00, settings changed (model))
 -- request 6 (turn) --
-00:additional_tools/developer (3; hash=4c816105a4c5511e):
-        - namespace/functions; hash=f6f779209c4af0f3
+00:additional_tools/developer (3; hash=9c3894d00bdb9be5):
+        - namespace/functions; hash=ed3103ddef5398d6
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
+          - function/AskUserQuestion
+          - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=97cc486e5cf7761a
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
-          - function/spawn_agent
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -175,8 +175,8 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
     </command_sessions>
 11:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-12:additional_tools/developer (1; hash=fd836d9e37127de2):
-        - namespace/functions; hash=04341bdad1d8e6f6
+12:additional_tools/developer (1; hash=714a1c2b6ee98746):
+        - namespace/functions; hash=6b99b8decb144fe0
           - custom/exec
 13:message/developer:
     <model_instructions>
@@ -213,12 +213,12 @@ Scenario: A Code Mode script drops its command handle. WorldState retains it whi
     Start another command before restarting.
 -- request 11 (turn) --
 23:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
-    const result = await tools.exec_command({cmd: "while [ ! -f release-second-command ]; do sleep 0.02; don...inished; exit 7", login: false, yield_time_ms: 250}); [hash=f914f064e7e2bfce]
-    text(result.output);
+    const result = await tools.Bash({command: "while [ ! -f release-second-command ]; do sleep 0.02; done; printf finished; exit 7", run_in_background: true});
+    text(result);
 24:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
-
+     | {"stdout":"","stderr":"","interrupted":false,"isImage":false,"backgroundTaskId":"1001"}
 25:message/developer:
     <command_sessions>
     Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results ... busy with a tool interaction or result finalization. [hash=e247ea1c0c96e976]

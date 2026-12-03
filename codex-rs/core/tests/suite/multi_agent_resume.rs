@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_analytics::AnalyticsEventsClient;
 use codex_core::TurnInputRequest;
@@ -14,7 +19,9 @@ use codex_thread_store::ReadThreadParams;
 use core_test_support::responses::assert_parent_turn;
 use core_test_support::responses::assert_root_turn;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
+use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
@@ -58,7 +65,10 @@ const SIBLING_TASK: &str = "inspect the release lifecycle";
 const SIBLING_FOLLOWUP_PROMPT: &str = "continue the surviving worker";
 const SIBLING_FOLLOWUP_TASK: &str = "verify the surviving worker";
 const INTERRUPT_PROMPT: &str = "release the interrupted worker";
-const SIBLING_NAME: &str = "survivor";
+const AGENT_TOOL_NAME: &str = "Agent";
+// `Agent` names a task after its description and the last six characters of its call id.
+const WORKER_NAME: &str = "worker_worker";
+const SIBLING_NAME: &str = "survivor_rvivor";
 const ROLE_NAME: &str = "durable_worker";
 const ROLE_MODEL: &str = "gpt-5.6-sol";
 const ROLE_MODEL_PROVIDER_ID: &str = "openai";
@@ -120,7 +130,17 @@ async fn mount_root_collaboration_call(
         },
         sse(vec![
             ev_response_created(&first_response_id),
-            ev_function_call_with_namespace(call_id, COLLABORATION_NAMESPACE, tool_name, arguments),
+            // `Agent` is offered outside the collaboration namespace.
+            if tool_name == AGENT_TOOL_NAME {
+                ev_function_call(call_id, tool_name, arguments)
+            } else {
+                ev_function_call_with_namespace(
+                    call_id,
+                    COLLABORATION_NAMESPACE,
+                    tool_name,
+                    arguments,
+                )
+            },
             ev_completed(&first_response_id),
         ]),
     )
@@ -179,23 +199,19 @@ fn configure_multi_agent_v2_with_role(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Result<()> {
     let server = start_mock_server().await;
-    let spawn_args = serde_json::to_string(&json!({
-        "message": INITIAL_TASK,
-        "task_name": "worker",
-        "agent_type": ROLE_NAME,
-        "fork_turns": "none",
-    }))?;
+    // The agents run in the background, so that each parent turn ends while its agent works.
+    let spawn_args = json!({
+        "description": "worker",
+        "prompt": INITIAL_TASK,
+        "subagent_type": ROLE_NAME,
+        "run_in_background": true,
+    });
     mount_sse_once_match(
         &server,
         |request: &wiremock::Request| body_contains(request, INITIAL_PROMPT),
         sse(vec![
             ev_response_created("resp-spawn-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                COLLABORATION_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, AGENT_TOOL_NAME, &spawn_args),
             ev_completed("resp-spawn-1"),
         ]),
     )
@@ -209,11 +225,14 @@ async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Resu
         },
         sse(vec![
             ev_response_created("resp-worker-1"),
-            ev_function_call_with_namespace(
+            ev_claude_tool_call(
                 NESTED_CALL_ID,
-                COLLABORATION_NAMESPACE,
-                "spawn_agent",
-                r#"{"message":"inspect the nested repository","task_name":"grandchild","fork_turns":"none"}"#,
+                AGENT_TOOL_NAME,
+                &json!({
+                    "description": "grandchild",
+                    "prompt": NESTED_TASK,
+                    "run_in_background": true,
+                }),
             ),
             ev_completed("resp-worker-1"),
         ]),
@@ -354,16 +373,16 @@ async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Resu
     );
 
     let sibling_spawn_args = serde_json::to_string(&json!({
-        "message": SIBLING_TASK,
-        "task_name": SIBLING_NAME,
-        "agent_type": ROLE_NAME,
-        "fork_turns": "none",
+        "description": "survivor",
+        "prompt": SIBLING_TASK,
+        "subagent_type": ROLE_NAME,
+        "run_in_background": true,
     }))?;
     mount_root_collaboration_call(
         &server,
         SIBLING_PROMPT,
         SIBLING_SPAWN_CALL_ID,
-        "spawn_agent",
+        AGENT_TOOL_NAME,
         &sibling_spawn_args,
     )
     .await;
@@ -417,7 +436,7 @@ async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Resu
     drop(worker_completion);
 
     let followup_args = serde_json::to_string(&json!({
-        "target": "worker",
+        "target": WORKER_NAME,
         "message": FOLLOWUP_TASK,
     }))?;
     mount_sse_once_match(
@@ -551,7 +570,7 @@ openai_base_url = "{redirected_base_url}"
                 QUEUE_CALL_ID,
                 COLLABORATION_NAMESPACE,
                 "send_message",
-                r#"{"target":"worker","message":"queue-only context from an earlier parent turn"}"#,
+                &json!({ "target": WORKER_NAME, "message": QUEUED_MESSAGE }).to_string(),
             ),
             ev_completed("resp-queue"),
         ]),
@@ -638,12 +657,12 @@ openai_base_url = "{redirected_base_url}"
     let roster_request =
         mount_sse_once(&server, sse(vec![ev_completed("resp-loaded-first-roster")])).await;
     resumed.submit_turn("inspect the agent roster").await?;
-    assert!(roster_request.single_request().body_contains_text(
+    assert!(roster_request.single_request().body_contains_text(&format!(
         r#"<subagents>
-    <agent name="/root/worker" />
-    <agent name="/root/survivor" />
+    <agent name="/root/{WORKER_NAME}" />
+    <agent name="/root/{SIBLING_NAME}" />
   </subagents>"#
-    ));
+    )));
 
     let requests = server
         .received_requests()
@@ -679,8 +698,8 @@ openai_base_url = "{redirected_base_url}"
         .filter_map(|item| item["text"].as_str())
         .rfind(|text| text.contains("<subagents>"))
         .expect("post-compaction context should include cold agents");
-    assert!(roster.contains(r#"<agent name="/root/worker" />"#));
-    assert!(roster.contains(r#"<agent name="/root/survivor" />"#));
+    assert!(roster.contains(&format!(r#"<agent name="/root/{WORKER_NAME}" />"#)));
+    assert!(roster.contains(&format!(r#"<agent name="/root/{SIBLING_NAME}" />"#)));
     assert!(!roster.contains("grandchild"));
     let initial_parent = initial_root["client_metadata"]["turn_id"]
         .as_str()
@@ -741,7 +760,7 @@ openai_base_url = "{redirected_base_url}"
     );
 
     let interrupt_args = serde_json::to_string(&json!({
-        "target": "worker",
+        "target": WORKER_NAME,
     }))?;
     mount_root_collaboration_call(
         &server,

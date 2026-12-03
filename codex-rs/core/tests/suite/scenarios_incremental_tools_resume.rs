@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Request-history coverage for incremental tool modes across resume, fork, and window rebuilds.
 
 use anyhow::Result;
@@ -112,7 +117,10 @@ async fn legacy_resume_switches_only_after_window_replacement(token_budget: bool
         .await?;
     let changed = builder(/*incremental_tools*/ true, token_budget)
         .with_config(|config| {
-            config.update_plan_enabled = true;
+            config
+                .features
+                .enable(Feature::RequestPermissionsTool)
+                .expect("enable permission requests");
             config
                 .features
                 .disable(Feature::ShellTool)
@@ -121,12 +129,15 @@ async fn legacy_resume_switches_only_after_window_replacement(token_budget: bool
         .restart_with_auto_env(&server, &migrated)
         .await?;
     changed
-        .submit_turn("Enable planning and remove shell tools after migration.")
+        .submit_turn("Enable permission requests and remove shell tools after migration.")
         .await?;
     changed.submit_turn("Continue with the same tools.").await?;
     let resumed_update = builder(/*incremental_tools*/ true, token_budget)
         .with_config(|config| {
-            config.update_plan_enabled = true;
+            config
+                .features
+                .enable(Feature::RequestPermissionsTool)
+                .expect("enable permission requests");
             config
                 .features
                 .disable(Feature::ShellTool)
@@ -185,7 +196,10 @@ async fn disable_incremental_tools_at_next_window() -> Result<()> {
     initial.submit_turn("Begin with all tools.").await?;
     let disabled_builder = || {
         session_builder(/*enabled*/ false).with_config(|config| {
-            config.update_plan_enabled = true;
+            config
+                .features
+                .enable(Feature::RequestPermissionsTool)
+                .expect("enable permission requests");
             config
                 .features
                 .disable(Feature::ShellTool)
@@ -196,7 +210,7 @@ async fn disable_incremental_tools_at_next_window() -> Result<()> {
         .restart_with_auto_env(&server, &initial)
         .await?;
     disabled
-        .submit_turn("Disable incremental tools, enable planning, and remove shell tools in the existing window.")
+        .submit_turn("Disable incremental tools, enable permission requests, and remove shell tools in the existing window.")
         .await?;
     disabled.codex.submit(Op::Compact).await?;
     wait_for_event(&disabled.codex, |event| {
@@ -237,7 +251,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
         })
         .collect();
     let mock = responses::mount_sse_sequence(&server, replies).await;
-    let session_builder = |enabled, mode, planning, changed_catalog| {
+    let session_builder = |enabled, mode, permission_requests, changed_catalog| {
         builder(/*incremental_tools*/ true, /*token_budget*/ false)
             .with_model_info_override("gpt-5.4", move |model| {
                 model.use_responses_lite = true;
@@ -248,7 +262,10 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
                     .features
                     .set_enabled(Feature::IncrementalExecTools, enabled)
                     .expect("set incremental exec tools");
-                config.update_plan_enabled = planning;
+                config
+                    .features
+                    .set_enabled(Feature::RequestPermissionsTool, permission_requests)
+                    .expect("set permission requests");
                 if changed_catalog {
                     config.features.disable(Feature::ShellTool).unwrap();
                 }
@@ -257,7 +274,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     let initial = session_builder(
         /*enabled*/ true,
         ToolMode::CodeModeOnly,
-        /*planning*/ false,
+        /*permission_requests*/ false,
         /*changed_catalog*/ false,
     )
     .build_with_auto_env(&server)
@@ -268,7 +285,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     let before_updates = session_builder(
         /*enabled*/ false,
         ToolMode::CodeModeOnly,
-        /*planning*/ false,
+        /*permission_requests*/ false,
         /*changed_catalog*/ false,
     )
     .restart_with_auto_env(&server, &initial)
@@ -279,7 +296,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     let enabled = session_builder(
         /*enabled*/ true,
         ToolMode::CodeModeOnly,
-        /*planning*/ false,
+        /*permission_requests*/ false,
         /*changed_catalog*/ false,
     )
     .restart_with_auto_env(&server, &before_updates)
@@ -290,18 +307,18 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     let mixed = session_builder(
         /*enabled*/ true,
         ToolMode::CodeModeOnly,
-        /*planning*/ true,
+        /*permission_requests*/ true,
         /*changed_catalog*/ true,
     )
     .restart_with_auto_env(&server, &enabled)
     .await?;
     mixed
-        .submit_turn("Add planning and remove shell tools.")
+        .submit_turn("Add permission requests and remove shell tools.")
         .await?;
     let disabled_after_changes = session_builder(
         /*enabled*/ false,
         ToolMode::CodeModeOnly,
-        /*planning*/ true,
+        /*permission_requests*/ true,
         /*changed_catalog*/ true,
     )
     .restart_with_auto_env(&server, &mixed)
@@ -312,7 +329,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     let hybrid = session_builder(
         /*enabled*/ true,
         ToolMode::CodeMode,
-        /*planning*/ false,
+        /*permission_requests*/ false,
         /*changed_catalog*/ false,
     )
     .restart_with_auto_env(&server, &disabled_after_changes)
@@ -323,18 +340,21 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     let returned = session_builder(
         /*enabled*/ false,
         ToolMode::CodeModeOnly,
-        /*planning*/ false,
+        /*permission_requests*/ false,
         /*changed_catalog*/ false,
     )
     .restart_with_auto_env(&server, &hybrid)
     .await?;
     returned
-        .submit_turn("Return to CodeModeOnly with planning still removed.")
+        .submit_turn("Return to CodeModeOnly with permission requests still removed.")
         .await?;
 
     returned.codex.flush_rollout().await?;
     let mut fork_config = returned.config.clone();
-    fork_config.update_plan_enabled = true;
+    fork_config
+        .features
+        .enable(Feature::RequestPermissionsTool)
+        .expect("enable permission requests");
     let forked = returned
         .thread_manager
         .fork_legacy_thread(
@@ -349,7 +369,8 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     forked
         .thread
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "Fork with planning enabled and granular updates disabled.".to_string(),
+            text: "Fork with permission requests enabled and granular updates disabled."
+                .to_string(),
             text_elements: Vec::new(),
         }]))
         .await?;
@@ -359,13 +380,13 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     let disabled = session_builder(
         /*enabled*/ false,
         ToolMode::CodeModeOnly,
-        /*planning*/ true,
+        /*permission_requests*/ true,
         /*changed_catalog*/ false,
     )
     .restart_with_auto_env(&server, &returned)
     .await?;
     disabled
-        .submit_turn("Resume with planning enabled and granular updates disabled.")
+        .submit_turn("Resume with permission requests enabled and granular updates disabled.")
         .await?;
     disabled.codex.submit(Op::Compact).await?;
     wait_for_successful_turn(&disabled.codex).await;
@@ -375,24 +396,24 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     let enabled = session_builder(
         /*enabled*/ true,
         ToolMode::CodeModeOnly,
-        /*planning*/ false,
+        /*permission_requests*/ false,
         /*changed_catalog*/ false,
     )
     .restart_with_auto_env(&server, &disabled)
     .await?;
     enabled
-        .submit_turn("Enable granular updates and remove planning.")
+        .submit_turn("Enable granular updates and remove permission requests.")
         .await?;
     let resumed = session_builder(
         /*enabled*/ true,
         ToolMode::CodeModeOnly,
-        /*planning*/ true,
+        /*permission_requests*/ true,
         /*changed_catalog*/ false,
     )
     .restart_with_auto_env(&server, &enabled)
     .await?;
     resumed
-        .submit_turn("Resume with planning enabled and granular updates enabled.")
+        .submit_turn("Resume with permission requests enabled and granular updates enabled.")
         .await?;
 
     let requests = mock.requests();
@@ -417,12 +438,12 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
             2, // Disabling keeps those messages without a forced declaration.
             3, // Hybrid mode uses ordinary declarations even with the flag enabled.
             4, // Returning with the flag disabled uses a whole declaration.
-            5, // Fork adds planning through a whole declaration.
-            5, // Resume adds planning through the same whole declaration.
+            5, // Fork adds permission requests through a whole declaration.
+            5, // Resume adds permission requests through the same whole declaration.
             5, // Compaction samples the retained history.
             1, // Full replacement uses the current disabled flag.
             2, // Enabling initializes a full catalog before further deltas.
-            2, // Resume adds planning in a developer message.
+            2, // Resume adds permission requests in a developer message.
         ]
     );
     for (before, after) in [(0, 1), (3, 4)] {
@@ -443,14 +464,14 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
         declarations[8].last(),
         "fork and resume publish the same complete catalog while granular updates are disabled"
     );
-    let has_update_plan = [6, 8].map(|index| {
+    let has_request_permissions = [6, 8].map(|index| {
         declarations[index].last().expect("full exec declaration")["description"]
             .as_str()
             .expect("exec description")
             .lines()
-            .any(|line| line == "### `update_plan`")
+            .any(|line| line == "### `request_permissions`")
     });
-    assert_eq!(has_update_plan, [false, true]);
+    assert_eq!(has_request_permissions, [false, true]);
     assert_eq!(
         declarations[10].last(),
         declarations[8].last(),
@@ -487,7 +508,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
                 .filter(|line| *line != "## Namespace: functions")
                 .filter(|line| line.starts_with("## ") || line.starts_with("### "))
                 .collect::<Vec<_>>(),
-            vec!["### `update_plan`"]
+            vec!["### `request_permissions`"]
         );
     }
     assert_eq!(
@@ -504,7 +525,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
             request
                 .message_input_texts("developer")
                 .into_iter()
-                .filter(|text| text.contains("- Tool: tools.exec_command"))
+                .filter(|text| text.contains("- Tool: tools.Bash"))
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();

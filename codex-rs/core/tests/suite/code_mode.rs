@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 #![allow(clippy::unwrap_used)]
 
@@ -205,7 +205,7 @@ fn wait_for_file_source(path: &Path) -> Result<String> {
     let quoted_path = shlex::try_join([path.to_string_lossy().as_ref()])?;
     let command = format!("if [ -f {quoted_path} ]; then printf ready; fi");
     Ok(format!(
-        r#"while ((await tools.exec_command({{ cmd: {command:?} }})).output !== "ready") {{
+        r#"while ((await tools.Bash({{ command: {command:?} }})).stdout !== "ready") {{
 }}"#
     ))
 }
@@ -290,7 +290,18 @@ async fn run_code_mode_turn_with_builder(
     mut builder: TestCodexBuilder,
 ) -> Result<(TestCodex, ResponseMock)> {
     let test = builder.build(server).await?;
+    let second_mock = run_code_mode_turn_in(server, &test, prompt, code).await?;
+    Ok((test, second_mock))
+}
 
+/// Runs one code-mode cell in a session that is already built, for code that names files of
+/// the session's working directory by their absolute paths.
+async fn run_code_mode_turn_in(
+    server: &MockServer,
+    test: &TestCodex,
+    prompt: &str,
+    code: &str,
+) -> Result<ResponseMock> {
     responses::mount_sse_once(
         server,
         sse(vec![
@@ -311,7 +322,7 @@ async fn run_code_mode_turn_with_builder(
     .await;
 
     test.submit_turn(prompt).await?;
-    Ok((test, second_mock))
+    Ok(second_mock)
 }
 
 fn code_mode_test_builder(disabled_features: &'static [Feature]) -> TestCodexBuilder {
@@ -430,7 +441,7 @@ async fn missing_process_host_keeps_code_mode_only_and_fails_closed() -> Result<
     assert!(
         tools
             .iter()
-            .all(|name| !matches!(name.as_str(), "shell" | "exec_command")),
+            .all(|name| !matches!(name.as_str(), "shell" | "exec_command" | "Bash")),
         "code-mode-only must never expose direct shell tools: {tools:?}"
     );
     let (output, _) = custom_tool_output_body_and_success(&request, "call-1");
@@ -589,9 +600,7 @@ async fn assert_code_mode_standalone_web_search(
                 "call-1",
                 "exec",
                 r#"
-const result = await tools.web__run({
-  search_query: [{ q: "standalone web search" }],
-});
+const result = await tools.WebSearch({ query: "standalone web search" });
 text(result);
 "#,
             ),
@@ -676,9 +685,18 @@ text(result);
             "external_web_access": expected_external_web_access,
         })
     );
+    // `WebSearch` wraps the search's answer in Claude Code's result text.
     assert_eq!(
         custom_tool_output_last_non_empty_text(&follow_up_mock.single_request(), "call-1"),
-        Some("Search result".to_string())
+        Some(
+            concat!(
+                "Web search results for query: \"standalone web search\"\n\n",
+                "Search result\n\n\n",
+                "REMINDER: You MUST include the sources above in your response to the user ",
+                "using markdown hyperlinks."
+            )
+            .to_string()
+        )
     );
 
     Ok(())
@@ -807,17 +825,17 @@ async fn run_code_mode_turn_with_rmcp_config(
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_can_return_exec_command_output() -> Result<()> {
+async fn code_mode_can_return_bash_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
     let (_test, second_mock) = run_code_mode_turn(
         &server,
-        "use exec to run exec_command",
+        "use exec to run Bash",
         r#"
-text(JSON.stringify(await tools.exec_command({ cmd: "printf code_mode_exec_marker" })));
+text(JSON.stringify(await tools.Bash({ command: "printf code_mode_exec_marker" })));
 "#,
     )
     .await?;
@@ -831,20 +849,18 @@ text(JSON.stringify(await tools.exec_command({ cmd: "printf code_mode_exec_marke
         ),
         text_item(&items, /*index*/ 0),
     );
+    // A script receives the result of `Bash` as an object.
     let parsed: Value = serde_json::from_str(text_item(&items, /*index*/ 1))?;
-    assert!(
-        parsed
-            .get("chunk_id")
-            .and_then(Value::as_str)
-            .is_some_and(|chunk_id| !chunk_id.is_empty())
-    );
     assert_eq!(
-        parsed.get("output").and_then(Value::as_str),
-        Some("code_mode_exec_marker"),
+        parsed,
+        serde_json::json!({
+            "stdout": "code_mode_exec_marker",
+            "stderr": "",
+            "exit_code": 0,
+            "interrupted": false,
+            "isImage": false,
+        })
     );
-    assert_eq!(parsed.get("exit_code").and_then(Value::as_i64), Some(0));
-    assert!(parsed.get("wall_time_seconds").is_some());
-    assert!(parsed.get("session_id").is_none());
 
     Ok(())
 }
@@ -946,7 +962,7 @@ async fn code_mode_only_restricts_prompt_tools() -> Result<()> {
         vec![
             "exec".to_string(),
             "wait".to_string(),
-            "request_user_input".to_string(),
+            "AskUserQuestion".to_string(),
             "web_search".to_string()
         ]
     );
@@ -3186,7 +3202,7 @@ async fn code_mode_late_result_metadata_with_large_arguments_survives_waits() ->
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_resumed_wait_does_not_certify_a_reused_runtime_cell() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -3241,15 +3257,13 @@ async fn code_mode_resumed_wait_does_not_certify_a_reused_runtime_cell() -> Resu
     let gate = resumed.workspace_path("release-cell-b");
     let quoted_gate = shlex::try_join([gate.to_string_lossy().as_ref()])?;
     let arguments = serde_json::json!({
-        "cmd": format!(
+        "command": format!(
             "attempt=0; while [ ! -f {quoted_gate} ] && [ \"$attempt\" -lt 1000 ]; \
              do sleep 0.01; attempt=$((attempt + 1)); done; [ -f {quoted_gate} ] && printf B"
         ),
-        "login": false,
-        "yield_time_ms": 30_000,
-        "max_output_tokens": 1000,
+        "timeout": 30_000,
     });
-    let code = format!("yield_control(); text((await tools.exec_command({arguments})).output);");
+    let code = format!("yield_control(); text((await tools.Bash({arguments})).stdout);");
     let continued = responses::mount_sse_sequence(
         &server,
         vec![
@@ -3326,7 +3340,7 @@ async fn code_mode_resumed_wait_does_not_certify_a_reused_runtime_cell() -> Resu
     }
     assert_eq!(
         recorded,
-        vec![serde_json::json!({"name": "exec_command", "arguments": arguments})]
+        vec![serde_json::json!({"name": "Bash", "arguments": arguments})]
     );
 
     resumed.submit_turn("Run a fresh immediate exec").await?;
@@ -3822,7 +3836,7 @@ if (!tool) {
         vec![
             "exec".to_string(),
             "wait".to_string(),
-            "request_user_input".to_string(),
+            "AskUserQuestion".to_string(),
             "web_search".to_string()
         ]
     );
@@ -3988,7 +4002,7 @@ text(JSON.stringify({{
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[test_case(false; "legacy_stdio")]
 #[test_case(true; "default_grpc_stdio")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4008,8 +4022,8 @@ async fn code_mode_only_can_call_nested_tools(grpc_stdio: bool) -> Result<()> {
     };
     let source = format!(
         r#"
-const output = await tools.exec_command({{ cmd: {command:?} }});
-text(output.output);
+const output = await tools.Bash({{ command: {command:?} }});
+text(output.stdout);
 "#,
     );
     responses::mount_sse_once(
@@ -4099,16 +4113,20 @@ text(JSON.stringify({
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_update_plan_nested_tool_result_is_empty_object() -> Result<()> {
+async fn code_mode_todo_write_nested_tool_result_is_its_message() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
     let (_test, second_mock) = run_code_mode_turn_with_config(
         &server,
-        "use exec to run update_plan",
+        "use exec to run TodoWrite",
         r#"
-const result = await tools.update_plan({
-  plan: [{ step: "Run update_plan from code mode", status: "in_progress" }],
+const result = await tools.TodoWrite({
+  todos: [{
+    content: "Run TodoWrite from code mode",
+    status: "in_progress",
+    activeForm: "Running TodoWrite from code mode",
+  }],
 });
 text(JSON.stringify(result));
 "#,
@@ -4121,11 +4139,16 @@ text(JSON.stringify(result));
     assert_ne!(
         success,
         Some(false),
-        "exec update_plan call failed unexpectedly: {output}"
+        "exec TodoWrite call failed unexpectedly: {output}"
     );
 
     let parsed: Value = serde_json::from_str(&output)?;
-    assert_eq!(parsed, serde_json::json!({}));
+    assert_eq!(
+        parsed,
+        serde_json::json!(
+            "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable"
+        )
+    );
 
     Ok(())
 }
@@ -4135,22 +4158,45 @@ async fn code_mode_get_context_remaining_returns_structured_result() -> Result<(
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn_with_config(
-        &server,
-        "use exec to get remaining context",
-        r#"
-const result = await tools.get_context_remaining({});
-text(JSON.stringify(result));
-"#,
-        |config| {
+    let mut builder = test_codex()
+        .with_model("test-gpt-5.1-codex")
+        .with_config(|config| {
+            let _ = config.features.enable(Feature::CodeMode);
             config.model_context_window = Some(10_000);
             config
                 .features
                 .enable(Feature::TokenBudget)
                 .expect("test config should allow token budget");
-        },
+        });
+    let test = builder.build(&server).await?;
+    // The reply that starts the cell reports its usage: a reply that reports zero tokens
+    // leaves the whole history to be estimated.
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_custom_tool_call(
+                "call-1",
+                "exec",
+                r#"
+const result = await tools.get_context_remaining({});
+text(JSON.stringify(result));
+"#,
+            ),
+            responses::ev_completed_with_tokens("resp-1", /*total_tokens*/ 2_500),
+        ]),
     )
-    .await?;
+    .await;
+    let second_mock = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-1", "done"),
+            ev_completed("resp-2"),
+        ]),
+    )
+    .await;
+    test.submit_turn("use exec to get remaining context")
+        .await?;
 
     let req = second_mock.single_request();
     let (output, success) = custom_tool_output_body_and_success(&req, "call-1");
@@ -4164,7 +4210,7 @@ text(JSON.stringify(result));
     assert_eq!(
         parsed,
         serde_json::json!({
-            "tokens_left": 9000,
+            "tokens_left": 6500,
         })
     );
 
@@ -4315,7 +4361,7 @@ text(JSON.stringify(results));
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_write_stdin_calls_run_in_parallel_across_sessions() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -4326,18 +4372,18 @@ async fn code_mode_write_stdin_calls_run_in_parallel_across_sessions() -> Result
         "write to independent terminal sessions in parallel",
         r#"
 const sessions = await Promise.all([
-  tools.exec_command({ cmd: "bash --noprofile --norc", tty: true, yield_time_ms: 250 }),
-  tools.exec_command({ cmd: "bash --noprofile --norc", tty: true, yield_time_ms: 250 }),
+  tools.Bash({ command: "bash --noprofile --norc", interactive: true }),
+  tools.Bash({ command: "bash --noprofile --norc", interactive: true }),
 ]);
 
 const results = await Promise.all([
   tools.write_stdin({
-    session_id: sessions[0].session_id,
+    session_id: Number(sessions[0].backgroundTaskId),
     chars: ": > .code-mode-a; while [ ! -e .code-mode-b ]; do sleep 0.01; done; printf 'code-alpha-%s\\n' ready; exit\n",
     yield_time_ms: 5000,
   }),
   tools.write_stdin({
-    session_id: sessions[1].session_id,
+    session_id: Number(sessions[1].backgroundTaskId),
     chars: ": > .code-mode-b; while [ ! -e .code-mode-a ]; do sleep 0.01; done; printf 'code-beta-%s\\n' ready; exit\n",
     yield_time_ms: 5000,
   }),
@@ -4359,195 +4405,30 @@ text(JSON.stringify([results[0].output.includes("code-alpha-ready"), results[1].
 // history assertions a stable `…N tokens truncated…` marker.
 const TOKEN_POLICY_TEST_MODEL: &str = "gpt-5.5";
 
-// A nested `exec_command` limit applies to `result.output` inside JavaScript.
-// The outer code-mode and history budgets apply after the script calls `text`.
+// A script receives all of a nested command's output in `result.stdout`. The outer
+// code-mode and history budgets apply after the script calls `text`.
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_exec_nested_limit_formats_truncated_result_with_warning() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn(
-        &server,
-        "use exec_command from code mode",
-        r#"
-const result = await tools.exec_command({
-  cmd: "printf '0123456789012345678901234567890123456789'",
-  max_output_tokens: 5
-});
-text(result.output);
-"#,
-    )
-    .await?;
-
-    assert_eq!(
-        text_item(
-            &custom_tool_output_items(&second_mock.single_request(), "call-1"),
-            /*index*/ 1
-        ),
-        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789"
-    );
-
-    Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_exec_nested_limit_preserves_result_variable_before_default_history_truncation()
--> Result<()> {
-    // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
-    skip_if_wine_exec!(
-        Ok(()),
-        "only part of nested exec_command stdout reaches the code-mode result"
-    );
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn_with_model_and_config(
-        &server,
-        "use exec_command from code mode",
-        r#"// @exec: {"max_output_tokens": 20000}
-const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\"",
-  max_output_tokens: 20000
-});
-const resultVariableWasTruncated = result.output.length !== 50000;
-text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
-"#,
-        TOKEN_POLICY_TEST_MODEL,
-        |_| {},
-    )
-    .await?;
-
-    let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
-    let output = text_item(&items, /*index*/ 1);
-    assert_regex_match(
-        r"^Variable truncated: False\. Variable: x+…\d+ tokens truncated…x+$",
-        output,
-    );
-
-    Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_exec_nested_limit_truncates_result_variable_when_exceeded() -> Result<()> {
-    // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
-    skip_if_wine_exec!(
-        Ok(()),
-        "only part of nested exec_command stdout reaches the code-mode result"
-    );
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn_with_model_and_config(
-        &server,
-        "use exec_command from code mode",
-        r#"// @exec: {"max_output_tokens": 25000}
-const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('A' * 90000)\"",
-  max_output_tokens: 20000
-});
-const resultVariableWasTruncated = result.output.includes("…2500 tokens truncated…");
-text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
-"#,
-        TOKEN_POLICY_TEST_MODEL,
-        |_| {},
-    )
-    .await?;
-
-    let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
-    let output = text_item(&items, /*index*/ 1);
-    // The nested 20,000-token budget leaves about 80,000 characters. This
-    // ceiling independently proves that history applied its smaller cap.
-    assert!(
-        output.len() < 60_000,
-        "expected history to truncate the emitted value, got {} bytes",
-        output.len()
-    );
-    // The boolean describes the nested result; the marker below comes from
-    // history truncating the value emitted with `text` afterward.
-    assert_regex_match(
-        r"(?s)^Variable truncated: True\. Variable: .*…\d+ tokens truncated…A+$",
-        output,
-    );
-
-    Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_exec_nested_limit_preserves_result_variable_before_configured_history_truncation()
--> Result<()> {
-    // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
-    skip_if_wine_exec!(
-        Ok(()),
-        "only part of nested exec_command stdout reaches the code-mode result"
-    );
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn_with_model_and_config(
-        &server,
-        "use exec_command from code mode",
-        r#"// @exec: {"max_output_tokens": 20000}
-const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\"",
-  max_output_tokens: 20000
-});
-const resultVariableWasTruncated = result.output.length !== 50000;
-text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
-"#,
-        TOKEN_POLICY_TEST_MODEL,
-        |config| {
-            config.tool_output_token_limit = Some(50);
-        },
-    )
-    .await?;
-
-    let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
-    let output = text_item(&items, /*index*/ 1);
-    // The 50-token override must shrink this 50,000-character value far below
-    // what the default 10,000-token history cap would retain.
-    assert!(
-        output.len() < 1_000,
-        "expected configured history cap to truncate the emitted value, got {} bytes",
-        output.len()
-    );
-    assert_regex_match(
-        r"^Variable truncated: False\. Variable: x+…\d+ tokens truncated…x+$",
-        output,
-    );
-
-    Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_exec_without_nested_limit_preserves_result_variable_before_default_history_truncation()
 -> Result<()> {
     // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
     skip_if_wine_exec!(
         Ok(()),
-        "only part of nested exec_command stdout reaches the code-mode result"
+        "only part of nested Bash stdout reaches the code-mode result"
     );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
     let (_test, second_mock) = run_code_mode_turn_with_model_and_config(
         &server,
-        "use exec_command from code mode",
+        "use Bash from code mode",
         r#"// @exec: {"max_output_tokens": 20000}
-const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\""
+const result = await tools.Bash({
+  command: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\""
 });
-const resultVariableWasTruncated = result.output.length !== 50000;
-text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
+const resultVariableWasTruncated = result.stdout.length !== 50000;
+text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.stdout}`);
 "#,
         TOKEN_POLICY_TEST_MODEL,
         |_| {},
@@ -4565,27 +4446,27 @@ text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Vari
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_exec_without_nested_limit_preserves_result_variable_before_configured_history_truncation()
 -> Result<()> {
     // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
     skip_if_wine_exec!(
         Ok(()),
-        "only part of nested exec_command stdout reaches the code-mode result"
+        "only part of nested Bash stdout reaches the code-mode result"
     );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
     let (_test, second_mock) = run_code_mode_turn_with_model_and_config(
         &server,
-        "use exec_command from code mode",
+        "use Bash from code mode",
         r#"// @exec: {"max_output_tokens": 20000}
-const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\""
+const result = await tools.Bash({
+  command: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\""
 });
-const resultVariableWasTruncated = result.output.length !== 50000;
-text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
+const resultVariableWasTruncated = result.stdout.length !== 50000;
+text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.stdout}`);
 "#,
         TOKEN_POLICY_TEST_MODEL,
         |config| {
@@ -4612,9 +4493,9 @@ text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Vari
 }
 
 // The outer directive limits output after JavaScript emits it; it does not
-// limit `result.output` returned by the nested command.
+// limit `result.stdout` returned by the nested command.
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[test_case(&[]; "default_grpc")]
 #[test_case(&[Feature::CodeModeHostGrpc]; "server_stdio")]
 #[test_case(&[Feature::CodeModeHostGrpc, Feature::CodeModeHostOutputTruncation]; "client_stdio")]
@@ -4627,12 +4508,12 @@ async fn code_mode_exec_outer_limit_truncates_emitted_output(
     let server = responses::start_mock_server().await;
     let (_test, second_mock) = run_code_mode_turn_with_builder(
         &server,
-        "use exec_command from code mode",
+        "use Bash from code mode",
         r#"// @exec: {"max_output_tokens": 5}
-const result = await tools.exec_command({
-  cmd: "printf '0123456789012345678901234567890123456789'"
+const result = await tools.Bash({
+  command: "printf '0123456789012345678901234567890123456789'"
 });
-text(result.output);
+text(result.stdout);
 "#,
         code_mode_test_builder(disabled_features),
     )
@@ -4737,7 +4618,7 @@ text("end");
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_exec_surfaces_handler_errors_as_exceptions() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -4748,7 +4629,7 @@ async fn code_mode_exec_surfaces_handler_errors_as_exceptions() -> Result<()> {
         "surface nested tool handler failures as script exceptions",
         r#"
 try {
-  await tools.exec_command({});
+  await tools.Bash({});
   text("no-exception");
 } catch (error) {
   text(`caught:${error?.message ?? String(error)}`);
@@ -4763,7 +4644,7 @@ try {
     assert_eq!(
         metadata["executed_tool_calls"],
         serde_json::json!([
-            {"name": "exec_command", "arguments": {}},
+            {"name": "Bash", "arguments": {}},
         ]),
         "failed nested tool attempts remain private request metadata",
     );
@@ -4926,25 +4807,25 @@ struct ResponseIdObserver {
 impl ToolLifecycleContributor for ResponseIdObserver {
     fn on_tool_start<'a>(&'a self, input: ToolStartInput<'a>) -> ToolLifecycleFuture<'a> {
         Box::pin(async move {
-            if input.tool_name.name == "exec_command"
+            if input.tool_name.name == "Bash"
                 && let codex_extension_api::ToolPayload::Function { arguments } = input.payload
                 && let Ok(arguments) = serde_json::from_str::<Value>(arguments)
-                && arguments["cmd"]
+                && arguments["command"]
                     .as_str()
-                    .is_some_and(|cmd| cmd.starts_with("printf 'phase "))
+                    .is_some_and(|command| command.starts_with("printf 'phase "))
             {
                 self.serving_assessments
                     .lock()
                     .unwrap()
                     .push(input.serving_assessment);
             }
-            if matches!(input.tool_name.name.as_str(), "exec" | "exec_command") {
+            if matches!(input.tool_name.name.as_str(), "exec" | "Bash") {
                 self.originating_items.lock().unwrap().push((
                     input.tool_name.name.clone(),
                     input.originating_item_id.cloned(),
                 ));
             }
-            if matches!(input.tool_name.name.as_str(), "exec_command" | "wait") {
+            if matches!(input.tool_name.name.as_str(), "Bash" | "wait") {
                 self.response_ids.lock().unwrap().push((
                     input.tool_name.name.clone(),
                     input
@@ -4961,7 +4842,7 @@ impl ToolLifecycleContributor for ResponseIdObserver {
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[test_case::test_case(None; "without_assessment")]
 #[test_case::test_case(Some(false); "low_risk_assessment")]
 #[test_case::test_case(Some(true); "review_required_assessment")]
@@ -5009,13 +4890,13 @@ async fn code_mode_can_yield_and_resume_with_wait(requires_review: Option<bool>)
 
     let code = format!(
         r#"
-text((await tools.exec_command({{cmd: "printf 'phase 1'"}})).output);
+text((await tools.Bash({{command: "printf 'phase 1'"}})).stdout);
 yield_control();
 {phase_2_wait}
-text((await tools.exec_command({{cmd: "printf 'phase 2'"}})).output);
+text((await tools.Bash({{command: "printf 'phase 2'"}})).stdout);
 yield_control();
 {phase_3_wait}
-text((await tools.exec_command({{cmd: "printf 'phase 3'"}})).output);
+text((await tools.Bash({{command: "printf 'phase 3'"}})).stdout);
 "#
     );
 
@@ -5167,7 +5048,7 @@ text((await tools.exec_command({{cmd: "printf 'phase 3'"}})).output);
     let mut nested_response_ids = observed
         .iter()
         .skip_while(|(tool, _)| tool != "wait")
-        .filter(|(tool, _)| tool == "exec_command")
+        .filter(|(tool, _)| tool == "Bash")
         .map(|(_, response_id)| response_id.clone())
         .collect::<Vec<_>>();
     nested_response_ids.dedup();
@@ -5187,7 +5068,7 @@ text((await tools.exec_command({{cmd: "printf 'phase 3'"}})).output);
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_yield_and_termination_are_not_starved_by_runtime_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -5285,7 +5166,7 @@ for (let index = 0; index < 256; index++) {{
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_can_run_multiple_yielded_sessions() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -5303,7 +5184,7 @@ async fn code_mode_can_run_multiple_yielded_sessions() -> Result<()> {
 
     let session_a_code = format!(
         r#"
-await tools.exec_command({{ cmd: "printf cell-a" }});
+await tools.Bash({{ command: "printf cell-a" }});
 text("session a start");
 yield_control();
 {session_a_wait}
@@ -5312,7 +5193,7 @@ text("session a done");
     );
     let session_b_code = format!(
         r#"
-await tools.exec_command({{ cmd: "printf cell-b" }});
+await tools.Bash({{ command: "printf cell-b" }});
 text("session b start");
 yield_control();
 {session_b_wait}
@@ -5482,7 +5363,7 @@ text("session b done");
                 .and_then(Value::as_array)
                 .and_then(|calls| {
                     calls.iter().find_map(|call| {
-                        call["arguments"]["cmd"]
+                        call["arguments"]["command"]
                             .as_str()
                             .filter(|command| command.starts_with("printf cell-"))
                     })
@@ -5495,7 +5376,7 @@ text("session b done");
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_concurrent_cells_merge_only_the_stored_values_they_write() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -5656,7 +5537,7 @@ struct TerminationOutputReady(tokio::sync::Notify);
 impl ToolLifecycleContributor for TerminationOutputReady {
     fn on_tool_finish<'a>(&'a self, input: ToolFinishInput<'a>) -> ToolLifecycleFuture<'a> {
         Box::pin(async move {
-            if input.tool_name.name == "exec_command" {
+            if input.tool_name.name == "Bash" {
                 self.0.notify_one();
             } else if input.tool_name.name == "exec" && input.call_id == "call-1" {
                 assert_eq!(input.outcome, ToolCallOutcome::Completed { success: true });
@@ -5669,7 +5550,7 @@ impl ToolLifecycleContributor for TerminationOutputReady {
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[test_case(&[]; "default_grpc")]
 #[test_case(&[Feature::CodeModeHostGrpc]; "server_stdio")]
 #[test_case(&[Feature::CodeModeHostGrpc, Feature::CodeModeHostOutputTruncation]; "client_stdio")]
@@ -5869,7 +5750,7 @@ async fn code_mode_wait_returns_error_for_unknown_session() -> Result<()> {
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_wait_terminate_returns_completed_session_if_it_finished_after_yield_control()
 -> Result<()> {
@@ -5895,7 +5776,7 @@ text("session a start");
 yield_control();
 {session_a_wait}
 text("session a done");
-await tools.exec_command({{ cmd: {session_a_done_command:?} }});
+await tools.Bash({{ command: {session_a_done_command:?} }});
 "#
     );
     let session_b_code = format!(
@@ -6066,7 +5947,7 @@ text("session b done");
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_background_keeps_running_on_later_turn_without_wait() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -6091,9 +5972,9 @@ async fn code_mode_background_keeps_running_on_later_turn_without_wait() -> Resu
 text("before yield");
 yield_control();
 await tools.test_sync_tool({barrier});
-await tools.exec_command({{
-    cmd: {write_file_command:?}, sandbox_permissions: "require_escalated",
-    justification: "write the resumed file",
+await tools.Bash({{
+    command: {write_file_command:?}, dangerouslyDisableSandbox: true,
+    description: "write the resumed file",
 }});
 text("after yield");
 "#
@@ -6141,13 +6022,7 @@ text("after yield");
         sse(vec![
             ev_response_created("resp-3"),
             responses::ev_function_call("release-cell", "test_sync_tool", &barrier.to_string()),
-            responses::ev_function_call(
-                "call-2",
-                "exec_command",
-                &serde_json::to_string(&serde_json::json!({
-                    "cmd": wait_for_file_command,
-                }))?,
-            ),
+            responses::ev_bash_call("call-2", &wait_for_file_command),
             ev_completed("resp-3"),
         ]),
     )
@@ -6870,29 +6745,33 @@ async fn code_mode_unified_image_budget_preserves_legacy_contract_for_unsupporte
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_view_image_rejects_invalid_file_without_exposing_contents() -> Result<()> {
+async fn code_mode_read_rejects_invalid_image_without_exposing_contents() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     const INVALID_IMAGE_CONTENTS: &str = "private-file-contents-must-not-be-exposed";
 
     let server = responses::start_mock_server().await;
-    let builder = test_codex()
+    // `Read` takes a file for an image by its extension.
+    let mut builder = test_codex()
         .with_model("gpt-5.5")
         .with_config(|config| {
             let _ = config.features.enable(Feature::CodeMode);
         })
         .with_workspace_setup(|cwd, _fs| async move {
             fs::write(
-                cwd.join("not-an-image.txt").as_path(),
+                cwd.join("not-an-image.png").as_path(),
                 INVALID_IMAGE_CONTENTS,
             )?;
             Ok(())
         });
-    let (_test, second_mock) = run_code_mode_turn_with_builder(
+    let test = builder.build(&server).await?;
+    let image_path = test.cwd_path().join("not-an-image.png");
+    let image_path_json = serde_json::to_string(&image_path.to_string_lossy().to_string())?;
+    let second_mock = run_code_mode_turn_in(
         &server,
-        "use exec to call view_image on a non-image file",
-        r#"await tools.view_image({ path: "not-an-image.txt" });"#,
-        builder,
+        &test,
+        "use exec to call Read on a file that is not an image",
+        &format!("await tools.Read({{ file_path: {image_path_json} }});"),
     )
     .await?;
 
@@ -6901,7 +6780,7 @@ async fn code_mode_view_image_rejects_invalid_file_without_exposing_contents() -
     assert_ne!(
         success,
         Some(true),
-        "code-mode view_image unexpectedly accepted a non-image file"
+        "code-mode Read unexpectedly accepted a file that is not an image"
     );
     assert!(
         output.contains("unable to process image: invalid or unsupported image data"),
@@ -6919,7 +6798,7 @@ async fn code_mode_view_image_rejects_invalid_file_without_exposing_contents() -
 #[test_case(false; "legacy detail")]
 #[test_case(true; "unified image budget")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_can_use_view_image_result_with_image_helper(
+async fn code_mode_can_use_read_image_result_with_image_helper(
     unified_image_budget: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -6964,10 +6843,10 @@ async fn code_mode_can_use_view_image_result_with_image_helper(
     };
     let code = format!(
         r#"
-const out = await tools.view_image({{ path: {image_path_json}, detail: "original" }});
+const out = await tools.Read({{ file_path: {image_path_json}, detail: "original" }});
 const keys = Object.keys(out).sort();
 if (JSON.stringify(keys) !== JSON.stringify({expected_output_keys})) {{
-  throw new Error(`unexpected view_image output keys: ${{JSON.stringify(keys)}}`);
+  throw new Error(`unexpected Read output keys: ${{JSON.stringify(keys)}}`);
 }}
 image(out);
 "#
@@ -6992,7 +6871,7 @@ image(out);
     )
     .await;
 
-    test.submit_turn("use exec to call view_image and emit its image output")
+    test.submit_turn("use exec to call Read on an image and emit its image output")
         .await?;
 
     let req = second_mock.single_request();
@@ -7001,7 +6880,7 @@ image(out);
     assert_ne!(
         success,
         Some(false),
-        "code_mode view_image call failed unexpectedly"
+        "code_mode Read call failed unexpectedly"
     );
     assert_eq!(items.len(), 2);
     assert_regex_match(
@@ -7102,18 +6981,25 @@ image(imageItem);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_can_apply_patch_via_nested_tool() -> Result<()> {
+async fn code_mode_can_write_file_via_nested_tool() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
-    let file_name = "code_mode_apply_patch.txt";
-    let patch = format!(
-        "*** Begin Patch\n*** Add File: {file_name}\n+hello from code_mode\n*** End Patch\n"
-    );
-    let code = format!("text(await tools.apply_patch({patch:?}));\n");
+    let mut builder = test_codex()
+        .with_model("test-gpt-5.1-codex")
+        .with_config(|config| {
+            let _ = config.features.enable(Feature::CodeMode);
+        });
+    let test = builder.build(&server).await?;
+    let file_path = test.cwd_path().join("code_mode_write.txt");
+    let file_path_text = file_path.to_string_lossy().to_string();
+    let arguments = serde_json::json!({
+        "file_path": file_path_text,
+        "content": "hello from code_mode\n",
+    });
+    let code = format!("text(await tools.Write({arguments}));\n");
 
-    let (test, second_mock) =
-        run_code_mode_turn(&server, "use exec to run apply_patch", &code).await?;
+    let second_mock = run_code_mode_turn_in(&server, &test, "use exec to run Write", &code).await?;
 
     let req = second_mock.single_request();
     let items = custom_tool_output_items(&req, "call-1");
@@ -7123,7 +7009,7 @@ async fn code_mode_can_apply_patch_via_nested_tool() -> Result<()> {
     assert_ne!(
         success,
         Some(false),
-        "exec apply_patch call failed unexpectedly: {items:?}"
+        "exec Write call failed unexpectedly: {items:?}"
     );
     assert_eq!(items.len(), 2);
     assert_regex_match(
@@ -7133,9 +7019,11 @@ async fn code_mode_can_apply_patch_via_nested_tool() -> Result<()> {
         ),
         text_item(&items, /*index*/ 0),
     );
-    assert_eq!(text_item(&items, /*index*/ 1), "{}");
+    assert_eq!(
+        text_item(&items, /*index*/ 1),
+        format!("File created successfully at: {file_path_text}")
+    );
 
-    let file_path = test.cwd_path().join(file_name);
     assert_eq!(fs::read_to_string(&file_path)?, "hello from code_mode\n");
 
     Ok(())
@@ -7293,7 +7181,7 @@ async fn code_mode_node_repl_screenshots_can_be_captured_without_guardian_transc
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_case("node_repl"; "node_repl")]
 #[test_case("cua_repl"; "cua_repl")]
@@ -7349,7 +7237,7 @@ async fn code_mode_node_repl_image_flag_without_enhanced_stays_disabled(
 
     let code = r#"
 await tools.mcp__node_repl__js({ code: 'await nodeRepl.emitImage(await tab.screenshot())' });
-await tools.exec_command({ cmd: "true", sandbox_permissions: "require_escalated", justification: "review" });
+await tools.Bash({ command: "true", dangerouslyDisableSandbox: true, description: "review" });
 "#
     .replace("node_repl", repl_server);
     let response_mock = responses::mount_sse_sequence(
@@ -7394,7 +7282,7 @@ await tools.exec_command({ cmd: "true", sandbox_permissions: "require_escalated"
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_case("node_repl", false, false, false, None; "disabled")]
 #[test_case("node_repl", true, false, false, None; "manually_enabled_text_only")]
@@ -7549,10 +7437,10 @@ await tools.mcp__node_repl__encrypted_output({});
 await tools.mcp__node_repl__js({ code: 'nodeRepl.empty()' });
 await tools.mcp__node_repl__js({ code: 'await nodeRepl.emitImage(await tab.screenshot())' });
 if (LARGE_IMAGE) await tools.mcp__node_repl__image_scenario({ scenario: "invalid_image_bytes_then_image" });
-await tools.exec_command({ cmd: "true", sandbox_permissions: "require_escalated", justification: "review" });
+await tools.Bash({ command: "true", dangerouslyDisableSandbox: true, description: "review" });
 if (!REVIEWER_COMPACTION) await tools.mcp__node_repl__js({ code: 'await nodeRepl.emitImage(await tab.screenshot())' });
 if (LARGE_IMAGE) await tools.mcp__node_repl__image({});
-await tools.exec_command({ cmd: "printf second", sandbox_permissions: "require_escalated", justification: "review again" });
+await tools.Bash({ command: "printf second", dangerouslyDisableSandbox: true, description: "review again" });
 "#
     .replace("node_repl", repl_server)
     .replace("SNAPSHOT_PADDING", &snapshot_padding.to_string())
@@ -8148,7 +8036,7 @@ async fn code_mode_exposes_namespaced_mcp_tools_on_global_tools_object() -> Resu
     let server = responses::start_mock_server().await;
     let code = r#"
 text(JSON.stringify({
-  hasExecCommand: typeof tools.exec_command === "function",
+  hasBash: typeof tools.Bash === "function",
   hasNamespacedEcho: typeof tools.mcp__rmcp__echo === "function",
 }));
 "#;
@@ -8169,7 +8057,7 @@ text(JSON.stringify({
     assert_eq!(
         parsed,
         serde_json::json!({
-            "hasExecCommand": true,
+            "hasBash": true,
             "hasNamespacedEcho": true,
         })
     );
@@ -8212,7 +8100,7 @@ async fn code_mode_exports_all_tools_metadata_for_builtin_tools() -> Result<()> 
 
     let server = responses::start_mock_server().await;
     let code = r#"
-const tool = ALL_TOOLS.find(({ name }) => name === "view_image");
+const tool = ALL_TOOLS.find(({ name }) => name === "Write");
 text(JSON.stringify(tool));
 "#;
 
@@ -8231,11 +8119,23 @@ text(JSON.stringify(tool));
         &custom_tool_output_last_non_empty_text(&req, "call-1")
             .expect("exec ALL_TOOLS lookup should emit JSON"),
     )?;
+    let description = format!(
+        concat!(
+            "{}\n\nexec tool declaration:\n```ts\n",
+            "declare const tools: {{ Write(args: {{\n",
+            "  // The content to write to the file\n",
+            "  content: string;\n",
+            "  // The absolute path to the file to write (must be absolute, not relative)\n",
+            "  file_path: string;\n",
+            "}}): Promise<unknown>; }};\n```"
+        ),
+        codex_claude_compat::tools::write::description()
+    );
     assert_eq!(
         parsed,
         serde_json::json!({
-            "name": "view_image",
-            "description": "View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.\n\nexec tool declaration:\n```ts\ndeclare const tools: { view_image(args: {\n  // Local filesystem path to an image file.\n  path: string;\n}): Promise<{\n  // Image detail hint returned by view_image. Returns `high` for default resized behavior or `original` when original resolution is preserved.\n  detail: \"high\" | \"original\";\n  // Data URL for the loaded image.\n  image_url: string;\n}>; };\n```",
+            "name": "Write",
+            "description": description,
         })
     );
 
@@ -8904,8 +8804,8 @@ async fn code_mode_excludes_configured_nested_tool_namespaces() -> Result<()> {
 text(JSON.stringify({
   excludedType: typeof tools.excluded__lookup,
   excludedMetadata: ALL_TOOLS.some(({ name }) => name === "excluded__lookup"),
-  allowedType: typeof tools.update_plan,
-  allowedMetadata: ALL_TOOLS.some(({ name }) => name === "update_plan"),
+  allowedType: typeof tools.TodoWrite,
+  allowedMetadata: ALL_TOOLS.some(({ name }) => name === "TodoWrite"),
 }));
 "#,
             ),
@@ -8997,8 +8897,8 @@ async fn code_mode_omits_configured_mcp_server_tools() -> Result<()> {
 text(JSON.stringify({
   excludedType: typeof tools.mcp__rmcp__echo,
   excludedMetadata: ALL_TOOLS.some(({ name }) => name === "mcp__rmcp__echo"),
-  allowedType: typeof tools.update_plan,
-  allowedMetadata: ALL_TOOLS.some(({ name }) => name === "update_plan"),
+  allowedType: typeof tools.TodoWrite,
+  allowedMetadata: ALL_TOOLS.some(({ name }) => name === "TodoWrite"),
 }));
 "#,
             ),

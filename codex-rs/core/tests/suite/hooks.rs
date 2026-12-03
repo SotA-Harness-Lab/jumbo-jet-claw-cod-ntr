@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: limit how often a Stop hook may keep a turn from ending
+// Modified by Tianyu (Sky) Lu in 2026: limit how often a Stop hook may keep a turn from ending;
+// test through Claude Code's tool set
 
 use std::fs;
 use std::path::Path;
@@ -57,15 +58,19 @@ use core_test_support::fs_wait;
 use core_test_support::hooks::mount_hook_mcp;
 use core_test_support::hooks::trust_discovered_hooks;
 use core_test_support::responses;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_bash_call_with_args;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_custom_tool_call;
+use core_test_support::responses::ev_edit_call;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_message_item_added;
 use core_test_support::responses::ev_output_text_delta;
 use core_test_support::responses::ev_response_created;
+use core_test_support::responses::ev_write_call;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
@@ -150,6 +155,17 @@ fn network_workspace_write_profile() -> PermissionProfile {
         /*exclude_tmpdir_env_var*/ false,
         /*exclude_slash_tmp*/ false,
     )
+}
+
+/// The `tool_response` a `PostToolUse` hook receives for a `Bash` command that ran to its end
+/// and printed `stdout`.
+fn bash_tool_response(stdout: &str) -> Value {
+    json!({
+        "stdout": stdout,
+        "stderr": "",
+        "interrupted": false,
+        "isImage": false,
+    })
 }
 
 fn code_mode_custom_tool_output_text(output_item: &Value) -> String {
@@ -1810,18 +1826,16 @@ async fn async_hook_context_is_injected_into_the_active_turn() -> Result<()> {
     let gate = TempDir::new()?;
     let release_path = gate.path().join("release");
     let call_id = "async-hook-context-gated-exec-command";
-    let args = serde_json::json!({
-        "cmd": format!(
-            r#"python3 -c 'import time; from pathlib import Path; gate = Path(r"{}"); exec("while not gate.exists(): time.sleep(0.01)")'"#,
-            release_path.display()
-        )
-    });
+    let command = format!(
+        r#"python3 -c 'import time; from pathlib import Path; gate = Path(r"{}"); exec("while not gate.exists(): time.sleep(0.01)")'"#,
+        release_path.display()
+    );
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -2176,17 +2190,12 @@ async fn pre_tool_use_hook_spills_large_additional_context() -> Result<()> {
     let server = start_mock_server().await;
     let call_id = "pretooluse-exec-command-large-context";
     let command = "printf pre-tool-output".to_string();
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -3079,17 +3088,12 @@ async fn permission_request_hook_allows_exec_command_without_user_approval() -> 
     let call_id = "permissionrequest-exec-command";
     let marker = std::env::temp_dir().join("permissionrequest-exec-command-marker");
     let command = format!("rm -f {}", marker.display());
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -3172,7 +3176,6 @@ async fn permission_request_hook_allow_bypasses_strict_auto_review() -> Result<(
         "reason": "Enable strict auto review",
         "permissions": requested_permissions,
     });
-    let command_args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
@@ -3187,11 +3190,7 @@ async fn permission_request_hook_allow_bypasses_strict_auto_review() -> Result<(
             ]),
             sse(vec![
                 ev_response_created("resp-strict-hook-2"),
-                ev_function_call(
-                    command_call_id,
-                    "exec_command",
-                    &serde_json::to_string(&command_args)?,
-                ),
+                ev_bash_call(command_call_id, &command),
                 ev_completed("resp-strict-hook-2"),
             ]),
             sse(vec![
@@ -3293,35 +3292,12 @@ async fn permission_request_hook_allow_bypasses_strict_auto_review() -> Result<(
 }
 
 #[tokio::test]
-async fn permission_request_hook_allows_apply_patch_with_write_alias() -> Result<()> {
+async fn permission_request_hook_allows_write_with_write_matcher() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let call_id = "permissionrequest-apply-patch";
-    let file_name = "permission_request_apply_patch.txt";
-    let patch_path = format!("../{file_name}");
-    let patch = format!(
-        r#"*** Begin Patch
-*** Add File: {patch_path}
-+approved
-*** End Patch"#
-    );
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_apply_patch_custom_tool_call(call_id, &patch),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-1", "permission request hook allowed apply_patch"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
+    let call_id = "permissionrequest-write";
+    let file_name = "permission_request_write.txt";
 
     let mut builder = test_codex()
         .with_pre_build_hook(|home| {
@@ -3337,10 +3313,35 @@ async fn permission_request_hook_allows_apply_patch_with_write_alias() -> Result
             trust_discovered_hooks(config);
         });
     let test = builder.build(&server).await?;
-    let target_path = test.workspace_path(&patch_path);
+    // Beside the workspace, where the sandbox lets the session write only once approved.
+    let target_path = test
+        .cwd_path()
+        .parent()
+        .context("workspace parent directory")?
+        .join(file_name);
+    if target_path.exists() {
+        fs::remove_file(&target_path).context("remove leftover out-of-workspace file")?;
+    }
+    let file_path = target_path.to_string_lossy().into_owned();
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_write_call(call_id, &file_path, "approved\n"),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "permission request hook allowed Write"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
 
     test.submit_turn_with_approval_and_permission_profile(
-        "apply the patch after hook approval",
+        "write the file after hook approval",
         AskForApproval::OnRequest,
         restrictive_workspace_write_profile(),
     )
@@ -3348,18 +3349,28 @@ async fn permission_request_hook_allows_apply_patch_with_write_alias() -> Result
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
-    requests[1].custom_tool_call_output(call_id);
+    requests[1].function_call_output(call_id);
     assert!(
         target_path.exists(),
-        "approved apply_patch should create the out-of-workspace file"
+        "approved Write should create the out-of-workspace file"
     );
+    fs::remove_file(&target_path).context("remove the out-of-workspace file")?;
 
-    assert_single_permission_request_hook_input_for_tool(
-        test.codex_home_path(),
-        "apply_patch",
-        &patch,
-        /*description*/ None,
-    )?;
+    // The hook is told about the call the model made, not the patch `Write` turns it into.
+    let hook_inputs = read_permission_request_hook_inputs(test.codex_home_path())?;
+    assert_eq!(hook_inputs.len(), 1);
+    assert_eq!(
+        json!({
+            "hook_event_name": hook_inputs[0]["hook_event_name"],
+            "tool_name": hook_inputs[0]["tool_name"],
+            "tool_input": hook_inputs[0]["tool_input"],
+        }),
+        json!({
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Write",
+            "tool_input": { "file_path": file_path, "content": "approved\n" },
+        })
+    );
 
     Ok(())
 }
@@ -3374,21 +3385,16 @@ async fn permission_request_hook_sees_raw_exec_command_input() -> Result<()> {
     let command = format!("rm -f {}", marker.display());
     let justification = "remove the temporary marker";
     let args = serde_json::json!({
-        "cmd": command,
-        "login": true,
-        "sandbox_permissions": "require_escalated",
-        "justification": justification,
+        "command": command,
+        "dangerouslyDisableSandbox": true,
+        "description": justification,
     });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call_with_args(call_id, &args),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -3487,13 +3493,18 @@ mode = "limited"
 allow_local_binding = true
 "#,
     )?;
-    let args = serde_json::json!({ "cmd": command, "workdir": "network-workdir" });
+    // `Bash` runs a command where the last `cd` left the session.
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
+                ev_response_created("resp-network-hook-0"),
+                ev_bash_call("enter-network-workdir", "cd network-workdir"),
+                ev_completed("resp-network-hook-0"),
+            ]),
+            sse(vec![
                 ev_response_created("resp-network-hook-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+                ev_bash_call(call_id, command),
                 ev_completed("resp-network-hook-1"),
             ]),
             sse(vec![
@@ -3598,7 +3609,8 @@ review_domains = ["codex-network-test.invalid"]
             "process_cwd": hook_inputs[0]["process_cwd"],
         }),
         json!({
-            "cwd": execution_cwd.inferred_native_path_string(),
+            // The directory `cd` reported, with symbolic links resolved.
+            "cwd": dunce::canonicalize(execution_cwd.to_abs_path()?.as_path())?.to_string_lossy(),
             "process_cwd": dunce::canonicalize(&test.config.cwd)?.to_string_lossy(),
         }),
     );
@@ -3639,17 +3651,12 @@ async fn pre_tool_use_json_deny_blocks_exec_command_before_execution() -> Result
     let marker_dir = TempDir::new()?;
     let marker = marker_dir.path().join("pretooluse-exec-command-marker");
     let command = format!("git init --quiet {}", marker.display());
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -3731,26 +3738,28 @@ async fn pre_tool_use_hook_model_tracks_step_after_a_turn_update() -> Result<()>
     let model_a = "pretooluse-attribution-a";
     let model_b = "pretooluse-attribution-b";
     let command = "echo attribution";
-    let args = serde_json::json!({ "cmd": command });
+    let question = json!({
+        "questions": [{
+            "question": "Continue?",
+            "header": "Continue",
+            "options": [
+                {"label": "Yes (Recommended)", "description": "Run it."},
+                {"label": "No", "description": "Stop."},
+            ],
+            "multiSelect": false,
+        }],
+    });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
-                    request_user_input_call_id,
-                    "request_user_input",
-                    r#"{"questions":[{"id":"continue","header":"Continue","question":"Continue?","options":[{"label":"Yes (Recommended)","description":"Run it."},{"label":"No","description":"Stop."}]}]}"#,
-                ),
+                ev_claude_tool_call(request_user_input_call_id, "AskUserQuestion", &question),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
                 ev_response_created("resp-2"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, command),
                 ev_completed("resp-2"),
             ]),
             sse(vec![
@@ -3837,8 +3846,9 @@ async fn pre_tool_use_hook_model_tracks_step_after_a_turn_update() -> Result<()>
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers the questions it hands to the question panel.
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },
@@ -3865,17 +3875,12 @@ async fn pre_tool_use_records_additional_context_for_exec_command() -> Result<()
     let server = start_mock_server().await;
     let call_id = "pretooluse-exec-command-context";
     let command = "printf pre-tool-output".to_string();
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -3928,17 +3933,12 @@ async fn blocked_pre_tool_use_records_additional_context_for_exec_command() -> R
     let call_id = "pretooluse-exec-command-blocked-context";
     let marker = std::env::temp_dir().join("pretooluse-exec-command-blocked-context-marker");
     let command = format!("printf blocked > {}", marker.display());
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -4011,13 +4011,12 @@ async fn async_pre_tool_use_cannot_block_or_rewrite_and_still_records_additional
         release_path.display(),
         original_marker.display()
     );
-    let args = serde_json::json!({ "cmd": original_command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+                ev_bash_call(call_id, &original_command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -4172,11 +4171,7 @@ async fn pre_tool_use_rewrites_exec_command_before_execution() -> Result<()> {
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
-                    &call_id,
-                    "exec_command",
-                    &serde_json::to_string(&serde_json::json!({ "cmd": original_command }))?,
-                ),
+                ev_bash_call(&call_id, &original_command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -4240,8 +4235,8 @@ async fn pre_tool_use_rewrites_code_mode_nested_exec_command_before_execution() 
         serde_json::to_string(&original_command).context("serialize original command")?;
     let code = format!(
         r#"
-const output = await tools.exec_command({{ cmd: {original_command_json} }});
-text(output.output);
+const output = await tools.Bash({{ command: {original_command_json} }});
+text(output);
 "#
     );
     let responses = mount_sse_sequence(
@@ -4317,7 +4312,7 @@ async fn pre_tool_use_block_rejects_code_mode_tool_promise_before_execution() ->
     let code = format!(
         r#"
 try {{
-  const result = await tools.exec_command({{ cmd: {command_json} }});
+  const result = await tools.Bash({{ command: {command_json} }});
   text(JSON.stringify({{ kind: "unexpected-success", result }}));
 }} catch (error) {{
   text(JSON.stringify({{ kind: "caught", error: String(error) }}));
@@ -4397,7 +4392,7 @@ async fn assert_post_tool_use_blocks_code_mode_tool_result(
     let code = format!(
         r#"
 try {{
-  const result = await tools.exec_command({{ cmd: {command_json} }});
+  const result = await tools.Bash({{ command: {command_json} }});
   text(JSON.stringify({{ kind: "unexpected-success", result }}));
 }} catch (error) {{
   text(JSON.stringify({{ kind: "caught", error: String(error) }}));
@@ -4461,7 +4456,7 @@ try {{
     assert_eq!(hook_inputs[0]["tool_input"]["command"], command);
     assert_eq!(
         hook_inputs[0]["tool_response"],
-        Value::String("original-post-tool-result".to_string())
+        bash_tool_response("original-post-tool-result")
     );
 
     Ok(())
@@ -4745,35 +4740,22 @@ async fn plugin_pre_tool_use_blocks_exec_command_before_execution() -> Result<()
     let changed_call_id = "plugin-pretooluse-changed-script";
     let marker = home.path().join("plugin-pretooluse-exec-command-marker");
     let command = format!("printf blocked > {}", marker.display());
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
                 ev_response_created("resp-same-turn"),
-                ev_function_call(
-                    same_turn_call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(same_turn_call_id, &command),
                 ev_completed("resp-same-turn"),
             ]),
             sse(vec![
                 ev_response_created("resp-changed"),
-                ev_function_call(
-                    changed_call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(changed_call_id, &command),
                 ev_completed("resp-changed"),
             ]),
             sse(vec![
@@ -4941,17 +4923,12 @@ async fn pre_tool_use_blocks_shell_when_defined_in_config_toml() -> Result<()> {
     let call_id = "pretooluse-config-toml";
     let marker = std::env::temp_dir().join("pretooluse-config-toml-marker");
     let command = format!("printf blocked > {}", marker.display());
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -5024,17 +5001,12 @@ async fn pre_tool_use_merges_hooks_json_and_config_toml() -> Result<()> {
     let server = start_mock_server().await;
     let call_id = "pretooluse-merged-sources";
     let command = "printf merged-hooks".to_string();
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -5126,17 +5098,12 @@ async fn pre_tool_use_blocks_exec_command_before_execution() -> Result<()> {
     let call_id = "pretooluse-exec-command";
     let marker = std::env::temp_dir().join("pretooluse-exec-command-marker");
     let command = format!("printf blocked > {}", marker.display());
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -5195,211 +5162,211 @@ async fn pre_tool_use_blocks_exec_command_before_execution() -> Result<()> {
 }
 
 #[tokio::test]
-async fn pre_tool_use_blocks_apply_patch_before_execution() -> Result<()> {
+async fn pre_tool_use_blocks_edit_before_execution() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let call_id = "pretooluse-apply-patch";
-    let file_name = "pre_tool_use_apply_patch.txt";
-    let patch = format!(
-        r#"*** Begin Patch
-*** Add File: {file_name}
-+blocked
-*** End Patch"#
-    );
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_apply_patch_custom_tool_call(call_id, &patch),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-1", "apply_patch blocked"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
+    let call_id = "pretooluse-edit";
+    let file_name = "pre_tool_use_edit.txt";
 
     let mut builder = test_codex()
         .with_pre_build_hook(|home| {
-            write_pre_tool_use_hook(
-                home,
-                Some("^apply_patch$"),
-                "json_deny",
-                "blocked apply_patch",
-            )
-            .expect("failed to write pre tool use hook test fixture");
-        })
-        .with_config(|config| {
-            trust_discovered_hooks(config);
-        });
-    let test = builder.build(&server).await?;
-
-    test.submit_turn("apply the blocked patch").await?;
-
-    let requests = responses.requests();
-    assert_eq!(requests.len(), 2);
-    let output_item = requests[1].custom_tool_call_output(call_id);
-    let output = output_item
-        .get("output")
-        .and_then(Value::as_str)
-        .expect("apply_patch output string");
-    assert!(
-        output.contains("Command blocked by PreToolUse hook: blocked apply_patch"),
-        "blocked apply_patch output should surface the hook reason",
-    );
-    assert!(
-        !test.workspace_path(file_name).exists(),
-        "blocked apply_patch should not create the file"
-    );
-
-    let hook_inputs = read_pre_tool_use_hook_inputs(test.codex_home_path())?;
-    assert_eq!(hook_inputs.len(), 1);
-    assert_eq!(hook_inputs[0]["tool_name"], "apply_patch");
-    assert_eq!(hook_inputs[0]["tool_use_id"], call_id);
-    assert_eq!(hook_inputs[0]["tool_input"]["command"], patch);
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn pre_tool_use_rewrites_apply_patch_before_execution() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let call_id = "pretooluse-apply-patch-rewrite";
-    let original_file = "pre_tool_use_apply_patch_original.txt";
-    let rewritten_file = "pre_tool_use_apply_patch_rewritten.txt";
-    let original_patch = format!(
-        r#"*** Begin Patch
-*** Add File: {original_file}
-+original
-*** End Patch"#
-    );
-    let rewritten_patch = format!(
-        r#"*** Begin Patch
-*** Add File: {rewritten_file}
-+rewritten
-*** End Patch"#
-    );
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_apply_patch_custom_tool_call(call_id, &original_patch),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-1", "apply_patch rewritten"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
-
-    let updated_input = serde_json::json!({ "command": rewritten_patch });
-    let mut builder = test_codex()
-        .with_pre_build_hook(move |home| {
-            write_updating_pre_tool_use_hook(home, "^apply_patch$", &updated_input)
-                .expect("failed to write updating pre tool use hook fixture");
-        })
-        .with_config(|config| {
-            trust_discovered_hooks(config);
-        });
-    let test = builder.build(&server).await?;
-
-    test.submit_turn("apply the rewritten patch").await?;
-
-    let requests = responses.requests();
-    assert_eq!(requests.len(), 2);
-    requests[1].custom_tool_call_output(call_id);
-    assert!(
-        !test.workspace_path(original_file).exists(),
-        "original patch should not create its target file"
-    );
-    assert_eq!(
-        fs::read_to_string(test.workspace_path(rewritten_file))
-            .context("read rewritten apply_patch file")?,
-        "rewritten\n"
-    );
-
-    let hook_inputs = read_pre_tool_use_hook_inputs(test.codex_home_path())?;
-    assert_eq!(hook_inputs.len(), 1);
-    assert_eq!(hook_inputs[0]["tool_input"]["command"], original_patch);
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn pre_tool_use_blocks_apply_patch_with_write_alias() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let call_id = "pretooluse-apply-patch-write";
-    let file_name = "pre_tool_use_apply_patch_write.txt";
-    let patch = format!(
-        r#"*** Begin Patch
-*** Add File: {file_name}
-+blocked
-*** End Patch"#
-    );
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_apply_patch_custom_tool_call(call_id, &patch),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-1", "apply_patch blocked by Write alias"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
-
-    let mut builder = test_codex()
-        .with_pre_build_hook(|home| {
-            write_pre_tool_use_hook(home, Some("^Write$"), "json_deny", "blocked write alias")
+            write_pre_tool_use_hook(home, Some("^Edit$"), "json_deny", "blocked edit")
                 .expect("failed to write pre tool use hook test fixture");
         })
         .with_config(|config| {
             trust_discovered_hooks(config);
         });
     let test = builder.build(&server).await?;
+    let file_path = test
+        .workspace_path(file_name)
+        .to_string_lossy()
+        .into_owned();
+    // An edit with an empty `old_string` creates the file.
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_edit_call(call_id, &file_path, "", "blocked\n"),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "Edit blocked"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
 
-    test.submit_turn("apply the patch blocked by Write alias")
-        .await?;
+    test.submit_turn("make the blocked edit").await?;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
-    let output_item = requests[1].custom_tool_call_output(call_id);
+    let output_item = requests[1].function_call_output(call_id);
     let output = output_item
         .get("output")
         .and_then(Value::as_str)
-        .expect("apply_patch output string");
+        .expect("Edit output string");
     assert!(
-        output.contains("Command blocked by PreToolUse hook: blocked write alias"),
-        "blocked apply_patch output should surface the hook reason",
+        output.contains("Tool call blocked by PreToolUse hook: blocked edit. Tool: Edit"),
+        "blocked Edit output should surface the hook reason: {output}",
     );
     assert!(
         !test.workspace_path(file_name).exists(),
-        "blocked apply_patch should not create the file"
+        "blocked Edit should not create the file"
     );
 
     let hook_inputs = read_pre_tool_use_hook_inputs(test.codex_home_path())?;
     assert_eq!(hook_inputs.len(), 1);
-    assert_eq!(hook_inputs[0]["tool_name"], "apply_patch");
+    assert_eq!(hook_inputs[0]["tool_name"], "Edit");
     assert_eq!(hook_inputs[0]["tool_use_id"], call_id);
-    assert_eq!(hook_inputs[0]["tool_input"]["command"], patch);
+    assert_eq!(
+        hook_inputs[0]["tool_input"],
+        json!({
+            "file_path": file_path,
+            "old_string": "",
+            "new_string": "blocked\n",
+        })
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn pre_tool_use_rewrites_write_before_execution() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let call_id = "pretooluse-write-rewrite";
+    let original_file = "pre_tool_use_write_original.txt";
+    let rewritten_file = "pre_tool_use_write_rewritten.txt";
+
+    // A hook may name the file relative to the working directory.
+    let updated_input = serde_json::json!({
+        "file_path": rewritten_file,
+        "content": "rewritten\n",
+    });
+    let mut builder = test_codex()
+        .with_pre_build_hook(move |home| {
+            write_updating_pre_tool_use_hook(home, "^Write$", &updated_input)
+                .expect("failed to write updating pre tool use hook fixture");
+        })
+        .with_config(|config| {
+            trust_discovered_hooks(config);
+        });
+    let test = builder.build(&server).await?;
+    let original_path = test
+        .workspace_path(original_file)
+        .to_string_lossy()
+        .into_owned();
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_write_call(call_id, &original_path, "original\n"),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "Write rewritten"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    test.submit_turn("write the rewritten file").await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    requests[1].function_call_output(call_id);
+    assert!(
+        !test.workspace_path(original_file).exists(),
+        "original Write should not create its target file"
+    );
+    assert_eq!(
+        fs::read_to_string(test.workspace_path(rewritten_file))
+            .context("read rewritten Write file")?,
+        "rewritten\n"
+    );
+
+    let hook_inputs = read_pre_tool_use_hook_inputs(test.codex_home_path())?;
+    assert_eq!(hook_inputs.len(), 1);
+    assert_eq!(
+        hook_inputs[0]["tool_input"],
+        json!({ "file_path": original_path, "content": "original\n" })
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn pre_tool_use_blocks_write_before_execution() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let call_id = "pretooluse-write";
+    let file_name = "pre_tool_use_write.txt";
+
+    let mut builder = test_codex()
+        .with_pre_build_hook(|home| {
+            write_pre_tool_use_hook(home, Some("^Write$"), "json_deny", "blocked write")
+                .expect("failed to write pre tool use hook test fixture");
+        })
+        .with_config(|config| {
+            trust_discovered_hooks(config);
+        });
+    let test = builder.build(&server).await?;
+    let file_path = test
+        .workspace_path(file_name)
+        .to_string_lossy()
+        .into_owned();
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_write_call(call_id, &file_path, "blocked\n"),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "Write blocked"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    test.submit_turn("write the blocked file").await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let output_item = requests[1].function_call_output(call_id);
+    let output = output_item
+        .get("output")
+        .and_then(Value::as_str)
+        .expect("Write output string");
+    assert!(
+        output.contains("Tool call blocked by PreToolUse hook: blocked write. Tool: Write"),
+        "blocked Write output should surface the hook reason: {output}",
+    );
+    assert!(
+        !test.workspace_path(file_name).exists(),
+        "blocked Write should not create the file"
+    );
+
+    let hook_inputs = read_pre_tool_use_hook_inputs(test.codex_home_path())?;
+    assert_eq!(hook_inputs.len(), 1);
+    assert_eq!(hook_inputs[0]["tool_name"], "Write");
+    assert_eq!(hook_inputs[0]["tool_use_id"], call_id);
+    assert_eq!(
+        hook_inputs[0]["tool_input"],
+        json!({ "file_path": file_path, "content": "blocked\n" })
+    );
 
     Ok(())
 }
@@ -5534,17 +5501,12 @@ async fn post_tool_use_records_additional_context_for_exec_command() -> Result<(
     let server = start_mock_server().await;
     let call_id = "posttooluse-exec-command";
     let command = "printf post-tool-output".to_string();
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -5594,7 +5556,7 @@ async fn post_tool_use_records_additional_context_for_exec_command() -> Result<(
     assert_eq!(hook_inputs[0]["tool_input"]["command"], command);
     assert_eq!(
         hook_inputs[0]["tool_response"],
-        Value::String("post-tool-output".to_string())
+        bash_tool_response("post-tool-output")
     );
     let transcript_path = hook_inputs[0]["transcript_path"]
         .as_str()
@@ -5623,17 +5585,12 @@ async fn post_tool_use_block_decision_replaces_exec_command_output_with_reason()
     let server = start_mock_server().await;
     let call_id = "posttooluse-exec-command-block";
     let command = "printf blocked-output".to_string();
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -5670,7 +5627,7 @@ async fn post_tool_use_block_decision_replaces_exec_command_output_with_reason()
     assert_eq!(hook_inputs.len(), 1);
     assert_eq!(
         hook_inputs[0]["tool_response"],
-        Value::String("blocked-output".to_string())
+        bash_tool_response("blocked-output")
     );
 
     Ok(())
@@ -5684,17 +5641,12 @@ async fn post_tool_use_continue_false_replaces_exec_command_output_with_stop_rea
     let server = start_mock_server().await;
     let call_id = "posttooluse-exec-command-stop";
     let command = "printf stop-output".to_string();
-    let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -5731,7 +5683,7 @@ async fn post_tool_use_continue_false_replaces_exec_command_output_with_stop_rea
     assert_eq!(hook_inputs.len(), 1);
     assert_eq!(
         hook_inputs[0]["tool_response"],
-        Value::String("stop-output".to_string())
+        bash_tool_response("stop-output")
     );
 
     Ok(())
@@ -5745,17 +5697,12 @@ async fn post_tool_use_exit_two_replaces_one_shot_exec_command_output_with_feedb
     let server = start_mock_server().await;
     let call_id = "posttooluse-exec-command";
     let command = "printf post-hook-output".to_string();
-    let args = serde_json::json!({ "cmd": command, "tty": false });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -5795,7 +5742,7 @@ async fn post_tool_use_exit_two_replaces_one_shot_exec_command_output_with_feedb
     assert_eq!(hook_inputs[0]["tool_input"]["command"], command);
     assert_eq!(
         hook_inputs[0]["tool_response"],
-        Value::String("post-hook-output".to_string())
+        bash_tool_response("post-hook-output")
     );
 
     Ok(())
@@ -5808,17 +5755,12 @@ async fn post_tool_use_spills_large_feedback_message() -> Result<()> {
     let server = start_mock_server().await;
     let call_id = "posttooluse-large-feedback";
     let command = "printf post-hook-output".to_string();
-    let args = serde_json::json!({ "cmd": command, "tty": false });
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    call_id,
-                    "exec_command",
-                    &serde_json::to_string(&args)?,
-                ),
+                ev_bash_call(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -5869,13 +5811,11 @@ async fn post_tool_use_blocks_when_exec_session_completes_via_write_stdin() -> R
     let server = start_mock_server().await;
     let start_call_id = "posttooluse-exec-session-start";
     let poll_call_id = "posttooluse-exec-session-poll";
-    let command = "sleep 1; printf session-post-hook-output".to_string();
+    // Longer than `Bash` watches a background command before it returns.
+    let command = "sleep 3; printf session-post-hook-output".to_string();
     let start_args = serde_json::json!({
-        "cmd": command,
-        "shell": "/bin/sh",
-        "login": false,
-        "tty": false,
-        "yield_time_ms": 250,
+        "command": command,
+        "run_in_background": true,
     });
     let poll_args = serde_json::json!({
         "session_id": 1000,
@@ -5888,11 +5828,7 @@ async fn post_tool_use_blocks_when_exec_session_completes_via_write_stdin() -> R
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                core_test_support::responses::ev_function_call(
-                    start_call_id,
-                    "exec_command",
-                    &serde_json::to_string(&start_args)?,
-                ),
+                ev_bash_call_with_args(start_call_id, &start_args),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -5941,65 +5877,69 @@ async fn post_tool_use_blocks_when_exec_session_completes_via_write_stdin() -> R
     assert_eq!(pre_hook_inputs[0]["tool_use_id"], start_call_id);
     assert_eq!(pre_hook_inputs[0]["tool_input"]["command"], command);
 
+    // `Bash` reports the start of a background command to `PostToolUse` hooks, as Claude Code
+    // does; the command's end follows when `write_stdin` sees it.
     let post_hook_inputs = read_post_tool_use_hook_inputs(test.codex_home_path())?;
-    assert_eq!(post_hook_inputs.len(), 1);
-    assert_eq!(post_hook_inputs[0]["hook_event_name"], "PostToolUse");
-    assert_eq!(post_hook_inputs[0]["tool_name"], "Bash");
-    assert_eq!(post_hook_inputs[0]["tool_use_id"], start_call_id);
-    assert_eq!(post_hook_inputs[0]["tool_input"]["command"], command);
-    assert!(
-        post_hook_inputs[0]["tool_response"]
-            .as_str()
-            .is_some_and(|tool_response| tool_response.contains("session-post-hook-output")),
-        "PostToolUse should see the final session output, got {:?}",
-        post_hook_inputs[0]["tool_response"]
+    assert_eq!(post_hook_inputs.len(), 2);
+    for post_hook_input in &post_hook_inputs {
+        assert_eq!(post_hook_input["hook_event_name"], "PostToolUse");
+        assert_eq!(post_hook_input["tool_name"], "Bash");
+        assert_eq!(post_hook_input["tool_use_id"], start_call_id);
+        assert_eq!(post_hook_input["tool_input"]["command"], command);
+    }
+    assert_eq!(
+        post_hook_inputs[0]["tool_response"]["backgroundTaskId"],
+        "1000"
+    );
+    assert_eq!(
+        post_hook_inputs[1]["tool_response"],
+        bash_tool_response("session-post-hook-output"),
+        "PostToolUse should see the final session output"
     );
 
     Ok(())
 }
 
 #[tokio::test]
-async fn post_tool_use_records_additional_context_for_apply_patch() -> Result<()> {
+async fn post_tool_use_records_additional_context_for_write() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let call_id = "posttooluse-apply-patch";
-    let file_name = "post_tool_use_apply_patch.txt";
-    let patch = format!(
-        r#"*** Begin Patch
-*** Add File: {file_name}
-+patched
-*** End Patch"#
-    );
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_apply_patch_custom_tool_call(call_id, &patch),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-1", "apply_patch post hook context observed"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
+    let call_id = "posttooluse-write";
+    let file_name = "post_tool_use_write.txt";
 
-    let post_context = "Remember the apply_patch post-tool note.";
+    let post_context = "Remember the Write post-tool note.";
     let mut builder = test_codex()
         .with_pre_build_hook(|home| {
-            write_post_tool_use_hook(home, Some("^apply_patch$"), "context", post_context)
+            write_post_tool_use_hook(home, Some("^Write$"), "context", post_context)
                 .expect("failed to write post tool use hook test fixture");
         })
         .with_config(|config| {
             trust_discovered_hooks(config);
         });
     let test = builder.build(&server).await?;
+    let file_path = test
+        .workspace_path(file_name)
+        .to_string_lossy()
+        .into_owned();
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_write_call(call_id, &file_path, "patched\n"),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "Write post hook context observed"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
 
-    test.submit_turn("apply the patch with post hook").await?;
+    test.submit_turn("write the file with post hook").await?;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
@@ -6007,59 +5947,45 @@ async fn post_tool_use_records_additional_context_for_apply_patch() -> Result<()
         requests[1]
             .message_input_texts("developer")
             .contains(&post_context.to_string()),
-        "follow-up request should include apply_patch post tool use context",
+        "follow-up request should include Write post tool use context",
     );
-    assert!(
-        test.workspace_path(file_name).exists(),
-        "apply_patch should create the file"
+    assert_eq!(
+        fs::read_to_string(test.workspace_path(file_name)).context("read written file")?,
+        "patched\n"
     );
 
     let hook_inputs = read_post_tool_use_hook_inputs(test.codex_home_path())?;
     assert_eq!(hook_inputs.len(), 1);
-    assert_eq!(hook_inputs[0]["tool_name"], "apply_patch");
+    assert_eq!(hook_inputs[0]["tool_name"], "Write");
     assert_eq!(hook_inputs[0]["tool_use_id"], call_id);
-    assert_eq!(hook_inputs[0]["tool_input"]["command"], patch);
-    let tool_response = hook_inputs[0]["tool_response"]
-        .as_str()
-        .context("apply_patch tool_response should be a string")?;
-    assert!(tool_response.starts_with("Exit code: 0"));
-    assert!(tool_response.contains("Success. Updated the following files:"));
-    assert!(tool_response.contains("A post_tool_use_apply_patch.txt"));
+    assert_eq!(
+        hook_inputs[0]["tool_input"],
+        json!({ "file_path": file_path, "content": "patched\n" })
+    );
+    assert_eq!(
+        hook_inputs[0]["tool_response"],
+        json!({
+            "type": "create",
+            "filePath": file_path,
+            "content": "patched\n",
+            "structuredPatch": [],
+            "originalFile": null,
+        })
+    );
 
     Ok(())
 }
 
 #[tokio::test]
-async fn post_tool_use_records_apply_patch_context_with_edit_alias() -> Result<()> {
+async fn post_tool_use_records_additional_context_for_edit() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let call_id = "posttooluse-apply-patch-edit";
-    let file_name = "post_tool_use_apply_patch_edit.txt";
-    let patch = format!(
-        r#"*** Begin Patch
-*** Add File: {file_name}
-+patched
-*** End Patch"#
-    );
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_apply_patch_custom_tool_call(call_id, &patch),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-1", "apply_patch edit hook context observed"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
+    let write_call_id = "posttooluse-edit-write";
+    let call_id = "posttooluse-edit";
+    let file_name = "post_tool_use_edit.txt";
 
-    let post_context = "Remember the edit alias post-tool note.";
+    let post_context = "Remember the Edit post-tool note.";
     let mut builder = test_codex()
         .with_pre_build_hook(|home| {
             write_post_tool_use_hook(home, Some("^Edit$"), "context", post_context)
@@ -6069,28 +5995,77 @@ async fn post_tool_use_records_apply_patch_context_with_edit_alias() -> Result<(
             trust_discovered_hooks(config);
         });
     let test = builder.build(&server).await?;
+    let file_path = test
+        .workspace_path(file_name)
+        .to_string_lossy()
+        .into_owned();
+    // The session may edit a file it wrote; the hook's matcher leaves the `Write` call alone.
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_write_call(write_call_id, &file_path, "draft\n"),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_edit_call(call_id, &file_path, "draft", "patched"),
+                ev_completed("resp-2"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-3"),
+                ev_assistant_message("msg-1", "Edit post hook context observed"),
+                ev_completed("resp-3"),
+            ]),
+        ],
+    )
+    .await;
 
-    test.submit_turn("apply the patch with edit alias post hook")
-        .await?;
+    test.submit_turn("edit the file with post hook").await?;
 
     let requests = responses.requests();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
     assert!(
-        requests[1]
+        requests[2]
             .message_input_texts("developer")
             .contains(&post_context.to_string()),
-        "follow-up request should include apply_patch post tool use context",
+        "follow-up request should include Edit post tool use context",
     );
-    assert!(
-        test.workspace_path(file_name).exists(),
-        "apply_patch should create the file"
+    assert_eq!(
+        fs::read_to_string(test.workspace_path(file_name)).context("read edited file")?,
+        "patched\n"
     );
 
     let hook_inputs = read_post_tool_use_hook_inputs(test.codex_home_path())?;
     assert_eq!(hook_inputs.len(), 1);
-    assert_eq!(hook_inputs[0]["tool_name"], "apply_patch");
+    assert_eq!(hook_inputs[0]["tool_name"], "Edit");
     assert_eq!(hook_inputs[0]["tool_use_id"], call_id);
-    assert_eq!(hook_inputs[0]["tool_input"]["command"], patch);
+    assert_eq!(
+        hook_inputs[0]["tool_input"],
+        json!({
+            "file_path": file_path,
+            "old_string": "draft",
+            "new_string": "patched",
+        })
+    );
+    let tool_response = &hook_inputs[0]["tool_response"];
+    assert_eq!(
+        json!({
+            "filePath": tool_response["filePath"],
+            "oldString": tool_response["oldString"],
+            "newString": tool_response["newString"],
+            "originalFile": tool_response["originalFile"],
+            "replaceAll": tool_response["replaceAll"],
+        }),
+        json!({
+            "filePath": file_path,
+            "oldString": "draft",
+            "newString": "patched",
+            "originalFile": "draft\n",
+            "replaceAll": false,
+        })
+    );
 
     Ok(())
 }
@@ -6337,10 +6312,8 @@ async fn model_request_post_hook_orders_tool_dispatch(case: ToolDispatchCase) ->
             gate: None,
             body: sse(vec![
                 ev_response_created("first"),
-                ev_apply_patch_custom_tool_call(
-                    "call",
-                    &format!("*** Begin Patch\n*** Add File: {MARKER}\n+ran\n*** End Patch"),
-                ),
+                // Relative to the workspace, which exists only once the session is built.
+                ev_write_call("call", MARKER, "ran\n"),
                 ev_message_item_added("progress", ""),
                 ev_output_text_delta(STREAMED),
                 ev_message_item_done("progress", STREAMED),
@@ -6413,7 +6386,7 @@ async fn model_request_post_hook_orders_tool_dispatch(case: ToolDispatchCase) ->
             config.permissions.set_workspace_roots(config.workspace_roots.clone());
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
             config.permissions.set_permission_profile(restrictive_workspace_write_profile())
-                .expect("allow the fixture's patch inside its temporary workspace");
+                .expect("allow the fixture's write inside its temporary workspace");
         });
     if matches!(
         case,
@@ -6460,7 +6433,7 @@ async fn model_request_post_hook_orders_tool_dispatch(case: ToolDispatchCase) ->
         assert!(
             !history.items.iter().any(|item| matches!(item,
                 RolloutItem::ResponseItem(envelope) if match &envelope.item {
-                    ResponseItem::CustomToolCall { call_id, .. } => call_id == "call",
+                    ResponseItem::FunctionCall { call_id, .. } => call_id == "call",
                     ResponseItem::Message { role, content, .. } => role == "assistant" && content.iter().any(
                         |part| matches!(part, ContentItem::OutputText { text, .. } if text == STREAMED)),
                     _ => false,
@@ -6528,8 +6501,10 @@ async fn model_request_post_hook_orders_tool_dispatch(case: ToolDispatchCase) ->
         assert!(!history.items.iter().any(|item| {
             let RolloutItem::ResponseItem(envelope) = item else { return false; };
             match &envelope.item {
-                ResponseItem::CustomToolCall { call_id, .. }
-                | ResponseItem::CustomToolCallOutput { call_id, .. } => call_id == "call",
+                ResponseItem::FunctionCall { call_id, .. } => call_id == "call",
+                ResponseItem::FunctionCallOutput { call_id, .. } => {
+                    call_id.as_deref() == Some("call")
+                }
                 ResponseItem::Message { role, content, .. } => role == "assistant"
                     && content.iter().any(|part| matches!(part, ContentItem::OutputText { text, .. } if text == STREAMED)),
                 _ => false,
@@ -6613,12 +6588,12 @@ async fn model_request_post_hook_orders_tool_dispatch(case: ToolDispatchCase) ->
                     ResponseItem::Message { role, content, .. } if role == "assistant" && content.iter().any(
                         |part| matches!(part, ContentItem::OutputText { text, .. } if text == STREAMED)
                     ) => Some("assistant message"),
-                    ResponseItem::CustomToolCall { call_id, .. } if call_id == "call" => {
+                    ResponseItem::FunctionCall { call_id, .. } if call_id == "call" => {
                         Some("tool call")
                     }
-                    ResponseItem::CustomToolCallOutput {
+                    ResponseItem::FunctionCallOutput {
                         call_id, output, ..
-                    } if call_id == "call" => output.text_content(),
+                    } if call_id.as_deref() == Some("call") => output.text_content(),
                     _ => None,
                 },
                 _ => None,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! Verifies executor discovery, merged plugin routing, acceptance across auth changes, and caching.
 
@@ -444,8 +444,8 @@ async fn v2_changed_inventory_refreshes_mcp_without_selection_changes() -> Resul
             responses::ev_response_created("first"),
             responses::ev_function_call(
                 "plan-call",
-                "update_plan",
-                r#"{"plan":[{"step":"Say hello","status":"completed"}]}"#,
+                "TodoWrite",
+                r#"{"todos":[{"content":"Say hello","status":"completed","activeForm":"Saying hello"}]}"#,
             ),
             responses::ev_completed("first"),
         ]),
@@ -701,8 +701,8 @@ async fn check_acquisition(enabled: bool, version: &'static str) -> Result<()> {
                 responses::ev_response_created("plan"),
                 responses::ev_function_call(
                     "plan-call",
-                    "update_plan",
-                    r#"{"plan":[{"step":"Say hello","status":"completed"}]}"#,
+                    "TodoWrite",
+                    r#"{"todos":[{"content":"Say hello","status":"completed","activeForm":"Saying hello"}]}"#,
                 ),
                 responses::ev_completed("plan"),
             ]));
@@ -923,8 +923,8 @@ async fn v1_reuses_session_and_turn_discovery_across_model_steps() -> Result<()>
         sequence.push(responses::sse(vec![
             responses::ev_function_call(
                 id,
-                "update_plan",
-                r#"{"plan":[{"step":"Inspect skills","status":"completed"}]}"#,
+                "TodoWrite",
+                r#"{"todos":[{"content":"Inspect skills","status":"completed","activeForm":"Inspecting skills"}]}"#,
             ),
             responses::ev_completed(id),
         ]));

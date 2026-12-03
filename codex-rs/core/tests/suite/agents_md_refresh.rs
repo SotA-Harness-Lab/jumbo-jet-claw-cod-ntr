@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! Exercises instruction refreshes and concurrent step preparation through real turns.
 
@@ -95,8 +95,8 @@ async fn concurrent_preparation_preserves_warnings_and_errors(
         PreparationOutcome::ToolCollision | PreparationOutcome::BothErrors
     ) {
         vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
-            name: "update_plan".to_string(),
-            description: "Collides with the built-in planning tool.".to_string(),
+            name: "TodoWrite".to_string(),
+            description: "Collides with the built-in todo tool.".to_string(),
             input_schema: json!({"type": "object", "properties": {}}),
             defer_loading: false,
         })]
@@ -150,7 +150,7 @@ async fn concurrent_preparation_preserves_warnings_and_errors(
     match outcome {
         PreparationOutcome::Success => {}
         PreparationOutcome::ToolCollision => {
-            expected_notices.push(("error", "duplicate tool: functions.update_plan".to_string()));
+            expected_notices.push(("error", "duplicate tool: functions.TodoWrite".to_string()));
         }
         PreparationOutcome::InstructionError | PreparationOutcome::BothErrors => {
             expected_notices.push((
@@ -288,14 +288,19 @@ async fn global_instructions_refresh_after_a_tool_in_the_same_turn() -> Result<(
         &server,
         vec![
             sse(vec![
-            ev_response_created("waiting"),
-            responses::ev_function_call("pause", "request_user_input", &json!({
-                "questions": [{"id": "continue", "header": "Continue", "question": "Continue?",
-                    "options": [{"label": "Yes", "description": "Continue the turn."},
-                        {"label": "No", "description": "Stop the turn."}]}]
-            }).to_string()),
-            ev_completed("waiting"),
-        ]),
+                ev_response_created("waiting"),
+                responses::ev_claude_tool_call(
+                    "pause",
+                    "AskUserQuestion",
+                    &json!({
+                        "questions": [{"header": "Continue", "question": "Continue?",
+                            "options": [{"label": "Yes", "description": "Continue the turn."},
+                                {"label": "No", "description": "Stop the turn."}],
+                            "multiSelect": false}]
+                    }),
+                ),
+                ev_completed("waiting"),
+            ]),
             responses::sse_completed("continued"),
         ],
     )
@@ -329,8 +334,9 @@ async fn global_instructions_refresh_after_a_tool_in_the_same_turn() -> Result<(
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers the questions it passes on.
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes".to_string()],
                     },

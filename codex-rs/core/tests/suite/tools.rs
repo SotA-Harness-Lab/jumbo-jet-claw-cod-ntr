@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; Full Access takes a request
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; Full Access takes a request;
+// test through Claude Code's tool set
 // to leave the sandbox
 
 // WINDOWS-REMNANT
@@ -16,7 +17,6 @@ use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::config::Constrained;
-use codex_core::sandboxing::SandboxPermissions;
 use codex_features::Feature;
 use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
 use codex_protocol::dynamic_tools::DynamicToolNamespaceSpec;
@@ -33,7 +33,6 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
-use core_test_support::assert_regex_match;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_custom_tool_call;
@@ -123,7 +122,7 @@ async fn strict_tool_collisions_fail_the_turn_before_sampling(
         .collect()
     } else {
         vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
-            name: "update_plan".to_string(),
+            name: "TodoWrite".to_string(),
             description: "Collides with the built-in planning tool.".to_string(),
             input_schema: json!({
                 "type": "object",
@@ -164,7 +163,7 @@ async fn strict_tool_collisions_fail_the_turn_before_sampling(
     let expected_collision = if namespace_collision {
         "duplicate tool: shared"
     } else {
-        "duplicate tool: functions.update_plan"
+        "duplicate tool: functions.TodoWrite"
     };
     assert_eq!(error.message, expected_collision);
 
@@ -280,10 +279,10 @@ async fn empty_turn_environments_keeps_environment_backed_tools() -> Result<()> 
 
     let tools = tool_names(&response_mock.single_request().body_json());
     assert!(
-        tools.contains(&"update_plan".to_string()),
+        tools.contains(&"TodoWrite".to_string()),
         "non-environment tool should remain available; got {tools:?}"
     );
-    for environment_tool in ["exec_command", "write_stdin", "apply_patch", "view_image"] {
+    for environment_tool in ["Bash", "write_stdin", "Edit", "Write", "Read"] {
         assert!(
             tools.contains(&environment_tool.to_string()),
             "{environment_tool} should remain available for explicit empty turn environments; got {tools:?}"
@@ -324,7 +323,7 @@ async fn turn_environment_selection_keeps_environment_backed_tools() -> Result<(
 
     let tools = tool_names(&response_mock.single_request().body_json());
     assert!(
-        tools.contains(&"exec_command".to_string()),
+        tools.contains(&"Bash".to_string()),
         "environment tool should remain available with selected local environment; got {tools:?}"
     );
 
@@ -579,7 +578,7 @@ async fn namespaced_custom_tool_call_preserves_namespace_through_dispatch_and_re
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_command_escalated_permissions_run_in_full_access() -> Result<()> {
+async fn bash_escalated_permissions_run_in_full_access() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -604,15 +603,12 @@ async fn exec_command_escalated_permissions_run_in_full_access() -> Result<()> {
     let call_id_success = "exec-command-success";
 
     let first_args = json!({
-        "cmd": command,
-        "login": false,
-        "yield_time_ms": 1_000,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
+        "command": command,
+        "description": "Print a line outside the sandbox",
+        "dangerouslyDisableSandbox": true,
     });
     let second_args = json!({
-        "cmd": command,
-        "login": false,
-        "yield_time_ms": 10_000,
+        "command": command,
     });
 
     mount_sse_once(
@@ -621,7 +617,7 @@ async fn exec_command_escalated_permissions_run_in_full_access() -> Result<()> {
             ev_response_created("resp-1"),
             ev_function_call(
                 call_id_blocked,
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&first_args)?,
             ),
             ev_completed("resp-1"),
@@ -634,7 +630,7 @@ async fn exec_command_escalated_permissions_run_in_full_access() -> Result<()> {
             ev_response_created("resp-2"),
             ev_function_call(
                 call_id_success,
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&second_args)?,
             ),
             ev_completed("resp-2"),
@@ -650,36 +646,36 @@ async fn exec_command_escalated_permissions_run_in_full_access() -> Result<()> {
     )
     .await;
 
-    test.submit_text_turn("run the exec_command script").await?;
+    test.submit_text_turn("run the Bash script").await?;
 
     // Full Access has no sandbox to leave: the request to leave it is taken, not refused.
-    let expected_output = r"(?s)^(?:Chunk ID: [^\n]+\n)?Wall time: [0-9]+(?:\.[0-9]+)? seconds\nProcess exited with code 0\n(?:Original token count: \d+\n)?Output:\nshell ok\n?$";
+    let expected_output = "shell ok";
     let escalated_output = second_mock
         .single_request()
         .function_call_output_content_and_success(call_id_blocked)
         .and_then(|(content, _)| content)
         .expect("escalated output string");
-    assert_regex_match(expected_output, &escalated_output);
+    assert_eq!(escalated_output, expected_output);
 
     let success_output = third_mock
         .single_request()
         .function_call_output_content_and_success(call_id_success)
         .and_then(|(content, _)| content)
         .expect("success output string");
-    assert_regex_match(expected_output, &success_output);
+    assert_eq!(success_output, expected_output);
 
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sandbox_denied_exec_command_returns_original_output() -> Result<()> {
+async fn sandbox_denied_bash_returns_original_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
     let mut builder = test_codex().with_model("gpt-5.4");
     let fixture = builder.build(&server).await?;
 
-    let call_id = "sandbox-denied-exec-command";
+    let call_id = "sandbox-denied-bash";
     let target_path = fixture.workspace_path("sandbox-denied.txt");
     let sentinel = "sandbox-denied sentinel output";
     let command = format!(
@@ -689,15 +685,14 @@ async fn sandbox_denied_exec_command_returns_original_output() -> Result<()> {
         path = target_path
     );
     let args = json!({
-        "cmd": command,
-        "login": false,
-        "yield_time_ms": 5_000,
+        "command": command,
+        "timeout": 5_000,
     });
 
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_function_call(call_id, "Bash", &serde_json::to_string(&args)?),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -719,7 +714,7 @@ async fn sandbox_denied_exec_command_returns_original_output() -> Result<()> {
         .context("shell output present")?;
     let exit_code = output_text
         .lines()
-        .find_map(|line| line.strip_prefix("Process exited with code "))
+        .find_map(|line| line.strip_prefix("Exit code "))
         .context("exit code line present")?
         .trim()
         .parse::<i32>()
@@ -759,7 +754,7 @@ async fn sandbox_denied_exec_command_returns_original_output() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_command_enforces_glob_deny_read_policy() -> Result<()> {
+async fn bash_enforces_glob_deny_read_policy() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
 
@@ -796,22 +791,21 @@ async fn exec_command_enforces_glob_deny_read_policy() -> Result<()> {
     fs::write(&denied_path, format!("{secret}\n")).context("write denied fixture")?;
     fs::write(&allowed_path, format!("{allowed}\n")).context("write allowed fixture")?;
 
-    let call_id = "exec-command-glob-deny-read";
+    let call_id = "bash-glob-deny-read";
     let command = format!(
         "rc=0; cat {denied_path:?} || rc=$?; cat {allowed_path:?}; exit \"$rc\"",
         denied_path = denied_path.to_string_lossy(),
         allowed_path = allowed_path.to_string_lossy(),
     );
     let args = json!({
-        "cmd": command,
-        "login": false,
-        "yield_time_ms": 10_000,
+        "command": command,
+        "timeout": 10_000,
     });
 
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_function_call(call_id, "Bash", &serde_json::to_string(&args)?),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -831,7 +825,7 @@ async fn exec_command_enforces_glob_deny_read_policy() -> Result<()> {
         .context("shell output present")?;
     let exit_code = output_text
         .lines()
-        .find_map(|line| line.strip_prefix("Process exited with code "))
+        .find_map(|line| line.strip_prefix("Exit code "))
         .context("exit code line present")?
         .trim()
         .parse::<i32>()
@@ -925,7 +919,7 @@ async fn unified_exec_spec_toggle_end_to_end() -> Result<()> {
         CommandToolAvailability::ModelDisabled,
     ] {
         let tools = collect_tools(availability).await?;
-        for command_tool in ["exec_command", "write_stdin"] {
+        for command_tool in ["Bash", "write_stdin"] {
             assert!(
                 !tools.iter().any(|name| name == command_tool),
                 "tools list should not include {command_tool} for {availability:?}: {tools:?}"
@@ -935,7 +929,7 @@ async fn unified_exec_spec_toggle_end_to_end() -> Result<()> {
 
     for availability in [CommandToolAvailability::Default] {
         let tools = collect_tools(availability).await?;
-        for command_tool in ["exec_command", "write_stdin"] {
+        for command_tool in ["Bash", "write_stdin"] {
             assert!(
                 tools.iter().any(|name| name == command_tool),
                 "tools list should include {command_tool} for {availability:?}: {tools:?}"
@@ -945,7 +939,7 @@ async fn unified_exec_spec_toggle_end_to_end() -> Result<()> {
 
     let tools = collect_tools(CommandToolAvailability::ManagedUnifiedExecDisabled).await?;
     assert!(
-        tools.iter().any(|name| name == "exec_command"),
+        tools.iter().any(|name| name == "Bash"),
         "managed unified-exec disable should keep one-shot command execution: {tools:?}"
     );
     assert!(

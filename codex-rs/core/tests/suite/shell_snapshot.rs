@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Result;
 use codex_core::TurnInputRequest;
@@ -48,8 +48,10 @@ use codex_protocol::user_input::UserInput;
 #[cfg(unix)]
 use core_test_support::hooks::trust_discovered_hooks;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+#[cfg(unix)]
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 #[cfg(unix)]
 use core_test_support::responses::mount_sse_once;
@@ -66,6 +68,7 @@ use core_test_support::test_codex::turn_permission_fields;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
+#[cfg(unix)]
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::Path;
@@ -172,15 +175,11 @@ async fn run_snapshot_command_with_options(
         config.permissions.shell_environment_policy.r#set = shell_environment_set;
     });
     let harness = TestCodexHarness::with_builder(builder).await?;
-    let args = json!({
-        "cmd": command,
-        "yield_time_ms": 1000,
-    });
     let call_id = "shell-snapshot-exec";
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, command),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -248,17 +247,18 @@ async fn run_snapshot_command_with_options(
     })
 }
 
-async fn run_tool_turn_on_harness(
+/// Runs one turn in which the model calls `Bash` with `command`, and returns the event
+/// that ends the command.
+async fn run_bash_turn_on_harness(
     harness: &TestCodexHarness,
     prompt: &str,
     call_id: &str,
-    tool_name: &str,
-    args: serde_json::Value,
+    command: &str,
 ) -> Result<ExecCommandEndEvent> {
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, tool_name, &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, command),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -415,16 +415,11 @@ async fn shell_snapshot_v2_returns_before_inherited_output_closes() -> Result<()
     // Wait for the public command-end and turn-complete notifications, not polled process state.
     let result = tokio::time::timeout(
         Duration::from_secs(10),
-        run_tool_turn_on_harness(
+        run_bash_turn_on_harness(
             &harness,
             "run a command whose descendant retains stdout",
             "inherited-output",
-            "exec_command",
-            json!({
-                "cmd": "(read -r release < \"$HOME/output-gate\") & printf 'foreground output'; exit 7",
-                "yield_time_ms": 30_000,
-                "tty": false,
-            }),
+            "(read -r release < \"$HOME/output-gate\") & printf 'foreground output'; exit 7",
         ),
     )
     .await;
@@ -439,12 +434,8 @@ async fn shell_snapshot_v2_returns_before_inherited_output_closes() -> Result<()
         (7, "foreground output".to_string()),
     );
     let output = harness.function_call_stdout("inherited-output").await;
-    assert!(output.contains("Process exited with code 7"), "{output}");
-    assert!(
-        !output.contains("Process running with session ID"),
-        "{output}"
-    );
-    assert!(output.ends_with("foreground output"), "{output}");
+    // The result of a command that has exited, with no session left to read.
+    assert_eq!(output, "Exit code 7\nforeground output");
     Ok(())
 }
 
@@ -476,15 +467,11 @@ async fn shell_snapshot_v2_warms_after_hooks_without_blocking_the_model() -> Res
     wait_for_file_contents(&profile_home.path().join("captures"), "x").await?;
     fs::write(profile_home.path().join("ready"), "").await?;
 
-    let end = run_tool_turn_on_harness(
+    let end = run_bash_turn_on_harness(
         &harness,
         "use the prewarmed in-memory shell snapshot",
         "shell-snapshot-v2-prewarm",
-        "exec_command",
-        json!({
-            "cmd": "profile_helper; printf '|%s' \"${PROFILE_SECRET-missing}\"",
-            "yield_time_ms": 1_000,
-        }),
+        "profile_helper; printf '|%s' \"${PROFILE_SECRET-missing}\"",
     )
     .await?;
 
@@ -531,12 +518,11 @@ async fn shell_snapshot_v2_recovers_after_failed_prewarm() -> Result<()> {
     ).await?;
     fs::rename(repaired, profile).await?;
     for call_id in ["after-failed-prewarm", "reuse-recovered-snapshot"] {
-        let end = run_tool_turn_on_harness(
+        let end = run_bash_turn_on_harness(
             &harness,
             "use the recovered snapshot",
             call_id,
-            "exec_command",
-            json!({"cmd": "profile_helper; printf '|%s' \"${PROFILE_SECRET-missing}\""}),
+            "profile_helper; printf '|%s' \"${PROFILE_SECRET-missing}\"",
         )
         .await?;
         assert_eq!(end.exit_code, 0);
@@ -742,20 +728,18 @@ async fn shell_snapshot_v2_guardian_uses_its_resolved_permissions_and_tools(
         harness.server(),
         vec![
             sse(vec![
-                ev_function_call(
+                ev_bash_call_with_args(
                     "parent",
-                    "exec_command",
                     &json!({
-                        "cmd": "printf parent",
-                        "sandbox_permissions": "require_escalated",
-                        "justification": "Exercise Guardian review",
-                    })
-                    .to_string(),
+                        "command": "printf parent",
+                        "dangerouslyDisableSandbox": true,
+                        "description": "Exercise Guardian review",
+                    }),
                 ),
                 ev_completed("parent"),
             ]),
             sse(vec![
-                ev_function_call("reviewer", "exec_command", r#"{"cmd":"printf reviewed"}"#),
+                ev_bash_call("reviewer", "printf reviewed"),
                 ev_completed("reviewer"),
             ]),
             sse(vec![
@@ -886,16 +870,15 @@ exec /bin/bash --noprofile --norc "$@"
         assert!(!snapshot.contains(sentinel));
     }
     let snapshot_path = shlex::try_quote(snapshot_path.to_str().unwrap())?;
-    let args = json!({
-        "cmd": format!("printf '%s|%s|%s|%s|%s' \"$PROFILE_ALLOWED\" \"${{PROFILE_TOKEN-missing}}\" \"${{PROFILE_DENIED-missing}}\" \"${{OTHER-missing}}\" \"$PROFILE_SECRET\"; . {snapshot_path}; printf '|%s' \"$PROFILE_SECRET\""),
-        "shell": "/bin/bash",
-        "yield_time_ms": 1_000,
-    });
+    // The session's shell runs the command: the fixture above, which replays the snapshot.
+    let command = format!(
+        "printf '%s|%s|%s|%s|%s' \"$PROFILE_ALLOWED\" \"${{PROFILE_TOKEN-missing}}\" \"${{PROFILE_DENIED-missing}}\" \"${{OTHER-missing}}\" \"$PROFILE_SECRET\"; . {snapshot_path}; printf '|%s' \"$PROFILE_SECRET\""
+    );
     mount_sse_sequence(
         harness.server(),
         vec![
             sse(vec![
-                ev_function_call("snapshot-policy", "exec_command", &args.to_string()),
+                ev_bash_call("snapshot-policy", &command),
                 ev_completed("tool"),
             ]),
             sse(vec![ev_completed("done")]),
@@ -909,11 +892,7 @@ exec /bin/bash --noprofile --norc "$@"
         .await?;
     let output = harness.function_call_stdout("snapshot-policy").await;
     assert_eq!(
-        normalize_newlines(&output)
-            .split_once("Output:\n")
-            .unwrap()
-            .1
-            .trim(),
+        normalize_newlines(&output),
         "first\nsecond|missing|missing|missing|dummy|dummy"
     );
     harness.test().codex.shutdown_and_wait().await?;
@@ -936,7 +915,8 @@ async fn shell_snapshot_v2_filters_profile_secrets_without_creating_files() -> R
     )
     .await?;
     let configured_home = profile_home.path().to_string_lossy().into_owned();
-    let shell = get_shell_by_model_provided_path(&PathBuf::from("/bin/sh"));
+    // The session's shell runs the command, so it is the shell whose profile is captured.
+    let shell = get_shell_by_model_provided_path(&PathBuf::from("/bin/bash"));
     let builder = test_codex()
         .with_user_shell(shell)
         .with_config(move |config| {
@@ -960,16 +940,11 @@ async fn shell_snapshot_v2_filters_profile_secrets_without_creating_files() -> R
     let harness = TestCodexHarness::with_auto_env_builder(builder).await?;
 
     for attempt in 0..2 {
-        let end = run_tool_turn_on_harness(
+        let end = run_bash_turn_on_harness(
             &harness,
             "run an in-memory shell snapshot",
             &format!("shell-snapshot-v2-{attempt}"),
-            "exec_command",
-            json!({
-                "cmd": "profile_helper; case \":$PATH:\" in *\":$HOME/profile-bin:\"*) printf '|path';; *) printf '|missing';; esac; printf '|%s|%s' \"$PROFILE_ALLOWED\" \"${PROFILE_SECRET-missing}\"",
-                "shell": "/bin/bash",
-                "yield_time_ms": 1_000,
-            }),
+            "profile_helper; case \":$PATH:\" in *\":$HOME/profile-bin:\"*) printf '|path';; *) printf '|missing';; esac; printf '|%s|%s' \"$PROFILE_ALLOWED\" \"${PROFILE_SECRET-missing}\"",
         )
         .await?;
 
@@ -1061,30 +1036,22 @@ async fn unified_exec_snapshot_preserves_shell_environment_policy_set() -> Resul
     });
     let harness = TestCodexHarness::with_builder(builder).await?;
     let codex_home = harness.test().home.path().to_path_buf();
-    run_tool_turn_on_harness(
+    run_bash_turn_on_harness(
         &harness,
         "warm up unified exec shell snapshot",
         "shell-snapshot-policy-warmup-exec",
-        "exec_command",
-        json!({
-            "cmd": "printf warmup",
-            "yield_time_ms": 1_000,
-        }),
+        "printf warmup",
     )
     .await?;
     let snapshot_path = wait_for_snapshot(&codex_home).await?;
     fs::write(&snapshot_path, snapshot_override_content_for_policy_test()).await?;
 
     let command = command_asserting_policy_after_snapshot();
-    let end = run_tool_turn_on_harness(
+    let end = run_bash_turn_on_harness(
         &harness,
         "verify unified exec policy after snapshot",
         "shell-snapshot-policy-assert-exec",
-        "exec_command",
-        json!({
-            "cmd": command,
-            "yield_time_ms": 1_000,
-        }),
+        &command,
     )
     .await?;
 
@@ -1117,18 +1084,11 @@ async fn unified_exec_snapshot_still_intercepts_apply_patch() -> Result<()> {
     let target = cwd.join("snapshot-apply.txt");
 
     let script = "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: snapshot-apply.txt\n+hello from snapshot\n*** End Patch\nEOF\n";
-    let args = json!({
-        "cmd": script,
-        // Keep this above the default because intercepted apply_patch still
-        // performs filesystem work that can be slow in Bazel macOS test
-        // environments.
-        "yield_time_ms": 5_000,
-    });
     let call_id = "shell-snapshot-apply-patch";
     let responses = vec![
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_bash_call(call_id, script),
             ev_completed("resp-1"),
         ]),
         sse(vec![
@@ -1277,15 +1237,11 @@ async fn macos_unified_exec_resolves_command_from_tied_path_snapshot(
     let command_path = command_dir.join("snapshot-only-command");
     codex_utils_cargo_bin::write_executable(&command_path, "#!/bin/sh\nprintf tied-path-command")?;
 
-    run_tool_turn_on_harness(
+    run_bash_turn_on_harness(
         &harness,
         "warm up the tied PATH shell snapshot",
         "shell-snapshot-tied-path-warmup",
-        "exec_command",
-        json!({
-            "cmd": "printf warmup",
-            "yield_time_ms": 5_000,
-        }),
+        "printf warmup",
     )
     .await?;
     let snapshot_path = wait_for_snapshot(harness.test().home.path()).await?;
@@ -1298,15 +1254,11 @@ async fn macos_unified_exec_resolves_command_from_tied_path_snapshot(
     )
     .await?;
 
-    let end = run_tool_turn_on_harness(
+    let end = run_bash_turn_on_harness(
         &harness,
         "resolve a command from the tied PATH snapshot",
         "shell-snapshot-tied-path",
-        "exec_command",
-        json!({
-            "cmd": "snapshot-only-command",
-            "yield_time_ms": 5_000,
-        }),
+        "snapshot-only-command",
     )
     .await?;
 

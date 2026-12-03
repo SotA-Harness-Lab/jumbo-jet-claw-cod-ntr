@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exec tools append changed entries and refresh frozen exec sections only at compaction.
 
 use anyhow::Result;
@@ -124,12 +129,12 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
                         "exec_tools_update_hint": "",
                         "exec_tools_removed_definitions_header": "",
                     })),
-                    "mcp_resources": {"read_mcp_resource": {
-                        "description": "Read a selected resource revision.",
+                    // The catalog's text reaches the resource tool that stays Codex's.
+                    "mcp_resources": {"list_mcp_resource_templates": {
+                        "description": "List the resource templates of a selected revision.",
                         "parameters": json!({
                             "type": "object",
-                            "properties": {"server": {"type": "string"}, "uri": {"type": "string"}, "revision": {"type": "integer"}},
-                            "required": ["server", "uri"],
+                            "properties": {"server": {"type": "string"}, "cursor": {"type": "string"}, "revision": {"type": "integer"}},
                             "additionalProperties": false,
                         }).to_string(),
                     }},

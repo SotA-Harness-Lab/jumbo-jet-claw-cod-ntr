@@ -336,21 +336,11 @@ impl ExecPolicyManager {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) async fn load(config_stack: &ConfigLayerStack) -> Result<Self, ExecPolicyError> {
-        Self::load_with_claude_bash_rules(config_stack, /*claude_bash_rules*/ true).await
-    }
-
-    /// Loads the rules; `claude_bash_rules` adds the Bash prefix rules of the user's Claude
-    /// Code settings, which are left out when the Claude tools apply Claude Code's rules
-    /// themselves (`[claude] tools` in ccn-config.toml).
+    /// Loads the command rules. Claude Code's permission rules are not among them: the
+    /// tools apply those themselves (`tools/claude/permissions.rs`).
     #[instrument(level = "info", skip_all)]
-    pub(crate) async fn load_with_claude_bash_rules(
-        config_stack: &ConfigLayerStack,
-        claude_bash_rules: bool,
-    ) -> Result<Self, ExecPolicyError> {
-        let (policy, warning) =
-            load_exec_policy_with_warning_for(config_stack, claude_bash_rules).await?;
+    pub(crate) async fn load(config_stack: &ConfigLayerStack) -> Result<Self, ExecPolicyError> {
+        let (policy, warning) = load_exec_policy_with_warning(config_stack).await?;
         if let Some(err) = warning.as_ref() {
             tracing::warn!("failed to parse rules: {err}");
         }
@@ -363,24 +353,6 @@ impl ExecPolicyManager {
 
     pub(crate) fn current(&self) -> Arc<Policy> {
         self.policy.load_full()
-    }
-
-    /// Reads the rules again with Claude Code's Bash rules as its settings files have them now,
-    /// when one of those files changed during the session (with the Claude tools off; with them
-    /// on, the tools read Claude Code's rules themselves).
-    pub(crate) async fn reload_with_claude_bash_rules(&self, config_stack: &ConfigLayerStack) {
-        let Ok(_update_guard) = self.update_lock.acquire().await else {
-            return;
-        };
-        match load_exec_policy_with_warning_for(config_stack, /*claude_bash_rules*/ true).await {
-            Ok((policy, warning)) => {
-                if let Some(err) = warning {
-                    tracing::warn!("failed to parse rules: {err}");
-                }
-                self.policy.store(Arc::new(policy));
-            }
-            Err(err) => tracing::warn!("failed to read the rules again: {err}"),
-        }
     }
 
     pub(crate) fn snapshot(&self) -> (Arc<Policy>, Option<Arc<RequirementsExecPolicy>>) {
@@ -559,7 +531,9 @@ impl ExecPolicyManager {
                             &match_options,
                         )
                         .iter()
-                        .any(allows_outside_the_sandbox)
+                        .any(|rule_match| {
+                            is_policy_match(rule_match) && rule_match.decision() == Decision::Allow
+                        })
                 }),
                 proposed_execpolicy_amendment: if auto_amendment_allowed {
                     try_derive_execpolicy_amendment_for_allow_rules(&evaluation.matched_rules)
@@ -786,14 +760,7 @@ pub fn format_exec_policy_error_with_source(error: &ExecPolicyError) -> String {
 pub(crate) async fn load_exec_policy_with_warning(
     config_stack: &ConfigLayerStack,
 ) -> Result<(Policy, Option<ExecPolicyError>), ExecPolicyError> {
-    load_exec_policy_with_warning_for(config_stack, /*claude_bash_rules*/ true).await
-}
-
-async fn load_exec_policy_with_warning_for(
-    config_stack: &ConfigLayerStack,
-    claude_bash_rules: bool,
-) -> Result<(Policy, Option<ExecPolicyError>), ExecPolicyError> {
-    match load_exec_policy_for(config_stack, claude_bash_rules).await {
+    match load_exec_policy(config_stack).await {
         Ok(policy) => Ok((policy, None)),
         Err(err @ ExecPolicyError::ParsePolicy { .. }) => {
             let policy = config_stack
@@ -834,13 +801,6 @@ async fn policy_files(stack: &ConfigLayerStack) -> Result<Vec<PathBuf>, ExecPoli
 }
 
 pub async fn load_exec_policy(config_stack: &ConfigLayerStack) -> Result<Policy, ExecPolicyError> {
-    load_exec_policy_for(config_stack, /*claude_bash_rules*/ true).await
-}
-
-async fn load_exec_policy_for(
-    config_stack: &ConfigLayerStack,
-    claude_bash_rules: bool,
-) -> Result<Policy, ExecPolicyError> {
     let policy_paths = policy_files(config_stack).await?;
     tracing::trace!(
         policy_paths = ?policy_paths,
@@ -865,11 +825,7 @@ async fn load_exec_policy_for(
             })?;
     }
 
-    let mut policy = parser.build();
-    // Unit tests never read the real home directory's Claude Code settings.
-    if !cfg!(test) && claude_bash_rules {
-        add_claude_code_bash_rules(&mut policy);
-    }
+    let policy = parser.build();
     tracing::debug!("loaded rules from {} files", policy_paths.len());
     tracing::trace!(rules = ?policy, "exec policy rules loaded");
 
@@ -878,70 +834,6 @@ async fn load_exec_policy_for(
     };
 
     Ok(policy.merge_overlay(requirements_policy.as_ref()))
-}
-
-/// What a rule taken from Claude Code's settings says of itself. It is shown where such a rule
-/// asks or forbids, and it tells these rules from the user's own command rules: an `allow`
-/// among them settles the question only, as in Claude Code, and does not take the command out
-/// of the sandbox as an `allow` command rule does.
-const CLAUDE_CODE_RULE_JUSTIFICATION: &str = "a permission rule of Claude Code's settings";
-
-/// Whether `rule_match` is an `allow` of the user's own command rules, which also lifts the
-/// sandbox, and not one taken from Claude Code's settings.
-fn allows_outside_the_sandbox(rule_match: &RuleMatch) -> bool {
-    is_policy_match(rule_match)
-        && rule_match.decision() == Decision::Allow
-        && !matches!(
-            rule_match,
-            RuleMatch::PrefixRuleMatch { justification: Some(justification), .. }
-                if justification == CLAUDE_CODE_RULE_JUSTIFICATION
-        )
-}
-
-/// Adds the Bash permission rules of the user's Claude Code settings that name a command
-/// prefix: `allow` runs without asking (in the sandbox, unless the command asks to leave it),
-/// `ask` asks, `deny` forbids. As everywhere in the
-/// policy, the strictest matching rule wins, as Claude Code's deny over ask over allow.
-/// This approximation is used only while the Claude tools are off; with them on, the
-/// Claude tool layer applies all of Claude Code's rules exactly
-/// (`tools/claude/permissions.rs`).
-fn add_claude_code_bash_rules(policy: &mut Policy) {
-    if !codex_claude_compat::enabled() {
-        return;
-    }
-    let Some(claude_home) = codex_claude_compat::user_config_dir() else {
-        return;
-    };
-    let path = claude_home.join("settings.json");
-    let settings = match codex_claude_compat::read_settings(&path) {
-        Ok(Some(settings)) => settings,
-        Ok(None) => return,
-        Err(err) => {
-            tracing::warn!(
-                "failed to read Claude Code settings {}: {err}",
-                path.display()
-            );
-            return;
-        }
-    };
-    let (rules, _unsupported) = codex_claude_compat::bash_prefix_rules(&settings);
-    for rule in rules {
-        let decision = match rule.decision {
-            codex_claude_compat::PermissionDecision::Allow => Decision::Allow,
-            codex_claude_compat::PermissionDecision::Ask => Decision::Prompt,
-            codex_claude_compat::PermissionDecision::Deny => Decision::Forbidden,
-        };
-        if let Err(err) = policy.add_prefix_rule_with_justification(
-            &rule.prefix,
-            decision,
-            Some(CLAUDE_CODE_RULE_JUSTIFICATION.to_string()),
-        ) {
-            tracing::warn!(
-                "skipping Claude Code permission rule {:?}: {err}",
-                rule.prefix
-            );
-        }
-    }
 }
 
 fn dangerous_command_match_for_origin(

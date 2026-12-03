@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Accepted mail pins a worker through dispatch; cancelled eviction still owns teardown.
 
 use super::*;
@@ -63,8 +68,8 @@ async fn queued_mail_and_cancelled_eviction_keep_worker_ownership() -> Result<()
         &server,
         FIRST_PROMPT,
         "first-call",
-        "spawn_agent",
-        json!({ "message": FIRST_TASK, "task_name": "first", "fork_turns": "none" }),
+        AGENT_TOOL_NAME,
+        agent_args("first", FIRST_TASK),
     )
     .await;
     mount_completed_worker(&server, FIRST_TASK, "first-call").await;
@@ -73,7 +78,7 @@ async fn queued_mail_and_cancelled_eviction_keep_worker_ownership() -> Result<()
         "queue a followup",
         "queued-mail",
         "followup_task",
-        json!({ "target": "first", "message": QUEUED_TASK }),
+        json!({ "target": FIRST_AGENT, "message": QUEUED_TASK }),
     )
     .await;
     let worker = mount_completed_worker(&server, QUEUED_TASK, "queued-mail").await;
@@ -89,8 +94,8 @@ async fn queued_mail_and_cancelled_eviction_keep_worker_ownership() -> Result<()
         &server,
         "reclaim the queued worker",
         "blocked-spawn",
-        "spawn_agent",
-        json!({ "message": SECOND_TASK, "task_name": "replacement", "fork_turns": "none" }),
+        AGENT_TOOL_NAME,
+        agent_args("replacement", SECOND_TASK),
     )
     .await;
 
@@ -169,11 +174,10 @@ async fn queued_mail_and_cancelled_eviction_keep_worker_ownership() -> Result<()
         |request: &wiremock::Request| body_contains(request, "start eviction"),
         sse(vec![
             ev_response_created("eviction-response"),
-            ev_function_call_with_namespace(
+            ev_claude_tool_call(
                 "cancelled-spawn",
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &json!({ "message": SECOND_TASK, "task_name": "replacement", "fork_turns": "none" }).to_string(),
+                AGENT_TOOL_NAME,
+                &agent_args("replacement", SECOND_TASK),
             ),
             ev_completed("eviction-response"),
         ]),
@@ -197,7 +201,7 @@ async fn queued_mail_and_cancelled_eviction_keep_worker_ownership() -> Result<()
         "send during eviction",
         "late-mail",
         "send_message",
-        json!({ "target": "first", "message": "must not disappear behind shutdown" }),
+        json!({ "target": FIRST_AGENT, "message": "must not disappear behind shutdown" }),
     )
     .await;
     let send = test.submit_turn("send during eviction");
@@ -223,8 +227,8 @@ async fn queued_mail_and_cancelled_eviction_keep_worker_ownership() -> Result<()
         &server,
         "retry replacement",
         "replacement-call",
-        "spawn_agent",
-        json!({ "message": SECOND_TASK, "task_name": "replacement", "fork_turns": "none" }),
+        AGENT_TOOL_NAME,
+        agent_args("replacement", SECOND_TASK),
     )
     .await;
     mount_completed_worker(&server, SECOND_TASK, "replacement-call").await;

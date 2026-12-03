@@ -34,6 +34,7 @@ use std::sync::Arc;
 use std::sync::Weak;
 
 use codex_network_proxy::NetworkProxy;
+use codex_tools::ToolName;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_path_uri::PathUri;
 use rand::Rng;
@@ -67,8 +68,8 @@ pub(crate) fn set_deterministic_process_ids_for_tests(enabled: bool) {
 
 pub(crate) use command_sessions::command_sessions_state;
 pub(crate) use errors::UnifiedExecError;
-pub(crate) use process_manager::OutputSubscription;
 pub(crate) use process::UnifiedExecProcess;
+pub(crate) use process_manager::OutputSubscription;
 pub(crate) use stdin_approval::TerminalPermissions;
 pub(crate) use stdin_approval::TerminalSandboxSource;
 
@@ -94,9 +95,14 @@ pub(crate) struct UnifiedExecContext {
     pub step_context: Arc<StepContext>,
     pub cancellation_token: CancellationToken,
     pub call_id: String,
+    /// The tool the model called to run the command: approvals and telemetry of the command
+    /// carry this name, as the result of the call does.
+    pub tool_name: ToolName,
 }
 
 impl UnifiedExecContext {
+    /// A context for a command run by `exec_command`; a tool that runs its command through
+    /// that runtime under its own name says so with [`Self::with_tool_name`].
     pub fn new(
         session: Arc<Session>,
         step_context: Arc<StepContext>,
@@ -108,7 +114,14 @@ impl UnifiedExecContext {
             step_context,
             cancellation_token,
             call_id,
+            tool_name: ToolName::plain("exec_command"),
         }
+    }
+
+    /// Names the tool the model called.
+    pub fn with_tool_name(mut self, tool_name: ToolName) -> Self {
+        self.tool_name = tool_name;
+        self
     }
 }
 

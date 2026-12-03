@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: renamed the program; test through Claude Code's tool set
 
 //! Same-named executor MCP servers retain separate tools, resources, calls, and approvals.
 
@@ -300,16 +300,16 @@ async fn same_named_executor_mcps_keep_calls_and_approvals_separate() -> Result<
     }
     let mut resource_calls = Vec::new();
     for (id, name, arguments) in [
-        ("resources", "list_mcp_resources", json!({})),
+        ("resources", "ListMcpResourcesTool", json!({})),
         ("templates", "list_mcp_resource_templates", json!({})),
         (
             "read-b",
-            "read_mcp_resource",
+            "ReadMcpResourceTool",
             json!({"server": "docs", "environment_id": "env-b", "uri": "memo://shared"}),
         ),
         (
             "read-ambiguous",
-            "read_mcp_resource",
+            "ReadMcpResourceTool",
             json!({"server": "docs", "uri": "memo://shared"}),
         ),
     ] {

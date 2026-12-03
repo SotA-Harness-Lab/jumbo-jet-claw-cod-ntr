@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use assert_matches::assert_matches;
 use codex_core::CodexThread;
 use codex_core::RecoverTurnRequest;
@@ -24,7 +29,6 @@ use core_test_support::ThreadIdle;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_response_handler;
 use core_test_support::responses::mount_sse_once;
@@ -43,19 +47,19 @@ use regex_lite::Regex;
 use serde_json::json;
 use test_case::test_case;
 
-/// Integration test: spawn a long‑running exec_command tool via a mocked Responses SSE
+/// Integration test: spawn a long‑running Bash command via a mocked Responses SSE
 /// function call, then interrupt the session and expect TurnAborted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupt_long_running_tool_emits_turn_aborted() {
     let command = "sleep 60";
 
     let args = json!({
-        "cmd": command,
-        "yield_time_ms": 60_000
+        "command": command,
+        "timeout": 60_000
     })
     .to_string();
     let body = sse(vec![
-        ev_function_call("call_sleep", "exec_command", &args),
+        ev_function_call("call_sleep", "Bash", &args),
         ev_completed("done"),
     ]);
 
@@ -89,6 +93,15 @@ async fn interrupt_long_running_tool_emits_turn_aborted() {
 }
 
 const CHILD_RESULT: &str = "the original worker found the issue";
+
+/// The path of the agent that the `Agent` calls named in `names` start one below the other,
+/// each call's id being its description.
+fn agent_path(names: &[&str]) -> String {
+    names.iter().fold("/root".to_string(), |path, name| {
+        let task_name = codex_claude_compat::tools::agent::task_name(name, name);
+        format!("{path}/{task_name}")
+    })
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum ChildHandoff {
@@ -154,11 +167,13 @@ async fn start_active_tree(
     let spawn = |name, message| {
         sse(vec![
             ev_response_created(name),
-            ev_function_call_with_namespace(
+            // A background `Agent` call returns once the agent has started, as `spawn_agent`
+            // does; the call id doubles as the description its task name is made from.
+            ev_function_call(
                 name,
-                "collaboration",
-                "spawn_agent",
-                &json!({"message": message, "task_name": name, "fork_turns": "none"}).to_string(),
+                "Agent",
+                &json!({"description": name, "prompt": message, "run_in_background": true})
+                    .to_string(),
             ),
             ev_completed(name),
         ])
@@ -455,10 +470,12 @@ async fn graceful_suspend_preserves_a_finishing_child_result(
             child_turns,
         }
     );
+    let worker_path = agent_path(&["worker"]);
+    let leaf_path = agent_path(&["worker", "leaf"]);
     let (parent, sender) = if scenario.has_grandchild() {
-        (&worker, "/root/worker/leaf")
+        (&worker, leaf_path.as_str())
     } else {
-        (&source.codex, "/root/worker")
+        (&source.codex, worker_path.as_str())
     };
     let (history, _, _) = codex_rollout::RolloutRecorder::load_rollout_items(
         &parent.rollout_path().expect("closed parent writer"),
@@ -651,13 +668,13 @@ async fn interrupt_tool_records_history_entries() {
     let call_id = "call-history";
 
     let args = json!({
-        "cmd": command,
-        "yield_time_ms": 60_000
+        "command": command,
+        "timeout": 60_000
     })
     .to_string();
     let first_body = sse(vec![
         ev_response_created("resp-history"),
-        ev_function_call(call_id, "exec_command", &args),
+        ev_function_call(call_id, "Bash", &args),
         ev_completed("resp-history"),
     ]);
     let follow_up_body = sse(vec![
@@ -714,8 +731,7 @@ async fn interrupt_tool_records_history_entries() {
     let output = response_mock
         .function_call_output_text(call_id)
         .expect("missing function_call_output text");
-    let re = Regex::new(r"^Wall time: ([0-9]+(?:\.[0-9])?) seconds\naborted by user$")
-        .expect("compile regex");
+    let re = Regex::new(r"^aborted by user after ([0-9]+(?:\.[0-9])?)s$").expect("compile regex");
     let captures = re.captures(&output);
     assert_matches!(
         captures.as_ref(),
@@ -744,13 +760,13 @@ async fn interrupt_persists_turn_aborted_marker_in_next_request() {
     let call_id = "call-turn-aborted-marker";
 
     let args = json!({
-        "cmd": command,
-        "yield_time_ms": 60_000
+        "command": command,
+        "timeout": 60_000
     })
     .to_string();
     let first_body = sse(vec![
         ev_response_created("resp-marker"),
-        ev_function_call(call_id, "exec_command", &args),
+        ev_function_call(call_id, "Bash", &args),
         ev_completed("resp-marker"),
     ]);
     let follow_up_body = sse(vec![

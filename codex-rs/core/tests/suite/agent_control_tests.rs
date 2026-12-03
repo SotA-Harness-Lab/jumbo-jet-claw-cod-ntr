@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies host controller selection and routing through existing runtime entry points.
 
 use std::collections::HashMap;
@@ -977,13 +982,16 @@ async fn collaboration_tools_dispatch_to_the_host_controller() -> anyhow::Result
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let (test, _controller) = test_with_host_control(&server, &[]).await?;
-    let mut events = vec![responses::ev_response_created("tools")];
-    for (call, name, arguments) in [
-        (
+    // `Agent` starts the agent through the same controller as the collaboration tools.
+    let mut events = vec![
+        responses::ev_response_created("tools"),
+        responses::ev_claude_tool_call(
             "spawn",
-            "spawn_agent",
-            serde_json::json!({"task_name": "worker", "message": "hello", "fork_turns": "none"}),
+            "Agent",
+            &serde_json::json!({"description": "worker", "prompt": "hello"}),
         ),
+    ];
+    for (call, name, arguments) in [
         (
             "send",
             "send_message",

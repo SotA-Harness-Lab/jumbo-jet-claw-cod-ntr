@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerTransportConfig;
@@ -38,9 +43,10 @@ use core_test_support::context_snapshot::ContextSnapshotOptions;
 use core_test_support::hooks::trust_discovered_hooks;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
-use core_test_support::responses::ev_exec_command_call;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
@@ -1514,7 +1520,7 @@ async fn token_budget_auto_compact_fallback_uses_buffer_until_new_context() -> R
             ]),
             sse(vec![
                 ev_response_created("fallback-tool-resp"),
-                ev_exec_command_call(fallback_call_id, "echo fallback-note > fallback-note.txt"),
+                ev_bash_call(fallback_call_id, "echo fallback-note > fallback-note.txt"),
                 ev_completed_with_tokens("fallback-tool-resp", /*total_tokens*/ 10_000),
             ]),
             sse(vec![
@@ -1667,11 +1673,12 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
     let call_id = "new-window-call";
     let continue_call_id = "continue-call";
     let continue_args = json!({
-        "plan": [
-            {"step": "Continue in the new context window", "status": "in_progress"}
-        ],
-    })
-    .to_string();
+        "todos": [{
+            "content": "Continue in the new context window",
+            "status": "in_progress",
+            "activeForm": "Continuing in the new context window",
+        }],
+    });
     let responses = mount_sse_sequence(
         &server,
         vec![
@@ -1682,7 +1689,7 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
             ]),
             sse(vec![
                 ev_response_created("resp-2"),
-                ev_function_call(continue_call_id, "update_plan", &continue_args),
+                ev_claude_tool_call(continue_call_id, "TodoWrite", &continue_args),
                 ev_completed("resp-2"),
             ]),
             sse(vec![
@@ -1752,7 +1759,7 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
     );
     assert_eq!(
         requests[2].function_call_output_text(continue_call_id),
-        Some("Plan updated".to_string())
+        Some(codex_claude_compat::tools::todo_write::RESULT_MESSAGE.to_string())
     );
     let snapshot = context_snapshot::format_labeled_requests_snapshot(
         "New context window tool installs fresh full context before the next follow-up request.",

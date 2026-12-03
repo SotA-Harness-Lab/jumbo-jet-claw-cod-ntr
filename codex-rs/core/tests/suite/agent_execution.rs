@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Context;
 use anyhow::Result;
 use codex_core::AgentTreeShutdownFailure;
@@ -16,6 +21,7 @@ use codex_protocol::protocol::TurnEnvironmentRequests;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
@@ -38,6 +44,20 @@ const FIRST_PROMPT: &str = "spawn the first worker";
 const FIRST_TASK: &str = "first worker task";
 const SECOND_TASK: &str = "second worker task";
 const MULTI_AGENT_V2_NAMESPACE: &str = "collaboration";
+const AGENT_TOOL_NAME: &str = "Agent";
+// `Agent` names a task after its description and the last six characters of its call id:
+// the agent described as "first" by the call "first-call".
+const FIRST_AGENT: &str = "first_stcall";
+
+/// Arguments of an `Agent` call that starts an agent in the background, so that the parent
+/// turn ends while the agent works.
+fn agent_args(description: &str, prompt: &str) -> serde_json::Value {
+    json!({
+        "description": description,
+        "prompt": prompt,
+        "run_in_background": true,
+    })
+}
 
 fn body_contains(request: &wiremock::Request, text: &str) -> bool {
     serde_json::from_slice::<serde_json::Value>(&request.body)
@@ -71,12 +91,17 @@ async fn mount_root_collaboration_call(
         move |request: &wiremock::Request| body_contains(request, prompt),
         sse(vec![
             ev_response_created(&response_id),
-            ev_function_call_with_namespace(
-                call_id,
-                MULTI_AGENT_V2_NAMESPACE,
-                tool_name,
-                &arguments.to_string(),
-            ),
+            // `Agent` is offered outside the collaboration namespace.
+            if tool_name == AGENT_TOOL_NAME {
+                ev_claude_tool_call(call_id, tool_name, &arguments)
+            } else {
+                ev_function_call_with_namespace(
+                    call_id,
+                    MULTI_AGENT_V2_NAMESPACE,
+                    tool_name,
+                    &arguments.to_string(),
+                )
+            },
             ev_completed(&response_id),
         ]),
     )
@@ -123,42 +148,35 @@ async fn mount_completed_worker(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn v2_nested_spawn_checks_shared_active_execution_capacity() -> Result<()> {
     let server = start_mock_server().await;
-    let first_args = serde_json::to_string(&json!({
-        "message": FIRST_TASK,
-        "task_name": "first",
-    }))?;
     mount_sse_once_match(
         &server,
         |request: &wiremock::Request| body_contains(request, FIRST_PROMPT),
         sse(vec![
             ev_response_created("first-response"),
-            ev_function_call_with_namespace(
+            ev_claude_tool_call(
                 "first-call",
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &first_args,
+                AGENT_TOOL_NAME,
+                &agent_args("first", FIRST_TASK),
             ),
             ev_completed("first-response"),
         ]),
     )
     .await;
-    let second_args = serde_json::to_string(&json!({
-        "message": SECOND_TASK,
-        "task_name": "second",
-    }))?;
     mount_sse_once_match(
         &server,
         |request: &wiremock::Request| {
             body_contains(request, FIRST_TASK)
-                && body_contains(request, r#"\"agent_name\":\"/root/first\""#)
+                && body_contains(
+                    request,
+                    &format!(r#"\"agent_name\":\"/root/{FIRST_AGENT}\""#),
+                )
         },
         sse(vec![
             ev_response_created("first-worker-response"),
-            ev_function_call_with_namespace(
+            ev_claude_tool_call(
                 "second-call",
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &second_args,
+                AGENT_TOOL_NAME,
+                &agent_args("second", SECOND_TASK),
             ),
             ev_completed("first-worker-response"),
         ]),
@@ -230,10 +248,8 @@ async fn child_turn_start_preserves_root_attribution() -> Result<()> {
         &server,
         FIRST_PROMPT,
         "first-call",
-        "spawn_agent",
-        json!({
-            "message": FIRST_TASK, "task_name": "first", "fork_turns": "none",
-        }),
+        AGENT_TOOL_NAME,
+        agent_args("first", FIRST_TASK),
     )
     .await;
     let worker = mount_completed_worker(&server, FIRST_TASK, "first-call").await;
@@ -358,8 +374,8 @@ async fn v2_residency_reload_preserves_inherited_environment_and_tools(
         &server,
         FIRST_PROMPT,
         "first-call",
-        "spawn_agent",
-        json!({ "message": FIRST_TASK, "task_name": "first", "fork_turns": "none" }),
+        AGENT_TOOL_NAME,
+        agent_args("first", FIRST_TASK),
     )
     .await;
     mount_completed_worker(&server, FIRST_TASK, "first-call").await;
@@ -368,8 +384,8 @@ async fn v2_residency_reload_preserves_inherited_environment_and_tools(
         &server,
         EVICT_PROMPT,
         "replacement-call",
-        "spawn_agent",
-        json!({ "message": SECOND_TASK, "task_name": "replacement", "fork_turns": "none" }),
+        AGENT_TOOL_NAME,
+        agent_args("replacement", SECOND_TASK),
     )
     .await;
     mount_completed_worker(&server, SECOND_TASK, "replacement-call").await;
@@ -379,7 +395,7 @@ async fn v2_residency_reload_preserves_inherited_environment_and_tools(
         FOLLOWUP_PROMPT,
         "followup-call",
         "followup_task",
-        json!({ "target": "first", "message": FOLLOWUP_TASK }),
+        json!({ "target": FIRST_AGENT, "message": FOLLOWUP_TASK }),
     )
     .await;
     let reloaded_worker_request =
@@ -747,7 +763,7 @@ async fn v2_residency_reload_preserves_inherited_environment_and_tools(
             .expect("expected a model request for the original worker")
     };
     let reloaded_tools = worker_tools(&reloaded_worker_request);
-    assert!(reloaded_tools.to_string().contains("### `exec_command`"));
+    assert!(reloaded_tools.to_string().contains("### `Bash`"));
     if let Some((shutdown, executor)) = deferred_executor {
         shutdown.send(()).expect("stop executor fixture");
         executor.await?;
@@ -776,8 +792,8 @@ async fn tree_shutdown_waits_for_children_without_affecting_other_roots() -> Res
         &server,
         FIRST_PROMPT,
         "first-call",
-        "spawn_agent",
-        json!({"message": FIRST_TASK, "task_name": "first", "fork_turns": "none"}),
+        AGENT_TOOL_NAME,
+        agent_args("first", FIRST_TASK),
     )
     .await;
     mount_completed_worker(&server, FIRST_TASK, "first-call").await;

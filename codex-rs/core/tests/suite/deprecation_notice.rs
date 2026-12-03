@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -189,27 +189,11 @@ unified_exec_zsh_fork = true
             (expected.summary, expected.details)
         );
     }
-    let shell = match core_test_support::test_target_os() {
-        core_test_support::TestTargetOs::Linux | core_test_support::TestTargetOs::MacOs => {
-            "/bin/sh"
-        }
-        core_test_support::TestTargetOs::Windows => "powershell",
-    };
-    let arguments = serde_json::json!({
-        "cmd": "echo migrated-shell",
-        "shell": shell,
-        "login": false,
-        "yield_time_ms": 10_000,
-    });
     let mock = responses::mount_sse_sequence(
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_function_call(
-                    "shell-migration",
-                    "exec_command",
-                    &arguments.to_string(),
-                ),
+                responses::ev_bash_call("shell-migration", "echo migrated-shell"),
                 responses::ev_completed("response-1"),
             ]),
             responses::sse(vec![responses::ev_completed("response-2")]),
@@ -221,12 +205,7 @@ unified_exec_zsh_fork = true
     let output = mock
         .function_call_output_text("shell-migration")
         .expect("shell tool output");
-    assert!(output.contains("Process exited with code 0\n"), "{output}");
-    assert_eq!(
-        output
-            .split_once("Output:\n")
-            .map(|(_, stdout)| stdout.trim()),
-        Some("migrated-shell")
-    );
+    // A command that exits with 0 answers with its output alone.
+    assert_eq!(output, "migrated-shell");
     Ok(())
 }

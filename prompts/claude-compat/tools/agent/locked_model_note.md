@@ -1,0 +1,1 @@
+This role's model is set to `{model}` and cannot be changed.

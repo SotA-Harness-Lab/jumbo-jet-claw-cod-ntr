@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Context;
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
@@ -137,9 +142,10 @@ async fn environment_settings_updates_use_the_requested_scope(
             }])
         );
     }
+    // `AskUserQuestion` numbers the questions it passes on.
     app.send_response(
         request_id,
-        json!({"answers": {"confirm_path": {"answers": ["Yes (Recommended)"]}}}),
+        json!({"answers": {"question_1": {"answers": ["Yes (Recommended)"]}}}),
     )
     .await?;
     let _: TurnCompletedNotification = app.read_notification("turn/completed").await?;
@@ -179,10 +185,9 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
                 responses::ev_response_created("response-1"),
                 responses::ev_function_call(
                     "pause-turn",
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({
                         "questions": [{
-                            "id": "continue",
                             "header": "Continue",
                             "question": "Continue after the settings update?",
                             "options": [{
@@ -240,7 +245,7 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
 
     let request = timeout(DEFAULT_TIMEOUT, app.read_stream_until_request_message()).await??;
     let ServerRequest::ToolRequestUserInput { request_id, params } = request else {
-        anyhow::bail!("expected request_user_input, received {request:?}");
+        anyhow::bail!("expected a question for the user, received {request:?}");
     };
     assert_eq!(params.thread_id, thread.id);
 
@@ -342,9 +347,10 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
         }
     }
 
+    // `AskUserQuestion` numbers the questions it passes on.
     app.send_response(
         request_id,
-        json!({"answers": {"continue": {"answers": ["Yes (Recommended)"]}}}),
+        json!({"answers": {"question_1": {"answers": ["Yes (Recommended)"]}}}),
     )
     .await?;
     timeout(
@@ -560,9 +566,9 @@ async fn live_reviewer_updates_route_approvals_without_changing_future_turns(
     let mut replies = vec![responses::sse(vec![
         responses::ev_function_call(
             "pause-turn",
-            "request_user_input",
+            "AskUserQuestion",
             &json!({"questions": [{
-                "id": "continue", "header": "Continue", "question": "Continue?",
+                "header": "Continue", "question": "Continue?",
                 "options": [
                     {"label": "Yes", "description": "Continue"},
                     {"label": "No", "description": "Stop"}
@@ -576,8 +582,8 @@ async fn live_reviewer_updates_route_approvals_without_changing_future_turns(
         replies.push(responses::sse(vec![
             responses::ev_function_call(
                 &format!("command-{index}"),
-                "exec_command",
-                r#"{"cmd":"echo reviewer-test","sandbox_permissions":"require_escalated","justification":"test approval routing"}"#,
+                "Bash",
+                r#"{"command":"echo reviewer-test","dangerouslyDisableSandbox":true,"description":"test approval routing"}"#,
             ),
             responses::ev_completed(&format!("command-response-{index}")),
         ]));
@@ -630,9 +636,10 @@ async fn live_reviewer_updates_route_approvals_without_changing_future_turns(
             status: TurnSettingsUpdateStatus::Applied,
         }
     );
+    // `AskUserQuestion` numbers the questions it passes on.
     app.send_response(
         request_id,
-        json!({"answers": {"continue": {"answers": ["Yes"]}}}),
+        json!({"answers": {"question_1": {"answers": ["Yes"]}}}),
     )
     .await?;
 

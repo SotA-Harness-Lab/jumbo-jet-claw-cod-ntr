@@ -19,21 +19,28 @@ Settings:
   tools (1; hash=f359ca6f02a419d6):
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=62ce39bf4b5d9e98):
-        - namespace/functions; hash=8f4955ac0f6263ad
-          - function/exec_command
+00:additional_tools/developer (3; hash=3b1564918c913d68):
+        - namespace/functions; hash=6ae83d80276863bb
+          - function/Bash
           - function/write_stdin
-          - function/list_mcp_resources
           - function/list_mcp_resource_templates
-          - function/read_mcp_resource
-          - function/request_user_input
-          - custom/apply_patch
-          - function/view_image
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=2327142bda177c50
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/ListMcpResourcesTool
+          - function/ReadMcpResourceTool
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
           - function/send_input
-          - function/spawn_agent
           - function/wait_agent
         - namespace/mcp__echo_service: Echo service instructions.; hash=a5144e5d70d01799
           - function/cwd
@@ -61,9 +68,9 @@ Settings:
     - mcp__echo_service
 
     The following tools are no longer available. Do not call them:
+    - functions.ListMcpResourcesTool
+    - functions.ReadMcpResourceTool
     - functions.list_mcp_resource_templates
-    - functions.list_mcp_resources
-    - functions.read_mcp_resource
 09:message/user:
     Continue after removing the echo service.
 -- request 5 (turn) --
@@ -72,11 +79,11 @@ Settings:
 -- request 6 (turn) --
 11:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-12:additional_tools/developer (2; hash=ba0bceb82aa883e0):
-        - namespace/functions; hash=88d1efdc7cb932a8
-          - function/list_mcp_resources
+12:additional_tools/developer (2; hash=43510ee1666316b7):
+        - namespace/functions; hash=de4d75999cba6e53
           - function/list_mcp_resource_templates
-          - function/read_mcp_resource
+          - function/ListMcpResourcesTool
+          - function/ReadMcpResourceTool
         - namespace/mcp__echo_service: Echo service instructions.; hash=a5144e5d70d01799
           - function/cwd
           - function/echo

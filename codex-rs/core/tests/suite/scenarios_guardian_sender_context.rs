@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Shared-store sender evidence reaches only the reviewer, including after compacted replay.
 
 use std::sync::Arc;
@@ -111,8 +116,8 @@ async fn cross_host_sender_context(history_mode: ThreadHistoryMode) -> Result<()
             sse(vec![
                 ev_function_call(
                     "inspect",
-                    "exec_command",
-                    r#"{"cmd":"exit 0","sandbox_permissions":"require_escalated"}"#,
+                    "Bash",
+                    r#"{"command":"exit 0","dangerouslyDisableSandbox":true}"#,
                 ),
                 ev_completed("action"),
             ]),

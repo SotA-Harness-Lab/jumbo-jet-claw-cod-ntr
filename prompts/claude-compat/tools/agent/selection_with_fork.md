@@ -1,0 +1,1 @@
+When using the {AGENT} tool, specify a subagent_type to select an agent: `"fork"` forks yourself (the fork inherits your full conversation context and always runs on your model — a `model` override is ignored); any other type — or omitting it — starts a fresh agent ({GENERAL_PURPOSE} by default).

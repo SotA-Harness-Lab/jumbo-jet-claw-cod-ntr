@@ -64,14 +64,11 @@ const DESCRIPTION: &str = codex_prompt_texts::text!("core/tools/handlers/monitor
 pub struct MonitorHandler {
     /// Starts the command, as `exec_command` would.
     exec: ExecCommandHandler,
-    /// Whether the Claude tool set is on, whose permission rules for `Bash` then decide
-    /// about the command first.
-    claude_tools: bool,
 }
 
 impl MonitorHandler {
-    pub(crate) fn new(exec: ExecCommandHandler, claude_tools: bool) -> Self {
-        Self { exec, claude_tools }
+    pub(crate) fn new(exec: ExecCommandHandler) -> Self {
+        Self { exec }
     }
 }
 
@@ -173,18 +170,13 @@ impl MonitorHandler {
                 .unwrap_or(DEFAULT_TIMEOUT_MS)
                 .clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS),
         );
-        let _permission = if self.claude_tools {
-            Some(
-                crate::tools::claude::check_permission(
-                    &invocation,
-                    codex_claude_compat::tools::BASH,
-                    crate::tools::claude::PermissionInput::Command(&args.command),
-                )
-                .await?,
-            )
-        } else {
-            None
-        };
+        // The permission rules for `Bash` decide about the command first.
+        let _permission = crate::tools::claude::check_permission(
+            &invocation,
+            codex_claude_compat::tools::BASH,
+            crate::tools::claude::PermissionInput::Command(&args.command),
+        )
+        .await?;
 
         let payload = ToolPayload::Function {
             arguments: json!({

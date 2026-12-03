@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Replay is OpenAI-only; stored ciphertext survives opt-out and provider changes.
 
 use anyhow::Result;
@@ -35,8 +40,13 @@ async fn output_token_replay_respects_provider_and_preserves_history(
     commentary["item"]["encrypted_content"] = json!("encrypted-commentary");
     let mut call = ev_function_call(
         "plan-call",
-        "update_plan",
-        &json!({"plan": [{"step": "Check the result", "status": "completed"}]}).to_string(),
+        "TodoWrite",
+        &json!({"todos": [{
+            "content": "Check the result",
+            "status": "completed",
+            "activeForm": "Checking the result",
+        }]})
+        .to_string(),
     );
     call["item"]["encrypted_content"] = json!("encrypted-call");
     call["item"]["status"] = json!("completed");

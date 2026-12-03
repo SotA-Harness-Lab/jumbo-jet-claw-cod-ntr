@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -8,6 +13,30 @@ use crate::catalog::SkillPackageId;
 use crate::catalog::SkillResourceId;
 
 fn detect_executor_skill(command: &str, environments: &[&str]) -> Option<SkillInvocation> {
+    let (turn_store, step_store) = executor_skill_stores(environments);
+    detect_implicit_skill_invocation(
+        &turn_store,
+        &step_store,
+        "executor-a",
+        command,
+        &PathUri::parse("file:///skills").expect("valid workdir URI"),
+        /*native_workdir*/ None,
+    )
+}
+
+fn detect_executor_skill_read(path: &str, environments: &[&str]) -> Option<SkillInvocation> {
+    let (turn_store, step_store) = executor_skill_stores(environments);
+    detect_implicit_skill_read(
+        &turn_store,
+        &step_store,
+        "executor-a",
+        &PathUri::parse(path).expect("valid file URI"),
+        /*native_path*/ None,
+    )
+}
+
+/// The turn and step stores of a turn whose `environments` each have the skill `demo`.
+fn executor_skill_stores(environments: &[&str]) -> (ExtensionData, ExtensionData) {
     let skill_path = PathUri::parse("file:///skills/demo/SKILL.md").expect("valid skill URI");
     let catalog = SkillCatalog {
         is_partial: false,
@@ -53,15 +82,7 @@ fn detect_executor_skill(command: &str, environments: &[&str]) -> Option<SkillIn
             shadow_selection_enabled: false,
         },
     });
-
-    detect_implicit_skill_invocation(
-        &turn_store,
-        &step_store,
-        "executor-a",
-        command,
-        &PathUri::parse("file:///skills").expect("valid workdir URI"),
-        /*native_workdir*/ None,
-    )
+    (turn_store, step_store)
 }
 
 #[test]
@@ -97,4 +118,21 @@ fn ignores_matching_paths_from_other_environments() {
 #[test]
 fn ignores_commands_without_skill_access() {
     assert!(detect_executor_skill("echo hello", &["executor-a"]).is_none());
+}
+
+#[test]
+fn a_file_tool_reading_an_executor_skill_document_invokes_the_skill() {
+    let invocation = detect_executor_skill_read("file:///skills/demo/SKILL.md", &["executor-a"])
+        .expect("reading the document should identify the executor skill");
+
+    assert_eq!(invocation.skill_name, "executor-a-skill");
+    assert!(matches!(
+        invocation.location,
+        SkillInvocationLocation::Resource { id, .. }
+            if id == "skill://executor-a/demo/SKILL.md"
+    ));
+    assert!(
+        detect_executor_skill_read("file:///skills/demo/scripts/run.py", &["executor-a"]).is_none()
+    );
+    assert!(detect_executor_skill_read("file:///skills/demo/SKILL.md", &["executor-b"]).is_none());
 }

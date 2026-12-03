@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Host loss must reach the model without replaying completed external effects.
 
 use super::*;
@@ -12,7 +17,7 @@ struct PauseCompletedCommand {
 impl ToolLifecycleContributor for PauseCompletedCommand {
     fn on_tool_finish<'a>(&'a self, input: ToolFinishInput<'a>) -> ToolLifecycleFuture<'a> {
         Box::pin(async move {
-            if input.tool_name.name != "exec_command"
+            if input.tool_name.name != "Bash"
                 || !matches!(input.source, ToolCallSource::CodeMode { .. })
             {
                 return;
@@ -61,12 +66,12 @@ async fn grpc_host_loss_reports_reset_without_replaying_side_effects() -> Result
     let interrupted = format!(
         r#"// @exec: {{"yield_time_ms": 60000}}
 store("before-crash", true);
-await tools.exec_command({{ cmd: {append:?} }});
+await tools.Bash({{ command: {append:?} }});
 text("unexpected success");"#,
     );
     let fresh = format!(
-        r#"const result = await tools.exec_command({{ cmd: {read:?} }});
-text(JSON.stringify({{ previous: load("before-crash") ?? null, output: result.output }}));"#,
+        r#"const result = await tools.Bash({{ command: {read:?} }});
+text(JSON.stringify({{ previous: load("before-crash") ?? null, output: result.stdout }}));"#,
     );
     let mut requests = Vec::new();
     for (call_id, source) in [

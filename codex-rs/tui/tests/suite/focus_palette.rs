@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: renamed the program; test through Claude Code's tool set
 
 use std::fs::File;
 use std::io::Read;
@@ -88,14 +88,16 @@ async fn interactive_startup_honors_codex_home_symlink_opt_out() -> Result<()> {
         &server,
         body_string_contains(r#"\"thread_source\":\"user\""#),
         responses::sse(vec![
-            responses::ev_exec_command_call_with_args(
+            responses::ev_bash_call(
                 "write",
-                &serde_json::json!({
-                    "cmd": "printf ready > ready.txt",
-                    "workdir": visualizations,
-                    "shell": "/bin/sh",
-                    "login": false,
-                }),
+                &format!(
+                    "printf ready > '{}'",
+                    visualizations
+                        .join("ready.txt")
+                        .display()
+                        .to_string()
+                        .replace('\'', "'\\''")
+                ),
             ),
             responses::ev_completed("startup"),
         ]),
@@ -148,10 +150,8 @@ async fn interactive_startup_honors_codex_home_symlink_opt_out() -> Result<()> {
             let tool_output = completion_mock
                 .function_call_output_text("write")
                 .context("missing symlink write tool output")?;
-            ensure!(
-                tool_output.contains("Process exited with code 0"),
-                "{tool_output}"
-            );
+            // A command that fails starts its result with `Exit code <N>`.
+            ensure!(!tool_output.starts_with("Exit code"), "{tool_output}");
             assert_eq!(std::fs::read(target.path().join("ready.txt"))?, b"ready");
             return Ok(());
         }

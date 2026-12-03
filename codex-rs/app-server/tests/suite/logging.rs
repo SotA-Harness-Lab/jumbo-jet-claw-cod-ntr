@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Context;
 use anyhow::Result;
 use app_test_support::ChatGptIdTokenClaims;
@@ -840,7 +845,7 @@ async fn app_server_emits_structured_tool_call_timing_event() -> Result<()> {
                 "event.name": "codex.tool_call",
                 "conversation.id": thread.id,
                 "turn_id": turn.id,
-                "tool_name": "exec_command",
+                "tool_name": "Bash",
                 "call_id": "exec-call-1",
                 "tool_source": "direct",
                 "execution_started": true,

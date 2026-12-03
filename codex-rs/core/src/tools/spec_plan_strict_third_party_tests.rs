@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Strict Code Mode Only: deferral, mode overrides, and hidden/denied tools.
 use super::*;
 use crate::tools::registry::ToolRegistry;
@@ -60,7 +65,7 @@ async fn strict_defers_third_party_tools_despite_caller_settings_and_logs_overri
                     // A collision must not make the built-in tool third-party.
                     dynamic_tool(
                         /*namespace*/ None,
-                        "update_plan",
+                        "TodoWrite",
                         /*defer_loading*/ false,
                     ),
                 ],
@@ -76,7 +81,7 @@ async fn strict_defers_third_party_tools_despite_caller_settings_and_logs_overri
             "excluded_client",
             "client_echo",
         ]);
-        assert_eq!(plan.exposure("update_plan"), ToolExposure::Direct);
+        assert_eq!(plan.exposure("TodoWrite"), ToolExposure::Direct);
         let ToolSpec::Freeform(exec) = plan.visible_spec("exec") else {
             panic!("expected exec");
         };

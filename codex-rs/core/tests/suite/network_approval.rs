@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Context;
 use anyhow::Result;
 use codex_config::test_support::CloudConfigBundleFixture;
@@ -8,8 +13,6 @@ use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::config::Constrained;
 use codex_core::config::NetworkProxySpec;
-use codex_core::shell::ShellType;
-use codex_core::shell::get_shell;
 use codex_core::windows_sandbox::WindowsSandboxLevelExt;
 use codex_exec_server::LOCAL_ENVIRONMENT_ID;
 use codex_exec_server::REMOTE_ENVIRONMENT_ID;
@@ -70,9 +73,11 @@ use codex_protocol::user_input::UserInput;
 use codex_thread_store::LoadThreadHistoryParams;
 use core_test_support::PathBufExt;
 use core_test_support::PathExt;
+use core_test_support::format_with_current_shell;
 use core_test_support::managed_network_requirements_loader;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
@@ -145,14 +150,12 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
     assert!(test.session_configured.network_proxy.is_some());
     let first_call_id = "guardian-network-approved";
     let second_call_id = "guardian-network-denied";
-    let first_command = network_fetch_args(LOCAL_ENVIRONMENT_ID)["cmd"]
+    let first_command = network_fetch_args(LOCAL_ENVIRONMENT_ID)["command"]
         .as_str()
         .context("expected network command")?
         .to_string();
     let second_command = first_command.clone();
-    let expected_command = get_shell(ShellType::Sh)
-        .context("expected local sh")?
-        .derive_exec_args(&first_command, /*use_login_shell*/ false);
+    let expected_command = format_with_current_shell(&first_command);
     let denial = "The destination is outside the approved test boundary.";
     let mut actions = Vec::new();
     let mut outputs = Vec::new();
@@ -175,7 +178,7 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
             sse(vec![
                 ev_function_call(
                     call_id,
-                    "exec_command",
+                    "Bash",
                     &serde_json::to_string(&network_fetch_args(LOCAL_ENVIRONMENT_ID))?,
                 ),
                 ev_completed(&format!("{call_id}-start")),
@@ -201,8 +204,8 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
         )
         .await;
 
-        // Process startup can outlast exec_command's first yield. Follow the returned
-        // session until its final output instead of consuming Guardian's next response.
+        // Process startup can outlast the time the Bash call watches its command. Follow the
+        // returned session until its final output instead of consuming Guardian's next response.
         let (output_tx, output_rx) = std::sync::mpsc::channel();
         let parent = wiremock::Mock::given(wiremock::matchers::method("POST"))
             .and(wiremock::matchers::path("/v1/responses"))
@@ -222,15 +225,12 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
                     .and_then(|item| item["output"].as_str())
                     .expect("network command or poll output");
                 let response_id = format!("{call_id}-{}", input.len());
-                let event = if let Some(session_id) = output
-                    .lines()
-                    .find_map(|line| line.strip_prefix("Process running with session ID "))
-                {
+                let event = if let Some(session_id) = running_session_id(output) {
                     ev_function_call(
                         &response_id,
                         "write_stdin",
                         &json!({
-                            "session_id": session_id.parse::<i32>().expect("session id"),
+                            "session_id": session_id,
                             "chars": "",
                             "yield_time_ms": 1_000,
                         })
@@ -279,7 +279,7 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
                 "command": expected_command,
                 "cwd": test.config.cwd,
                 "sandboxPermissions": "use_default",
-                "toolName": "exec_command",
+                "toolName": "Bash",
                 "tty": false,
             },
         })
@@ -374,27 +374,32 @@ async fn strict_auto_review_routes_network_approval_to_guardian_when_user_review
                 ),
                 Some(output) if output["call_id"] == permission_call_id => ev_function_call(
                     network_call_id,
-                    "exec_command",
+                    "Bash",
                     &network_fetch_args(LOCAL_ENVIRONMENT_ID).to_string(),
                 ),
                 Some(output) => {
                     let output = output["output"].as_str().expect("process output");
-                    if let Some(session_id) = output
-                        .lines()
-                        .find_map(|line| line.strip_prefix("Process running with session ID "))
-                    {
+                    if let Some(session_id) = running_session_id(output) {
                         ev_function_call(
                             &response_id,
                             "write_stdin",
                             &json!({
-                                "session_id": session_id.parse::<i32>().expect("session id"),
+                                "session_id": session_id,
                                 "chars": "",
                                 "yield_time_ms": 1_000,
                             })
                             .to_string(),
                         )
                     } else {
-                        assert!(output.contains("Process exited with code"), "{output}");
+                        // The command has ended: `write_stdin` says so in its header, and a
+                        // Bash call that saw the end gives the exit code of a failure or the
+                        // output alone.
+                        assert!(
+                            output.contains("Process exited with code")
+                                || output.starts_with("Exit code")
+                                || output.contains("OK:"),
+                            "{output}"
+                        );
                         ev_assistant_message("strict-parent-complete", "reviewed")
                     }
                 }
@@ -486,7 +491,7 @@ async fn cancelled_guardian_network_review_fails_closed_without_rewriting_turn_s
             ev_response_created("resp-guardian-cancel-parent"),
             ev_function_call(
                 call_id,
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&network_fetch_args(LOCAL_ENVIRONMENT_ID))?,
             ),
             ev_completed("resp-guardian-cancel-parent"),
@@ -597,7 +602,7 @@ PY"#
             !is_guardian_request(request) && !request_body_contains(request, call_id)
         },
         sse(vec![
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_function_call(call_id, "Bash", &serde_json::to_string(&args)?),
             ev_completed("parent-start"),
         ]),
     )
@@ -722,7 +727,7 @@ async fn timed_out_guardian_network_review_uses_timeout_outcome_without_user_fal
             ev_response_created("resp-guardian-timeout-parent"),
             ev_function_call(
                 call_id,
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&network_fetch_args(LOCAL_ENVIRONMENT_ID))?,
             ),
             ev_completed("resp-guardian-timeout-parent"),
@@ -745,7 +750,7 @@ async fn timed_out_guardian_network_review_uses_timeout_outcome_without_user_fal
         |request: &wiremock::Request| {
             !is_guardian_request(request)
                 && request_body_contains(request, call_id)
-                && request_body_contains(request, "Process running with session ID 1000")
+                && request_body_contains(request, "Command running in background with ID: 1000")
         },
         sse(vec![
             ev_response_created("resp-guardian-timeout-parent-followup"),
@@ -867,18 +872,12 @@ async fn background_network_approval_uses_current_review_settings_and_original_e
         "read _; {}; echo CROSS-TURN-NETWORK-COMPLETE; read _",
         remote_network_proxy_request_command("NETWORK-RESULT")
     );
-    let mut start_args = network_exec_args(&command);
+    let mut start_args = network_terminal_args(&command);
     start_args["environment_id"] = json!(LOCAL_ENVIRONMENT_ID);
-    start_args["tty"] = json!(true);
-    start_args["yield_time_ms"] = json!(250);
     let mut events = vec![
         sse(vec![
             ev_response_created("resp-cross-turn-network-start"),
-            ev_function_call(
-                start_call_id,
-                "exec_command",
-                &serde_json::to_string(&start_args)?,
-            ),
+            ev_function_call(start_call_id, "Bash", &serde_json::to_string(&start_args)?),
             ev_completed("resp-cross-turn-network-start"),
         ]),
         sse(vec![
@@ -924,8 +923,8 @@ async fn background_network_approval_uses_current_review_settings_and_original_e
             ev_response_created("resp-network-guardian-environment"),
             ev_function_call(
                 "guardian-pwd",
-                "exec_command",
-                &network_exec_args("pwd").to_string(),
+                "Bash",
+                &network_wait_args("pwd").to_string(),
             ),
             ev_completed("resp-network-guardian-environment"),
         ]),
@@ -1066,14 +1065,12 @@ async fn background_network_approval_uses_current_review_settings_and_original_e
     let actions = guardian_network_actions(&responses)?;
     assert_eq!(actions.len(), 2);
     assert_eq!(actions[0], actions[1]);
-    let original_command = get_shell(ShellType::Sh)
-        .context("expected local sh")?
-        .derive_exec_args(&command, /*use_login_shell*/ false);
+    let original_command = format_with_current_shell(&command);
     assert_eq!(
         actions[0]["trigger"],
         json!({
             "callId": start_call_id,
-            "toolName": "exec_command",
+            "toolName": "Bash",
             "command": original_command,
             "cwd": test.config.cwd,
             "sandboxPermissions": "use_default",
@@ -1297,7 +1294,7 @@ async fn user_network_approval_once_session_and_denial_semantics(
             ev_response_created("resp-user-network-abort"),
             ev_function_call(
                 "user-network-abort",
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&network_probe_args(
                     &socks_command,
                     &environment.environment_id,
@@ -1388,14 +1385,12 @@ for thread in threads:
 threading.Event().wait()
 PY"#
     );
-    let mut args = network_exec_args(&command);
-    args["yield_time_ms"] = json!(250);
-    args["tty"] = json!(true);
+    let args = network_terminal_args(&command);
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
-                ev_function_call(call_id, "exec_command", &args.to_string()),
+                ev_function_call(call_id, "Bash", &args.to_string()),
                 ev_completed("network-start"),
             ]),
             sse(vec![
@@ -1987,12 +1982,12 @@ async fn ambiguous_unattributed_network_request_is_not_assigned_to_active_calls(
             ev_response_created("resp-ambiguous-network"),
             ev_function_call(
                 "ambiguous-network-first",
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&network_exec_args(&wait_command(&first_marker)))?,
             ),
             ev_function_call(
                 "ambiguous-network-second",
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&network_exec_args(&wait_command(&second_marker)))?,
             ),
             ev_completed("resp-ambiguous-network"),
@@ -2179,10 +2174,8 @@ async fn guardian_receives_exact_triggers_for_concurrent_network_requests() -> R
     };
     let first_command = network_command(&first_marker, &second_marker, "1.1.1.1");
     let second_command = network_command(&second_marker, &first_marker, "8.8.8.8");
-    let mut first_args = network_exec_args(&first_command);
-    first_args["yield_time_ms"] = json!(10_000);
-    let mut second_args = network_exec_args(&second_command);
-    second_args["yield_time_ms"] = json!(10_000);
+    let first_args = network_wait_args(&first_command);
+    let second_args = network_wait_args(&second_command);
     let first_denial = "first concurrent network request denied";
     let second_denial = "second concurrent network request denied";
     mount_sse_once_match(
@@ -2196,12 +2189,12 @@ async fn guardian_receives_exact_triggers_for_concurrent_network_requests() -> R
             ev_response_created("resp-network-concurrent"),
             ev_function_call(
                 "exec-network-first",
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&first_args)?,
             ),
             ev_function_call(
                 "exec-network-second",
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&second_args)?,
             ),
             ev_completed("resp-network-concurrent"),
@@ -2332,7 +2325,7 @@ async fn guardian_receives_exact_trigger_for_single_network_request() -> Result<
             ev_response_created("resp-network-single"),
             ev_function_call(
                 call_id,
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&network_exec_args(&command))?,
             ),
             ev_completed("resp-network-single"),
@@ -2370,15 +2363,12 @@ async fn guardian_receives_exact_trigger_for_single_network_request() -> Result<
                 .and_then(|item| item["output"].as_str())
                 .expect("network command or poll output");
             let response_id = format!("{call_id}-{}", input.len());
-            let event = if let Some(session_id) = output
-                .lines()
-                .find_map(|line| line.strip_prefix("Process running with session ID "))
-            {
+            let event = if let Some(session_id) = running_session_id(output) {
                 ev_function_call(
                     &response_id,
                     "write_stdin",
                     &json!({
-                        "session_id": session_id.parse::<i32>().expect("session id"),
+                        "session_id": session_id,
                         "chars": "",
                         "yield_time_ms": 1_000,
                     })
@@ -2469,7 +2459,7 @@ async fn remote_guardian_network_decisions_are_scoped_to_each_request_and_enviro
                 ev_response_created("resp-remote-guardian-session-approval-parent"),
                 ev_function_call(
                     session_call_id,
-                    "exec_command",
+                    "Bash",
                     &serde_json::to_string(&network_exec_args(&session_command))?,
                 ),
                 ev_completed("resp-remote-guardian-session-approval-parent"),
@@ -2484,7 +2474,7 @@ async fn remote_guardian_network_decisions_are_scoped_to_each_request_and_enviro
             ev_response_created(&format!("resp-{call_id}-parent")),
             ev_function_call(
                 call_id,
-                "exec_command",
+                "Bash",
                 &serde_json::to_string(&network_exec_args(command))?,
             ),
             ev_completed(&format!("resp-{call_id}-parent")),
@@ -2510,7 +2500,7 @@ async fn remote_guardian_network_decisions_are_scoped_to_each_request_and_enviro
         ev_response_created("resp-remote-guardian-session-probe-parent"),
         ev_function_call(
             session_probe_call_id,
-            "exec_command",
+            "Bash",
             &serde_json::to_string(&network_exec_args(&session_probe_command))?,
         ),
         ev_completed("resp-remote-guardian-session-probe-parent"),
@@ -2575,7 +2565,15 @@ async fn remote_guardian_network_decisions_are_scoped_to_each_request_and_enviro
     .await
     .context("remote session approval should bypass another network prompt")?;
 
-    let local_shell = get_shell(ShellType::Sh).context("expected local sh")?;
+    // A command runs in its environment's own shell, as a login shell where the
+    // configuration allows one.
+    let remote_shell = test
+        .executor_environment()
+        .environment()
+        .info()
+        .await?
+        .shell
+        .path;
     let mut expected_actions = Vec::with_capacity(cases.len());
     for (call_id, command, environment, _, _) in &cases {
         let cwd = environment
@@ -2583,9 +2581,9 @@ async fn remote_guardian_network_decisions_are_scoped_to_each_request_and_enviro
             .to_abs_path()
             .with_context(|| format!("resolve the environment cwd for {call_id}"))?;
         let command = if environment.environment_id == LOCAL_ENVIRONMENT_ID {
-            local_shell.derive_exec_args(command, /*use_login_shell*/ false)
+            format_with_current_shell(command)
         } else {
-            vec!["/bin/sh".to_string(), "-c".to_string(), command.clone()]
+            vec![remote_shell.clone(), "-lc".to_string(), command.clone()]
         };
         expected_actions.push(json!({
             "host": NETWORK_TEST_HOST,
@@ -2599,7 +2597,7 @@ async fn remote_guardian_network_decisions_are_scoped_to_each_request_and_enviro
                 "command": command,
                 "cwd": cwd,
                 "sandboxPermissions": "use_default",
-                "toolName": "exec_command",
+                "toolName": "Bash",
                 "tty": false,
             },
         }));
@@ -2888,15 +2886,13 @@ PYTHON"#;
                 remote_network_proxy_request_command(&marker)
             };
             let mut args = network_exec_args(&command);
-            args.as_object_mut().unwrap().remove("shell");
             args["environment_id"] = json!(REMOTE_ENVIRONMENT_ID);
             if escalated {
-                args["sandbox_permissions"] = json!("require_escalated");
-                args["justification"] = json!("exercise approved full sandbox escalation");
+                args["dangerouslyDisableSandbox"] = json!(true);
+                args["description"] = json!("exercise approved full sandbox escalation");
             } else if suffix == "GRANTED_DENIED" {
-                args["sandbox_permissions"] = json!("with_additional_permissions");
                 args["additional_permissions"] = json!({"network": {"enabled": true}});
-                args["justification"] = json!("exercise attachment-scoped network access");
+                args["description"] = json!("exercise attachment-scoped network access");
             }
             let guardian = if suffix == "REVIEWED" {
                 Some(
@@ -3058,18 +3054,17 @@ async fn escalated_owner_network_terminal_requires_stdin_approval(
     let command = format!(
         "python3 -c \"import os; assert '{PROXY_ACTIVE_ENV_KEY}' not in os.environ; print('INPUT:' + input())\""
     );
-    let mut args = network_exec_args(&command);
+    let mut args = network_terminal_args(&command);
     args["environment_id"] = json!(REMOTE_ENVIRONMENT_ID);
-    args["tty"] = json!(true);
-    args["sandbox_permissions"] = json!("require_escalated");
-    args["justification"] = json!("exercise approved interactive escalation");
+    args["dangerouslyDisableSandbox"] = json!(true);
+    args["description"] = json!("exercise approved interactive escalation");
     let launch_call = "owner-terminal-launch";
     let stdin_call = "owner-terminal-stdin";
     let responses = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
-                ev_function_call(launch_call, "exec_command", &args.to_string()),
+                ev_function_call(launch_call, "Bash", &args.to_string()),
                 ev_completed("owner-terminal-started"),
             ]),
             sse(vec![
@@ -3284,10 +3279,22 @@ async fn agent_started_proxy_denies_brokered_provider_alias() -> Result<()> {
         .context("agent did not start its managed network proxy")?;
     let command = r#"printf 'BROKERED:%s\nACTIVE:%s\n' "$ALIAS_TEST_TOKEN" "$CODEX_NETWORK_PROXY_CREDENTIAL_BROKER_ACTIVE""#;
     let call_id = "exec-brokered-provider-alias";
-    let mut args = network_exec_args(command);
-    args["yield_time_ms"] = json!(30_000);
-    let responses =
-        mount_exec_network_turn(&server, "resp-brokered-provider-alias", call_id, args).await?;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-brokered-provider-alias-1"),
+                ev_bash_call(call_id, command),
+                ev_completed("resp-brokered-provider-alias-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-brokered-provider-alias-2"),
+                ev_assistant_message("resp-brokered-provider-alias-msg", "done"),
+                ev_completed("resp-brokered-provider-alias-2"),
+            ]),
+        ],
+    )
+    .await;
     test.submit_text_turn("read the brokered credential")
         .await?;
     let output = responses
@@ -3385,7 +3392,7 @@ async fn start_concurrent_network_requests(
             Duration::from_secs(60),
         );
         let args = network_probe_args(&command, &environment.environment_id);
-        calls.push(ev_function_call(id, "exec_command", &args.to_string()));
+        calls.push(ev_function_call(id, "Bash", &args.to_string()));
     }
     calls.push(ev_completed("network-requests"));
     let responses = mount_sse_sequence(
@@ -3507,7 +3514,7 @@ async fn mount_exec_network_turn(
     let responses = vec![
         sse(vec![
             ev_response_created(&format!("{response_prefix}-1")),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+            ev_function_call(call_id, "Bash", &serde_json::to_string(&args)?),
             ev_completed(&format!("{response_prefix}-1")),
         ]),
         sse(vec![
@@ -3528,18 +3535,44 @@ fn network_fetch_args(environment_id: &str) -> Value {
     args
 }
 
+/// `Bash` arguments for a command the call watches for a second: a command that has not
+/// ended by then is left running, and the result names the session `write_stdin` reads.
 fn network_exec_args(command: &str) -> Value {
     json!({
-        "shell": "/bin/sh",
-        "cmd": command,
-        "login": false,
-        "yield_time_ms": 1_000,
+        "command": command,
+        "run_in_background": true,
     })
 }
 
+/// `Bash` arguments for a command started in a terminal, which `write_stdin` types into.
+fn network_terminal_args(command: &str) -> Value {
+    json!({
+        "command": command,
+        "interactive": true,
+    })
+}
+
+/// `Bash` arguments for a command the call waits for until it ends.
+fn network_wait_args(command: &str) -> Value {
+    json!({ "command": command })
+}
+
 fn network_probe_args(command: &str, environment_id: &str) -> Value {
-    // Remote executors accept only their configured shell.
-    json!({ "cmd": command, "environment_id": environment_id, "login": false, "yield_time_ms": 10_000 })
+    json!({ "command": command, "environment_id": environment_id })
+}
+
+/// The session a tool result leaves running: `Bash` names it in its background notice,
+/// `write_stdin` in its header.
+fn running_session_id(output: &str) -> Option<i32> {
+    output.lines().find_map(|line| {
+        line.strip_prefix("Process running with session ID ")
+            .or_else(|| {
+                line.strip_prefix("Command running in background with ID: ")
+                    .and_then(|rest| rest.split_once('.'))
+                    .map(|(session_id, _)| session_id)
+            })
+            .map(|session_id| session_id.trim().parse::<i32>().expect("session id"))
+    })
 }
 
 fn assert_network_probe_allowed(responses: &ResponseMock, id: &str) {

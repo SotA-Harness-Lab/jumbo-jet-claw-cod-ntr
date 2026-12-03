@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Result;
 use app_test_support::ChatGptAuthFixture;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
-use app_test_support::create_apply_patch_sse_response;
 use app_test_support::create_command_execution_sse_response;
 use app_test_support::create_fake_paginated_rollout;
 use app_test_support::create_fake_rollout;
@@ -6136,14 +6135,14 @@ async fn thread_resume_replays_pending_file_change_request_approval() -> Result<
     let workspace = tmp.path().join("workspace");
     std::fs::create_dir(&workspace)?;
 
-    let patch = r#"*** Begin Patch
-*** Add File: README.md
-+new line
-*** End Patch
-"#;
+    let readme_path = workspace.join("README.md");
     let responses = vec![
         create_final_assistant_message_sse_response("seeded")?,
-        create_apply_patch_sse_response(patch, "patch-call")?,
+        responses::sse(vec![
+            responses::ev_response_created("resp-1"),
+            responses::ev_write_call("patch-call", &readme_path.to_string_lossy(), "new line\n"),
+            responses::ev_completed("resp-1"),
+        ]),
         create_final_assistant_message_sse_response("done")?,
     ];
     let server = create_mock_responses_server_sequence_unchecked(responses).await;

@@ -1,0 +1,1 @@
+Name for the spawned agent. Makes it addressable by that name, as the `target` of the other agent tools, in place of a name derived from the description. Use lowercase letters, digits, and underscores.

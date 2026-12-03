@@ -6,7 +6,7 @@ in `~/.codex/ccn-config.toml` (see [Configuration](./config.md#the-forks-own-fil
 
 ## Commands that outlast their timeout
 
-With the Claude tool set on, a `Bash` command that was not started with `run_in_background`
+A `Bash` command that was not started with `run_in_background`
 used to be stopped at its timeout (2 minutes, or the `timeout` the model gave, at most 10),
 and whatever it had built or downloaded by then was lost. Now it keeps running:
 
@@ -24,8 +24,6 @@ This needs Codex's unified exec, which keeps processes running; without it, and 
 `background_on_timeout = false`, commands are stopped at their timeout as before, and the
 model is told `Command timed out after ...` (it used to read `Exit code 124`).
 
-Codex's own `exec_command` never stopped a command at a time limit and is unchanged.
-
 ## Long command output kept in a file
 
 When a command's output is longer than the model is shown, the model sees its head and its
@@ -37,7 +35,7 @@ is written to a file and the last line of what the model reads names it:
 for the part you need instead of running the command again]
 ```
 
-- This holds for `exec_command`, `write_stdin` and the Claude tool set's `Bash`.
+- This holds for `Bash` and `write_stdin`.
 - The files are in the system's temporary directory, in a directory of the session that only
   the user can read. A session's directory is removed once nothing was written to it for a
   week, the next time any session keeps an output.
@@ -60,8 +58,8 @@ A session that has nothing to do goes on by itself when work it left in the back
 the model is told, and a new turn starts without the user typing anything. Before, the model
 only learned of it at the user's next message, or by polling.
 
-- **Background commands.** When a command started with `exec_command` (the `Bash` tool with
-  `run_in_background` in the Claude tool set) ends after the call that started it has returned,
+- **Background commands.** When a command started by `Bash` with `run_in_background` ends
+  after the call that started it has returned,
   the model receives a `<background_command_notification>` with the command, its
   `session_id` and its exit code. Output it has not read yet is still returned by
   `write_stdin` with that id. No notice is sent when a tool call already reported the exit: the
@@ -89,8 +87,8 @@ no notice for commands, and an agent's notice waits for the next turn.
 
 ## Monitor and scheduled prompts
 
-Four tools let the model be called back in place of polling. They are offered whether or not
-the Claude tool set is on, under the names and with the parameters Claude Code's tools have.
+Four tools let the model be called back in place of polling. They have the names and the
+parameters of Claude Code's tools.
 
 ### `Monitor`
 
@@ -99,8 +97,8 @@ the Claude tool set is on, under the names and with the parameters Claude Code's
 between 1000 and 1800000) and, an addition of this project, `pattern`, a regular expression
 that only lines to deliver match.
 
-- The command is started as a background command is: same approvals, same sandbox, with the
-  Claude tool set on the `Bash` permission rules first. It keeps its `session_id`, so
+- The command is started as a background command is: same approvals, same sandbox, with
+  the `Bash` permission rules checked first. It keeps its `session_id`, so
   `write_stdin` still reads all its output and Ctrl-C stops it.
 - Lines arrive in `<monitor_event>` messages: those written within 200 ms of each other in
   one, and at most one event every 2 seconds. An event carries up to 40 lines of up to 2000

@@ -6,18 +6,26 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (3; hash=3fa476bacaa38bde):
-        - namespace/functions; hash=c39a9fd756ad9f5b
-          - function/exec_command
+00:additional_tools/developer (3; hash=54e04f5137ffcc29):
+        - namespace/functions; hash=0652eb5e2e61a437
+          - function/Bash
           - function/write_stdin
-          - function/request_user_input
           - function/request_user_input_async
-          - custom/apply_patch
-          - function/view_image
+          - function/Read
+          - function/Write
+          - function/Edit
+          - function/NotebookEdit
+          - function/Glob
+          - function/Grep
+          - function/WebFetch
+          - function/TodoWrite
+          - function/AskUserQuestion
+          - function/Agent
+          - function/Skill
         - namespace/clock: Tools for reading and waiting on time.; hash=a80435c7a3a3943f
           - function/curr_time
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=5c5c29d91fa33d4a
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=7936a5eea3caaaa1
           - function/create_channel
           - function/followup_task
           - function/get_channels
@@ -29,7 +37,6 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
           - function/read_thread
           - function/search_posts
           - function/send_message
-          - function/spawn_agent
           - function/subscribe
           - function/unsubscribe
           - function/wait_agent

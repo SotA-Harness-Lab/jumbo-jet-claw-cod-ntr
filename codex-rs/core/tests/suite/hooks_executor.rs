@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program;
+// test through Claude Code's tool set
 
 use anyhow::Context;
 use anyhow::Result;
@@ -181,7 +182,7 @@ async fn mcp_resource_hooks_follow_server_ownership(
     let (mut selections, _executor) = environments_with_pre_tool_use_hook(
         &test,
         hook_environment,
-        "^(read|list)_mcp_resource",
+        "^(ReadMcpResourceTool|ListMcpResourcesTool|list_mcp_resource_templates)$",
         json!({"permissionDecision": "deny", "permissionDecisionReason": denied}),
     )
     .await?;
@@ -190,13 +191,13 @@ async fn mcp_resource_hooks_follow_server_ownership(
     let read = json!({"server": "docs", "uri": "memo://codex/example-note"});
     let list = json!({"server": " docs "});
     let calls = [
-        ("read", "read_mcp_resource", read, expected),
-        ("list", "list_mcp_resources", list.clone(), expected),
+        ("read", "ReadMcpResourceTool", read, expected),
+        ("list", "ListMcpResourcesTool", list.clone(), expected),
         ("templates", "list_mcp_resource_templates", list, expected),
-        ("list-all", "list_mcp_resources", json!({}), denied),
+        ("list-all", "ListMcpResourcesTool", json!({}), denied),
         (
             "unknown",
-            "list_mcp_resources",
+            "ListMcpResourcesTool",
             json!({"server": "missing"}),
             "unknown MCP server 'missing'",
         ),
@@ -316,7 +317,8 @@ async fn mcp_hooks_preserve_ownership_with_same_named_servers() -> Result<()> {
             &[],
         );
         let mut config = environment_config_for_selection(&test.config, &selection);
-        let mut updated_input = json!({"uri": "memo://rewritten"});
+        // A rewrite is the tool's whole input; the environment may be left to the call's own.
+        let mut updated_input = json!({"server": "docs", "uri": "memo://rewritten"});
         if id == "env-a" {
             updated_input["environment_id"] = json!("env-b");
         }
@@ -332,7 +334,7 @@ async fn mcp_hooks_preserve_ownership_with_same_named_servers() -> Result<()> {
             format!("printf '%s' '{output}'")
         };
         let mut hooks = json!({"PreToolUse": [{
-            "matcher": "^read_mcp_resource$",
+            "matcher": "^ReadMcpResourceTool$",
             "hooks": [{"type": "command", "command": command}]
         }]});
         if id == "env-b" {
@@ -351,7 +353,7 @@ async fn mcp_hooks_preserve_ownership_with_same_named_servers() -> Result<()> {
     for id in ["env-a", "env-b"] {
         events.push(ev_function_call(
             id,
-            "read_mcp_resource",
+            "ReadMcpResourceTool",
             &json!({"server": "docs", "environment_id": id, "uri": "memo://original"}).to_string(),
         ));
     }
@@ -374,10 +376,10 @@ async fn mcp_hooks_preserve_ownership_with_same_named_servers() -> Result<()> {
     let rewritten = responses
         .function_call_output_text("env-b")
         .context("expected rewritten resource result")?;
+    // Claude Code's result: the contents alone.
     assert_eq!(
         serde_json::from_str::<Value>(&rewritten)?,
         json!({
-            "server": "docs", "environment_id": "env-b", "uri": "memo://rewritten",
             "contents": [{"uri": "memo://rewritten", "text": "Note from env-b"}]
         })
     );
@@ -746,13 +748,13 @@ async fn pre_tool_use_hook_runs_only_on_the_executor_that_owns_the_command(
     // Target the second executor, so always running the primary's hook also fails.
     let call_id = "command-in-owner";
     let command = "echo ran > command-ran";
-    let args = json!({ "environment_id": "owner", "cmd": command });
+    let args = json!({ "environment_id": "owner", "command": command });
     let responses = mount_response_sequence(
         &server,
         vec![
             sse_response(sse(vec![
                 ev_response_created("first"),
-                ev_function_call(call_id, "exec_command", &args.to_string()),
+                ev_function_call(call_id, "Bash", &args.to_string()),
                 ev_completed("first"),
             ])),
             completed_turn_response("second"),
@@ -1040,8 +1042,8 @@ async fn executor_stop_hook_uses_plugin_policy_refreshed_during_turn() -> Result
             sse_response(sse(vec![
                 ev_function_call(
                     "pause",
-                    "request_user_input",
-                    r#"{"questions":[{"id":"continue","header":"Continue","question":"Continue?","options":[{"label":"Yes","description":"Finish."},{"label":"No","description":"Stop."}]}]}"#,
+                    "AskUserQuestion",
+                    r#"{"questions":[{"question":"Continue?","header":"Continue","options":[{"label":"Yes","description":"Finish."},{"label":"No","description":"Stop."}],"multiSelect":false}]}"#,
                 ),
                 ev_completed("paused-step"),
             ])),
@@ -1081,8 +1083,9 @@ async fn executor_stop_hook_uses_plugin_policy_refreshed_during_turn() -> Result
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers the questions it hands to the question panel.
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes".to_string()],
                     },

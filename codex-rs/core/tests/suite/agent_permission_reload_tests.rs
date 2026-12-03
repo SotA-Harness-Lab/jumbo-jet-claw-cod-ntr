@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! An unloaded worker retains its own permissions when a sibling wakes it.
 
 use super::*;
@@ -172,8 +177,8 @@ extends = "startup"
             &server,
             prompt,
             call_id,
-            "spawn_agent",
-            json!({"task_name": name, "message": task, "fork_turns": "none"}),
+            AGENT_TOOL_NAME,
+            agent_args(name, task),
         )
         .await;
         mount_completed_worker(&server, task, call_id).await;
@@ -261,7 +266,8 @@ extends = "startup"
             prompt,
             call_id,
             "followup_task",
-            json!({"target": "/root/worker", "message": message}),
+            // The agent described as "worker" by the call "spawn-worker".
+            json!({"target": "/root/worker_worker", "message": message}),
         )
         .await;
         mount_completed_worker(&server, message, call_id).await;

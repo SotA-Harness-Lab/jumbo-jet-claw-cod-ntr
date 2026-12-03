@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -61,29 +61,12 @@ const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 async fn standalone_web_search_round_trips_output() -> Result<()> {
-    assert_standalone_web_search_round_trips_output(
-        WebSearchProvider::ChatGpt,
-        /*literature_search*/ false,
-    )
-    .await
+    assert_standalone_web_search_round_trips_output(WebSearchProvider::ChatGpt).await
 }
 
 #[tokio::test]
 async fn standalone_web_search_round_trips_output_for_custom_provider() -> Result<()> {
-    assert_standalone_web_search_round_trips_output(
-        WebSearchProvider::CustomResponses,
-        /*literature_search*/ false,
-    )
-    .await
-}
-
-#[tokio::test]
-async fn standalone_literature_search_round_trips_for_an_opted_in_turn_model() -> Result<()> {
-    assert_standalone_web_search_round_trips_output(
-        WebSearchProvider::ChatGpt,
-        /*literature_search*/ true,
-    )
-    .await
+    assert_standalone_web_search_round_trips_output(WebSearchProvider::CustomResponses).await
 }
 
 #[derive(Clone, Copy)]
@@ -99,12 +82,7 @@ async fn standalone_web_search_uses_new_permissions_only_on_the_next_turn() -> R
     mount_search_response(&server, search_path, /*expected_calls*/ 3).await;
     let search = |id| {
         responses::sse(vec![
-            responses::ev_function_call_with_namespace(
-                id,
-                "web",
-                "run",
-                r#"{"search_query":[{"q":"weather"}]}"#,
-            ),
+            responses::ev_function_call(id, WEB_SEARCH_TOOL, r#"{"query":"weather"}"#),
             responses::ev_completed(id),
         ])
     };
@@ -115,10 +93,10 @@ async fn standalone_web_search_uses_new_permissions_only_on_the_next_turn() -> R
             responses::sse(vec![
                 responses::ev_function_call(
                     "pause",
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({
                         "questions": [{
-                            "id": "continue", "header": "Continue", "question": "Search again?",
+                            "header": "Continue", "question": "Search again?",
                             "options": [
                                 {"label": "Yes", "description": "Search again"},
                                 {"label": "No", "description": "Finish"}
@@ -198,9 +176,10 @@ async fn standalone_web_search_uses_new_permissions_only_on_the_next_turn() -> R
         ),
     )
     .await??;
+    // `AskUserQuestion` numbers the questions it passes on.
     app.send_response(
         request_id,
-        json!({"answers":{"continue":{"answers":["Yes"]}}}),
+        json!({"answers":{"question_1":{"answers":["Yes"]}}}),
     )
     .await?;
     timeout(
@@ -231,22 +210,12 @@ async fn standalone_web_search_uses_new_permissions_only_on_the_next_turn() -> R
 
 async fn assert_standalone_web_search_round_trips_output(
     provider: WebSearchProvider,
-    literature_search: bool,
 ) -> Result<()> {
-    let call_id = "web-run-1";
-    let (model, query, commands) = if literature_search {
-        (
-            "paper-model",
-            "plasma biomarkers",
-            json!({"literature_search_query": [{"q": "plasma biomarkers", "recency": 30, "domains": ["pubmed.ncbi.nlm.nih.gov"]}]}),
-        )
-    } else {
-        (
-            "mock-model",
-            "standalone web search",
-            json!({"search_query": [{"q": "standalone web search"}]}),
-        )
-    };
+    let call_id = "web-search-1";
+    let model = "mock-model";
+    let query = "standalone web search";
+    // The search commands `WebSearch` sends for the query.
+    let commands = json!({"search_query": [{"q": query}]});
     let expected_model_id = "model-id-from-search-context";
     let search_context = json!({
         "telemetry_attributes": {
@@ -271,11 +240,10 @@ async fn assert_standalone_web_search_round_trips_output(
         vec![
             responses::sse(vec![
                 responses::ev_response_created("resp-1"),
-                responses::ev_function_call_with_namespace(
+                responses::ev_function_call(
                     call_id,
-                    "web",
-                    "run",
-                    &commands.to_string(),
+                    WEB_SEARCH_TOOL,
+                    &json!({"query": query}).to_string(),
                 ),
                 responses::ev_completed("resp-1"),
             ]),
@@ -292,23 +260,6 @@ async fn assert_standalone_web_search_round_trips_output(
         .with_root_config(&format!("chatgpt_base_url = \"{}\"", server.uri()))
         .enable_feature(Feature::StandaloneWebSearch)
         .with_provider_config("supports_websockets = false");
-    let config = if literature_search {
-        let mut paper_model = model_info_from_slug(model);
-        paper_model.experimental_supported_tools = vec!["literature_search_query".to_string()];
-        let catalog_path = codex_home.path().join("models.json");
-        std::fs::write(
-            &catalog_path,
-            serde_json::to_vec(
-                &json!({"models": [model_info_from_slug("mock-model"), paper_model]}),
-            )?,
-        )?;
-        config.with_root_config(&format!(
-            "model_catalog_json = {}",
-            serde_json::to_string(&catalog_path)?
-        ))
-    } else {
-        config
-    };
     let config = match provider {
         WebSearchProvider::ChatGpt => config
             .with_model_provider("openai-custom")
@@ -363,7 +314,6 @@ async fn assert_standalone_web_search_round_trips_output(
         .send_turn_start_request(TurnStartParams {
             thread_id: thread_id.clone(),
             client_user_message_id: None,
-            model: literature_search.then(|| model.to_string()),
             input: vec![V2UserInput::Text {
                 text: "Search the web".to_string(),
                 text_elements: Vec::new(),
@@ -392,18 +342,23 @@ async fn assert_standalone_web_search_round_trips_output(
     assert_eq!(requests.len(), 2);
 
     let first_response = requests[0].body_json();
-    let web_run = requests[0]
-        .tool_by_name("web", "run")
-        .context("web.run should be sent to the model")?;
+    let web_search = first_response["tools"]
+        .as_array()
+        .context("the request should offer tools")?
+        .iter()
+        .find(|tool| tool["type"] == "function" && tool["name"] == WEB_SEARCH_TOOL)
+        .context("WebSearch should be sent to the model")?;
     assert_eq!(
-        web_run.pointer("/parameters/properties/time/description"),
-        Some(&json!("Get time for the given UTC offsets."))
+        web_search.pointer("/parameters/properties/query/description"),
+        Some(&json!("The search query to use"))
     );
     assert_eq!(
-        web_run
-            .pointer("/parameters/properties/literature_search_query")
-            .is_some(),
-        literature_search
+        web_search.pointer("/parameters/required"),
+        Some(&json!(["query"]))
+    );
+    assert!(
+        requests[0].tool_by_name("web", "run").is_none(),
+        "WebSearch should stand for the standalone search tool"
     );
     assert!(
         !has_hosted_web_search(&first_response),
@@ -499,10 +454,7 @@ async fn assert_standalone_web_search_round_trips_output(
         json!({
             "type": "function_call_output",
             "call_id": call_id,
-            "output": [{
-                "type": "input_text",
-                "text": "Search result",
-            }],
+            "output": web_search_result_text(query, "Search result"),
         })
     );
     assert_eq!(
@@ -555,6 +507,16 @@ async fn assert_standalone_web_search_round_trips_output(
     assert_eq!(persisted_web_searches, vec![&expected_completed_item]);
 
     Ok(())
+}
+
+/// The tool that runs the standalone web search for the model.
+const WEB_SEARCH_TOOL: &str = "WebSearch";
+
+/// The text `WebSearch` returns to the model around the search's `output`.
+fn web_search_result_text(query: &str, output: &str) -> String {
+    format!(
+        "Web search results for query: \"{query}\"\n\n{output}\n\n\nREMINDER: You MUST include the sources above in your response to the user using markdown hyperlinks."
+    )
 }
 
 async fn wait_for_web_search_started(mcp: &mut TestAppServer) -> Result<ItemStartedNotification> {
@@ -752,13 +714,12 @@ async fn model_lab_search_provider(
     if let SearchPolicy::HostAllowedDomains(domains) = policy
         && !domains.is_empty()
     {
-        // A stale model call must not reach native, even for a URL already in its cache.
+        // A stale model call must not reach native, even for a domain the host allows.
         steps.push(responses::sse(vec![
-            responses::ev_function_call_with_namespace(
+            responses::ev_function_call(
                 "outside",
-                "web",
-                "run",
-                &json!({"open":[{"ref_id":"https://outside.example/paper"}]}).to_string(),
+                WEB_SEARCH_TOOL,
+                &json!({"query":"plasma biomarkers","allowed_domains":domains}).to_string(),
             ),
             responses::ev_completed("outside"),
         ]));
@@ -766,11 +727,10 @@ async fn model_lab_search_provider(
     if native {
         mount_search_response(&server, "/v1/alpha/search", /*expected_calls*/ 1).await;
         steps.push(responses::sse(vec![
-            responses::ev_function_call_with_namespace(
+            responses::ev_function_call(
                 "native-search",
-                "web",
-                "run",
-                &commands.to_string(),
+                WEB_SEARCH_TOOL,
+                &json!({"query":"plasma biomarkers"}).to_string(),
             ),
             responses::ev_completed("native"),
         ]));
@@ -952,8 +912,18 @@ async fn model_lab_search_provider(
         .count();
     if error == Some(DiscoveryFailure::Http(503)) {
         assert!(scoped_lists > 1, "fallback should follow a discovery retry");
+    } else if allow_hosted {
+        // Discovery is cached for the turn against the MCP binding of the sampling step. A
+        // binding captured while the Apps server is still starting is replaced once startup
+        // has finished, and the next step then discovers again: at least one discovery, at
+        // most one for each sampling request.
+        assert!(
+            (1..=requests.len()).contains(&scoped_lists),
+            "{scoped_lists} scoped discoveries for {} sampling requests",
+            requests.len()
+        );
     } else {
-        assert_eq!(scoped_lists, usize::from(allow_hosted));
+        assert_eq!(scoped_lists, 0);
     }
     let request = requests[0].body_json();
     let tools = request["input"]
@@ -963,7 +933,8 @@ async fn model_lab_search_provider(
         .find(|item| item["type"] == "additional_tools")
         .context("Lite additional_tools")?;
     let find_tool = |ns: &str, name: &str| responses::namespace_child_tool(tools, ns, name);
-    assert_eq!(find_tool("web", "run").is_some(), native);
+    assert_eq!(find_tool("functions", WEB_SEARCH_TOOL).is_some(), native);
+    assert!(find_tool("web", "run").is_none());
     assert!(!has_hosted_web_search(&request));
     assert!(find_tool(namespace, "_web_run").is_none());
     if hosted {

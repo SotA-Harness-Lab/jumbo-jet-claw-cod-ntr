@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_config::types::Personality;
 use codex_core::TurnInputRequest;
@@ -206,7 +211,14 @@ async fn resume_switches_models_preserves_base_instructions() -> Result<()> {
         .await?;
     wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
     let initial_instructions = initial_mock.single_request().instructions_text();
-    assert_eq!(initial_instructions, legacy_instructions);
+    // The session appends its note on tool names to the model's instructions.
+    assert_eq!(
+        initial_instructions,
+        format!(
+            "{legacy_instructions}\n\n{}",
+            codex_prompt_texts::text!("core/session/tool_names_note.md").trim_start()
+        )
+    );
 
     let resumed_mock = mount_sse_sequence(
         &server,

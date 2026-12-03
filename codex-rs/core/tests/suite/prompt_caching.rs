@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 #![allow(clippy::unwrap_used)]
 
 use core_test_support::test_codex::local_requests;
@@ -228,6 +233,16 @@ async fn prompt_tools_are_consistent_across_requests(
             format!("{before}## {after}")
         }
     };
+    // The session appends its note on tool names to a model's own instructions.
+    let base_instructions = if custom_instructions {
+        base_instructions
+    } else {
+        format!(
+            "{}\n\n{}",
+            base_instructions.trim_end(),
+            codex_prompt_texts::text!("core/session/tool_names_note.md").trim_start()
+        )
+    };
 
     let mode_instructions = if custom_instructions {
         "## Plan tool\nPreserve this custom collaboration policy.\n".to_string()
@@ -267,17 +282,24 @@ async fn prompt_tools_are_consistent_across_requests(
         .await?;
     wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
-    let mut expected_tools_names = vec!["exec_command", "write_stdin"];
-    if expected_update_plan_enabled {
-        expected_tools_names.push("update_plan");
-    }
-    expected_tools_names.extend([
-        "request_user_input",
-        "apply_patch",
-        "view_image",
+    // `TodoWrite` is offered whether or not the plan tool is enabled.
+    let expected_tools_names = [
+        "Bash",
+        "write_stdin",
+        "Read",
+        "Write",
+        "Edit",
+        "NotebookEdit",
+        "Glob",
+        "Grep",
+        "WebFetch",
+        "TodoWrite",
+        "AskUserQuestion",
+        "Agent",
+        "Skill",
         "tool_search",
         "web_search",
-    ]);
+    ];
     let body0 = req1.single_request().body_json();
 
     assert_eq!(req1.single_request().instructions_text(), base_instructions);
@@ -295,7 +317,12 @@ async fn prompt_tools_are_consistent_across_requests(
         if custom_instructions || expected_update_plan_enabled {
             assert!(developer_text.contains(&mode_instructions));
         } else {
-            assert!(!developer_text.contains("update_plan"));
+            // The note on tool names is the one place that still names the plan tool.
+            let without_note = developer_text.replace(
+                codex_prompt_texts::text!("core/session/tool_names_note.md").trim_start(),
+                "",
+            );
+            assert!(!without_note.contains("update_plan"));
             assert!(developer_text.contains("Plan Mode (Conversational)"));
         }
         if let Some(instructions) = &config.developer_instructions {

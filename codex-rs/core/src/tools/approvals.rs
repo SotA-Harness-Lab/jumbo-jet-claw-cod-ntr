@@ -20,6 +20,7 @@ use crate::sandboxing::SandboxPermissions;
 use crate::session::NetworkApprovalTurn;
 use crate::session::session::Session;
 use crate::tools::hook_names::HookToolName;
+use crate::tools::model_call_hook_input;
 use crate::tools::runtimes::apply_patch::ApplyPatchApprovalKey;
 use crate::tools::runtimes::unified_exec::UnifiedExecApprovalKey;
 use crate::tools::sandboxing::ApprovalRequestReasons;
@@ -615,11 +616,20 @@ impl Session {
 
         // Hook denials always win. Managed checkpoints require a person even
         // when a hook allows the action or the session uses automatic review.
+        // A patch made by `Write`, `Edit` or `NotebookEdit` is described to the hook as the
+        // call the model made: the tool's own name and input.
+        let permission_request_payload = match action {
+            ApprovalAction::ApplyPatch { .. } => {
+                model_call_hook_input::for_call(&self.services.session_extension_data, &ctx.call_id)
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| action.permission_request_payload());
         let mut resolution = match run_permission_request_hooks(
             self,
             &ctx.review_context,
             &permission_request_run_id,
-            action.permission_request_payload(),
+            permission_request_payload,
             action.hook_environment_id(),
         )
         .await

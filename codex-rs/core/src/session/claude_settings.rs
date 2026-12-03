@@ -111,13 +111,6 @@ impl Session {
                 self.reapply_permission_profile().await;
             }
         }
-
-        if !config.mod_config.claude_tools() {
-            self.services
-                .exec_policy
-                .reload_with_claude_bash_rules(&config.config_layer_stack)
-                .await;
-        }
     }
 
     /// Runs Claude Code's `ConfigChange` hooks for each settings file that differs between

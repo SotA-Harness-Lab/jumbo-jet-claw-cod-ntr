@@ -1,4 +1,9 @@
-//! Keeps spawn model choices in append-only context instead of the tool schema.
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: name the model catalog without the spawn_agent tool
+
+//! Keeps the model choices of a new agent in append-only context instead of the tool schema.
 //! Snapshots compare the bounded text actually shown to the model; catalog refreshes
 //! never rewrite earlier messages, and missing retained context gets a fresh catalog.
 
@@ -122,7 +127,7 @@ impl ContextualUserFragment for ModelCatalogState {
 
     fn body(&self) -> ContentItem {
         input_text(if self.catalog.is_empty() {
-            "\nThe previous spawn_agent model catalog no longer applies.\n".to_string()
+            "\nThe previous model catalog no longer applies.\n".to_string()
         } else {
             format!("\n{}", self.catalog)
         })

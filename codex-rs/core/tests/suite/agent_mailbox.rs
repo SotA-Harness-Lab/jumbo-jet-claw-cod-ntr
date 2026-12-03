@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Child history survives interruption and pending mail survives eviction.
 
 use super::*;
@@ -62,9 +67,10 @@ async fn interrupt_retains_one_sampled_item(mut done: serde_json::Value) -> Resu
         vec![
             chunk(
                 None,
-                vec![call(
-                    "spawn_agent",
-                    r#"{"task_name":"worker","message":"Work","fork_turns":"none"}"#,
+                vec![ev_claude_tool_call(
+                    "spawn",
+                    AGENT_TOOL_NAME,
+                    &agent_args("worker", "Work"),
                 )],
             ),
             chunk(Some(spawn_gate), vec![ev_completed("spawn")]),
@@ -80,7 +86,8 @@ async fn interrupt_retains_one_sampled_item(mut done: serde_json::Value) -> Resu
         vec![chunk(
             None,
             vec![
-                call("interrupt_agent", r#"{"target":"worker"}"#),
+                // The agent described as "worker" by the call "spawn".
+                call("interrupt_agent", r#"{"target":"worker_spawn"}"#),
                 ev_completed("interrupt"),
             ],
         )],
@@ -199,8 +206,8 @@ async fn idle_mail_survives_eviction_and_preserves_followup_order() -> Result<()
         &server,
         FIRST_PROMPT,
         "first-call",
-        "spawn_agent",
-        json!({ "message": FIRST_TASK, "task_name": "first", "fork_turns": "none" }),
+        AGENT_TOOL_NAME,
+        agent_args("first", FIRST_TASK),
     )
     .await;
     mount_completed_worker(&server, FIRST_TASK, "first-call").await;
@@ -237,7 +244,7 @@ async fn idle_mail_survives_eviction_and_preserves_followup_order() -> Result<()
         "send a note",
         "queued-mail",
         "send_message",
-        json!({ "target": "first", "message": MAIL }),
+        json!({ "target": FIRST_AGENT, "message": MAIL }),
     )
     .await;
     test.submit_turn("send a note").await?;
@@ -254,8 +261,8 @@ async fn idle_mail_survives_eviction_and_preserves_followup_order() -> Result<()
         &server,
         "spawn while child is idle",
         "replacement-spawn",
-        "spawn_agent",
-        json!({ "message": SECOND_TASK, "task_name": "replacement", "fork_turns": "none" }),
+        AGENT_TOOL_NAME,
+        agent_args("replacement", SECOND_TASK),
     )
     .await;
     mount_completed_worker(&server, SECOND_TASK, "replacement-spawn").await;
@@ -275,7 +282,7 @@ async fn idle_mail_survives_eviction_and_preserves_followup_order() -> Result<()
         "send while unloaded",
         "late-mail",
         "send_message",
-        json!({ "target": "first", "message": LATE_MAIL }),
+        json!({ "target": FIRST_AGENT, "message": LATE_MAIL }),
     )
     .await;
     test.submit_turn("send while unloaded").await?;
@@ -305,7 +312,7 @@ async fn idle_mail_survives_eviction_and_preserves_followup_order() -> Result<()
         "drain the note",
         "followup",
         "followup_task",
-        json!({ "target": "first", "message": FOLLOWUP }),
+        json!({ "target": FIRST_AGENT, "message": FOLLOWUP }),
     )
     .await;
     let (at_sampling, pending_at_sampling) = mpsc::channel();
@@ -349,7 +356,7 @@ async fn idle_mail_survives_eviction_and_preserves_followup_order() -> Result<()
         "send after followup",
         "after-followup",
         "send_message",
-        json!({ "target": "first", "message": AFTER_FOLLOWUP }),
+        json!({ "target": FIRST_AGENT, "message": AFTER_FOLLOWUP }),
     )
     .await;
     test.submit_turn("send after followup").await?;

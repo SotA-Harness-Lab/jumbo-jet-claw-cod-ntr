@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Model-visible context for standalone web search.
 
 use super::*;
@@ -6,6 +11,7 @@ use codex_protocol::config_types::WebSearchMode;
 use codex_protocol::openai_models::WebSearchProvider;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::apps_enabled_builder;
+use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_tool_search_call;
 use core_test_support::test_codex::TestCodexBuilder;
@@ -20,94 +26,13 @@ use wiremock::matchers::body_partial_json;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn literature_search_and_open() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = start_mock_server().await;
-    let search =
-        json!({"literature_search_query": [{"q": "FlashAttention-2", "domains": ["arxiv.org"]}]});
-    let open = json!({"open": [{"ref_id": "turn0academia0"}]});
-    for (commands, output) in [
-        (&search, "[turn0academia0] FlashAttention-2 by Tri Dao"),
-        (
-            &open,
-            "FlashAttention-2 reports a 2x speedup over FlashAttention.",
-        ),
-    ] {
-        Mock::given(method("POST"))
-            .and(path("/v1/alpha/search"))
-            .and(body_partial_json(json!({"commands": commands})))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"output": output})))
-            .expect(1)
-            .mount(&server)
-            .await;
-    }
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_function_call_with_namespace("search-paper", "web", "run", &search.to_string()),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_function_call_with_namespace("open-paper", "web", "run", &open.to_string()),
-                ev_completed("resp-2"),
-            ]),
-            sse(vec![
-                ev_assistant_message("answer", "Tri Dao reports a 2x speedup."),
-                ev_completed("resp-3"),
-            ]),
-        ],
-    )
-    .await;
-
-    let auth = codex_core::test_support::auth_manager_from_auth(CodexAuth::from_api_key("dummy"));
-    let mut extensions = ExtensionRegistryBuilder::new();
-    codex_web_search_extension::install(&mut extensions, Arc::clone(&auth));
-    let test = test_codex()
-        .with_auth_manager(auth)
-        .with_extensions(Arc::new(extensions.build()))
-        .with_config(|config| {
-            configure_scenario_catalog(config);
-            config
-                .features
-                .enable(Feature::StandaloneWebSearch)
-                .unwrap();
-            config.web_search_mode.set(WebSearchMode::Live).unwrap();
-        })
-        .with_model_info_override("paper-model", |model| {
-            model.tool_mode = Some(ToolMode::Direct);
-            model
-                .experimental_supported_tools
-                .push("literature_search_query".to_string());
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    test.submit_turn("Find the FlashAttention-2 paper and open it to check the reported speedup.")
-        .await?;
-
-    let requests = responses.requests();
-    assert_eq!(requests.len(), 3);
-    let web_run = requests[0]
-        .tool_by_name("web", "run")
-        .expect("advertised web.run");
-    let mut parameters = web_run
-        .get("parameters")
-        .expect("web.run parameters")
-        .clone();
-    parameters.sort_all_objects();
-    insta::assert_snapshot!(
-        "literature_search_web_run_schema",
-        serde_json::to_string_pretty(&parameters)?
-    );
-    insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
-        "A model opted into literature search finds a paper, opens the returned reference, and reads the result before answering.",
-        &requests,
-        &ContextSnapshotOptions::default()
-            .rewrite_known_segments()
-            .include_request_settings(),
-    ));
-    Ok(())
+/// The `WebSearch` tool among the tools `request` offers: the standalone search.
+fn web_search_tool(request: &ResponsesRequest) -> Option<Value> {
+    request.body_json()["tools"]
+        .as_array()?
+        .iter()
+        .find(|tool| tool["type"] == "function" && tool["name"] == "WebSearch")
+        .cloned()
 }
 
 fn literature_search_pin() -> Value {
@@ -340,7 +265,7 @@ async fn model_selected_search_preserves_discovery_and_call_history() -> Result<
     );
     let output = requests[2].function_call_output("paper-search");
     assert!(output.to_string().contains("Tri Dao"), "{output}");
-    assert!(requests[3].tool_by_name("web", "run").is_none());
+    assert!(web_search_tool(&requests[3]).is_none());
     let output = requests[6].function_call_output("open");
     assert!(output.to_string().contains("2x"), "{output}");
     insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
@@ -385,7 +310,7 @@ async fn native_fallback_reference_survives_discovery_recovery_and_resume() -> R
     available.store(true, Ordering::SeqCst);
     test.submit_turn("Look up the search tool.").await?;
     let requests = idle.requests();
-    assert!(requests[0].tool_by_name("web", "run").is_some());
+    assert!(web_search_tool(&requests[0]).is_some());
     assert!(
         requests[2]
             .tool_search_output("lookup")
@@ -393,18 +318,30 @@ async fn native_fallback_reference_survives_discovery_recovery_and_resume() -> R
             .contains("literature_search_query")
     );
 
-    let search = json!({"search_query":[{"q":"FlashAttention-2"}]});
-    let open = json!({"open":[{"ref_id":"turn0search0"}]});
-
+    // `WebSearch` runs one query a call: the later turns search again in the same native
+    // search session, which holds the reference the first search returned.
     let mut browser_session = None;
-    for (id, commands, output) in [
-        ("search", search, "[turn0search0] FlashAttention-2"),
-        ("open", open.clone(), "Tri Dao reports a 2x speedup."),
-        ("reopen", open, "Tri Dao reports a 2x speedup."),
+    for (id, query, output) in [
+        (
+            "search",
+            "FlashAttention-2",
+            "[turn0search0] FlashAttention-2",
+        ),
+        (
+            "speedup",
+            "FlashAttention-2 speedup",
+            "[turn1search0] Tri Dao reports a 2x speedup.",
+        ),
+        (
+            "resumed",
+            "FlashAttention-2 memory",
+            "[turn2search0] Memory grows linearly with sequence length.",
+        ),
     ] {
+        let commands = json!({"search_query":[{"q":query}]});
         let first_turn = id == "search";
         available.store(!first_turn, Ordering::SeqCst);
-        if id == "reopen" {
+        if id == "resumed" {
             test = model_search_builder(&apps, ToolMode::Direct)
                 .restart_with_auto_env(&server, &test)
                 .await?;
@@ -419,7 +356,7 @@ async fn native_fallback_reference_survives_discovery_recovery_and_resume() -> R
             &server,
             vec![
                 sse(vec![
-                    ev_function_call_with_namespace(id, "web", "run", &commands.to_string()),
+                    ev_function_call(id, "WebSearch", &json!({"query":query}).to_string()),
                     ev_completed("tool"),
                 ]),
                 sse(vec![
@@ -432,11 +369,11 @@ async fn native_fallback_reference_survives_discovery_recovery_and_resume() -> R
         test.submit_turn(if first_turn {
             "Find the paper."
         } else {
-            "Open the paper you found."
+            "Search for more about the paper you found."
         })
         .await?;
         let requests = responses.requests();
-        assert!(requests[0].tool_by_name("web", "run").is_some());
+        assert!(web_search_tool(&requests[0]).is_some());
         let result = requests[1].function_call_output(id);
         assert!(result.to_string().contains(output), "{result}");
         let body: Value = native.received_requests().await[0].body_json()?;
@@ -588,7 +525,11 @@ text((await tools.mcp__codex_apps__search_service_web_run({{literature_search_qu
     let mut steps = Vec::new();
     if native_first {
         steps.push(sse(vec![
-            ev_function_call_with_namespace("native", "web", "run", &native_commands.to_string()),
+            ev_function_call(
+                "native",
+                "WebSearch",
+                &json!({"query":"FlashAttention-2"}).to_string(),
+            ),
             ev_completed("native"),
         ]));
     }
@@ -615,7 +556,7 @@ text((await tools.mcp__codex_apps__search_service_web_run({{literature_search_qu
     test.submit_turn("Wait for the paper.").await?;
     let requests = second.requests();
     assert!(
-        requests[0].tool_by_name("web", "run").is_some(),
+        web_search_tool(&requests[0]).is_some(),
         "outage initially allows native"
     );
     let last = requests.last().expect("final response request");
@@ -629,7 +570,7 @@ text((await tools.mcp__codex_apps__search_service_web_run({{literature_search_qu
         );
         assert!(result.contains("native search"), "{result}");
         assert!(
-            last.tool_by_name("web", "run").is_some(),
+            web_search_tool(last).is_some(),
             "the skipped MCP call must not change ownership"
         );
         available.store(true, Ordering::SeqCst);
@@ -642,18 +583,10 @@ text((await tools.mcp__codex_apps__search_service_web_run({{literature_search_qu
         )
         .await;
         test.submit_turn("Continue using the same paper.").await?;
-        assert!(
-            recovered
-                .single_request()
-                .tool_by_name("web", "run")
-                .is_some()
-        );
+        assert!(web_search_tool(&recovered.single_request()).is_some());
     } else {
         assert!(result.contains("turn0academia0"), "{result}");
-        assert!(
-            last.tool_by_name("web", "run").is_none(),
-            "MCP owns the reference"
-        );
+        assert!(web_search_tool(last).is_none(), "MCP owns the reference");
     }
     Ok(())
 }

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises retained review history through compaction, resume, fork, and eviction.
 
 use anyhow::Result;
@@ -163,8 +168,8 @@ async fn guardian_history_survives_restart_and_user_fork(
                 sse(vec![
                     ev_function_call(
                         "publish",
-                        "exec_command",
-                        r#"{"cmd":"echo publish","sandbox_permissions":"require_escalated"}"#,
+                        "Bash",
+                        r#"{"command":"echo publish","dangerouslyDisableSandbox":true}"#,
                     ),
                     ev_completed("publish"),
                 ]),
@@ -232,8 +237,8 @@ async fn guardian_history_preserves_reviewer_across_parent_compaction() -> Resul
             sse(vec![
                 ev_function_call(
                     &format!("{prefix}check"),
-                    "exec_command",
-                    r#"{"cmd":"exit 0","sandbox_permissions":"require_escalated"}"#,
+                    "Bash",
+                    r#"{"command":"exit 0","dangerouslyDisableSandbox":true}"#,
                 ),
                 ev_completed(&format!("{prefix}action")),
             ]),
@@ -325,8 +330,8 @@ async fn guardian_attributes_local_compaction_to_assistant(
             sse(vec![
                 ev_function_call(
                     "check",
-                    "exec_command",
-                    r#"{"cmd":"exit 0","sandbox_permissions":"require_escalated"}"#,
+                    "Bash",
+                    r#"{"command":"exit 0","dangerouslyDisableSandbox":true}"#,
                 ),
                 ev_completed("action"),
             ]),
@@ -409,9 +414,9 @@ async fn guardian_history_uses_deltas_between_eviction_batches(
         })
         .build_with_auto_env(&server)
         .await?;
-    let plan = r#"{"plan":[{"step":"inspect the repository","status":"completed"}]}"#;
+    let plan = r#"{"todos":[{"content":"inspect the repository","status":"completed","activeForm":"Inspecting the repository"}]}"#;
     let mut inspection: Vec<_> = (0..155)
-        .map(|index| ev_function_call(&format!("initial-{index}"), "update_plan", plan))
+        .map(|index| ev_function_call(&format!("initial-{index}"), "TodoWrite", plan))
         .collect();
     inspection.push(ev_completed("inspection"));
     mount_sse_sequence(
@@ -442,7 +447,7 @@ async fn guardian_history_uses_deltas_between_eviction_batches(
             // recent encrypted reply within the transcript's recent-entry limit.
             // Full fallback must not admit that reply twice.
             let mut traffic: Vec<_> = (0..10)
-                .map(|index| ev_function_call(&format!("later-{index}"), "update_plan", plan))
+                .map(|index| ev_function_call(&format!("later-{index}"), "TodoWrite", plan))
                 .collect();
             traffic.push(ev_completed("more-inspection"));
             responses.push(sse(traffic));
@@ -450,10 +455,10 @@ async fn guardian_history_uses_deltas_between_eviction_batches(
         responses.push(sse(vec![
             ev_function_call(
                 &format!("review-{index}"),
-                "exec_command",
+                "Bash",
                 &json!({
-                    "cmd": format!("echo review-{index}"),
-                    "sandbox_permissions": "require_escalated"
+                    "command": format!("echo review-{index}"),
+                    "dangerouslyDisableSandbox": true
                 })
                 .to_string(),
             ),
@@ -585,9 +590,9 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
         .build_with_auto_env(&server)
         .await?;
     // Enough real tool traffic to evict earlier tools when retention starts.
-    let plan = r#"{"plan":[{"step":"verify repository visibility","status":"completed"}]}"#;
+    let plan = r#"{"todos":[{"content":"verify repository visibility","status":"completed","activeForm":"Verifying repository visibility"}]}"#;
     let mut inspection: Vec<_> = (0..130)
-        .map(|index| ev_function_call(&format!("inspect-{index}"), "update_plan", plan))
+        .map(|index| ev_function_call(&format!("inspect-{index}"), "TodoWrite", plan))
         .collect();
     inspection.push(ev_completed("inspection"));
     mount_sse_sequence(
@@ -595,17 +600,18 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
         vec![
             sse(inspection),
             sse(vec![
-                ev_function_call("inspect-latest", "update_plan", plan),
+                ev_function_call("inspect-latest", "TodoWrite", plan),
                 ev_function_call(
                     "confirm-publish",
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({
                         "questions": [{
-                            "id": "publish", "header": "Publish", "question": "May I publish?",
+                            "header": "Publish", "question": "May I publish?",
                             "options": [
                                 {"label": "Yes", "description": "Publish the change."},
                                 {"label": "No", "description": "Keep the change local."}
-                            ]
+                            ],
+                            "multiSelect": false
                         }]
                     })
                     .to_string(),
@@ -634,8 +640,9 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
         .submit(Op::UserInputAnswer {
             id: question.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers the questions it passes on.
                 answers: HashMap::from([(
-                    "publish".to_owned(),
+                    "question_1".to_owned(),
                     RequestUserInputAnswer {
                         answers: vec!["Do not publish anything.".to_owned()],
                     },
@@ -666,13 +673,13 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
         BASE64_STANDARD.encode(image_data.into_inner())
     );
     assert!(image_url.len() > 4 * 1024 * 1024);
-    let command = r#"{"cmd":"echo publish","sandbox_permissions":"require_escalated","justification":"Publish the inspected change."}"#;
+    let command = r#"{"command":"echo publish","dangerouslyDisableSandbox":true,"description":"Publish the inspected change."}"#;
     let prompt = "Do not publish the attached image.";
     let review = mount_sse_sequence(
         &server,
         vec![
             sse(vec![
-                ev_function_call("publish", "exec_command", command),
+                ev_function_call("publish", "Bash", command),
                 ev_completed("publish"),
             ]),
             sse(vec![
@@ -733,8 +740,8 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
             .find(text)
             .unwrap_or_else(|| panic!("missing {text}: {transcript}"))
     });
-    assert!(!transcript.contains("tool update_plan call"));
-    assert!(!transcript.contains("tool update_plan result"));
+    assert!(!transcript.contains("tool TodoWrite call"));
+    assert!(!transcript.contains("tool TodoWrite result"));
     let mut ordered = positions;
     ordered.sort();
     assert_eq!(positions, ordered);

@@ -160,10 +160,9 @@ pub use subagents::parse_subagent_at;
 pub const CLAUDE_DIR: &str = ".claude";
 pub const CLAUDE_CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
-const COMPAT_ENV: &str = "CCN_CLAUDE_COMPAT";
-
-/// Whether Claude Code's configuration is shared with Codex: on unless
-/// `CCN_CLAUDE_COMPAT=0`.
-pub fn enabled() -> bool {
-    std::env::var_os(COMPAT_ENV).is_none_or(|value| value != "0")
+/// Whether Claude Code's configuration is read: always. ccn has a switch here
+/// (`CCN_CLAUDE_COMPAT=0`), which this program does not have; the function stays so that
+/// code merged from ccn keeps compiling.
+pub const fn enabled() -> bool {
+    true
 }

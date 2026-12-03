@@ -28,6 +28,7 @@ use codex_skills_extension::HostSkillsLoadInput;
 use codex_skills_extension::HostSkillsSnapshot;
 use codex_skills_extension::InjectedHostSkillPrompts;
 use codex_skills_extension::detect_implicit_skill_invocation;
+use codex_skills_extension::detect_implicit_skill_read;
 use codex_skills_extension::record_plugin_turn_usage;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
@@ -284,6 +285,39 @@ pub(crate) async fn maybe_emit_implicit_skill_invocation(
     ) else {
         return;
     };
+    emit_implicit_skill_invocation(sess, step_context, invocation).await;
+}
+
+/// Counts a file tool's read of `path` as an implicit skill invocation when the file is a
+/// skill's document, as a shell command reading it is counted. `native_path` is the path on
+/// this host, for a file of the local environment.
+pub(crate) async fn maybe_emit_implicit_skill_read(
+    sess: &Session,
+    step_context: &crate::session::step_context::StepContext,
+    path: &PathUri,
+    native_path: Option<&AbsolutePathBuf>,
+    environment_id: &str,
+) {
+    let turn_context = step_context.turn.as_ref();
+    let Some(invocation) = detect_implicit_skill_read(
+        turn_context.extension_data.as_ref(),
+        &step_context.extension_data,
+        environment_id,
+        path,
+        native_path,
+    ) else {
+        return;
+    };
+    emit_implicit_skill_invocation(sess, step_context, invocation).await;
+}
+
+/// Reports an implicit invocation once a turn for each skill.
+async fn emit_implicit_skill_invocation(
+    sess: &Session,
+    step_context: &crate::session::step_context::StepContext,
+    invocation: SkillInvocation,
+) {
+    let turn_context = step_context.turn.as_ref();
     let skill_name = invocation.skill_name.clone();
     let (skill_resource, seen_key) = match &invocation.location {
         SkillInvocationLocation::Host { path, scope } => {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -58,6 +58,7 @@ use core_test_support::apps_test_server::search_capable_apps_builder;
 use core_test_support::apps_test_server::set_default_app_approval_mode_and_reviewer;
 use core_test_support::responses::assert_root_turn;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
@@ -509,8 +510,9 @@ async fn apply_turn_attribution_update(
         .submit(Op::UserInputAnswer {
             id: request.turn_id,
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers its questions.
                 answers: HashMap::from([(
-                    "confirm_path".to_string(),
+                    "question_1".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
                     },
@@ -1728,7 +1730,6 @@ async fn mcp_tool_call_metadata_uses_captured_step_after_request_user_input() ->
     let calendar_call_id = "calendar-call-after-user-input";
     let request_user_input_args = json!({
         "questions": [{
-            "id": "confirm_path",
             "header": "Confirm",
             "question": "Proceed with the plan?",
             "options": [{
@@ -1737,10 +1738,10 @@ async fn mcp_tool_call_metadata_uses_captured_step_after_request_user_input() ->
             }, {
                 "label": "No",
                 "description": "Stop and revisit the approach."
-            }]
+            }],
+            "multiSelect": false
         }]
-    })
-    .to_string();
+    });
     let calendar_args = serde_json::to_string(&json!({
         "title": "Lunch",
         "starts_at": "2026-03-10T12:00:00Z"
@@ -1750,9 +1751,9 @@ async fn mcp_tool_call_metadata_uses_captured_step_after_request_user_input() ->
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
+                ev_claude_tool_call(
                     request_user_input_call_id,
-                    "request_user_input",
+                    "AskUserQuestion",
                     &request_user_input_args,
                 ),
                 ev_completed("resp-1"),

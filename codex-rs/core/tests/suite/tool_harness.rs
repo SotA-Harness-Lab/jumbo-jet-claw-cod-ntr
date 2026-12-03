@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -22,10 +22,8 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use core_test_support::TempDirExt;
-use core_test_support::assert_regex_match;
 use core_test_support::responses;
 use core_test_support::responses::ResponsesRequest;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -53,22 +51,8 @@ fn call_output(req: &ResponsesRequest, call_id: &str) -> (String, Option<bool>) 
     (content, success)
 }
 
-fn custom_call_output(req: &ResponsesRequest, call_id: &str) -> (String, Option<bool>) {
-    let raw = req.custom_tool_call_output(call_id);
-    assert_eq!(
-        raw.get("call_id").and_then(Value::as_str),
-        Some(call_id),
-        "mismatched call_id in custom_tool_call_output"
-    );
-    let (content_opt, success) = req
-        .custom_tool_call_output_content_and_success(call_id)
-        .expect("custom_tool_call_output present");
-    let content = content_opt.expect("custom_tool_call_output content present");
-    (content, success)
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_command_tool_executes_command_and_streams_output() -> anyhow::Result<()> {
+async fn bash_tool_executes_command_and_returns_output() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -83,13 +67,12 @@ async fn exec_command_tool_executes_command_and_streams_output() -> anyhow::Resu
 
     let call_id = "exec-command-tool-call";
     let command_args = json!({
-        "cmd": "echo tool harness",
-        "login": false,
+        "command": "echo tool harness",
     })
     .to_string();
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "exec_command", &command_args),
+        ev_function_call(call_id, "Bash", &command_args),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -133,16 +116,13 @@ async fn exec_command_tool_executes_command_and_streams_output() -> anyhow::Resu
 
     let req = second_mock.single_request();
     let (output_text, _) = call_output(&req, call_id);
-    assert_regex_match(
-        r"(?s)^(?:Chunk ID: [^\n]+\n)?Wall time: [0-9]+(?:\.[0-9]+)? seconds\nProcess exited with code 0\n(?:Original token count: \d+\n)?Output:\ntool harness\n?$",
-        &output_text,
-    );
+    assert_eq!(output_text, "tool harness");
 
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn update_plan_tool_emits_plan_update_event() -> anyhow::Result<()> {
+async fn todo_write_tool_emits_plan_update_event() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -157,17 +137,24 @@ async fn update_plan_tool_emits_plan_update_event() -> anyhow::Result<()> {
 
     let call_id = "plan-tool-call";
     let plan_args = json!({
-        "explanation": "Tool harness check",
-        "plan": [
-            {"step": "Inspect workspace", "status": "in_progress"},
-            {"step": "Report results", "status": "pending"},
+        "todos": [
+            {
+                "content": "Inspect workspace",
+                "status": "in_progress",
+                "activeForm": "Inspecting workspace",
+            },
+            {
+                "content": "Report results",
+                "status": "pending",
+                "activeForm": "Reporting results",
+            },
         ],
     })
     .to_string();
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "update_plan", &plan_args),
+        ev_function_call(call_id, "TodoWrite", &plan_args),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -211,9 +198,10 @@ async fn update_plan_tool_emits_plan_update_event() -> anyhow::Result<()> {
     wait_for_event(&codex, |event| match event {
         EventMsg::PlanUpdate(update) => {
             saw_plan_update = true;
-            assert_eq!(update.explanation.as_deref(), Some("Tool harness check"));
+            // A todo list has no explanation; the step in progress shows its active form.
+            assert_eq!(update.explanation, None);
             assert_eq!(update.plan.len(), 2);
-            assert_eq!(update.plan[0].step, "Inspect workspace");
+            assert_eq!(update.plan[0].step, "Inspecting workspace");
             assert_matches!(update.plan[0].status, StepStatus::InProgress);
             assert_eq!(update.plan[1].step, "Report results");
             assert_matches!(update.plan[1].status, StepStatus::Pending);
@@ -228,13 +216,16 @@ async fn update_plan_tool_emits_plan_update_event() -> anyhow::Result<()> {
 
     let req = second_mock.single_request();
     let (output_text, _success_flag) = call_output(&req, call_id);
-    assert_eq!(output_text, "Plan updated");
+    assert_eq!(
+        output_text,
+        codex_claude_compat::tools::todo_write::RESULT_MESSAGE
+    );
 
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn update_plan_tool_rejects_malformed_payload() -> anyhow::Result<()> {
+async fn todo_write_tool_rejects_malformed_payload() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -255,7 +246,7 @@ async fn update_plan_tool_rejects_malformed_payload() -> anyhow::Result<()> {
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_function_call(call_id, "update_plan", &invalid_args),
+        ev_function_call(call_id, "TodoWrite", &invalid_args),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -314,8 +305,8 @@ async fn update_plan_tool_rejects_malformed_payload() -> anyhow::Result<()> {
     let req = second_mock.single_request();
     let (output_text, success_flag) = call_output(&req, call_id);
     assert!(
-        output_text.contains("failed to parse function arguments"),
-        "expected parse error message in output text, got {output_text:?}"
+        output_text.contains("InputValidationError: TodoWrite failed due to the following issue:"),
+        "expected input validation message in output text, got {output_text:?}"
     );
     if let Some(success_flag) = success_flag {
         assert!(
@@ -328,7 +319,7 @@ async fn update_plan_tool_rejects_malformed_payload() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn apply_patch_tool_executes_and_emits_patch_events() -> anyhow::Result<()> {
+async fn write_tool_executes_and_emits_patch_events() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -343,17 +334,16 @@ async fn apply_patch_tool_executes_and_emits_patch_events() -> anyhow::Result<()
 
     let file_name = "notes.txt";
     let file_path = cwd.path().join(file_name);
-    let call_id = "apply-patch-call";
-    let patch_content = format!(
-        r#"*** Begin Patch
-*** Add File: {file_name}
-+Tool harness apply patch
-*** End Patch"#
-    );
+    let call_id = "write-call";
+    let write_args = json!({
+        "file_path": file_path.to_string_lossy(),
+        "content": "Tool harness apply patch\n",
+    })
+    .to_string();
 
     let first_response = sse(vec![
         ev_response_created("resp-1"),
-        ev_apply_patch_custom_tool_call(call_id, &patch_content),
+        ev_function_call(call_id, "Write", &write_args),
         ev_completed("resp-1"),
     ]);
     responses::mount_sse_once(&server, first_response).await;
@@ -372,7 +362,7 @@ async fn apply_patch_tool_executes_and_emits_patch_events() -> anyhow::Result<()
     codex
         .start_or_steer_turn(
             TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "please apply a patch".into(),
+                text: "please write the file".into(),
                 text_elements: Vec::new(),
             }])
             .with_thread_settings(ThreadSettingsOverrides {
@@ -446,108 +436,17 @@ async fn apply_patch_tool_executes_and_emits_patch_events() -> anyhow::Result<()
     assert!(patch_end_success);
 
     let req = second_mock.single_request();
-    let (output_text, _success_flag) = custom_call_output(&req, call_id);
-
-    let expected_pattern = format!(
-        r"(?s)^Exit code: 0
-Wall time: [0-9]+(?:\.[0-9]+)? seconds
-Output:
-Success. Updated the following files:
-A {file_name}
-?$"
+    let (output_text, _success_flag) = call_output(&req, call_id);
+    assert_eq!(
+        output_text,
+        format!("File created successfully at: {}", file_path.display())
     );
-    assert_regex_match(&expected_pattern, &output_text);
 
     let updated_contents = fs::read_to_string(file_path)?;
     assert_eq!(
         updated_contents, "Tool harness apply patch\n",
         "expected updated file content"
     );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn apply_patch_reports_parse_diagnostics() -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex();
-    let TestCodex {
-        codex,
-        cwd,
-        session_configured,
-        ..
-    } = builder.build(&server).await?;
-
-    let call_id = "apply-patch-parse-error";
-    let patch_content = r"*** Begin Patch
-*** Update File: broken.txt
-*** End Patch";
-
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_apply_patch_custom_tool_call(call_id, patch_content),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
-
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "failed"),
-        ev_completed("resp-2"),
-    ]);
-    let second_mock = responses::mount_sse_once(&server, second_response).await;
-
-    let session_model = session_configured.model.clone();
-    let cwd_path = cwd.abs();
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, cwd_path.as_path());
-
-    codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "please apply a patch".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(cwd_path)),
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-
-    let req = second_mock.single_request();
-    let (output_text, success_flag) = custom_call_output(&req, call_id);
-
-    assert!(
-        output_text.contains("apply_patch verification failed"),
-        "expected apply_patch verification failure message, got {output_text:?}"
-    );
-    assert!(
-        output_text.contains("invalid hunk"),
-        "expected parse diagnostics in output text, got {output_text:?}"
-    );
-
-    if let Some(success_flag) = success_flag {
-        assert!(
-            !success_flag,
-            "expected tool output to mark success=false for parse failures"
-        );
-    }
 
     Ok(())
 }

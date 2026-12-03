@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: allow the reviewer the tool names the model is offered
+
 //! Defines reviewer tools, read-only permissions and per-turn input.
 //! Guardian supplies concrete session configuration to the temporary host context adapter.
 
@@ -44,10 +49,20 @@ pub fn guardian_cyber_access_program(
 pub fn reviewer_tool_policy() -> ToolPolicy {
     ToolPolicy {
         allowed_tools: Some(
-            ["exec_command", "write_stdin", "view_image", "exec", "wait"]
-                .into_iter()
-                .map(ToolName::plain)
-                .collect(),
+            // `Bash` and `Read` are the names under which the model is offered the runtimes
+            // of `exec_command` and `view_image`.
+            [
+                "exec_command",
+                "write_stdin",
+                "view_image",
+                "Bash",
+                "Read",
+                "exec",
+                "wait",
+            ]
+            .into_iter()
+            .map(ToolName::plain)
+            .collect(),
         ),
         require_managed_sandbox: true,
         require_unified_exec: true,

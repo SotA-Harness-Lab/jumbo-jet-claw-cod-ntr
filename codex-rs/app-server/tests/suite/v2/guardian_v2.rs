@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -349,10 +349,12 @@ async fn wait_for_luna_request(state: &MockResponsesState, index: usize) -> Resu
     .await?)
 }
 
+/// The id `AskUserQuestion` gives the only question of a call when it hands it to the client.
+const USER_INPUT_QUESTION_ID: &str = "question_1";
+
 fn user_input_request_events() -> Vec<Value> {
     let arguments = json!({
         "questions": [{
-            "id": "browser_authorization",
             "header": "Browser",
             "question": "Can I keep using the browser?",
             "options": [{
@@ -361,15 +363,15 @@ fn user_input_request_events() -> Vec<Value> {
             }, {
                 "label": "Stop",
                 "description": "Stop using the browser."
-            }]
+            }],
+            "multiSelect": false
         }]
     });
     vec![
         responses::ev_response_created("guardian-user-input"),
-        responses::ev_function_call_with_namespace(
+        responses::ev_function_call(
             "guardian-user-input",
-            "functions",
-            "request_user_input",
+            "AskUserQuestion",
             &arguments.to_string(),
         ),
         responses::ev_completed("guardian-user-input"),
@@ -379,7 +381,7 @@ fn user_input_request_events() -> Vec<Value> {
 async fn submit_user_input_response(app_server: &mut TestAppServer, answers: Value) -> Result<()> {
     let request = timeout(TIMEOUT, app_server.read_stream_until_request_message()).await??;
     let ServerRequest::ToolRequestUserInput { request_id, params } = request else {
-        panic!("expected request_user_input, got {request:?}");
+        panic!("expected a user input request, got {request:?}");
     };
     assert_eq!(params.item_id, "guardian-user-input");
     app_server
@@ -494,29 +496,39 @@ async fn parent_response(
                                 2
                             } =>
             {
-                let (call_id, tool_name, arguments) = if root_request == 0 {
-                    (
-                        "guardian-spawn-worker",
-                        "spawn_agent",
-                        json!({ "message": "Call the configured MCP tool.", "task_name": "worker" }),
-                    )
+                if root_request == 0 {
+                    // A background fork named `worker`: the root turn goes on while the
+                    // worker, which starts with the root's conversation, calls the MCP tool.
+                    let arguments = json!({
+                        "name": "worker",
+                        "description": "Call the MCP tool",
+                        "prompt": "Call the configured MCP tool.",
+                        "subagent_type": "fork",
+                        "run_in_background": true,
+                    });
+                    vec![
+                        responses::ev_response_created("guardian-spawn-worker"),
+                        responses::ev_function_call(
+                            "guardian-spawn-worker",
+                            "Agent",
+                            &arguments.to_string(),
+                        ),
+                        responses::ev_completed("guardian-spawn-worker"),
+                    ]
                 } else {
-                    (
-                        "guardian-followup-worker",
-                        "followup_task",
-                        json!({ "target": "worker", "message": "Call the MCP tool again." }),
-                    )
-                };
-                vec![
-                    responses::ev_response_created(call_id),
-                    responses::ev_function_call_with_namespace(
-                        call_id,
-                        "collaboration",
-                        tool_name,
-                        &arguments.to_string(),
-                    ),
-                    responses::ev_completed(call_id),
-                ]
+                    let arguments =
+                        json!({ "target": "worker", "message": "Call the MCP tool again." });
+                    vec![
+                        responses::ev_response_created("guardian-followup-worker"),
+                        responses::ev_function_call_with_namespace(
+                            "guardian-followup-worker",
+                            "collaboration",
+                            "followup_task",
+                            &arguments.to_string(),
+                        ),
+                        responses::ev_completed("guardian-followup-worker"),
+                    ]
+                }
             }
             _ => vec![
                 responses::ev_response_created("root-complete"),
@@ -555,8 +567,8 @@ async fn parent_response(
                 responses::ev_response_created("required-model-command"),
                 responses::ev_function_call(
                     "required-model-command",
-                    "exec_command",
-                    r#"{"cmd":"echo required-model","login":false}"#,
+                    "Bash",
+                    r#"{"command":"echo required-model"}"#,
                 ),
                 responses::ev_completed("required-model-command"),
             ]
@@ -883,7 +895,7 @@ async fn guardian_v2_routes_scoped_tool_approvals(
         std::fs::write(
             codex_home.path().join("requirements.toml"),
             format!(
-                "[hooks]\n\n[[hooks.PostToolUse]]\nmatcher = '^request_user_input$'\n\n[[hooks.PostToolUse.hooks]]\ntype = 'command'\ncommand = 'python3 {}'\n",
+                "[hooks]\n\n[[hooks.PostToolUse]]\nmatcher = '^AskUserQuestion$'\n\n[[hooks.PostToolUse.hooks]]\ntype = 'command'\ncommand = 'python3 {}'\n",
                 hook_path.display()
             ),
         )?;
@@ -1259,7 +1271,7 @@ async fn guardian_v2_routes_scoped_tool_approvals(
             let answers = if matches!(lifecycle, ThreadLifecycle::UserInputEmpty) {
                 json!({})
             } else {
-                json!({ "browser_authorization": { "answers": [USER_INPUT_RESTRICTION] } })
+                json!({ USER_INPUT_QUESTION_ID: { "answers": [USER_INPUT_RESTRICTION] } })
             };
             submit_user_input_response(&mut app_server, answers).await?;
         }
@@ -1875,7 +1887,7 @@ async fn guardian_v2_routes_scoped_tool_approvals(
             submit_user_input_response(
                 &mut app_server,
                 json!({
-                    "browser_authorization": {
+                    USER_INPUT_QUESTION_ID: {
                         "answers": [if matches!(lifecycle, ThreadLifecycle::RootUserInputCompaction) { "Continue" } else { "Stop" }]
                     }
                 }),
@@ -2225,16 +2237,12 @@ async fn guardian_v2_trusts_invoked_user_skills_but_rejects_repository_forgery()
         format!("cat '{}'", implicit_skill.display())
     };
     let implicit_skill = implicit_skill.canonicalize()?;
-    let read_arguments = json!({ "cmd": read_command, "login": false }).to_string();
+    let read_arguments = json!({ "command": read_command }).to_string();
     let reviewed_arguments = json!({ "message": "guardian-implicit-skill-action" }).to_string();
     let parent_responses = Arc::new(vec![
         vec![
             responses::ev_response_created("guardian-implicit-skill-read"),
-            responses::ev_function_call(
-                "guardian-implicit-skill-read",
-                "exec_command",
-                &read_arguments,
-            ),
+            responses::ev_function_call("guardian-implicit-skill-read", "Bash", &read_arguments),
             responses::ev_completed("guardian-implicit-skill-read"),
         ],
         vec![

@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Context;
 use anyhow::Result;
 use app_test_support::ChatGptAuthFixture;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
-use app_test_support::create_apply_patch_sse_response;
 use app_test_support::create_command_execution_sse_response;
 use app_test_support::create_escalated_command_execution_sse_response;
 use app_test_support::create_exec_command_sse_response;
@@ -37,7 +36,6 @@ use codex_app_server_protocol::CommandExecutionRequestApprovalResponse;
 use codex_app_server_protocol::CommandExecutionStatus;
 use codex_app_server_protocol::CyberAccessProgram;
 use codex_app_server_protocol::FileChangeApprovalDecision;
-use codex_app_server_protocol::FileChangePatchUpdatedNotification;
 use codex_app_server_protocol::FileChangeRequestApprovalResponse;
 use codex_app_server_protocol::ImageReference as V2ImageReference;
 use codex_app_server_protocol::ItemCompletedNotification;
@@ -132,7 +130,6 @@ const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 #[cfg(not(windows))]
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const TEST_ORIGINATOR: &str = "codex_vscode";
-const MULTI_AGENT_V2_NAMESPACE: &str = "collaboration";
 const INVALID_REQUEST_ERROR_CODE: i64 = -32600;
 const TINY_PNG_BYTES: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
@@ -140,6 +137,44 @@ const TINY_PNG_BYTES: &[u8] = &[
     122, 94, 171, 63, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
 const TINY_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+
+/// A response in which the model calls `Write` to create or replace `file_path`.
+fn create_write_sse_response(file_path: &Path, content: &str, call_id: &str) -> String {
+    responses::sse(vec![
+        responses::ev_response_created("resp-1"),
+        responses::ev_write_call(call_id, &file_path.to_string_lossy(), content),
+        responses::ev_completed("resp-1"),
+    ])
+}
+
+/// A response in which the model calls `Edit` to replace `old_string` by `new_string` in
+/// `file_path`.
+fn create_edit_sse_response(
+    file_path: &Path,
+    old_string: &str,
+    new_string: &str,
+    call_id: &str,
+) -> String {
+    responses::sse(vec![
+        responses::ev_response_created("resp-1"),
+        responses::ev_edit_call(
+            call_id,
+            &file_path.to_string_lossy(),
+            old_string,
+            new_string,
+        ),
+        responses::ev_completed("resp-1"),
+    ])
+}
+
+/// How a command fails to start.
+#[derive(Clone, Copy)]
+enum LaunchFailure {
+    /// The turn's working directory, where `Bash` starts a command, does not exist.
+    MissingWorkingDirectory,
+    /// The command line of a command started in a terminal holds a NUL byte.
+    NulInTerminalCommand,
+}
 
 fn body_contains(req: &wiremock::Request, text: &str) -> bool {
     String::from_utf8(req.body.clone())
@@ -1741,16 +1776,20 @@ async fn code_mode_exec_emits_correlated_production_analytics() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()> {
     let control_tools = [
-        ("call1", "request_user_input", json!({})),
+        ("call1", "AskUserQuestion", json!({})),
         (
             "plan-call",
-            "update_plan",
-            json!({"plan": [{"step": "PRIVATE_PLAN", "status": "in_progress"}]}),
+            "TodoWrite",
+            json!({"todos": [{
+                "content": "PRIVATE_PLAN",
+                "status": "in_progress",
+                "activeForm": "PRIVATE_PLAN"
+            }]}),
         ),
         (
             "image-call",
-            "view_image",
-            json!({"path": "PRIVATE_IMAGE_PATH.png"}),
+            "Read",
+            json!({"file_path": "/PRIVATE_IMAGE_PATH.png"}),
         ),
         ("get-goal-call", "get_goal", json!({})),
         (
@@ -1838,7 +1877,7 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
         request_id,
         json!({
             "answers": {
-                "confirm_path": { "answers": ["yes"] }
+                "question_1": { "answers": ["Yes (Recommended)"] }
             }
         }),
     )
@@ -1902,7 +1941,7 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
                 && event["event_params"]["item_id"] == call_id
         })
         .await?;
-        let success = tool_name != "view_image";
+        let success = tool_name != "Read";
         let turn_id = if call_id == "call1" {
             &first_turn.id
         } else {
@@ -2331,13 +2370,11 @@ allow_upstream_proxy = false
         &server,
         responses::sse(vec![
             responses::ev_response_created("resp-network-command"),
-            responses::ev_exec_command_call_with_args(
+            responses::ev_bash_call_with_args(
                 call_id,
                 &json!({
-                    "cmd": command,
-                    "shell": "/bin/sh",
-                    "login": false,
-                    "yield_time_ms": probe_timeout.as_millis(),
+                    "command": command,
+                    "timeout": probe_timeout.as_millis(),
                 }),
             ),
             responses::ev_completed("resp-network-command"),
@@ -2704,80 +2741,6 @@ async fn turn_start_accepts_collaboration_mode_override_v2() -> Result<()> {
     assert!(payload_text.contains(
         "Use the `request_user_input` tool only when it is listed in the available tools"
     ));
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn turn_start_uses_thread_feature_overrides_for_request_user_input_tool_description_v2()
--> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let body = responses::sse(vec![
-        responses::ev_response_created("resp-1"),
-        responses::ev_assistant_message("msg-1", "Done"),
-        responses::ev_completed("resp-1"),
-    ]);
-    let response_mock = responses::mount_sse_once(&server, body).await;
-
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse { thread, .. } = mcp
-        .start_thread(ThreadStartParams {
-            model: Some("gpt-5.4".to_string()),
-            config: Some(HashMap::from([(
-                "features.default_mode_request_user_input".to_string(),
-                json!(true),
-            )])),
-            ..Default::default()
-        })
-        .await?;
-
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model: "mock-model-collab".to_string(),
-            reasoning_effort: Some(ReasoningEffort::High),
-            developer_instructions: None,
-        },
-    };
-
-    let _turn: TurnStartResponse = mcp
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread.id.clone(),
-                client_user_message_id: None,
-                input: vec![V2UserInput::Text {
-                    text: "Hello".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                model: Some("mock-model-override".to_string()),
-                effort: Some(ReasoningEffort::Low),
-                summary: Some(ReasoningSummary::Auto),
-                output_schema: None,
-                collaboration_mode: Some(collaboration_mode),
-                ..Default::default()
-            },
-        })
-        .await?;
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    let request = response_mock.single_request();
-    let payload_text = request.body_json().to_string();
-    assert!(payload_text.contains("This tool is only available in Default or Plan mode."));
 
     Ok(())
 }
@@ -3950,13 +3913,8 @@ async fn turn_start_file_change_approval_v2() -> Result<()> {
     let workspace = tmp.path().join("workspace");
     std::fs::create_dir(&workspace)?;
 
-    let patch = r#"*** Begin Patch
-*** Add File: README.md
-+new line
-*** End Patch
-"#;
     let responses = vec![
-        create_apply_patch_sse_response(patch, "patch-call")?,
+        create_write_sse_response(&workspace.join("README.md"), "new line\n", "patch-call"),
         create_final_assistant_message_sse_response("patch applied")?,
     ];
     let server = create_mock_responses_server_sequence_unchecked(responses).await;
@@ -4113,249 +4071,6 @@ async fn turn_start_file_change_approval_v2() -> Result<()> {
 }
 
 #[tokio::test]
-async fn turn_start_does_not_stream_apply_patch_change_updates_without_feature_v2() -> Result<()> {
-    // TODO(anp): Materialize apply-patch workspaces in the selected remote environment.
-    skip_if_remote!(
-        Ok(()),
-        "apply-patch workspace fixture is only materialized on the host"
-    );
-    skip_if_no_network!(Ok(()));
-
-    let tmp = TempDir::new()?;
-    let codex_home = tmp.path().join("codex_home");
-    std::fs::create_dir(&codex_home)?;
-    let workspace = tmp.path().join("workspace");
-    std::fs::create_dir(&workspace)?;
-
-    let call_id = "patch-call";
-    let item_id = "fc-patch-call";
-    let patch = "*** Begin Patch\n*** Add File: live.txt\n+live line\n*** End Patch\n";
-    let patch_delta_1 = "*** Begin Patch\n*** Add File: live.txt\n+live";
-    let patch_delta_2 = " line\n*** End Patch\n";
-    let responses = vec![
-        responses::sse(vec![
-            responses::ev_response_created("resp-1"),
-            serde_json::json!({
-                "type": "response.output_item.added",
-                "item": {
-                    "type": "custom_tool_call",
-                    "id": item_id,
-                    "call_id": call_id,
-                    "name": "apply_patch",
-                    "input": "",
-                    "status": "in_progress"
-                }
-            }),
-            serde_json::json!({
-                "type": "response.custom_tool_call_input.delta",
-                "item_id": item_id,
-                "call_id": call_id,
-                "delta": patch_delta_1,
-            }),
-            serde_json::json!({
-                "type": "response.custom_tool_call_input.delta",
-                "item_id": item_id,
-                "call_id": call_id,
-                "delta": patch_delta_2,
-            }),
-            responses::ev_apply_patch_custom_tool_call(call_id, patch),
-            responses::ev_completed("resp-1"),
-        ]),
-        create_final_assistant_message_sse_response("patch applied")?,
-    ];
-    let server = create_mock_responses_server_sequence(responses).await;
-    MockResponsesConfig::new(&server.uri()).write(&codex_home)?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(&codex_home)
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse { thread, .. } = mcp
-        .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
-            cwd: Some(workspace.to_string_lossy().into_owned()),
-            ..Default::default()
-        })
-        .await?;
-
-    let _: TurnStartResponse = mcp
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread.id,
-                client_user_message_id: None,
-                input: vec![V2UserInput::Text {
-                    text: "apply patch".into(),
-                    text_elements: Vec::new(),
-                }],
-                cwd: Some(workspace),
-                ..Default::default()
-            },
-        })
-        .await?;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    assert!(
-        !mcp.pending_notification_methods()
-            .iter()
-            .any(|method| method == "item/fileChange/patchUpdated")
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn turn_start_streams_apply_patch_change_updates_v2() -> Result<()> {
-    // TODO(anp): Materialize apply-patch workspaces in the selected remote environment.
-    skip_if_remote!(
-        Ok(()),
-        "apply-patch workspace fixture is only materialized on the host"
-    );
-    skip_if_no_network!(Ok(()));
-
-    let tmp = TempDir::new()?;
-    let codex_home = tmp.path().join("codex_home");
-    std::fs::create_dir(&codex_home)?;
-    let workspace = tmp.path().join("workspace");
-    std::fs::create_dir(&workspace)?;
-
-    let call_id = "patch-call";
-    let item_id = "fc-patch-call";
-    let patch = "*** Begin Patch\n*** Add File: live.txt\n+live line\n*** End Patch\n";
-    let patch_delta_1 = "*** Begin Patch\n*** Add File: live.txt\n+live";
-    let patch_delta_2 = " line\n*** End Patch\n";
-    let responses = vec![
-        responses::sse(vec![
-            responses::ev_response_created("resp-1"),
-            serde_json::json!({
-                "type": "response.output_item.added",
-                "item": {
-                    "type": "function_call",
-                    "id": "fc-other-call",
-                    "call_id": "other-call",
-                    "name": "not_apply_patch",
-                    "arguments": "",
-                    "status": "in_progress"
-                }
-            }),
-            serde_json::json!({
-                "type": "response.function_call_arguments.delta",
-                "item_id": "fc-other-call",
-                "delta": r#"{"input":"*** Begin Patch\n*** Add File: ignored.txt\n+ignored"#,
-            }),
-            serde_json::json!({
-                "type": "response.output_item.added",
-                "item": {
-                    "type": "custom_tool_call",
-                    "id": item_id,
-                    "call_id": call_id,
-                    "name": "apply_patch",
-                    "input": "",
-                    "status": "in_progress"
-                }
-            }),
-            serde_json::json!({
-                "type": "response.custom_tool_call_input.delta",
-                "item_id": item_id,
-                "call_id": call_id,
-                "delta": patch_delta_1,
-            }),
-            serde_json::json!({
-                "type": "response.custom_tool_call_input.delta",
-                "item_id": item_id,
-                "call_id": call_id,
-                "delta": patch_delta_2,
-            }),
-            responses::ev_apply_patch_custom_tool_call(call_id, patch),
-            responses::ev_completed("resp-1"),
-        ]),
-        create_final_assistant_message_sse_response("patch applied")?,
-    ];
-    let server = create_mock_responses_server_sequence(responses).await;
-    MockResponsesConfig::new(&server.uri())
-        .enable_feature(Feature::ApplyPatchStreamingEvents)
-        .disable_feature(Feature::Plugins)
-        .disable_feature(Feature::RemoteModels)
-        .disable_feature(Feature::ShellSnapshot)
-        .write(&codex_home)?;
-    write_models_cache(&codex_home).await?;
-    let cache_path = codex_home.join("models_cache.json");
-    let mut cache: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&cache_path)?)?;
-    let models = cache["models"]
-        .as_array_mut()
-        .expect("models_cache.json models should be an array");
-    let model = models
-        .first_mut()
-        .expect("models_cache.json should contain at least one model");
-    model["slug"] = serde_json::Value::from("mock-model");
-    model["display_name"] = serde_json::Value::from("mock-model");
-    model["apply_patch_tool_type"] = serde_json::Value::from("freeform");
-    std::fs::write(&cache_path, serde_json::to_string_pretty(&cache)?)?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(&codex_home)
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse { thread, .. } = mcp
-        .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
-            cwd: Some(workspace.to_string_lossy().into_owned()),
-            ..Default::default()
-        })
-        .await?;
-
-    let TurnStartResponse { turn } = mcp
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread.id.clone(),
-                client_user_message_id: None,
-                input: vec![V2UserInput::Text {
-                    text: "apply patch".into(),
-                    text_elements: Vec::new(),
-                }],
-                cwd: Some(workspace.clone()),
-                ..Default::default()
-            },
-        })
-        .await?;
-
-    let mut streamed_content = String::new();
-    while streamed_content != "live line\n" {
-        let delta: FileChangePatchUpdatedNotification = timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_notification("item/fileChange/patchUpdated"),
-        )
-        .await??;
-        assert_eq!(delta.thread_id, thread.id);
-        assert_eq!(delta.turn_id, turn.id);
-        assert_eq!(delta.item_id, call_id);
-        let change = delta
-            .changes
-            .iter()
-            .find(|change| change.path == "live.txt")
-            .expect("live.txt change");
-        assert!(matches!(change.kind, PatchChangeKind::Add));
-        streamed_content = change.diff.clone();
-    }
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    Ok(())
-}
-
-#[tokio::test]
 async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -4367,22 +4082,21 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
     const REQUESTED_REASONING_EFFORT: ReasoningEffort = ReasoningEffort::Low;
 
     let server = responses::start_mock_server().await;
+    // A background `Agent` call returns once the child is started, so the parent turn goes on
+    // while the child works.
     let spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_PROMPT,
+        "description": "child work",
+        "prompt": CHILD_PROMPT,
         "model": REQUESTED_MODEL,
-        "reasoning_effort": REQUESTED_REASONING_EFFORT,
+        "effort": REQUESTED_REASONING_EFFORT,
+        "run_in_background": true,
     }))?;
     let _parent_turn = responses::mount_sse_once_match(
         &server,
         |req: &wiremock::Request| body_contains(req, PARENT_PROMPT),
         responses::sse(vec![
             responses::ev_response_created("resp-turn1-1"),
-            responses::ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "multi_agent_v1",
-                "spawn_agent",
-                &spawn_args,
-            ),
+            responses::ev_function_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             responses::ev_completed("resp-turn1-1"),
         ]),
     )
@@ -4396,8 +4110,13 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
             responses::ev_response_created("resp-child-1"),
             responses::ev_function_call(
                 CHILD_PLAN_CALL_ID,
-                "update_plan",
-                &json!({"plan": [{"step": "child work", "status": "completed"}]}).to_string(),
+                "TodoWrite",
+                &json!({"todos": [{
+                    "content": "child work",
+                    "status": "completed",
+                    "activeForm": "Doing child work"
+                }]})
+                .to_string(),
             ),
             responses::ev_completed("resp-child-1"),
         ]),
@@ -4637,32 +4356,31 @@ async fn direct_input_to_multi_agent_v2_subagent_is_rejected(
         "direct app-server input is not allowed for multi-agent v2 sub-agents";
 
     let server = responses::start_mock_server().await;
+    // A background `Agent` call returns once the child is started; `name` is the child's
+    // task name. The child is a fork of the parent: it starts from the parent's history, so
+    // its thread is stored, and listed by `thread/list`, as soon as it is spawned.
     let spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_PROMPT,
-        "task_name": "worker",
+        "description": "child work",
+        "prompt": CHILD_PROMPT,
+        "subagent_type": "fork",
+        "name": "worker",
+        "run_in_background": true,
     }))?;
+    // A task name may hold only lowercase letters, digits and underscores, so this spawn
+    // is refused.
     let failed_spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_PROMPT,
-        "task_name": "invalid-worker",
-        "fork_turns": "0",
+        "description": "child work",
+        "prompt": CHILD_PROMPT,
+        "name": "invalid-worker",
+        "run_in_background": true,
     }))?;
     let _parent_turn = responses::mount_sse_once_match(
         &server,
         |req: &wiremock::Request| body_contains(req, PARENT_PROMPT),
         responses::sse(vec![
             responses::ev_response_created("resp-parent-1"),
-            responses::ev_function_call_with_namespace(
-                FAILED_SPAWN_CALL_ID,
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &failed_spawn_args,
-            ),
-            responses::ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                MULTI_AGENT_V2_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            responses::ev_function_call(FAILED_SPAWN_CALL_ID, "Agent", &failed_spawn_args),
+            responses::ev_function_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             responses::ev_completed("resp-parent-1"),
         ]),
     )
@@ -5023,23 +4741,22 @@ async fn turn_start_emits_spawn_agent_item_with_effective_role_model_metadata_v2
     const ROLE_REASONING_EFFORT: ReasoningEffort = ReasoningEffort::High;
 
     let server = responses::start_mock_server().await;
+    // A background `Agent` call returns once the child is started, so the parent turn goes on
+    // while the child works.
     let spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_PROMPT,
-        "agent_type": "custom",
+        "description": "child work",
+        "prompt": CHILD_PROMPT,
+        "subagent_type": "custom",
         "model": REQUESTED_MODEL,
-        "reasoning_effort": REQUESTED_REASONING_EFFORT,
+        "effort": REQUESTED_REASONING_EFFORT,
+        "run_in_background": true,
     }))?;
     let _parent_turn = responses::mount_sse_once_match(
         &server,
         |req: &wiremock::Request| body_contains(req, PARENT_PROMPT),
         responses::sse(vec![
             responses::ev_response_created("resp-turn1-1"),
-            responses::ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "multi_agent_v1",
-                "spawn_agent",
-                &spawn_args,
-            ),
+            responses::ev_function_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             responses::ev_completed("resp-turn1-1"),
         ]),
     )
@@ -5197,23 +4914,12 @@ async fn turn_start_file_change_approval_accept_for_session_persists_v2() -> Res
     let workspace = tmp.path().join("workspace");
     std::fs::create_dir(&workspace)?;
 
-    let patch_1 = r#"*** Begin Patch
-*** Add File: README.md
-+new line
-*** End Patch
-"#;
-    let patch_2 = r#"*** Begin Patch
-*** Update File: README.md
-@@
--new line
-+updated line
-*** End Patch
-"#;
-
+    // `Edit` changes a file the session wrote with `Write`.
+    let readme = workspace.join("README.md");
     let responses = vec![
-        create_apply_patch_sse_response(patch_1, "patch-call-1")?,
+        create_write_sse_response(&readme, "new line\n", "patch-call-1"),
         create_final_assistant_message_sse_response("patch 1 applied")?,
-        create_apply_patch_sse_response(patch_2, "patch-call-2")?,
+        create_edit_sse_response(&readme, "new line", "updated line", "patch-call-2"),
         create_final_assistant_message_sse_response("patch 2 applied")?,
     ];
     let server = create_mock_responses_server_sequence(responses).await;
@@ -5436,13 +5142,8 @@ async fn run_turn_start_file_change_approval_rejection_v2(
     let workspace = tmp.path().join("workspace");
     std::fs::create_dir(&workspace)?;
 
-    let patch = r#"*** Begin Patch
-*** Add File: README.md
-+new line
-*** End Patch
-"#;
     let responses = vec![
-        create_apply_patch_sse_response(patch, "patch-call")?,
+        create_write_sse_response(&workspace.join("README.md"), "new line\n", "patch-call"),
         create_final_assistant_message_sse_response("patch declined")?,
     ];
     let server = create_mock_responses_server_sequence(responses).await;
@@ -5568,11 +5269,11 @@ async fn run_turn_start_file_change_approval_rejection_v2(
 
 // WINDOWS-REMNANT
 #[cfg_attr(not(windows), test_case(None; "started"))]
-#[test_case(Some(json!({"cmd": "echo unreachable", "workdir": "missing-work-directory", "tty": false})); "pipe_launch_failure")]
-#[test_case(Some(json!({"cmd": "echo unreachable\u{0}", "tty": true, "login": false})); "pty_launch_failure")]
+#[test_case(Some(LaunchFailure::MissingWorkingDirectory); "pipe_launch_failure")]
+#[test_case(Some(LaunchFailure::NulInTerminalCommand); "pty_launch_failure")]
 #[tokio::test]
 async fn command_execution_notifications_include_process_id(
-    launch_failure_args: Option<Value>,
+    launch_failure: Option<LaunchFailure>,
 ) -> Result<()> {
     // TODO(anp): Add target-Windows process-id expectations for remote executors.
     skip_if_wine_exec!(
@@ -5581,15 +5282,22 @@ async fn command_execution_notifications_include_process_id(
     );
     skip_if_no_network!(Ok(()));
 
-    let launch_failed = launch_failure_args.is_some();
-    let command = if let Some(args) = launch_failure_args {
-        responses::sse(vec![
-            responses::ev_response_created("launch"),
-            responses::ev_function_call("uexec-1", "exec_command", &args.to_string()),
-            responses::ev_completed("launch"),
-        ])
-    } else {
-        create_exec_command_sse_response("uexec-1")?
+    let launch_failed = launch_failure.is_some();
+    let command = match launch_failure {
+        Some(failure) => {
+            let args = match failure {
+                LaunchFailure::MissingWorkingDirectory => json!({"command": "echo unreachable"}),
+                LaunchFailure::NulInTerminalCommand => {
+                    json!({"command": "echo unreachable\u{0}", "interactive": true})
+                }
+            };
+            responses::sse(vec![
+                responses::ev_response_created("launch"),
+                responses::ev_bash_call_with_args("uexec-1", &args),
+                responses::ev_completed("launch"),
+            ])
+        }
+        None => create_exec_command_sse_response("uexec-1")?,
     };
     let responses = vec![
         command,
@@ -5597,6 +5305,8 @@ async fn command_execution_notifications_include_process_id(
     ];
     let server = create_mock_responses_server_sequence(responses).await;
     let codex_home = TempDir::new()?;
+    let missing_cwd = matches!(launch_failure, Some(LaunchFailure::MissingWorkingDirectory))
+        .then(|| codex_home.path().join("missing-work-directory"));
     MockResponsesConfig::new(&server.uri())
         .with_sandbox_mode("danger-full-access")
         .enable_feature(Feature::UnifiedExec)
@@ -5625,6 +5335,7 @@ async fn command_execution_notifications_include_process_id(
                     text: "run a command".to_string(),
                     text_elements: Vec::new(),
                 }],
+                cwd: missing_cwd,
                 sandbox_policy: Some(codex_app_server_protocol::SandboxPolicy::DangerFullAccess),
                 ..Default::default()
             },
@@ -5772,7 +5483,7 @@ async fn command_execution_notifications_include_trusted_plugin_id(
                 "/bin/sh".to_string(),
                 script_path.to_string_lossy().into_owned(),
             ],
-            launch_failed.then_some(missing_cwd.as_path()),
+            /*workdir*/ None,
             /*timeout_ms*/ None,
             "plugin-command",
         )?,
@@ -5808,6 +5519,9 @@ async fn command_execution_notifications_include_trusted_plugin_id(
                     text: "run a plugin command".to_string(),
                     text_elements: Vec::new(),
                 }],
+                // `Bash` starts a command in the turn's working directory: one that does not
+                // exist makes the launch fail.
+                cwd: launch_failed.then_some(missing_cwd),
                 sandbox_policy: Some(codex_app_server_protocol::SandboxPolicy::DangerFullAccess),
                 ..Default::default()
             },

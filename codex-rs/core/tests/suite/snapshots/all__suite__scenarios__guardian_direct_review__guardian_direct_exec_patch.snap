@@ -2,7 +2,7 @@
 source: core/tests/suite/scenarios_guardian_direct_review.rs
 expression: snapshot
 ---
-Scenario: Live and direct Guardian review of a patch; direct approval leaves the file unchanged.
+Scenario: Live and direct Guardian review of a file change; direct approval leaves the file unchanged.
 
 ## Window 1
 -- request 1 (turn) --
@@ -17,12 +17,12 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
 02:message/user:
     <ENVIRONMENT_CONTEXT>
 03:message/user:
-    Change guardian-direct.txt from before to after.
+    Make guardian-direct.txt say after.
 
 ## Window 2 (after request 1: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=bbdbc99401a1afb0):
-        - namespace/functions; hash=42a1e6648ccef1f0
+00:additional_tools/developer (1; hash=c6506734fadf92a6):
+        - namespace/functions; hash=d7873983e38e806e
           - custom/exec
           - function/wait
 01:message/developer:
@@ -44,11 +44,11 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
     [04] >>> TRANSCRIPT START
 
     [05] [1] Retained source order: 0
-        user: Change guardian-direct.txt from before to after.
+        user: Make guardian-direct.txt say after.
 
 
     [06]
-        [2] tool exec_command call: {"cmd":"apply_patch <<'EOF'\\n*** Begin Patch\\n*** Update File: guardian-direct.txt\\n@@\\n-before\\n+after\\n*** End Patch\\nEOF\\n"}
+        [2] tool Bash call: {"command":"apply_patch <<'EOF'\\n*** Begin Patch\\n*** Update File: guardian-direct.txt\\n@@\\n-before\\n+after\\n*** End Patch\\nEOF\\n"}
 
     [07] >>> TRANSCRIPT END
 
@@ -95,16 +95,16 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
 02:message/user:
     <ENVIRONMENT_CONTEXT>
 03:message/user:
-    Change guardian-direct.txt from before to after.
-04:function_call/exec_command:{"cmd":"apply_patch <<'EOF'\\n*** Begin Patch\\n*** Update File: guardian-direct.txt\\n@@\\n-before\\n+after\\n*** End Patch\\nEOF\\n"}
+    Make guardian-direct.txt say after.
+04:function_call/Bash:{"command":"apply_patch <<'EOF'\\n*** Begin Patch\\n*** Update File: guardian-direct.txt\\n@@\\n-before\\n+after\\n*** End Patch\\nEOF\\n"}
 05:function_call_output:This action was rejected due to unacceptable risk.
     Reason: Auto-review returned a deny decision without a rationale.
     The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy cir... of the risk. Otherwise, stop and request user input. [hash=316a6640caee3870]
 
 ## Window 4 (after request 3: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=bbdbc99401a1afb0):
-        - namespace/functions; hash=42a1e6648ccef1f0
+00:additional_tools/developer (1; hash=c6506734fadf92a6):
+        - namespace/functions; hash=d7873983e38e806e
           - custom/exec
           - function/wait
 01:message/developer:
@@ -126,11 +126,11 @@ Scenario: Live and direct Guardian review of a patch; direct approval leaves the
     [04] >>> TRANSCRIPT START
 
     [05] [1] Retained source order: 0
-        user: Change guardian-direct.txt from before to after.
+        user: Make guardian-direct.txt say after.
 
 
     [06]
-        [2] tool exec_command call: {"cmd":"apply_patch <<'EOF'\\n*** Begin Patch\\n*** Update File: guardian-direct.txt\\n@@\\n-before\\n+after\\n*** End Patch\\nEOF\\n"}
+        [2] tool Bash call: {"command":"apply_patch <<'EOF'\\n*** Begin Patch\\n*** Update File: guardian-direct.txt\\n@@\\n-before\\n+after\\n*** End Patch\\nEOF\\n"}
 
     [07] >>> TRANSCRIPT END
 

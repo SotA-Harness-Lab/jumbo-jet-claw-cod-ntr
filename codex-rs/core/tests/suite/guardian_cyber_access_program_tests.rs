@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies reviewer program selection and parent-only enrollment across reviewer reuse.
 
 use anyhow::Result;
@@ -107,11 +112,11 @@ async fn guardian_reused_reviewer_respects_parent_program_scope(
         events.push(responses::sse(vec![
             responses::ev_function_call(
                 &format!("command-{index}"),
-                "exec_command",
+                "Bash",
                 &json!({
-                    "cmd": format!("echo guardian-program-{index}"),
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Run the requested command.",
+                    "command": format!("echo guardian-program-{index}"),
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Run the requested command.",
                 })
                 .to_string(),
             ),

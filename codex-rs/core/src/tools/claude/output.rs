@@ -8,6 +8,7 @@ use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseInputItem;
+use codex_utils_path_uri::PathUri;
 use serde_json::Value;
 
 use crate::tools::context::ToolOutput;
@@ -23,6 +24,14 @@ pub(crate) struct ClaudeToolOutput {
     content: Option<Vec<FunctionCallOutputContentItem>>,
     /// The modification time and size of a file `Read` showed only some lines of.
     partial_read: Option<(i64, u64)>,
+    /// The directory the tool worked in, for its `PostToolUse` hooks, when that is not the
+    /// environment's own.
+    hook_cwd: Option<PathUri>,
+    /// What a code mode script receives in place of `text`.
+    code_mode_result: Option<Value>,
+    /// The token limit the history holds `text` to, for a tool that has cut its output to a
+    /// limit of its own.
+    history_token_limit: Option<usize>,
 }
 
 impl ClaudeToolOutput {
@@ -34,6 +43,9 @@ impl ClaudeToolOutput {
             external_context: false,
             content: None,
             partial_read: None,
+            hook_cwd: None,
+            code_mode_result: None,
+            history_token_limit: None,
         }
     }
 
@@ -53,13 +65,30 @@ impl ClaudeToolOutput {
     /// non-zero code: the model sees `text`, `PostToolUseFailure` hooks run with it.
     pub(crate) fn error(text: String, tool_response: Value) -> Self {
         Self {
-            text,
             is_error: true,
-            tool_response,
-            external_context: false,
-            content: None,
-            partial_read: None,
+            ..Self::new(text, tool_response)
         }
+    }
+
+    /// Gives the tool's `PostToolUse` hooks `cwd` as the directory the tool worked in, as
+    /// its `PreToolUse` hooks have it.
+    pub(crate) fn with_hook_cwd(mut self, cwd: Option<PathUri>) -> Self {
+        self.hook_cwd = cwd;
+        self
+    }
+
+    /// Gives a code mode script `result`, when there is one, in place of the text the model
+    /// reads.
+    pub(crate) fn with_code_mode_result(mut self, result: Option<Value>) -> Self {
+        self.code_mode_result = result;
+        self
+    }
+
+    /// Holds the result in the history to `tokens`, the limit the tool cut its output to,
+    /// in place of the model's own limit.
+    pub(crate) fn with_history_token_limit(mut self, tokens: Option<usize>) -> Self {
+        self.history_token_limit = tokens;
+        self
     }
 
     /// Marks the result as content from outside the session (a web page, search results),
@@ -84,7 +113,15 @@ impl ToolOutput for ClaudeToolOutput {
     }
 
     fn success_for_logging(&self) -> bool {
-        true
+        !self.is_error
+    }
+
+    fn fallback_token_limit_override(&self) -> Option<usize> {
+        self.history_token_limit
+    }
+
+    fn post_tool_use_cwd(&self) -> Option<PathUri> {
+        self.hook_cwd.clone()
     }
 
     fn to_response_item(&self, call_id: &str, _payload: &ToolPayload) -> ResponseInputItem {
@@ -113,10 +150,16 @@ impl ToolOutput for ClaudeToolOutput {
     }
 
     fn code_mode_result(&self, _payload: &ToolPayload) -> Value {
-        Value::String(self.text.clone())
+        self.code_mode_result
+            .clone()
+            .unwrap_or_else(|| Value::String(self.text.clone()))
     }
 
     fn partial_read_stamp(&self) -> Option<(i64, u64)> {
         self.partial_read
     }
 }
+
+#[cfg(test)]
+#[path = "output_tests.rs"]
+mod tests;

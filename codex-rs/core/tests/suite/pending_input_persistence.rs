@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises how transcript checkpoints interact with model requests and turn completion.
 
 use std::any::Any;
@@ -375,36 +380,6 @@ async fn steer_during_final_flush_reaches_the_model_before_turn_completion(
     patch_after_steer: bool,
 ) -> anyhow::Result<()> {
     let server = responses::start_mock_server().await;
-    let patch_response = |id, patch| {
-        responses::sse(vec![
-            responses::ev_response_created(id),
-            responses::ev_apply_patch_custom_tool_call(id, patch),
-            responses::ev_completed(id),
-        ])
-    };
-    let answer_response = |id, answer| {
-        responses::sse(vec![
-            responses::ev_response_created(id),
-            responses::ev_assistant_message(id, answer),
-            responses::ev_completed(id),
-        ])
-    };
-    let mut sequence = vec![
-        patch_response(
-            "patch-first",
-            "*** Begin Patch\n*** Add File: before.txt\n+root\n*** Add File: nested/before.txt\n+nested\n*** End Patch",
-        ),
-        answer_response("first", "original answer"),
-    ];
-    if patch_after_steer {
-        sequence.push(patch_response(
-            "patch-second",
-            "*** Begin Patch\n*** Add File: later.txt\n+ok\n*** End Patch",
-        ));
-    }
-    sequence.push(answer_response("second", "answer to the steer"));
-    let expected_requests = sequence.len();
-    let responses = responses::mount_sse_sequence(&server, sequence).await;
     let (checkpoints, _checkpoint_requests) = mpsc::unbounded_channel();
     let store = Arc::new(GatedCheckpointStore {
         inner: InMemoryThreadStore::default(),
@@ -426,6 +401,41 @@ async fn steer_during_final_flush_reaches_the_model_before_turn_completion(
         .with_history_mode(ThreadHistoryMode::Legacy)
         .build_with_auto_env(&server)
         .await?;
+    // The absolute path of a file below the turn's working directory, as `Write` takes it.
+    let workspace_file = |relative: &str| {
+        test.workspace_path_uri(relative)
+            .map(|path| path.inferred_native_path_string())
+    };
+    let answer_response = |id, answer| {
+        responses::sse(vec![
+            responses::ev_response_created(id),
+            responses::ev_assistant_message(id, answer),
+            responses::ev_completed(id),
+        ])
+    };
+    let mut sequence = vec![
+        responses::sse(vec![
+            responses::ev_response_created("write-first"),
+            responses::ev_write_call("write-root", &workspace_file("before.txt")?, "root\n"),
+            responses::ev_write_call(
+                "write-nested",
+                &workspace_file("nested/before.txt")?,
+                "nested\n",
+            ),
+            responses::ev_completed("write-first"),
+        ]),
+        answer_response("first", "original answer"),
+    ];
+    if patch_after_steer {
+        sequence.push(responses::sse(vec![
+            responses::ev_response_created("write-second"),
+            responses::ev_write_call("write-later", &workspace_file("nested/later.txt")?, "ok\n"),
+            responses::ev_completed("write-second"),
+        ]));
+    }
+    sequence.push(answer_response("second", "answer to the steer"));
+    let expected_requests = sequence.len();
+    let responses = responses::mount_sse_sequence(&server, sequence).await;
     let user_message = |text: &str, client_id| {
         TurnInputRequest::new(TurnInput::UserInput {
             content: vec![UserInput::Text {
@@ -833,25 +843,25 @@ async fn cancelled_spawn_discards_provisional_child(caller: SpawnCaller) -> anyh
         })
         .build_with_auto_env(&server)
         .await?;
-    let (namespace, arguments) = match caller {
-        SpawnCaller::NativeV1 => (
-            "multi_agent_v1",
-            json!({"message":"child startup task", "task_name":"worker", "fork_context":true}),
-        ),
-        SpawnCaller::NativeV2 => (
-            "collaboration",
-            json!({"message":"child startup task", "task_name":"worker", "fork_turns":"all"}),
-        ),
+    // `subagent_type: "fork"` starts the child with the parent's history, whose copy is what
+    // the store holds back. Only multi-agent v2 lets the call name the task.
+    let arguments = match caller {
+        SpawnCaller::NativeV1 => json!({
+            "description": "worker",
+            "prompt": "child startup task",
+            "subagent_type": "fork",
+        }),
+        SpawnCaller::NativeV2 => json!({
+            "description": "worker",
+            "prompt": "child startup task",
+            "subagent_type": "fork",
+            "name": "worker",
+        }),
     };
     responses::mount_sse_once(
         &server,
         responses::sse(vec![
-            responses::ev_function_call_with_namespace(
-                "spawn-checkpoint",
-                namespace,
-                "spawn_agent",
-                &arguments.to_string(),
-            ),
+            responses::ev_claude_tool_call("spawn-checkpoint", "Agent", &arguments),
             responses::ev_completed("parent-spawn"),
         ]),
     )

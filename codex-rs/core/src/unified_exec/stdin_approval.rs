@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: refuse text for a process without a terminal before any review
+
 //! Reviews terminal input against retained launch permissions and current policy.
 //! Permission snapshots stay host-owned; neither an earlier approval nor a policy
 //! change alters the sandbox of an already-running process. Native launches keep
@@ -228,6 +233,11 @@ impl ProcessEntry {
             .map_err(approval_error)?;
         if sandbox_permissions == SandboxPermissions::UseDefault && !strict_auto_review {
             return Ok(None);
+        }
+        // Text for a process without a terminal is never delivered, so nobody is asked to
+        // review it.
+        if !self.tty {
+            return Err(UnifiedExecError::StdinClosed);
         }
         // Manual approvals shell-quote the input, which cannot preserve NUL bytes.
         if input.contains('\0') {

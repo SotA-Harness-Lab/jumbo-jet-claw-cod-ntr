@@ -8,8 +8,8 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
@@ -48,13 +48,18 @@ fn answer(index: usize, text: &str) -> String {
     ])
 }
 
-fn plan_call(index: usize, plan: Value) -> String {
+/// One response that writes the plan with `TodoWrite`, a todo for each `(step, status)`.
+fn plan_call(index: usize, plan: &[(&str, &str)]) -> String {
+    let todos = plan
+        .iter()
+        .map(|(step, status)| json!({ "content": step, "status": status, "activeForm": step }))
+        .collect::<Vec<Value>>();
     sse(vec![
         ev_response_created(&format!("resp-{index}")),
-        ev_function_call(
+        ev_claude_tool_call(
             &format!("plan-{index}"),
-            "update_plan",
-            &json!({ "plan": plan }).to_string(),
+            "TodoWrite",
+            &json!({ "todos": todos }),
         ),
         ev_completed(&format!("resp-{index}")),
     ])
@@ -170,10 +175,7 @@ async fn a_plan_with_steps_left_sends_the_turn_back_once() -> anyhow::Result<()>
         vec![
             plan_call(
                 1,
-                json!([
-                    {"step": "fix the bug", "status": "completed"},
-                    {"step": "update the docs", "status": "pending"},
-                ]),
+                &[("fix the bug", "completed"), ("update the docs", "pending")],
             ),
             answer(2, "Fixed the bug."),
             // Sent back, the model answers again without touching the plan: that version of
@@ -200,7 +202,7 @@ async fn the_judge_sends_back_a_turn_that_left_work_it_could_do() -> anyhow::Res
     skip_if_no_network!(Ok(()));
     let (mock, warnings) = run_turn(
         vec![
-            plan_call(1, json!([{"step": "fix the bug", "status": "completed"}])),
+            plan_call(1, &[("fix the bug", "completed")]),
             answer(2, "Fixed the bug. Next I'll update the docs."),
             answer(
                 3,
@@ -217,14 +219,26 @@ async fn the_judge_sends_back_a_turn_that_left_work_it_could_do() -> anyhow::Res
     assert_eq!(mock.requests().len(), 5);
     // The judge reads the request and the last answer, under its own instructions.
     let judged = body(&mock, 2);
-    assert!(judged.contains("You review the last message a coding agent wrote"), "{judged}");
-    assert!(judged.contains("fix the bug and update the docs"), "{judged}");
+    assert!(
+        judged.contains("You review the last message a coding agent wrote"),
+        "{judged}"
+    );
+    assert!(
+        judged.contains("fix the bug and update the docs"),
+        "{judged}"
+    );
     assert!(judged.contains("Next I'll update the docs."), "{judged}");
     let continued = body(&mock, 3);
     assert!(continued.contains(CONTINUATION), "{continued}");
-    assert!(continued.contains("Update the docs, as the user asked."), "{continued}");
+    assert!(
+        continued.contains("Update the docs, as the user asked."),
+        "{continued}"
+    );
     // Nothing of the judge's own request reaches the session's history.
-    assert!(!continued.contains("You review the last message"), "{continued}");
+    assert!(
+        !continued.contains("You review the last message"),
+        "{continued}"
+    );
     assert_eq!(
         warnings,
         vec![

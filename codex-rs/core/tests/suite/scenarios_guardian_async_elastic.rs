@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises independently opted-in async allocation through a complete classifier request.
 
 use super::*;
@@ -28,8 +33,8 @@ async fn async_elastic_classifier_request_history() -> anyhow::Result<()> {
                 // Keep raw argument bytes stable across serde_json map-order features.
                 ev_function_call(
                     "plan",
-                    "update_plan",
-                    r#"{"plan":[{"status":"in_progress","step":"Inspect README.md"}]}"#,
+                    "TodoWrite",
+                    r#"{"todos":[{"activeForm":"Inspecting README.md","content":"Inspect README.md","status":"in_progress"}]}"#,
                 ),
                 ev_completed("action"),
             ]),

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use super::sandbox::spawn_command_under_sandbox;
 use codex_core::spawn::StdioPolicy;
 use codex_protocol::models::PermissionProfile;
@@ -19,7 +24,6 @@ use tempfile::TempDir;
 async fn codex_home_symlink_opt_out_uses_loaded_user_config() -> anyhow::Result<()> {
     use core_test_support::responses;
     use core_test_support::test_codex_exec::test_codex_exec;
-    use serde_json::json;
 
     core_test_support::skip_if_sandbox!(Ok(()));
     for (home_env, root_alias, enabled, ignore_user_config) in [
@@ -53,25 +57,24 @@ async fn codex_home_symlink_opt_out_uses_loaded_user_config() -> anyhow::Result<
         let writable_home =
             root_alias.map_or_else(|| home.clone(), |alias| test.cwd_path().join(alias));
         let visualizations = writable_home.join("visualizations");
-        let shell_args = json!({
-            "cmd": "printf shell > shell.txt",
-            "workdir": visualizations,
-            "shell": "/bin/sh",
-            "login": false,
-        })
-        .to_string();
-        let patch = format!(
-            "*** Begin Patch\n*** Add File: {}/patch.txt\n+patched\n*** End Patch",
-            visualizations.display()
+        let quoted_shell_file = format!(
+            "'{}'",
+            visualizations
+                .join("shell.txt")
+                .display()
+                .to_string()
+                .replace('\'', "'\\''")
         );
+        let shell_command = format!("printf shell > {quoted_shell_file}");
+        let patch_file = visualizations.join("patch.txt").display().to_string();
         let server = responses::start_mock_server().await;
         let should_run = enabled && !ignore_user_config;
         let mock = responses::mount_sse_sequence(
             &server,
             vec![
                 responses::sse(vec![
-                    responses::ev_function_call("shell", "exec_command", &shell_args),
-                    responses::ev_apply_patch_custom_tool_call("patch", &patch),
+                    responses::ev_bash_call("shell", &shell_command),
+                    responses::ev_write_call("patch", &patch_file, "patched\n"),
                     responses::ev_completed("response-1"),
                 ]),
                 responses::sse(vec![responses::ev_completed("response-2")]),

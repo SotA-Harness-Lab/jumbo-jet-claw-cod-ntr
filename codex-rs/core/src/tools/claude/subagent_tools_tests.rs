@@ -3,18 +3,21 @@
 
 use std::sync::Arc;
 
+use codex_claude_compat::tools::agent::LockedSettings;
 use codex_claude_compat::tools::agent::ToolList;
 use pretty_assertions::assert_eq;
 
 use super::super::ToolSwap;
 use super::super::ask_user_question;
 use super::super::edit;
+use super::super::environment::EnvironmentSelector;
 use super::super::read;
 use super::super::todo_write;
 use super::super::write;
 use super::apply_subagent_mcp_servers;
 use super::apply_subagent_permission_mode;
 use super::restrict;
+use super::role_locked_settings;
 use super::role_tool_list;
 use crate::config::AgentRoleConfig;
 use crate::tools::handlers::ApplyPatchHandler;
@@ -34,9 +37,9 @@ fn claude_registry() -> ToolRegistry {
         }) as Arc<dyn CoreToolRuntime>,
     ]);
     let mut swap = ToolSwap::new(&mut registry);
-    read::install(&mut swap);
-    write::install(&mut swap);
-    edit::install(&mut swap);
+    read::install(&mut swap, EnvironmentSelector::default());
+    write::install(&mut swap, EnvironmentSelector::default());
+    edit::install(&mut swap, EnvironmentSelector::default());
     todo_write::install(&mut swap);
     ask_user_question::install(&mut swap);
     registry
@@ -113,6 +116,59 @@ fn tool_lists_come_from_claude_subagent_files_only() {
         None
     );
     assert_eq!(role_tool_list(&role(None)), None);
+}
+
+#[test]
+fn a_roles_own_file_fixes_its_model_and_effort() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let role = |config_file| AgentRoleConfig {
+        description: None,
+        config_file,
+        nickname_candidates: None,
+    };
+    let file = |name: &str, contents: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, contents).expect("write role file");
+        Some(path)
+    };
+    assert_eq!(
+        role_locked_settings(&role(file(
+            "both.toml",
+            "developer_instructions = \"Stay focused\"\nmodel = \"gpt-5.5\"\nmodel_reasoning_effort = \"high\"\n",
+        ))),
+        LockedSettings {
+            model: Some("gpt-5.5".to_string()),
+            reasoning_effort: Some("high".to_string()),
+        }
+    );
+    assert_eq!(
+        role_locked_settings(&role(file("model.toml", "model = \"gpt-5.5\"\n"))),
+        LockedSettings {
+            model: Some("gpt-5.5".to_string()),
+            reasoning_effort: None,
+        }
+    );
+    assert_eq!(
+        role_locked_settings(&role(file(
+            "neither.toml",
+            "developer_instructions = \"x\"\n"
+        ))),
+        LockedSettings::default()
+    );
+    // A Claude Code subagent's `model` gives way to the call's, and a built-in role's file
+    // is not on disk.
+    assert_eq!(
+        role_locked_settings(&role(file(
+            "reviewer.md",
+            "---\nname: reviewer\ndescription: Reviews.\nmodel: opus\n---\nReview.\n",
+        ))),
+        LockedSettings::default()
+    );
+    assert_eq!(
+        role_locked_settings(&role(Some("explorer.toml".into()))),
+        LockedSettings::default()
+    );
+    assert_eq!(role_locked_settings(&role(None)), LockedSettings::default());
 }
 
 #[tokio::test]

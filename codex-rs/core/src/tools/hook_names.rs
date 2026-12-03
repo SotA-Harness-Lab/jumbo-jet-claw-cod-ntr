@@ -63,6 +63,8 @@ impl HookToolName {
         let matcher_aliases = match name.as_str() {
             "request_user_input" => vec!["AskUserQuestion".to_string()],
             "update_plan" => vec!["TodoWrite".to_string()],
+            // Claude Code's name of `Agent` before it was renamed, which hooks still match.
+            "Agent" => vec!["Task".to_string()],
             _ => Vec::new(),
         };
         Self {
@@ -112,6 +114,10 @@ mod tests {
                 .matcher_aliases()
                 .to_vec(),
             Vec::<String>::new()
+        );
+        assert_eq!(
+            HookToolName::function("Agent").matcher_aliases().to_vec(),
+            vec!["Task".to_string()]
         );
         assert_eq!(
             HookToolName::spawn_agent().matcher_aliases().to_vec(),

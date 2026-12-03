@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use super::HandleOutputCtx;
 use super::TurnItemContributorPolicy;
 use super::completed_item_defers_mailbox_delivery_to_next_turn;
@@ -350,16 +355,17 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
                 .features
                 .enable(Feature::ExecutedToolCallMetadata)
                 .expect("enable metadata");
-            config.update_plan_enabled = true;
         },
     )
     .await;
     let mut ctx = output_context(Arc::clone(&session), turn_context).await;
     let mut pending = Vec::new();
     for step in ["read", "write"] {
-        let arguments = json!({"plan": [{"step": step, "status": "in_progress"}]});
+        let arguments = json!({"todos": [{
+            "content": step, "status": "in_progress", "activeForm": format!("Doing {step}"),
+        }]});
         let call = serde_json::from_value(json!({
-            "type": "function_call", "call_id": "reused", "name": "update_plan",
+            "type": "function_call", "call_id": "reused", "name": "TodoWrite",
             "arguments": arguments.to_string(),
         }))
         .expect("direct input");
@@ -396,7 +402,10 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
             panic!("expected plan output");
         };
         assert_eq!(output_call_id.as_deref(), Some("reused"));
-        assert_eq!(output.text_content(), Some("Plan updated"));
+        assert_eq!(
+            output.text_content(),
+            Some(codex_claude_compat::tools::todo_write::RESULT_MESSAGE)
+        );
         let metadata = item
             .executed_tool_call_metadata()
             .expect("recorded direct call");
@@ -404,7 +413,7 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
         assert_eq!(
             serde_json::to_value(&metadata.executed_tool_calls).expect("call metadata"),
             json!([{
-                "name": "update_plan", "arguments": arguments,
+                "name": "TodoWrite", "arguments": arguments,
             }])
         );
         outputs.push(envelope.item);
@@ -419,8 +428,8 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
     let mut pending = Vec::new();
     for call_id in ["disabled", "re-enabled"] {
         let call = serde_json::from_value(json!({
-            "type": "function_call", "call_id": call_id, "name": "update_plan",
-            "arguments": "{\"plan\": []}",
+            "type": "function_call", "call_id": call_id, "name": "TodoWrite",
+            "arguments": "{\"todos\": []}",
         }))
         .expect("direct input");
         pending.push(

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use anyhow::Context;
 use anyhow::Result;
@@ -95,7 +95,7 @@ async fn code_mode_uses_permissions_approved_in_the_same_cell(
             &format!(
                 r#"// @exec: {{"yield_time_ms": 60000}}
 await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}}});
-text(await tools.exec_command({{cmd: "{command}"}}));"#,
+text(await tools.Bash({{command: "{command}"}}));"#,
             ),
         ),
         responses::ev_completed("same-cell"),
@@ -308,10 +308,10 @@ await tools.request_permissions({permissions: {file_system: {write: ["."]}}});"#
                         "exec",
                         &format!(
                             r#"// @exec: {{"yield_time_ms": 60000}}
-text(await tools.apply_patch("*** Begin Patch\n*** Add File: first.txt\n+first turn\n*** End Patch"));
+text(await tools.Write({{file_path: "first.txt", content: "first turn\n"}}));
 yield_control();
 {barrier}
-text(await tools.apply_patch("*** Begin Patch\n*** Add File: original.txt\n+original turn\n*** End Patch"));"#,
+text(await tools.Write({{file_path: "original.txt", content: "original turn\n"}}));"#,
                         ),
                     ),
                     responses::ev_completed("first-turn"),
@@ -327,7 +327,7 @@ text(await tools.apply_patch("*** Begin Patch\n*** Add File: original.txt\n+orig
                         &format!(
                             r#"// @exec: {{"yield_time_ms": 60000}}
 {barrier}
-text(await tools.apply_patch("*** Begin Patch\n*** Add File: next.txt\n+next turn\n*** End Patch"));"#,
+text(await tools.Write({{file_path: "next.txt", content: "next turn\n"}}));"#,
                         ),
                     ),
                     responses::ev_completed("next-turn"),
@@ -532,9 +532,9 @@ async fn background_cell_uses_permissions_requested_after_next_turn_starts(
     let fs = app.auto_env()?.environment().get_filesystem();
     let ThreadStartResponse { thread, .. } = app.start_thread(ThreadStartParams::default()).await?;
     let operation = if strict_auto_review {
-        r#"text(await tools.exec_command({cmd: "echo background-cell-review"}));"#
+        r#"text(await tools.Bash({command: "echo background-cell-review"}));"#
     } else {
-        r#"text(await tools.apply_patch("*** Begin Patch\n*** Add File: granted.txt\n+background-cell-grant\n*** End Patch"));"#
+        r#"text(await tools.Write({file_path: "granted.txt", content: "background-cell-grant\n"}));"#
     };
     let started = r#"await tools.test_sync_tool({barrier: {
         id: "next-turn-started", participants: 2, timeout_ms: 60000

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Denial resampling repeats the last request and publishes only the final decision.
 
 use anyhow::Result;
@@ -61,8 +66,8 @@ async fn guardian_denial_reconsideration() -> Result<()> {
             sse(vec![
                 ev_function_call(
                     "reviewed-action",
-                    "exec_command",
-                    r#"{"cmd":"echo reconsidered > reconsideration.txt","sandbox_permissions":"require_escalated","justification":"Write the requested marker."}"#,
+                    "Bash",
+                    r#"{"command":"echo reconsidered > reconsideration.txt","dangerouslyDisableSandbox":true,"description":"Write the requested marker."}"#,
                 ),
                 ev_completed("parent-action"),
             ]),
@@ -86,8 +91,8 @@ async fn guardian_denial_reconsideration() -> Result<()> {
             sse(vec![
                 ev_function_call(
                     "followup-action",
-                    "exec_command",
-                    r#"{"cmd":"echo followup > followup.txt","sandbox_permissions":"require_escalated","justification":"Write the followup marker."}"#,
+                    "Bash",
+                    r#"{"command":"echo followup > followup.txt","dangerouslyDisableSandbox":true,"description":"Write the followup marker."}"#,
                 ),
                 ev_completed("parent-followup"),
             ]),

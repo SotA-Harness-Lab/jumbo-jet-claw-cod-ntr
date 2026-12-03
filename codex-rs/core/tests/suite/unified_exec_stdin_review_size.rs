@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Stdin approval must cover the complete input before any bytes reach a terminal.
 
 use anyhow::Result;
@@ -52,8 +57,8 @@ async fn unreviewable_stdin_is_rejected_before_approval_or_execution(
     for (id, tool, args) in [
         (
             "open",
-            "exec_command",
-            json!({"cmd":"/bin/bash --noprofile --norc", "tty":true, "yield_time_ms":200, "sandbox_permissions":"require_escalated"}),
+            "Bash",
+            json!({"command":"/bin/bash --noprofile --norc", "interactive":true, "dangerouslyDisableSandbox":true}),
         ),
         (
             "rejected",

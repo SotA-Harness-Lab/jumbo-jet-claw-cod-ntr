@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 //! Capability discovery stays within the environments captured by the current turn.
 
@@ -66,10 +66,21 @@ async fn host_skill_discovery_reports_unsupported_remote_sandbox() -> Result<()>
         .snapshot_for_config_on_executor(&input, Some((&fs, &restricted)))
         .await;
     assert!(snapshot.outcome().skills.is_empty());
-    assert_eq!(snapshot.outcome().errors, vec![codex_skills::SkillError {
-        path: AbsolutePathBuf::from_absolute_path(root)?,
-        message: "exec-server does not support the requested MXC Windows sandbox; update the executor".to_string(),
-    }]);
+    // Every root skills are looked for in reports the refusal, the ones that do not exist too.
+    let expected_errors = [
+        root,
+        workspace.path().join(".claude/skills"),
+        workspace.path().join(".claude/commands"),
+    ]
+    .into_iter()
+    .map(|path| {
+        Ok(codex_skills::SkillError {
+            path: AbsolutePathBuf::from_absolute_path(path)?,
+            message: "exec-server does not support the requested MXC Windows sandbox; update the executor".to_string(),
+        })
+    })
+    .collect::<Result<Vec<_>>>()?;
+    assert_eq!(snapshot.outcome().errors, expected_errors);
     Ok(())
 }
 

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: classify a Claude Code tool as the Codex tool it stands for
+
 //! Hot-path helpers for recording canonical tool dispatch boundaries.
 //!
 //! Core owns tool routing and result conversion. The trace crate owns the raw
@@ -257,7 +262,8 @@ fn requester_fields(
 }
 
 fn dispatched_tool_kind(tool_name: &str, _payload: &ToolDispatchPayload) -> ToolCallKind {
-    match tool_name {
+    // A Claude Code tool is the kind of call the Codex tool doing its work is.
+    match codex_protocol::claude_tools::codex_tool_for(tool_name).unwrap_or(tool_name) {
         "exec_command" | "local_shell" | "shell" | "shell_command" => ToolCallKind::ExecCommand,
         "write_stdin" => ToolCallKind::WriteStdin,
         "apply_patch" => ToolCallKind::ApplyPatch,
@@ -373,6 +379,28 @@ mod tests {
                 },
             ),
             ToolCallKind::CloseAgent
+        );
+    }
+
+    #[test]
+    fn classifies_a_claude_tool_as_the_codex_tool_it_stands_for() {
+        let kind = |name: &str| {
+            dispatched_tool_kind(
+                name,
+                &ToolDispatchPayload::Function {
+                    arguments: String::new(),
+                },
+            )
+        };
+        assert_eq!(kind("Bash"), ToolCallKind::ExecCommand);
+        assert_eq!(kind("Write"), ToolCallKind::ApplyPatch);
+        assert_eq!(kind("Edit"), ToolCallKind::ApplyPatch);
+        assert_eq!(kind("Agent"), ToolCallKind::SpawnAgent);
+        assert_eq!(
+            kind("Read"),
+            ToolCallKind::Other {
+                name: "Read".to_string()
+            }
         );
     }
 

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Command lifecycle callbacks observe the command and filesystem selected for execution.
 
 use std::sync::Arc;
@@ -95,13 +100,11 @@ enum CommandCallMode {
 impl CommandCallMode {
     fn call(self, call_id: &str, arguments: serde_json::Value) -> serde_json::Value {
         match self {
-            Self::Direct => {
-                responses::ev_function_call(call_id, "exec_command", &arguments.to_string())
-            }
+            Self::Direct => responses::ev_function_call(call_id, "Bash", &arguments.to_string()),
             Self::CodeMode => responses::ev_custom_tool_call(
                 call_id,
                 "exec",
-                &format!("text(await tools.exec_command({arguments}));"),
+                &format!("text(await tools.Bash({arguments}));"),
             ),
         }
     }
@@ -166,17 +169,15 @@ async fn command_start_receives_rewritten_command_and_executor_workdir(
     let harness = TestCodexHarness::with_auto_env_builder(builder).await?;
     let (test, server) = (harness.test(), harness.server());
 
-    let cwd = test.workspace_path_uri("command-workdir")?;
+    // `Bash` starts its commands in the working directory of the selected executor.
+    let cwd = test.executor_environment().selection().cwd.clone();
     let fixture = "selected-executor-command-marker";
-    harness
-        .write_file("command-workdir/executor-fixture.txt", fixture)
-        .await?;
+    harness.write_file("executor-fixture.txt", fixture).await?;
 
     let call_id = "command-lifecycle-call";
     let arguments = json!({
-        "cmd": "echo original-command-must-not-run",
-        "workdir": "command-workdir",
-        "yield_time_ms": 5_000,
+        "command": "echo original-command-must-not-run",
+        "timeout": 5_000,
     });
     let call = mode.call(call_id, arguments);
     responses::mount_sse_once(
@@ -297,7 +298,7 @@ async fn interrupting_command_preparation_does_not_start_the_command(
     responses::mount_sse_once(
         server,
         responses::sse(vec![
-            mode.call("interrupted-command", json!({ "cmd": command })),
+            mode.call("interrupted-command", json!({ "command": command })),
             responses::ev_completed("first-response"),
         ]),
     )
@@ -327,7 +328,10 @@ async fn interrupting_command_preparation_does_not_start_the_command(
     responses::mount_sse_once(
         server,
         responses::sse(vec![
-            mode.call(call_id, json!({ "cmd": "echo command-after-interruption" })),
+            mode.call(
+                call_id,
+                json!({ "command": "echo command-after-interruption" }),
+            ),
             responses::ev_completed("second-response"),
         ]),
     )

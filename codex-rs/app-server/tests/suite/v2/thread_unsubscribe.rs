@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
@@ -653,10 +658,15 @@ enabled_tools = []
     let mut child_id = None;
 
     for (tool, args) in [
+        // `Agent` in the background returns once the child has started, so the parent's turn
+        // ends while the child works.
         (
-            "spawn_agent",
+            "Agent",
             json!({
-                "task_name": "worker", "fork_turns": "none", "message": "Initial child task"
+                "description": "run the child task",
+                "prompt": "Initial child task",
+                "name": "worker",
+                "run_in_background": true,
             }),
         ),
         (
@@ -669,18 +679,20 @@ enabled_tools = []
         ),
     ] {
         let call_id = format!("idle-eviction-{tool}");
+        let call = if tool == "Agent" {
+            responses::ev_claude_tool_call(&call_id, tool, &args)
+        } else {
+            responses::ev_function_call_with_namespace(
+                &call_id,
+                "collaboration",
+                tool,
+                &args.to_string(),
+            )
+        };
         let _call = responses::mount_sse_once_match(
             &server,
             wiremock::matchers::header("thread-id", parent.id.clone()),
-            responses::sse(vec![
-                responses::ev_function_call_with_namespace(
-                    &call_id,
-                    "collaboration",
-                    tool,
-                    &args.to_string(),
-                ),
-                responses::ev_completed("parent-call"),
-            ]),
+            responses::sse(vec![call, responses::ev_completed("parent-call")]),
         )
         .await;
         let _parent_done = responses::mount_sse_once_match(
@@ -836,7 +848,7 @@ enabled_tools = []
             .filter(|item| item["role"] == "assistant")
             .collect::<Vec<_>>(),
         vec![json!({
-            "id": "child-result-spawn_agent", "type": "message", "role": "assistant",
+            "id": "child-result-Agent", "type": "message", "role": "assistant",
             "content": [{"type": "output_text", "text": "Remember the initial child result"}],
         })],
     );

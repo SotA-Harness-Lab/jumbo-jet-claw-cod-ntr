@@ -1,8 +1,12 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_core::TurnInputRequest;
 use codex_core::config::Config;
 use codex_core::config::Constrained;
-use codex_core::sandboxing::SandboxPermissions;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
@@ -81,15 +85,15 @@ fn configure_saved_prefix_and_guardian(config: &mut Config) {
 
 fn command_response(response_id: &str, call_id: &str) -> Result<String> {
     let args = json!({
-        "cmd": TEST_COMMAND,
-        "sandbox_permissions": SandboxPermissions::RequireEscalated,
-        "justification": "Check whether a saved prefix bypasses Guardian.",
+        "command": TEST_COMMAND,
+        "dangerouslyDisableSandbox": true,
+        "description": "Check whether a saved prefix bypasses Guardian.",
         "prefix_rule": ["git", "version"],
     });
 
     Ok(sse(vec![
         ev_response_created(response_id),
-        ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
+        ev_function_call(call_id, "Bash", &serde_json::to_string(&args)?),
         ev_completed(response_id),
     ]))
 }

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Result;
 use codex_config::CONFIG_TOML_FILE;
 use codex_config::LoaderOverrides;
@@ -200,7 +205,8 @@ async fn remote_tool_mode_selector_overrides_feature_flags() -> Result<()> {
             // Code-mode entrypoints.
             codex_code_mode::PUBLIC_TOOL_NAME.to_string(),
             codex_code_mode::WAIT_TOOL_NAME.to_string(),
-            "request_user_input".to_string(),
+            // The question tool is offered to the model directly, not inside code mode.
+            "AskUserQuestion".to_string(),
             // Hosted Responses tool.
             "web_search".to_string(),
         ]
@@ -256,9 +262,12 @@ async fn remote_code_mode_only_selector_fails_closed_when_host_is_disabled() -> 
         "code-mode-only must retain code-mode tools: {tools:?}"
     );
     assert!(
-        tools
-            .iter()
-            .all(|name| { !matches!(name.as_str(), "shell" | "shell_command" | "exec_command") }),
+        tools.iter().all(|name| {
+            !matches!(
+                name.as_str(),
+                "shell" | "shell_command" | "exec_command" | "Bash"
+            )
+        }),
         "code-mode-only must never expose direct shell tools: {tools:?}"
     );
     assert!(

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use std::time::Duration;
 
 use anyhow::Result;
@@ -74,15 +79,14 @@ async fn fresh_context_subagent_inherits_disabled_view_image_and_mcp_tools() -> 
         &responses_server,
         responses::sse(vec![
             responses::ev_response_created("parent-spawn"),
-            responses::ev_function_call_with_namespace(
+            responses::ev_claude_tool_call(
                 SPAWN_CALL_ID,
-                "collaboration",
-                "spawn_agent",
-                &serde_json::to_string(&json!({
-                    "message": CHILD_PROMPT,
-                    "task_name": "mcp_worker",
-                    "fork_turns": "none",
-                }))?,
+                "Agent",
+                &json!({
+                    "description": "call the MCP tool",
+                    "prompt": CHILD_PROMPT,
+                    "name": "mcp_worker",
+                }),
             ),
             responses::ev_completed("parent-spawn"),
         ]),
@@ -167,12 +171,7 @@ async fn fresh_context_subagent_inherits_disabled_view_image_and_mcp_tools() -> 
     let visible_tools = model_request["tools"]
         .as_array()
         .expect("expected model-visible tools");
-    assert!(
-        visible_tools
-            .iter()
-            .all(|tool| tool["name"] != "view_image"),
-        "the native image viewer must not reach the model"
-    );
+    assert_read_shows_no_images(visible_tools);
     assert!(
         responses::namespace_child_tool(&model_request, &namespace, TEST_TOOL_NAME).is_some()
             || visible_tools
@@ -261,16 +260,33 @@ async fn guardian_reviewer_inherits_disabled_view_image() -> Result<()> {
 
     let request = guardian_request.single_request().body_json();
     let tools = request["tools"].as_array().expect("model-visible tools");
-    for tool in ["exec_command", "write_stdin"] {
+    for tool in ["Bash", "write_stdin"] {
         assert!(
             tools.iter().any(|spec| spec["name"] == tool),
             "guardian reviewer must retain {tool}"
         );
     }
-    assert!(
-        tools.iter().all(|spec| spec["name"] != "view_image"),
-        "guardian reviewer must not receive the disabled image viewer"
-    );
+    assert_read_shows_no_images(tools);
 
     Ok(())
+}
+
+/// Checks that the image viewer is disabled for the model: `view_image` is not offered, and
+/// `Read`, which shows images through the viewer, describes itself without them.
+fn assert_read_shows_no_images(tools: &[serde_json::Value]) {
+    assert!(
+        tools.iter().all(|tool| tool["name"] != "view_image"),
+        "the native image viewer must not reach the model"
+    );
+    let read = tools
+        .iter()
+        .find(|tool| tool["name"] == "Read")
+        .expect("Read must stay offered for text files");
+    let description = read["description"]
+        .as_str()
+        .expect("Read must have a description");
+    assert!(
+        !description.contains("read images"),
+        "Read must not offer images while the image viewer is disabled: {description}"
+    );
 }

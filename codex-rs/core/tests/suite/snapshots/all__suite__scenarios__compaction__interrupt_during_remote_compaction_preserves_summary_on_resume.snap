@@ -35,8 +35,8 @@ Scenario: A child interrupted during mid-turn and post-turn remote compaction ke
 05:message/user:
     Find and fix the bug.
 -- request 2 (request) --
-06:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Fix escaping in parser.rs"}]}
-07:function_call_output:Plan updated
+06:function_call/TodoWrite:{"todos":[{"activeForm":"Fixing escaping in parser.rs","content":"Fix escaping in parser.rs","status":"in_progress"}]}
+07:function_call_output:Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable
 08:compaction_trigger
 
 ## Window 2 (after request 2: input diverged at item 06)

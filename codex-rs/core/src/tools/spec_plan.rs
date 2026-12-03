@@ -39,7 +39,6 @@ use crate::tools::handlers::TestSyncHandler;
 use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::handlers::ViewImageHandler;
 use crate::tools::handlers::WaitForEnvironmentHandler;
-use crate::tools::handlers::WriteStdinHandler;
 use crate::tools::handlers::extension_tools::ExtensionToolAdapter;
 use crate::tools::handlers::multi_agents::CloseAgentHandler;
 use crate::tools::handlers::multi_agents::ResumeAgentHandler;
@@ -205,7 +204,7 @@ pub(crate) fn build_tool_router(
     if native_mode.is_none() {
         registry.remove(&ToolName::namespaced("web", "run"));
     }
-    crate::tools::claude::replace_codex_search(turn_context, &mut registry);
+    crate::tools::claude::replace_codex_search(&mut registry);
     append_dynamic_tool_runtimes(dynamic_tools, &mut registry);
     crate::tools::claude::restrict_to_subagent_tools(turn_context, &mut registry);
     crate::tools::claude::restrict_to_skill_tools(turn_context, &mut registry);
@@ -1262,7 +1261,14 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
     add_mcp_resource_tools(context, registry);
     add_core_utility_tools(context, registry);
     add_collaboration_tools(context, registry);
-    crate::tools::claude::replace_codex_tools(context.turn_context, registry);
+    crate::tools::claude::replace_codex_tools(
+        context.turn_context,
+        registry,
+        matches!(
+            tool_environment_mode(context.environments),
+            ToolEnvironmentMode::Multiple
+        ),
+    );
 }
 
 fn standalone_web_search_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> bool {
@@ -1331,32 +1337,19 @@ fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistr
     };
     // A monitor watches a command that keeps running, which only unified exec has.
     if features.enabled(Feature::UnifiedExec) && background_tools_enabled(turn_context) {
-        registry.add(MonitorHandler::new(
-            ExecCommandHandler::new(options),
-            crate::tools::claude::enabled(turn_context),
-        ));
+        registry.add(MonitorHandler::new(ExecCommandHandler::new(options)));
     }
-    if crate::tools::claude::enabled(turn_context) {
-        crate::tools::claude::register_bash(
-            registry,
-            options,
-            features.enabled(Feature::UnifiedExec),
-            codex_claude_compat::tools::bash::BashLimits::from_env(
-                &crate::claude_env::claude_env_lookup(&turn_context.config),
-            ),
-            crate::claude_env::claude_git_instructions(&turn_context.config),
-        );
-        return;
-    }
-    if features.enabled(Feature::UnifiedExec) {
-        registry.add(ExecCommandHandler::new(options));
-        registry.add(WriteStdinHandler);
-    } else {
-        // Managed requirements are the only configuration path that can keep
-        // unified exec disabled. Preserve command execution without exposing a
-        // resumable process or write_stdin authority prohibited by policy.
-        registry.add(ExecCommandHandler::one_shot(options));
-    }
+    // `Bash` runs commands through the runtime of `exec_command`, which the model is not
+    // offered by itself.
+    crate::tools::claude::register_bash(
+        registry,
+        options,
+        features.enabled(Feature::UnifiedExec),
+        codex_claude_compat::tools::bash::BashLimits::from_env(
+            &crate::claude_env::claude_env_lookup(&turn_context.config),
+        ),
+        crate::claude_env::claude_git_instructions(&turn_context.config),
+    );
 }
 
 /// Whether the model is offered `Monitor` and the `Cron` tools: `[harness] background_tools`,

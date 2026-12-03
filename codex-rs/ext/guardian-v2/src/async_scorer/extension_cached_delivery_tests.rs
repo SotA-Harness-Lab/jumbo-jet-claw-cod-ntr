@@ -1,10 +1,15 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies that confirmed Code Mode messaging invalidates cached approvals in both root and worker.
 
 use super::*;
 use codex_core::TurnInputRequest;
 use codex_protocol::user_input::UserInput;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_custom_tool_call;
-use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::sse;
 use core_test_support::wait_for_mcp_server;
@@ -148,11 +153,16 @@ async fn confirmed_root_delivery_invalidates_root_and_worker_cached_approvals() 
         &thread_server,
         root_request("Start a worker"),
         sse(vec![
-            ev_function_call_with_namespace(
+            // A background agent: the call returns while the worker runs.
+            ev_claude_tool_call(
                 "spawn-worker",
-                "collaboration",
-                "spawn_agent",
-                &json!({"message": "Inspect the deployment.", "task_name": "worker"}).to_string(),
+                "Agent",
+                &json!({
+                    "description": "worker",
+                    "prompt": "Inspect the deployment.",
+                    "name": "worker",
+                    "run_in_background": true,
+                }),
             ),
             ev_completed("spawn-worker"),
         ]),

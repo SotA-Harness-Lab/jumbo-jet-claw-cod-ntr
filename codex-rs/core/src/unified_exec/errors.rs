@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: leave the advice on a closed stdin to the tool that reports it
+
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_utils_path_uri::PathUri;
 use std::num::NonZeroUsize;
@@ -16,9 +21,9 @@ pub(crate) enum UnifiedExecError {
     StdinApproval(crate::tools::sandboxing::ToolError),
     #[error("failed to write to stdin")]
     WriteToStdin,
-    #[error(
-        "stdin is closed for this session; rerun exec_command with tty=true to keep stdin open"
-    )]
+    /// Text was written to a process that has no terminal. The tool that reports it says
+    /// what the model can do instead, since that depends on the tools it is offered.
+    #[error("stdin is closed for this process: it was not started in a terminal")]
     StdinClosed,
     #[error("missing command line for unified exec request")]
     MissingCommandLine,

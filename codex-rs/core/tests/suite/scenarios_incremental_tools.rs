@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Request-history coverage for incremental tools on Responses and Responses Lite.
 
 use anyhow::Result;
@@ -423,16 +428,21 @@ async fn incremental_tools_append_changed_catalog_without_rewriting_history(
         assert_eq!(bytes, BTreeMap::new());
     }
     if incremental_tools {
+        // The session ends the base instructions with its note on tool names.
+        let with_tool_names_note = |instructions: &str| {
+            let note = codex_prompt_texts::text!("core/session/tool_names_note.md");
+            format!("{instructions}\n\n{}", note.trim_start())
+        };
         for request in &requests[..5] {
             assert_eq!(
                 request.instructions_text(),
-                "Use the available tools to help the user."
+                with_tool_names_note("Use the available tools to help the user.")
             );
         }
         assert!(!requests[5].body_contains_text("Use the available tools to help the user."));
         assert_eq!(
             requests[5].instructions_text(),
-            "Review results before responding."
+            with_tool_names_note("Review results before responding.")
         );
     }
     insta::assert_snapshot!(

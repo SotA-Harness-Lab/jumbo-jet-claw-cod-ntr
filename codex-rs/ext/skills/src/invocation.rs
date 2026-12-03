@@ -1,10 +1,17 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: detect a skill read through the Read tool
+
 use codex_analytics::InvocationType;
 use codex_analytics::SkillInvocation;
 use codex_analytics::SkillInvocationLocation;
 use codex_exec_server::LOCAL_ENVIRONMENT_ID;
 use codex_extension_api::ExtensionData;
 use codex_skills::ImplicitSkillAccess;
+use codex_skills::SkillMetadata;
 use codex_skills::detect_implicit_skill_invocation_for_command;
+use codex_skills::detect_implicit_skill_invocation_for_read;
 use codex_skills::implicit_skill_accesses_for_command;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
@@ -55,19 +62,60 @@ pub fn detect_implicit_skill_invocation(
             native_workdir,
         )
     {
-        return Some(SkillInvocation {
-            skill_name: skill.name,
-            location: SkillInvocationLocation::Host {
-                path: skill.path_to_skills_md,
-                scope: skill.scope,
-            },
-            plugin_id: skill.plugin_id,
-            remote_plugin_id: skill.remote_plugin_id,
-            invocation_type: InvocationType::Implicit,
-        });
+        return Some(host_skill_invocation(skill));
     }
 
-    let accesses = implicit_skill_accesses_for_command(command, workdir);
+    executor_skill_invocation(
+        step_store,
+        environment_id,
+        implicit_skill_accesses_for_command(command, workdir),
+    )
+}
+
+/// Identifies the executor-owned or host-owned skill whose document a file tool reads at
+/// `path`: the skill a command reading that file is taken to invoke.
+pub fn detect_implicit_skill_read(
+    turn_store: &ExtensionData,
+    step_store: &ExtensionData,
+    environment_id: &str,
+    path: &PathUri,
+    native_path: Option<&AbsolutePathBuf>,
+) -> Option<SkillInvocation> {
+    if environment_id == LOCAL_ENVIRONMENT_ID
+        && let Some(native_path) = native_path
+        && let Some(host_snapshot) = HostSkillsSnapshot::for_step(step_store, turn_store)
+        && let Some(skill) =
+            detect_implicit_skill_invocation_for_read(host_snapshot.outcome(), native_path)
+    {
+        return Some(host_skill_invocation(skill));
+    }
+
+    executor_skill_invocation(
+        step_store,
+        environment_id,
+        vec![ImplicitSkillAccess::Document(path.clone())],
+    )
+}
+
+fn host_skill_invocation(skill: SkillMetadata) -> SkillInvocation {
+    SkillInvocation {
+        skill_name: skill.name,
+        location: SkillInvocationLocation::Host {
+            path: skill.path_to_skills_md,
+            scope: skill.scope,
+        },
+        plugin_id: skill.plugin_id,
+        remote_plugin_id: skill.remote_plugin_id,
+        invocation_type: InvocationType::Implicit,
+    }
+}
+
+/// The executor skill of the step's catalog that one of `accesses` reaches.
+fn executor_skill_invocation(
+    step_store: &ExtensionData,
+    environment_id: &str,
+    accesses: Vec<ImplicitSkillAccess>,
+) -> Option<SkillInvocation> {
     if accesses.is_empty() {
         return None;
     }

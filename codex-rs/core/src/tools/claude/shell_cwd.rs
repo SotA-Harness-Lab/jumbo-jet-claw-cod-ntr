@@ -26,15 +26,17 @@ use crate::session::session::Session;
 use crate::session::turn_context::TurnEnvironment;
 use crate::tools::context::ToolInvocation;
 
-/// The directory the next `Bash` call starts in, when it is not the project.
+/// The directory the next `Bash` call of an environment starts in, when it is not the
+/// project.
 struct Carried {
-    environment_id: String,
     project: AbsolutePathBuf,
     cwd: AbsolutePathBuf,
 }
 
+/// The directory carried over in each environment, by environment id: a `cd` in one
+/// environment leaves the others where they are.
 #[derive(Default)]
-struct ShellCwd(Mutex<Option<Carried>>);
+struct ShellCwd(Mutex<HashMap<String, Carried>>);
 
 /// Files the exec runtime writes a `Bash` command's final directory to, by call id.
 #[derive(Default)]
@@ -127,14 +129,10 @@ impl Tracking {
         };
         let old_cwd = self.start.clone().unwrap_or_else(|| self.project.clone());
         let new_cwd = next.clone().unwrap_or_else(|| self.project.clone());
-        *state(session)
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = next.map(|cwd| Carried {
-            environment_id: self.environment_id.clone(),
-            project: self.project.clone(),
-            cwd,
-        });
+        let state = state(session);
+        let mut carried = state.0.lock().unwrap_or_else(PoisonError::into_inner);
+        record_next(&mut carried, &self.environment_id, &self.project, next);
+        drop(carried);
         Finished {
             reset_message: reset
                 .then(|| codex_claude_compat::tools::bash::shell_reset_message(&project_display)),
@@ -190,6 +188,42 @@ pub(super) fn next_cwd(
     }
 }
 
+/// Records where the next command of `environment_id` starts: in `next`, or in the
+/// project when `None`. Other environments keep theirs.
+fn record_next(
+    carried: &mut HashMap<String, Carried>,
+    environment_id: &str,
+    project: &AbsolutePathBuf,
+    next: Option<AbsolutePathBuf>,
+) {
+    match next {
+        Some(cwd) => {
+            carried.insert(
+                environment_id.to_string(),
+                Carried {
+                    project: project.clone(),
+                    cwd,
+                },
+            );
+        }
+        None => {
+            carried.remove(environment_id);
+        }
+    }
+}
+
+/// The directory carried over in `environment_id` for `project`, when it is still there.
+fn carried_in(
+    carried: &HashMap<String, Carried>,
+    environment_id: &str,
+    project: &AbsolutePathBuf,
+) -> Option<AbsolutePathBuf> {
+    carried
+        .get(environment_id)
+        .filter(|carried| &carried.project == project && carried.cwd.as_path().is_dir())
+        .map(|carried| carried.cwd.clone())
+}
+
 fn state(session: &Session) -> std::sync::Arc<ShellCwd> {
     session
         .services
@@ -205,14 +239,7 @@ fn carried(
 ) -> Option<AbsolutePathBuf> {
     let state = state(session);
     let state = state.0.lock().unwrap_or_else(PoisonError::into_inner);
-    state
-        .as_ref()
-        .filter(|carried| {
-            carried.environment_id == environment_id
-                && &carried.project == project
-                && carried.cwd.as_path().is_dir()
-        })
-        .map(|carried| carried.cwd.clone())
+    carried_in(&state, environment_id, project)
 }
 
 /// The directory relative paths of the Claude file tools resolve against: where `Bash`'s
@@ -226,3 +253,7 @@ pub(super) fn working_directory(
         .map(|cwd| PathUri::from_abs_path(&cwd))
         .unwrap_or_else(|| environment.cwd().clone())
 }
+
+#[cfg(test)]
+#[path = "shell_cwd_tests.rs"]
+mod tests;

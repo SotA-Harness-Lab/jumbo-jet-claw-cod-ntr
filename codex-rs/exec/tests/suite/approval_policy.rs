@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; tests of
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; tests of;
+// test through Claude Code's tool set
 // --dangerously-approve-everything
 
 // WINDOWS-REMNANT
@@ -96,12 +97,11 @@ async fn run_exec_with_prompt_rule(flag: &str) -> anyhow::Result<String> {
     )?;
 
     let server = responses::start_mock_server().await;
-    let args = serde_json::json!({ "cmd": "echo asked-and-ran", "login": false }).to_string();
     let mock = responses::mount_sse_sequence(
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_function_call("call", "exec_command", &args),
+                responses::ev_bash_call("call", "echo asked-and-ran"),
                 responses::ev_completed("response-1"),
             ]),
             responses::sse(vec![

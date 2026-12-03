@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use codex_core::TurnInputRequest;
 use codex_core::config::Constrained;
@@ -24,8 +24,8 @@ use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
 use core_test_support::apps_test_server::recorded_apps_tool_calls;
 use core_test_support::apps_test_server::search_capable_apps_builder;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_reasoning_item_added;
 use core_test_support::responses::ev_reasoning_summary_text_delta;
@@ -93,8 +93,8 @@ async fn codex_delegate_rejects_escalation_requests_when_parent_can_prompt() {
 
     let call_id = "review-escalation-call";
     let command = serde_json::json!({
-        "cmd": "echo review",
-        "sandbox_permissions": "require_escalated"
+        "command": "echo review",
+        "dangerouslyDisableSandbox": true
     });
     let server = start_mock_server().await;
     let response_mock = mount_sse_sequence(
@@ -102,7 +102,7 @@ async fn codex_delegate_rejects_escalation_requests_when_parent_can_prompt() {
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "exec_command", &command.to_string()),
+                ev_bash_call_with_args(call_id, &command),
                 ev_completed("resp-1"),
             ]),
             sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
@@ -372,14 +372,14 @@ async fn guardian_delegate_rejects_escalation_requests_without_prompting() {
     let guardian_call_id = "guardian-escalation-call";
     let guardian_output_file = test.cwd.path().join("guardian-escalation-marker.txt");
     let parent_command = serde_json::json!({
-        "cmd": "echo parent command",
-        "sandbox_permissions": "require_escalated",
-        "justification": "Trigger Guardian approval review."
+        "command": "echo parent command",
+        "dangerouslyDisableSandbox": true,
+        "description": "Trigger Guardian approval review."
     });
     let guardian_command = serde_json::json!({
-        "cmd": format!("echo guardian-ran > \"{}\"", guardian_output_file.display()),
-        "sandbox_permissions": "require_escalated",
-        "justification": "Guardian must not escalate its own commands."
+        "command": format!("echo guardian-ran > \"{}\"", guardian_output_file.display()),
+        "dangerouslyDisableSandbox": true,
+        "description": "Guardian must not escalate its own commands."
     });
     let assessment = serde_json::json!({
         "risk_level": "high",
@@ -392,16 +392,12 @@ async fn guardian_delegate_rejects_escalation_requests_without_prompting() {
         vec![
             sse(vec![
                 ev_response_created("resp-parent-command"),
-                ev_function_call(parent_call_id, "exec_command", &parent_command.to_string()),
+                ev_bash_call_with_args(parent_call_id, &parent_command),
                 ev_completed("resp-parent-command"),
             ]),
             sse(vec![
                 ev_response_created("resp-guardian-command"),
-                ev_function_call(
-                    guardian_call_id,
-                    "exec_command",
-                    &guardian_command.to_string(),
-                ),
+                ev_bash_call_with_args(guardian_call_id, &guardian_command),
                 ev_completed("resp-guardian-command"),
             ]),
             sse(vec![

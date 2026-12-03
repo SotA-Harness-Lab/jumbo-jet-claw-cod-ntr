@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use codex_core::TurnInputRequest;
 use codex_core::config::Constrained;
@@ -22,6 +22,7 @@ use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_function_call;
@@ -84,11 +85,6 @@ fn assert_empty_mcp_tool_fields(line: &str) -> Result<(), String> {
     }
 
     Ok(())
-}
-
-fn exec_command_call(call_id: &str, command: &str) -> serde_json::Value {
-    let args = serde_json::json!({ "cmd": command }).to_string();
-    ev_function_call(call_id, "exec_command", &args)
 }
 
 fn touch_command(path: &str) -> String {
@@ -1022,7 +1018,7 @@ async fn handle_response_item_records_tool_result_for_exec_command_call() {
     mount_sse_once(
         &server,
         sse(vec![
-            exec_command_call("shell-call", "echo shell"),
+            ev_bash_call("shell-call", "echo shell"),
             ev_completed("done"),
         ]),
     )
@@ -1065,10 +1061,10 @@ async fn handle_response_item_records_tool_result_for_exec_command_call() {
             .find(|line| line.contains("codex.tool_result") && line.contains("call_id=shell-call"))
             .ok_or_else(|| "missing codex.tool_result event".to_string())?;
 
-        if !line.contains("tool_name=exec_command") {
+        if !line.contains("tool_name=Bash") {
             return Err("missing tool_name field".to_string());
         }
-        if !line.contains("arguments={\"cmd\":\"echo shell\"}") {
+        if !line.contains("arguments={\"command\":\"echo shell\"}") {
             return Err("missing arguments field".to_string());
         }
         let output_idx = line
@@ -1077,6 +1073,7 @@ async fn handle_response_item_records_tool_result_for_exec_command_call() {
         if line[output_idx + "output=".len()..].is_empty() {
             return Err("empty output field".to_string());
         }
+        // The command cannot be started in this test's session, so the call fails.
         if !line.contains("success=false") {
             return Err("missing success field".to_string());
         }
@@ -1104,8 +1101,9 @@ fn tool_decision_assertion<'a>(
             .ok_or_else(|| format!("missing codex.tool_decision event for {call_id}"))?;
 
         let lower = line.to_lowercase();
-        if !lower.contains("tool_name=exec_command") {
-            return Err("missing tool_name for exec_command".to_string());
+        // The line is compared in lower case.
+        if !lower.contains("tool_name=bash ") {
+            return Err("missing tool_name for Bash".to_string());
         }
         if !lower.contains("tool_namespace=functions") {
             return Err("missing default tool namespace".to_string());
@@ -1262,7 +1260,7 @@ async fn handle_exec_command_autoapprove_from_config_records_tool_decision() {
     mount_sse_once(
         &server,
         sse(vec![
-            exec_command_call("auto_config_call", "echo local shell"),
+            ev_bash_call("auto_config_call", "echo local shell"),
             ev_completed("done"),
         ]),
     )
@@ -1314,7 +1312,7 @@ async fn handle_exec_command_user_approved_records_tool_decision() {
     mount_sse_once(
         &server,
         sse(vec![
-            exec_command_call("user_approved_call", &command),
+            ev_bash_call("user_approved_call", &command),
             ev_completed("done"),
         ]),
     )
@@ -1379,7 +1377,7 @@ async fn handle_exec_command_user_approved_for_session_records_tool_decision() {
     mount_sse_once(
         &server,
         sse(vec![
-            exec_command_call("user_approved_session_call", &command),
+            ev_bash_call("user_approved_session_call", &command),
             ev_completed("done"),
         ]),
     )
@@ -1443,7 +1441,7 @@ async fn handle_exec_command_user_denies_records_tool_decision() {
     mount_sse_once(
         &server,
         sse(vec![
-            exec_command_call("user_denied_call", &command),
+            ev_bash_call("user_denied_call", &command),
             ev_completed("done"),
         ]),
     )

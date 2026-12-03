@@ -21,6 +21,10 @@ pub const GENERAL_PURPOSE: &str = "general-purpose";
 pub const GENERAL_PURPOSE_DESCRIPTION: &str =
     codex_prompt_texts::text!("claude-compat/tools/agent/general_purpose_description.md");
 
+/// The `subagent_type` that forks the caller: the new agent starts with the caller's whole
+/// conversation, as the caller's own agent type on the caller's model.
+pub const FORK: &str = "fork";
+
 pub const DESCRIPTION_PARAM_DESCRIPTION: &str = "A short (3-5 word) description of the task";
 pub const PROMPT_PARAM_DESCRIPTION: &str = "The task for the agent to perform";
 pub const SUBAGENT_TYPE_PARAM_DESCRIPTION: &str =
@@ -32,6 +36,9 @@ pub const RUN_IN_BACKGROUND_PARAM_DESCRIPTION: &str =
 /// The `effort` parameter of newer versions (2.1.292).
 pub const EFFORT_PARAM_DESCRIPTION: &str =
     codex_prompt_texts::text!("claude-compat/tools/agent/effort_param_description.md");
+/// The `name` parameter, offered where agents have names (Codex's multi-agent v2).
+pub const NAME_PARAM_DESCRIPTION: &str =
+    codex_prompt_texts::text!("claude-compat/tools/agent/name_param_description.md");
 /// The values of `effort`.
 pub const EFFORT_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
@@ -44,6 +51,39 @@ pub struct AgentType {
     pub name: String,
     pub description: String,
     pub tools: ToolList,
+    pub locked: LockedSettings,
+}
+
+/// The model and reasoning effort an agent type fixes for its agents: a call's `model` and
+/// `effort` do not change them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LockedSettings {
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+}
+
+impl LockedSettings {
+    /// The sentence that tells the model which settings are fixed; `None` when none is.
+    pub fn note(&self) -> Option<String> {
+        match (self.model.as_deref(), self.reasoning_effort.as_deref()) {
+            (Some(model), Some(reasoning_effort)) => Some(format!(
+                codex_prompt_texts::text!(
+                    "claude-compat/tools/agent/locked_model_and_effort_note.md"
+                ),
+                model = model,
+                reasoning_effort = reasoning_effort
+            )),
+            (Some(model), None) => Some(format!(
+                codex_prompt_texts::text!("claude-compat/tools/agent/locked_model_note.md"),
+                model = model
+            )),
+            (None, Some(reasoning_effort)) => Some(format!(
+                codex_prompt_texts::text!("claude-compat/tools/agent/locked_effort_note.md"),
+                reasoning_effort = reasoning_effort
+            )),
+            (None, None) => None,
+        }
+    }
 }
 
 /// The tools a subagent definition gives its agent: `tools` (all when absent) without
@@ -351,6 +391,22 @@ const CLAUDE_CODE_TOOLS: &[&str] = &[
     "Write",
 ];
 
+/// Whether `subagent_type` asks for a fork of the caller: Claude Code's `fork`, unless a
+/// role has that name.
+pub fn is_fork(subagent_type: Option<&str>, has_role: impl Fn(&str) -> bool) -> bool {
+    subagent_type.map(str::trim) == Some(FORK) && !has_role(FORK)
+}
+
+/// The name of the agent's task in Codex's agent tree: the `name` the call gives, as it is
+/// (Codex refuses one that is not lower-case letters, digits and underscores, and says so),
+/// else the name [`task_name`] derives.
+pub fn chosen_task_name(name: Option<&str>, description: &str, call_id: &str) -> String {
+    match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => name.to_string(),
+        None => task_name(description, call_id),
+    }
+}
+
 /// A name for the agent's task in Codex's agent tree: the description in lower-case
 /// snake_case, made unique by the end of the call id.
 pub fn task_name(description: &str, call_id: &str) -> String {
@@ -402,28 +458,104 @@ pub fn async_launched_text(agent_id: &str) -> String {
     )
 }
 
+/// What follows [`async_launched_text`] for an agent that is closed once it has finished:
+/// how to give it more work after that.
+pub const ASYNC_LAUNCHED_CLOSED_NOTE: &str =
+    codex_prompt_texts::text!("claude-compat/tools/agent/async_launched_closed_note.md");
+
+/// Claude Code's section of the description on forks.
+const WHEN_TO_FORK: &str = codex_prompt_texts::text!("claude-compat/tools/agent/when_to_fork.md");
+
+/// What the description of a turn says beyond the list of agent types.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DescriptionOptions<'a> {
+    /// Whether `subagent_type: "fork"` forks the caller in this turn.
+    pub fork: bool,
+    /// The models `model` may name, as Codex lists them for a turn that offers `model` and
+    /// does not put the model catalog into the conversation instead.
+    pub models: Option<&'a str>,
+    /// The user's own guidance on delegating (`multi_agent_v2.usage_hint_text`), added at
+    /// the end.
+    pub usage_hint: Option<&'a str>,
+}
+
 /// The tool description, after Claude Code's, listing the agent types.
-pub fn description(agent_types: &[AgentType]) -> String {
+pub fn description(agent_types: &[AgentType], options: &DescriptionOptions<'_>) -> String {
     let agent_list = agent_types
         .iter()
         .map(|agent_type| {
+            // An agent type that fixes its model or effort says so after its description.
+            let description = [
+                Some(agent_type.description.clone()),
+                agent_type.locked.note(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
             format!(
                 "- {}: {} (Tools: {})",
                 agent_type.name,
-                agent_type.description,
+                description,
                 agent_type.tools.summary()
             )
         })
         .collect::<Vec<_>>()
         .join("\n");
-    format!(
+    let (selection, fresh_note, when_to_fork) = if options.fork {
+        (
+            format!(
+                codex_prompt_texts::text!("claude-compat/tools/agent/selection_with_fork.md"),
+                AGENT = AGENT,
+                GENERAL_PURPOSE = GENERAL_PURPOSE
+            ),
+            format!(
+                codex_prompt_texts::text!("claude-compat/tools/agent/starts_fresh_with_fork.md"),
+                AGENT = AGENT
+            ),
+            format!("\n\n{WHEN_TO_FORK}"),
+        )
+    } else {
+        (
+            format!(
+                codex_prompt_texts::text!("claude-compat/tools/agent/selection.md"),
+                AGENT = AGENT,
+                GENERAL_PURPOSE = GENERAL_PURPOSE
+            ),
+            format!(
+                codex_prompt_texts::text!("claude-compat/tools/agent/starts_fresh.md"),
+                AGENT = AGENT
+            ),
+            String::new(),
+        )
+    };
+    // The list of models is a paragraph of its own after the one on agent types.
+    let models = options
+        .models
+        .map(str::trim)
+        .filter(|models| !models.is_empty())
+        .map(|models| format!("\n\n{models}"))
+        .unwrap_or_default();
+    let description = format!(
         codex_prompt_texts::text!("claude-compat/tools/agent/description.md"),
         AGENT = AGENT,
         agent_list = agent_list,
-        GENERAL_PURPOSE = GENERAL_PURPOSE,
+        selection = selection,
+        models = models,
+        fresh_note = fresh_note,
+        when_to_fork = when_to_fork,
         READ = READ,
         GLOB = GLOB
-    )
+    );
+    match options
+        .usage_hint
+        .map(str::trim)
+        .filter(|hint| !hint.is_empty())
+    {
+        Some(usage_hint) => format!("{description}\n{usage_hint}"),
+        None => description,
+    }
 }
 
 #[cfg(test)]

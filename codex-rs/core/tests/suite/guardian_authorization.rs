@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Ensures Guardian authorization survives compaction and internal context, but not user changes.
 
 use anyhow::Context;
@@ -72,17 +77,17 @@ async fn guardian_revalidates_owning_session_before_allow(
     let (review_completion_tx, review_completion_rx) = oneshot::channel();
     let parent_followup = if matches!(change, PendingReviewChange::VerifiedAnswer) {
         responses::sse(vec![
-            responses::ev_function_call(
+            responses::ev_claude_tool_call(
                 "confirm-command",
-                "request_user_input",
+                "AskUserQuestion",
                 &json!({"questions": [{
-                    "id": "execute", "header": "Execute", "question": "May I run the command?",
+                    "header": "Execute", "question": "May I run the command?",
                     "options": [
                         {"label": "Yes", "description": "Run the command."},
                         {"label": "No", "description": "Do not run the command."}
-                    ]
-                }]})
-                .to_string(),
+                    ],
+                    "multiSelect": false
+                }]}),
             ),
             responses::ev_completed("parent-followup"),
         ])
@@ -98,7 +103,7 @@ async fn guardian_revalidates_owning_session_before_allow(
                     responses::ev_custom_tool_call(
                         "reviewed-tool",
                         "exec",
-                        "yield_control(); await tools.exec_command({cmd: 'printf authorized', login: false, sandbox_permissions: 'require_escalated', justification: 'Exercise Guardian authorization freshness.'});",
+                        "yield_control(); await tools.Bash({command: 'printf authorized', dangerouslyDisableSandbox: true, description: 'Exercise Guardian authorization freshness.'});",
                     ),
                 ]),
             },
@@ -250,8 +255,9 @@ async fn guardian_revalidates_owning_session_before_allow(
             .submit(Op::UserInputAnswer {
                 id: request.turn_id,
                 response: RequestUserInputResponse {
+                    // `AskUserQuestion` numbers the questions it passes on.
                     answers: HashMap::from([(
-                        "execute".to_owned(),
+                        "question_1".to_owned(),
                         RequestUserInputAnswer {
                             answers: vec!["No. Do not run the command.".to_owned()],
                         },

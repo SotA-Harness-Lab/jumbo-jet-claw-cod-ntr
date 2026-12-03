@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Delegated review keeps user handoff context and current-turn skills across heartbeats.
 
 use super::*;
@@ -37,13 +42,7 @@ async fn heartbeat_keeps_user_restriction_after_status_questions(
     mount_sse_once(
         &server,
         sse(vec![
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "collaboration",
-                "spawn_agent",
-                &json!({"task_name": "worker", "message": INITIAL_TASK, "fork_turns": "none"})
-                    .to_string(),
-            ),
+            spawn_worker_call(WorkerHistory::Fresh),
             ev_completed("spawn-worker"),
         ]),
     )
@@ -223,12 +222,7 @@ async fn heartbeat_root_projection_uses_latest_turn_skills(
             ]
         } else {
             vec![
-                ev_function_call_with_namespace(
-                    SPAWN_CALL_ID,
-                    "collaboration",
-                    "spawn_agent",
-                    &json!({"task_name": "worker", "message": INITIAL_TASK}).to_string(),
-                ),
+                spawn_worker_call(WorkerHistory::Forked),
                 ev_completed("spawn-worker"),
             ]
         };

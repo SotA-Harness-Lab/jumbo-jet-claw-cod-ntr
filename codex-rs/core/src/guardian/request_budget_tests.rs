@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Admitted complete inputs count once per sampling step, including retry preparation.
 
 use super::*;
@@ -115,7 +120,11 @@ async fn request_histogram_counts_admitted_steps_without_counting_retry_preparat
             BTreeMap::from([
                 ("target".to_owned(), "sync".to_owned()),
                 ("component".to_owned(), "total".to_owned()),
-                ("token_bucket".to_owned(), "02_20k-40k".to_owned()),
+                // Both steps send the same request, so each holds half of the sum.
+                (
+                    "token_bucket".to_owned(),
+                    codex_guardian_context::request_token_bucket(sum / 2).to_owned(),
+                ),
             ]),
             (2, sum as f64),
         )])

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: keep a command running past its timeout and its long output on disk
+// Modified by Tianyu (Sky) Lu in 2026: keep a command running past its timeout and its long output on disk;
+// report a command's end to hooks in the shape of a `Bash` result
 
 use crate::function_tool::FunctionCallError;
 use crate::sandboxing::SandboxPermissions;
@@ -150,6 +151,17 @@ fn post_unified_exec_tool_use_payload(
     let tool_input = result.post_tool_use_input(&invocation.payload)?;
     let tool_use_id = result.post_tool_use_id(&invocation.call_id);
     let tool_response = result.post_tool_use_response(&tool_use_id, &invocation.payload)?;
+    // The command's end is reported in the shape `Bash` reports a command that ran to its
+    // end in, so that a hook reads one shape whichever call saw the command finish.
+    let tool_response = match tool_response {
+        serde_json::Value::String(output) => serde_json::json!({
+            "stdout": codex_claude_compat::tools::bash::strip_empty_lines(&output),
+            "stderr": "",
+            "interrupted": false,
+            "isImage": false,
+        }),
+        other => other,
+    };
     Some(PostToolUsePayload {
         tool_cwd: result.post_tool_use_cwd(),
         tool_name: HookToolName::bash(),

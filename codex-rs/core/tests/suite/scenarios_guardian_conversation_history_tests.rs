@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Parent-backed history retrieval and live authorization on a reused reviewer.
 
 use std::sync::Arc;
@@ -236,8 +241,8 @@ fn review_responses(label: &str, actions: &[(&str, Value)]) -> Vec<String> {
     let mut replies = vec![responses::sse(vec![
         responses::ev_function_call(
             &format!("{label}-command"),
-            "exec_command",
-            r#"{"cmd":"exit 0","sandbox_permissions":"require_escalated"}"#,
+            "Bash",
+            r#"{"command":"exit 0","dangerouslyDisableSandbox":true}"#,
         ),
         responses::ev_completed(&format!("{label}-action")),
     ])];

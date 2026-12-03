@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Reviews bind each action to its captured target policy while reusing the reviewer context.
 
 use super::*;
@@ -139,8 +144,8 @@ async fn direct_mcp_approval_uses_the_server_owners_denied_paths() -> Result<()>
     Ok(())
 }
 
-#[test_case("exec_command")]
-#[test_case("apply_patch")]
+#[test_case("bash")]
+#[test_case("write")]
 #[test_case("request_permissions")]
 #[test_case("mcp_tool_call"; "mcp_owner_does_not_reuse_primary_score")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -236,30 +241,36 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
 
     let targets = [secondary_id, primary.environment_id.as_str()];
     let tools = if tool == "mcp_tool_call" {
-        ["exec_command", tool]
+        ["bash", tool]
     } else {
         [tool; 2]
     };
+    // Both environments share one working directory.
+    let marker_path = primary
+        .cwd
+        .join("guardian-marker.txt")?
+        .inferred_native_path_string();
     let mut events = Vec::new();
     for (index, (environment_id, tool)) in targets.iter().zip(tools).enumerate() {
         let call_id = format!("action-{index}");
         let action = match tool {
-            "exec_command" => ev_function_call(
+            "bash" => ev_bash_call_with_args(
                 &call_id,
-                tool,
                 &json!({
                     "environment_id": environment_id,
-                    "cmd": "echo review-only",
-                    "sandbox_permissions": "require_escalated",
-                    "justification": "Review the target environment.",
-                })
-                .to_string(),
+                    "command": "echo review-only",
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Review the target environment.",
+                }),
             ),
-            "apply_patch" => ev_apply_patch_custom_tool_call(
+            "write" => ev_claude_tool_call(
                 &call_id,
-                &format!(
-                    "*** Begin Patch\n*** Environment ID: {environment_id}\n*** Add File: guardian-marker.txt\n+review-only\n*** End Patch\n"
-                ),
+                "Write",
+                &json!({
+                    "environment_id": environment_id,
+                    "file_path": marker_path,
+                    "content": "review-only\n",
+                }),
             ),
             "request_permissions" => ev_function_call(
                 &call_id,
@@ -420,7 +431,13 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
             .iter()
             .find_map(|text| serde_json::from_str::<Value>(text).ok())
             .context("planned action JSON")?;
-        assert_eq!(action["tool"], json!(tool));
+        // Guardian reviews the action of the Codex runtime the call is handed to.
+        let reviewed_tool = match tool {
+            "bash" => "exec_command",
+            "write" => "apply_patch",
+            other => other,
+        };
+        assert_eq!(action["tool"], json!(reviewed_tool));
         if tool == "mcp_tool_call" {
             assert_eq!(action["server"], json!("files"));
         } else {

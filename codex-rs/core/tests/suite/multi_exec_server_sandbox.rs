@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use codex_core::TurnInputRequest;
 use codex_protocol::protocol::TurnEnvironmentRequests;
 use std::time::Duration;
@@ -15,8 +20,8 @@ use codex_protocol::user_input::UserInput;
 use codex_utils_path_uri::PathUri;
 use core_test_support::exec_server::ExecServerProcess;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
@@ -81,27 +86,19 @@ async fn two_exec_servers_isolate_workspace_write_roots() -> Result<()> {
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
+                ev_bash_call_with_args(
                     FIRST_CALL_ID,
-                    "exec_command",
                     &json!({
-                        "cmd": first_script,
-                        "login": false,
-                        "yield_time_ms": 30_000,
+                        "command": first_script,
                         "environment_id": FIRST_ENVIRONMENT_ID,
-                    })
-                    .to_string(),
+                    }),
                 ),
-                ev_function_call(
+                ev_bash_call_with_args(
                     SECOND_CALL_ID,
-                    "exec_command",
                     &json!({
-                        "cmd": second_script,
-                        "login": false,
-                        "yield_time_ms": 30_000,
+                        "command": second_script,
                         "environment_id": SECOND_ENVIRONMENT_ID,
-                    })
-                    .to_string(),
+                    }),
                 ),
                 ev_completed("resp-1"),
             ]),
@@ -170,10 +167,10 @@ async fn two_exec_servers_isolate_workspace_write_roots() -> Result<()> {
 
     let first_output = response_mock
         .function_call_output_text(FIRST_CALL_ID)
-        .context("missing first exec output")?;
+        .context("missing first Bash output")?;
     let second_output = response_mock
         .function_call_output_text(SECOND_CALL_ID)
-        .context("missing second exec output")?;
+        .context("missing second Bash output")?;
     assert!(
         first_output.contains("cross-write-denied"),
         "{first_output}"

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use super::agent_control::HostRuntime;
 use anyhow::Context;
 use anyhow::Result;
@@ -30,10 +35,10 @@ use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::WebSocketConnectionConfig;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_exec_command_call;
 use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::start_websocket_server;
 use core_test_support::responses::start_websocket_server_with_headers;
@@ -71,12 +76,15 @@ async fn spawned_agent_prewarm_handshake_inherits_effective_root_service_tier(
             vec![ev_response_created("root-warm"), ev_completed("root-warm")],
             vec![
                 ev_response_created("root-spawn"),
-                ev_function_call_with_namespace(
+                // A background agent: the root turn ends while the worker starts.
+                ev_claude_tool_call(
                     "spawn-worker",
-                    "collaboration",
-                    "spawn_agent",
-                    &json!({ "message": "hello", "task_name": "worker", "fork_turns": "none" })
-                        .to_string(),
+                    "Agent",
+                    &json!({
+                        "description": "worker",
+                        "prompt": "hello",
+                        "run_in_background": true,
+                    }),
                 ),
                 ev_completed("root-spawn"),
             ],
@@ -768,7 +776,7 @@ async fn websocket_test_codex_shell_chain() -> Result<()> {
     let server = start_websocket_server(vec![vec![
         vec![
             ev_response_created("resp-1"),
-            ev_exec_command_call(call_id, "echo websocket"),
+            ev_bash_call(call_id, "echo websocket"),
             ev_completed("resp-1"),
         ],
         vec![
@@ -876,13 +884,16 @@ async fn websocket_first_turn_uses_startup_prewarm_and_create(
                 .any(|item| item["type"] == "additional_tools")
         );
     } else {
-        assert_eq!(
-            warmup["input"][0]["content"][0]["text"]
-                .as_str()
-                .expect("warmup base instructions")
-                .contains("update_plan"),
-            update_plan_enabled
-        );
+        // The note on tool names that ends the base instructions names `update_plan` as
+        // the tool `TodoWrite` stands for; the option decides what the instructions before
+        // it say.
+        let (instructions, tool_names_note) = warmup["input"][0]["content"][0]["text"]
+            .as_str()
+            .expect("warmup base instructions")
+            .split_once("## The tools of this harness")
+            .expect("note on tool names");
+        assert!(tool_names_note.contains("`update_plan`: `TodoWrite`"));
+        assert_eq!(instructions.contains("update_plan"), update_plan_enabled);
     }
     assert_eq!(warmup["type"].as_str(), Some("response.create"));
     assert_eq!(warmup["generate"].as_bool(), Some(false));
@@ -1107,7 +1118,7 @@ async fn websocket_v2_test_codex_shell_chain() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let call_id = "exec-command-call";
-    let mut exec_command_call = ev_exec_command_call(call_id, "echo websocket");
+    let mut exec_command_call = ev_bash_call(call_id, "echo websocket");
     exec_command_call["item"]["id"] = serde_json::json!("fc_exec_command_call");
     exec_command_call["item"]["internal_chat_message_metadata_passthrough"] =
         serde_json::json!({"turn_id": "turn-123"});

@@ -64,6 +64,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_function_call;
@@ -108,14 +109,6 @@ const GLOBAL_AGENTS_OVERRIDE_FILENAME: &str = "AGENTS.override.md";
 const NEW_GLOBAL_INSTRUCTIONS: &str = "new global instructions";
 const OLD_GLOBAL_INSTRUCTIONS: &str = "old global instructions";
 const REMOTE_V2_SUMMARY: &str = "global-instructions-remote-v2-summary";
-
-fn ev_exec_command_call(call_id: &str, command: &str) -> serde_json::Value {
-    ev_function_call(
-        call_id,
-        "exec_command",
-        &json!({ "cmd": command }).to_string(),
-    )
-}
 
 pub(super) fn allow_echo_commands(home: &Path) {
     let rules_dir = home.join("rules");
@@ -626,7 +619,12 @@ async fn summarize_context_three_requests_and_instructions(
     if custom_instructions {
         assert_eq!(instr1, CUSTOM_INSTRUCTIONS);
     } else {
-        assert_eq!(instr1.contains("update_plan"), enable_plan);
+        // The model's own instructions end where the note on tool names starts.
+        let note = codex_prompt_texts::text!("core/session/tool_names_note.md").trim_start();
+        let model_instructions = instr1
+            .strip_suffix(note)
+            .expect("model instructions end with the tool names note");
+        assert_eq!(model_instructions.contains("update_plan"), enable_plan);
     }
     assert_eq!(
         instr1, instr2,
@@ -1550,7 +1548,7 @@ async fn failed_compaction_preserves_history_after_restart() -> Result<()> {
         vec![
             sse(vec![
                 ev_assistant_message("before-tool", "Checking the original state."),
-                ev_exec_command_call("original-tool", "echo ORIGINAL_TOOL_RESULT"),
+                ev_bash_call("original-tool", "echo ORIGINAL_TOOL_RESULT"),
                 ev_completed_with_tokens("tool-response", /*total_tokens*/ 1_000),
             ]),
             sse(vec![
@@ -2056,7 +2054,7 @@ async fn multiple_auto_compact_per_task_runs_after_token_limit_hit() {
     // first chunk of work
     let model_reasoning_response_1_sse = sse(vec![
         reasoning_response_1.clone(),
-        ev_exec_command_call("r1-shell", "echo make-react"),
+        ev_bash_call("r1-shell", "echo make-react"),
         ev_completed_with_tokens("r1", token_count_used),
     ]);
 
@@ -2074,7 +2072,7 @@ async fn multiple_auto_compact_per_task_runs_after_token_limit_hit() {
     // second chunk of work
     let model_reasoning_response_2_sse = sse(vec![
         reasoning_response_2.clone(),
-        ev_exec_command_call("r3-shell", "echo make-node"),
+        ev_bash_call("r3-shell", "echo make-node"),
         ev_completed_with_tokens("r3", token_count_used),
     ]);
 
@@ -2092,7 +2090,7 @@ async fn multiple_auto_compact_per_task_runs_after_token_limit_hit() {
     // third chunk of work
     let model_reasoning_response_3_sse = sse(vec![
         ev_reasoning_item("m6", &["I will create a python app"], &[]),
-        ev_exec_command_call("r6-shell", "echo make-python"),
+        ev_bash_call("r6-shell", "echo make-python"),
         ev_completed_with_tokens("r6", token_count_used),
     ]);
 
@@ -2276,9 +2274,9 @@ async fn multiple_auto_compact_per_task_runs_after_token_limit_hit() {
         "type": "reasoning"
       },
       {
-        "arguments": "{\"cmd\":\"echo make-react\"}",
+        "arguments": "{\"command\":\"echo make-react\"}",
         "call_id": "r1-shell",
-        "name": "exec_command",
+        "name": "Bash",
         "type": "function_call"
       },
       {
@@ -2376,9 +2374,9 @@ async fn multiple_auto_compact_per_task_runs_after_token_limit_hit() {
         "type": "reasoning"
       },
       {
-        "arguments": "{\"cmd\":\"echo make-node\"}",
+        "arguments": "{\"command\":\"echo make-node\"}",
         "call_id": "r3-shell",
-        "name": "exec_command",
+        "name": "Bash",
         "type": "function_call"
       },
       {
@@ -2476,9 +2474,9 @@ async fn multiple_auto_compact_per_task_runs_after_token_limit_hit() {
         "type": "reasoning"
       },
       {
-        "arguments": "{\"cmd\":\"echo make-python\"}",
+        "arguments": "{\"command\":\"echo make-python\"}",
         "call_id": "r6-shell",
-        "name": "exec_command",
+        "name": "Bash",
         "type": "function_call"
       },
       {
@@ -5320,9 +5318,9 @@ async fn paginated_compaction_cold_resume_from_bounded_suffix() -> Result<()> {
             sse(vec![
                 ev_function_call(
                     DUMMY_CALL_ID,
-                    "request_user_input",
+                    "AskUserQuestion",
                     &json!({"questions": [{
-                        "id": "next", "header": "Next", "question": "Continue?",
+                        "header": "Next", "question": "Continue?", "multiSelect": false,
                         "options": [
                             {"label": "Yes", "description": "Continue."},
                             {"label": "No", "description": "Stop."}
@@ -5413,8 +5411,9 @@ async fn paginated_compaction_cold_resume_from_bounded_suffix() -> Result<()> {
         .submit(Op::UserInputAnswer {
             id: turn_id.clone(),
             response: RequestUserInputResponse {
+                // `AskUserQuestion` numbers the questions it hands to the question panel.
                 answers: [(
-                    "next".into(),
+                    "question_1".into(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes".into()],
                     },

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 #![allow(clippy::unwrap_used)]
 
@@ -151,7 +151,7 @@ async fn submit_turn(test: &TestCodex, permission_profile: PermissionProfile) ->
 }
 
 // WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_holds_yielded_result_during_command_approval() -> Result<()> {
     skip_if_wine_exec!(
@@ -162,10 +162,10 @@ async fn code_mode_holds_yielded_result_during_command_approval() -> Result<()> 
 
     let harness = CodeModeElicitationHarness::start(
         r#"// @exec: {"yield_time_ms": 1000}
-await tools.exec_command({
-  cmd: "printf code_mode_approval_marker",
-  sandbox_permissions: "require_escalated",
-  justification: "test command approval",
+await tools.Bash({
+  command: "printf code_mode_approval_marker",
+  dangerouslyDisableSandbox: true,
+  description: "test command approval",
 });"#,
         PermissionProfile::read_only(),
         |_| {},
@@ -197,7 +197,7 @@ async fn code_mode_holds_yielded_result_during_patch_approval() -> Result<()> {
 
     let harness = CodeModeElicitationHarness::start(
         r#"// @exec: {"yield_time_ms": 1000}
-await tools.apply_patch("*** Begin Patch\n*** Add File: code_mode_patch_approval.txt\n+held\n*** End Patch\n");"#,
+await tools.Write({ file_path: "code_mode_patch_approval.txt", content: "held\n" });"#,
         PermissionProfile::read_only(),
         |_| {},
     )

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Exercises reviewer ownership through app-server, including concurrent and inline reviews.
 
 use super::*;
@@ -743,9 +748,9 @@ async fn guardian_review_reuses_private_recorded_call_history_per_parent() -> Re
             evidence,
             json!({
                 "type": "function_call",
-                "name": "exec_command",
+                "name": "Bash",
                 "call_id": call_id,
-                "arguments": r#"{"cmd":"echo reviewed > guardian-direct.txt","sandbox_permissions":"require_escalated","justification":"Create the requested file."}"#,
+                "arguments": r#"{"command":"echo reviewed > guardian-direct.txt","dangerouslyDisableSandbox":true,"description":"Create the requested file."}"#,
             }),
         ];
         let _: ThreadInjectItemsResponse = app

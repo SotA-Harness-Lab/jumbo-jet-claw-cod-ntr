@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Follow-ups use native agent-mail sampling and final-answer boundaries.
 
 use codex_core::StartThreadOptions;
@@ -60,8 +65,8 @@ async fn agent_followup_preserves_native_boundaries(
                     responses::ev_reasoning_item("reasoning", &["Checking the task"], &[]),
                     responses::ev_function_call(
                         "must-not-run",
-                        "update_plan",
-                        r#"{"plan":[{"step":"This should be preempted","status":"in_progress"}]}"#,
+                        "TodoWrite",
+                        r#"{"todos":[{"content":"This should be preempted","status":"in_progress","activeForm":"Being preempted"}]}"#,
                     ),
                     responses::ev_completed("first"),
                 ]),

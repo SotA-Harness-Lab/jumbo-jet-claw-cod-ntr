@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Context;
 use anyhow::Result;
 use codex_core::StartThreadOptions;
@@ -238,14 +243,13 @@ async fn vertex_requests_use_command_auth_with_namespaces_and_tool_search(
     );
     assert!(
         if incremental_tools {
-            responses::namespace_child_tool(&additional_tools[0], "functions", "exec_command")
-                .is_some()
+            responses::namespace_child_tool(&additional_tools[0], "functions", "Bash").is_some()
         } else {
             tools
                 .iter()
-                .any(|tool| tool.get("name").and_then(Value::as_str) == Some("exec_command"))
+                .any(|tool| tool.get("name").and_then(Value::as_str) == Some("Bash"))
         },
-        "Vertex request should preserve the exec_command function tool: {tools:?}"
+        "Vertex request should preserve the Bash function tool: {tools:?}"
     );
 
     Ok(())
@@ -377,10 +381,13 @@ async fn vertex_guardian_requests_use_luna() -> Result<()> {
         vec![
             responses::sse(vec![
                 responses::ev_response_created("parent-tool"),
-                responses::ev_function_call(
+                responses::ev_bash_call_with_args(
                     "reviewed-tool",
-                    "exec_command",
-                    r#"{"cmd":"true","sandbox_permissions":"require_escalated","justification":"test"}"#,
+                    &json!({
+                        "command": "true",
+                        "dangerouslyDisableSandbox": true,
+                        "description": "test",
+                    }),
                 ),
                 responses::ev_completed("parent-tool"),
             ]),

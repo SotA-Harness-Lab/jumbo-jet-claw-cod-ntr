@@ -25,6 +25,44 @@ pub const LIMIT_PARAM_DESCRIPTION: &str =
     "The number of lines to read. Only provide if the file is too large to read at once.";
 pub const ALLOW_LARGE_PARAM_DESCRIPTION: &str =
     codex_prompt_texts::text!("claude-compat/tools/read/allow_large_param_description.md");
+pub const DETAIL_PARAM_DESCRIPTION: &str = "The detail level of an image file. Defaults to `high`; use `original` to keep the image's exact resolution. Only provide when reading an image";
+
+/// What stands for a model that takes no images, when it reads an image file.
+pub const IMAGES_UNSUPPORTED_MESSAGE: &str =
+    "Read cannot show image files because you do not support image inputs";
+/// What stands for a session whose image viewing is turned off, when an image file is read.
+pub const IMAGES_OFF_MESSAGE: &str =
+    "This session cannot show images: viewing images is turned off.";
+/// The name of the Codex tool that shows an image file for `Read`.
+const VIEW_IMAGE: &str = "view_image";
+
+/// A message of Codex's image runtime, for the model: the runtime names its own tool, which
+/// the model is not offered, where the model called `Read`.
+pub fn image_message(runtime_message: &str) -> String {
+    runtime_message.replace(VIEW_IMAGE, READ)
+}
+
+/// How much of an image file's resolution a read asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageDetail {
+    /// Resized to what the model takes by default.
+    High,
+    /// The file's own resolution, where the model takes it.
+    Original,
+}
+
+impl ImageDetail {
+    /// The values of the `detail` parameter.
+    pub const VALUES: &'static [&'static str] = &["high", "original"];
+
+    /// The value as the parameter spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Original => "original",
+        }
+    }
+}
 
 /// The most pages a read of a PDF returns (Claude Code's `PDF_MAX_PAGES_PER_READ`).
 pub const PDF_MAX_PAGES_PER_READ: u32 = 20;
@@ -69,6 +107,8 @@ pub struct ReadInput {
     pub pages: Option<String>,
     /// Read past the usual limits, up to what still fits in the context (newer versions).
     pub allow_large: bool,
+    /// The resolution asked for an image file; `None` leaves it to the default.
+    pub detail: Option<ImageDetail>,
 }
 
 impl ReadInput {
@@ -81,6 +121,13 @@ impl ReadInput {
         let limit = input.count("limit");
         let pages = input.string("pages");
         let allow_large = input.boolean("allow_large").unwrap_or(false);
+        let detail =
+            input
+                .one_of("detail", ImageDetail::VALUES)
+                .map(|detail| match detail.as_str() {
+                    "original" => ImageDetail::Original,
+                    _ => ImageDetail::High,
+                });
         input.finish()?;
         Ok(Self {
             file_path,
@@ -88,6 +135,7 @@ impl ReadInput {
             limit,
             pages,
             allow_large,
+            detail,
         })
     }
 }

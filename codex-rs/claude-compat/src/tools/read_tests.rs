@@ -3,6 +3,8 @@
 
 use pretty_assertions::assert_eq;
 
+use super::IMAGES_UNSUPPORTED_MESSAGE;
+use super::ImageDetail;
 use super::LineSlicer;
 use super::MAX_TOKENS;
 use super::ReadInput;
@@ -10,6 +12,7 @@ use super::TextSlice;
 use super::binary_extension;
 use super::description;
 use super::exceeds_token_limit;
+use super::image_message;
 use super::is_image;
 use super::is_notebook;
 use super::is_pdf;
@@ -255,4 +258,50 @@ fn utf16_with_a_byte_order_mark_is_decoded_across_chunks() {
     }
     out.extend(decoder.finish());
     assert_eq!(String::from_utf8(out).unwrap(), text);
+}
+
+#[test]
+fn detail_is_read_for_an_image() {
+    let detail = |detail: serde_json::Value| {
+        ReadInput::parse(serde_json::json!({"file_path": "/tmp/a.png", "detail": detail}))
+            .map(|input| input.detail)
+    };
+    assert_eq!(
+        detail(serde_json::json!("original")),
+        Ok(Some(ImageDetail::Original))
+    );
+    assert_eq!(
+        detail(serde_json::json!("high")),
+        Ok(Some(ImageDetail::High))
+    );
+    // A parameter set to `null` is one left out.
+    assert_eq!(detail(serde_json::Value::Null), Ok(None));
+    assert_eq!(
+        ReadInput::parse(serde_json::json!({"file_path": "/tmp/a.png"})).map(|input| input.detail),
+        Ok(None)
+    );
+    assert_eq!(
+        detail(serde_json::json!("low")),
+        Err(
+            "InputValidationError: Read failed due to the following issue:\nThe parameter `detail` is expected as one of \"high\", \"original\""
+                .to_string()
+        )
+    );
+    assert_eq!(ImageDetail::Original.as_str(), "original");
+    assert_eq!(ImageDetail::High.as_str(), "high");
+}
+
+#[test]
+fn messages_of_the_image_runtime_name_read() {
+    assert_eq!(
+        image_message(
+            "view_image.detail only supports `high` or `original`; omit `detail` for default high resized behavior, got `low`"
+        ),
+        "Read.detail only supports `high` or `original`; omit `detail` for default high resized behavior, got `low`"
+    );
+    assert_eq!(
+        image_message("unable to locate image at `/tmp/a.png`: not found"),
+        "unable to locate image at `/tmp/a.png`: not found"
+    );
+    assert!(!IMAGES_UNSUPPORTED_MESSAGE.contains("view_image"));
 }

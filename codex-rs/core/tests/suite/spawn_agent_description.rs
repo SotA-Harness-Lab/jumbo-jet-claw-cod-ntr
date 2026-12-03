@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -47,18 +47,25 @@ use tokio::time::sleep;
 const MULTI_AGENT_V1_NAMESPACE: &str = "multi_agent_v1";
 const MULTI_AGENT_V2_NAMESPACE: &str = "collaboration";
 const SPAWN_AGENT_TOOL_NAME: &str = "spawn_agent";
+const AGENT_TOOL_NAME: &str = "Agent";
 
-fn spawn_agent_description(body: &Value, namespace: &str) -> Option<String> {
-    namespace_child_tool(body, namespace, SPAWN_AGENT_TOOL_NAME)
+/// The `Agent` tool, which starts agents in place of `spawn_agent` and is offered outside
+/// the multi-agent namespace.
+fn agent_tool(body: &Value) -> Option<&Value> {
+    body.get("tools")
+        .and_then(Value::as_array)
+        .and_then(|tools| {
+            tools
+                .iter()
+                .find(|tool| tool.get("name").and_then(Value::as_str) == Some(AGENT_TOOL_NAME))
+        })
+}
+
+fn agent_description(body: &Value) -> Option<String> {
+    agent_tool(body)
         .and_then(|tool| tool.get("description"))
         .and_then(Value::as_str)
         .map(str::to_string)
-}
-
-fn spawn_agent_exposes_agent_type(body: &Value, namespace: &str) -> bool {
-    namespace_child_tool(body, namespace, SPAWN_AGENT_TOOL_NAME)
-        .and_then(|tool| tool.pointer("/parameters/properties/agent_type"))
-        .is_some()
 }
 
 fn resolved_root_usage_hint(config: &Config, request: &ResponsesRequest) -> String {
@@ -264,8 +271,11 @@ pub(super) async fn model_catalog_refresh_requests(
         MultiAgentVersion::V2 => MULTI_AGENT_V2_NAMESPACE,
         MultiAgentVersion::Disabled => unreachable!("this scenario requires spawning"),
     };
-    let description = spawn_agent_description(&body, namespace)
-        .expect("spawn_agent description should be present");
+    assert!(
+        namespace_child_tool(&body, namespace, SPAWN_AGENT_TOOL_NAME).is_none(),
+        "Agent should stand for spawn_agent"
+    );
+    let description = agent_description(&body).expect("Agent description should be present");
     let catalog = request.message_input_texts("developer").join("\n");
     let listing = if model_catalog_in_context {
         &catalog
@@ -278,34 +288,12 @@ pub(super) async fn model_catalog_refresh_requests(
         "expected visible model summary in model catalog: {catalog:?}"
     );
     assert_eq!(
-        description.contains("Pick model overrides from the latest <model_catalog> listing."),
-        model_catalog_in_context
-    );
-    assert_eq!(
         catalog.contains("<model_catalog>"),
         model_catalog_in_context
     );
     assert_eq!(
         description.contains("- `visible-model`: Fast and capable"),
         !model_catalog_in_context
-    );
-    let expected_inherited_model_guidance = if multi_agent_version == MultiAgentVersion::V2
-        && model_catalog_in_context
-    {
-        "Spawned agents inherit your current model by default. Do not set the `model` field unless the user explicitly asks for a different model."
-    } else {
-        "Spawned agents inherit your current model by default. Omit `model` to use that preferred default; set `model` only when an explicit override is needed."
-    };
-    assert!(
-        description.contains(expected_inherited_model_guidance),
-        "expected inherited-model guidance in spawn_agent description: {description:?}"
-    );
-    assert_eq!(
-        description.contains(
-            "Do not set the `model` field unless the user explicitly asks for a different model."
-        ),
-        multi_agent_version == MultiAgentVersion::V1 || model_catalog_in_context,
-        "expected model override usage guidance in spawn_agent description: {description:?}"
     );
     assert!(
         listing.contains("Reasoning efforts: low, medium (default), high."),
@@ -319,25 +307,6 @@ pub(super) async fn model_catalog_refresh_requests(
         !listing.contains("hidden-model"),
         "hidden picker model should be omitted from model catalog: {catalog:?}"
     );
-    if multi_agent_version == MultiAgentVersion::V1 {
-        assert!(
-        description.contains(
-            "Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work."
-        ),
-        "expected explicit authorization rule in spawn_agent description: {description:?}"
-    );
-        assert!(
-        description.contains(
-            "Requests for depth, thoroughness, research, investigation, or detailed codebase analysis do not count as permission to spawn."
-        ) && description.contains("### When to delegate vs. do the subtask yourself"),
-        "expected delegation decision guidance in spawn_agent description: {description:?}"
-    );
-        assert!(
-            !description.contains("A mini model can solve many tasks faster than the main model."),
-            "spawn_agent description should not encourage choosing a smaller model by default: {description:?}"
-        );
-    }
-
     // Only the opt-in path keeps the tool schema stable across a catalog refresh.
     let manager = test.thread_manager.get_models_manager();
     let mut refreshed = manager
@@ -409,6 +378,8 @@ async fn configured_agent_roles_control_spawn_agent_type(
     has_agent_role: bool,
     namespace: &str,
 ) -> Result<()> {
+    // `Agent` always takes `subagent_type`; a configured role is one of the agent types its
+    // description lists.
     let server = start_mock_server().await;
     let response = mount_sse_once(
         &server,
@@ -448,9 +419,23 @@ async fn configured_agent_roles_control_spawn_agent_type(
 
     test.submit_turn("hello").await?;
 
+    let body = response.single_request().body_json();
+    assert!(namespace_child_tool(&body, namespace, SPAWN_AGENT_TOOL_NAME).is_none());
+    let agent = agent_tool(&body).expect("Agent should be offered");
+    assert!(
+        agent
+            .pointer("/parameters/properties/subagent_type")
+            .is_some()
+    );
+    let description = agent_description(&body).expect("Agent description should be present");
+    assert!(
+        description.contains("- general-purpose: "),
+        "expected the general-purpose agent type: {description:?}"
+    );
     assert_eq!(
-        spawn_agent_exposes_agent_type(&response.single_request().body_json(), namespace),
-        has_agent_role
+        description.contains("- researcher: Research role (Tools: All tools)"),
+        has_agent_role,
+        "configured roles should decide the listed agent types: {description:?}"
     );
     Ok(())
 }
@@ -859,7 +844,8 @@ wait_agent_enabled = {wait_agent_enabled}
 
     let request = response.single_request();
     let body = request.body_json();
-    assert!(namespace_child_tool(&body, MULTI_AGENT_V2_NAMESPACE, SPAWN_AGENT_TOOL_NAME).is_some());
+    assert!(agent_tool(&body).is_some());
+    assert!(namespace_child_tool(&body, MULTI_AGENT_V2_NAMESPACE, SPAWN_AGENT_TOOL_NAME).is_none());
     assert_eq!(
         namespace_child_tool(&body, MULTI_AGENT_V2_NAMESPACE, "wait_agent").is_some(),
         wait_agent_enabled

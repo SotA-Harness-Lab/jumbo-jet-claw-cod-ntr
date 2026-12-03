@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Observe real dispatch, completion, cancellation, and nested code-mode execution.
 use super::*;
 use codex_extension_api::ToolDispatchInput;
@@ -59,7 +64,7 @@ impl ToolLifecycleContributor for Observations {
     }
 }
 
-#[test_case("update_plan", &["dispatch", "start", "finish", "handler"]; "completed")]
+#[test_case("TodoWrite", &["dispatch", "start", "finish", "handler"]; "completed")]
 #[test_case("missing_tool", &["dispatch", "handler"]; "rejected_before_start")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dispatch_and_timing_surround_tool_execution(
@@ -71,7 +76,7 @@ async fn dispatch_and_timing_surround_tool_execution(
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_function_call("plan", tool_name, &json!({"plan": []}).to_string()),
+                responses::ev_function_call("plan", tool_name, &json!({"todos": []}).to_string()),
                 responses::ev_completed("first"),
             ]),
             responses::sse(vec![
@@ -110,7 +115,7 @@ async fn cancelled_tool_still_reports_handler_timing() -> Result<()> {
     let requests = responses::mount_sse_once(
         &server,
         responses::sse(vec![
-            responses::ev_function_call("plan", "update_plan", &json!({"plan": []}).to_string()),
+            responses::ev_function_call("plan", "TodoWrite", &json!({"todos": []}).to_string()),
             responses::ev_completed("first"),
         ]),
     )

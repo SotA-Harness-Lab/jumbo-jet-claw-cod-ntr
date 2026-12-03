@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use anyhow::Context;
 use anyhow::Result;
 use codex_core::TurnInputRequest;
@@ -95,23 +100,23 @@ async fn cancelling_tool_aborts_its_guardian_review(
     let output_file = test.cwd.path().join("cancelled-guardian-command.txt");
     let output_path = shlex::try_join([output_file.to_string_lossy().as_ref()])?;
     let tool_args = json!({
-        "cmd": format!("printf should-not-run > {output_path}"),
-        "sandbox_permissions": "require_escalated",
-        "justification": "Exercise tool-owned Guardian cancellation.",
+        "command": format!("printf should-not-run > {output_path}"),
+        "dangerouslyDisableSandbox": true,
+        "description": "Exercise tool-owned Guardian cancellation.",
     });
     let tool_call = match cancellation {
         Cancellation::DirectTool => {
-            ev_function_call("reviewed-tool", "exec_command", &tool_args.to_string())
+            ev_function_call("reviewed-tool", "Bash", &tool_args.to_string())
         }
         Cancellation::CodeModeTurn => ev_custom_tool_call(
             "reviewed-tool",
             "exec",
-            &format!("await tools.exec_command({tool_args});"),
+            &format!("await tools.Bash({tool_args});"),
         ),
         Cancellation::CodeModeCell => ev_custom_tool_call(
             "reviewed-tool",
             "exec",
-            &format!("yield_control(); await tools.exec_command({tool_args});"),
+            &format!("yield_control(); await tools.Bash({tool_args});"),
         ),
     };
     let mut initial_responses = vec![sse(vec![

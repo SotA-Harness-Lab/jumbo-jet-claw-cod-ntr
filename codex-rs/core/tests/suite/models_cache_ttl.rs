@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use core_test_support::test_codex::local_requests;
@@ -36,8 +41,8 @@ use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call_with_args;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
@@ -125,10 +130,13 @@ async fn guardian_reused_reviewer_avoids_stale_catalog_lookup(with_cache: bool) 
         let guardian = format!("guardian-{index}");
         sequence.push(sse(vec![
             ev_response_created(&parent),
-            ev_function_call(
+            ev_bash_call_with_args(
                 &format!("call-{index}"),
-                "exec_command",
-                r#"{"cmd":"true","sandbox_permissions":"require_escalated","justification":"Check an action before running it."}"#,
+                &json!({
+                    "command": "true",
+                    "dangerouslyDisableSandbox": true,
+                    "description": "Check an action before running it.",
+                }),
             ),
             ev_completed(&parent),
         ]));
@@ -507,9 +515,13 @@ async fn uses_cache_when_version_matches() -> Result<()> {
         "/models should not be called when cache version matches"
     );
     test.submit_turn("use cached model").await?;
+    // The session appends its note on tool names to the model's instructions.
     assert_eq!(
         response.single_request().instructions_text(),
-        "base instructions"
+        format!(
+            "base instructions\n\n{}",
+            codex_prompt_texts::text!("core/session/tool_names_note.md").trim_start()
+        )
     );
 
     Ok(())

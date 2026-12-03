@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: pass the reopening turn so that a reopened child is enrolled as at spawn
+
 //! Reopens an agent only when its runtime is absent, then returns its effective state.
 //! Restores recorded ancestor ownership before loading a suspended descendant.
 
@@ -103,12 +108,19 @@ impl LocalAgentControl {
         config: Config,
         thread_id: ThreadId,
         source: SessionSource,
+        parent_turn_id: Option<&str>,
     ) -> CodexResult<(LiveAgent, ThreadConfigSnapshot)> {
         let manager = self.runtime.upgrade()?;
         let thread = match manager.get_thread(thread_id).await {
             Ok(thread) => thread,
             Err(err) if matches!(err.details(), CodexErrorDetails::ThreadNotFound(_)) => {
-                Box::pin(self.resume_agent_from_rollout(config, thread_id, source)).await?;
+                Box::pin(self.resume_agent_from_rollout_for_turn(
+                    config,
+                    thread_id,
+                    source,
+                    parent_turn_id,
+                ))
+                .await?;
                 manager.get_thread(thread_id).await?
             }
             Err(err) => return Err(err),

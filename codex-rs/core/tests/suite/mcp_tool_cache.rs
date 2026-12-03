@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -757,8 +757,8 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
             responses::ev_response_created("unused"),
             responses::ev_function_call(
                 "unused-plan",
-                "update_plan",
-                r#"{"plan":[{"step":"Work without MCP tools","status":"in_progress"}]}"#,
+                "TodoWrite",
+                r#"{"todos":[{"content":"Work without MCP tools","status":"in_progress","activeForm":"Working without MCP tools"}]}"#,
             ),
             responses::ev_completed("unused"),
         ]),
@@ -825,8 +825,8 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
             ),
             responses::ev_function_call(
                 "cached-unrelated-plan",
-                "update_plan",
-                r#"{"plan":[{"step":"Continue while MCP starts","status":"in_progress"}]}"#,
+                "TodoWrite",
+                r#"{"todos":[{"content":"Continue while MCP starts","status":"in_progress","activeForm":"Continuing while MCP starts"}]}"#,
             ),
             responses::ev_completed("cached-call"),
         ]),

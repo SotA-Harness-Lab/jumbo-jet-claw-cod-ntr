@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -104,15 +109,15 @@ async fn build_test(server: &MockServer, system_message: Option<&str>) -> Result
 
 async fn start_interruptible_turn(test: &TestCodex, server: &MockServer) -> Result<()> {
     let tool_args = json!({
-        "cmd": "sleep 60",
-        "yield_time_ms": 60_000,
+        "command": "sleep 60",
+        "timeout": 60_000,
     })
     .to_string();
     _ = mount_sse_once(
         server,
         sse(vec![
             ev_response_created("resp-1"),
-            ev_function_call("call-1", "exec_command", &tool_args),
+            ev_function_call("call-1", "Bash", &tool_args),
             ev_completed("resp-1"),
         ]),
     )

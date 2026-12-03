@@ -15,6 +15,7 @@ use super::FileRecord;
 use super::FileStamp;
 use super::MAX_RECORDS;
 use super::ReadFiles;
+use super::key;
 use super::restore_into;
 use super::write_refusal;
 
@@ -95,6 +96,81 @@ fn partial_read_output(call_id: &str, output: &str, stamp: FileStamp) -> Respons
     envelope
 }
 
+/// The id of the environment a call that names none is taken in.
+const PRIMARY: &str = "primary";
+/// The id of a second environment.
+const REMOTE: &str = "remote";
+
+/// The session's environments for `restore_into`: the primary one in `cwd` and, when given,
+/// a second one in `remote`.
+fn environments<'a>(
+    cwd: &'a PathUri,
+    remote: Option<&'a PathUri>,
+) -> impl Fn(Option<&str>) -> Option<(String, PathUri)> + 'a {
+    move |environment_id| match environment_id {
+        None | Some(PRIMARY) => Some((PRIMARY.to_string(), cwd.clone())),
+        Some(REMOTE) => remote.map(|remote| (REMOTE.to_string(), remote.clone())),
+        Some(_) => None,
+    }
+}
+
+#[test]
+fn a_file_read_in_one_environment_is_not_read_in_another() {
+    let uri = PathUri::from_host_native_path("/work/notes.txt").expect("path");
+    assert_ne!(key(PRIMARY, &uri), key(REMOTE, &uri));
+
+    let files = ReadFiles::default();
+    files.insert(
+        key(PRIMARY, &uri),
+        FileRecord::Whole(ContentDigest::of("text")),
+    );
+    assert_eq!(files.get(&key(REMOTE, &uri)), None);
+    assert_eq!(
+        write_refusal(files.get(&key(REMOTE, &uri)).as_ref(), stamp(1, 4), "text"),
+        Some(NOT_READ_MESSAGE)
+    );
+}
+
+#[test]
+fn a_resumed_session_knows_a_file_in_the_environment_its_history_read_it_in() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cwd = PathUri::from_host_native_path(dir.path()).expect("cwd");
+    let remote_dir = tempfile::tempdir().expect("tempdir");
+    let remote = PathUri::from_host_native_path(remote_dir.path()).expect("cwd");
+    let read = |call_id: &str, environment_id: &str| {
+        [
+            item(json!({
+                "type": "function_call",
+                "name": "Read",
+                "arguments": json!({ "file_path": "notes.txt", "environment_id": environment_id })
+                    .to_string(),
+                "call_id": call_id,
+            })),
+            item(json!({
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": "1\tfirst",
+            })),
+        ]
+    };
+    let history = [read("read-1", REMOTE), read("read-2", "gone")].concat();
+    let files = ReadFiles::default();
+    restore_into(&files, environments(&cwd, Some(&remote)), &history);
+
+    assert_eq!(
+        files.get(&key(REMOTE, &remote.join("notes.txt").expect("path"))),
+        Some(FileRecord::Whole(ContentDigest::of("first")))
+    );
+    assert_eq!(
+        files.get(&key(PRIMARY, &cwd.join("notes.txt").expect("path"))),
+        None
+    );
+    assert_eq!(
+        files.get(&key(REMOTE, &cwd.join("notes.txt").expect("path"))),
+        None
+    );
+}
+
 #[test]
 fn a_resumed_session_knows_the_files_its_history_read_whole() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -124,10 +200,10 @@ fn a_resumed_session_knows_the_files_its_history_read_whole() {
         })),
     ];
     let files = ReadFiles::default();
-    restore_into(&files, &cwd, &history);
+    restore_into(&files, environments(&cwd, /*remote*/ None), &history);
 
-    let key = cwd.join("notes.txt").expect("path").to_string();
-    let record = files.get(&key).expect("a record of the whole read");
+    let notes = key(PRIMARY, &cwd.join("notes.txt").expect("path"));
+    let record = files.get(&notes).expect("a record of the whole read");
     assert_eq!(
         write_refusal(Some(&record), stamp(1, 1), "first\r\nsecond\r\n"),
         None
@@ -136,7 +212,7 @@ fn a_resumed_session_knows_the_files_its_history_read_whole() {
         write_refusal(Some(&record), stamp(1, 1), "first\nchanged\n"),
         Some(MODIFIED_SINCE_READ_MESSAGE)
     );
-    let part = cwd.join("part.txt").expect("path").to_string();
+    let part = key(PRIMARY, &cwd.join("part.txt").expect("path"));
     assert_eq!(files.get(&part), None);
 }
 
@@ -178,9 +254,9 @@ fn a_resumed_session_knows_the_files_its_history_last_read_in_part() {
         })),
     ];
     let files = ReadFiles::default();
-    restore_into(&files, &cwd, &history);
+    restore_into(&files, environments(&cwd, /*remote*/ None), &history);
 
-    let key = |file_path: &str| cwd.join(file_path).expect("path").to_string();
+    let key = |file_path: &str| key(PRIMARY, &cwd.join(file_path).expect("path"));
     assert_eq!(
         files.get(&key("part.txt")),
         Some(FileRecord::Part(stamp(10, 4)))

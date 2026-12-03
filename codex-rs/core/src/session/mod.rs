@@ -603,6 +603,22 @@ pub(crate) const INITIAL_SUBMIT_ID: &str = "";
 pub(crate) const SUBMISSION_CHANNEL_CAPACITY: usize = 512;
 const CYBER_VERIFY_URL: &str = "https://chatgpt.com/cyber";
 const CYBER_SAFETY_URL: &str = "https://developers.openai.com/codex/concepts/cyber-safety";
+/// Appended to the base instructions: which offered tool does the work of a Codex tool they name.
+const TOOL_NAMES_NOTE: &str = codex_prompt_texts::text!("core/session/tool_names_note.md");
+
+/// A model's instructions followed by the note on tool names. The instructions of a model,
+/// also those its provider sends, name Codex's tools, which the model is not offered here.
+/// Instructions that say nothing name no tool either and stay as they are.
+pub(crate) fn with_tool_names_note(instructions: &str) -> String {
+    if instructions.trim().is_empty() {
+        return instructions.to_string();
+    }
+    format!(
+        "{}\n\n{}",
+        instructions.trim_end(),
+        TOOL_NAMES_NOTE.trim_start()
+    )
+}
 
 pub(crate) fn assign_missing_item_id(
     item: &mut ResponseItem,
@@ -850,13 +866,9 @@ impl Session {
                 }
             }
             Arc::new(
-                // With the Claude tools on, Claude Code's rules are applied by the tools.
-                ExecPolicyManager::load_with_claude_bash_rules(
-                    &config.config_layer_stack,
-                    !config.mod_config.claude_tools(),
-                )
-                .await
-                .map_err(|err| CodexErr::Fatal(format!("failed to load rules: {err}")))?,
+                ExecPolicyManager::load(&config.config_layer_stack)
+                    .await
+                    .map_err(|err| CodexErr::Fatal(format!("failed to load rules: {err}")))?,
             )
         };
 
@@ -1750,20 +1762,28 @@ impl Session {
     pub(crate) async fn get_prompt_base_instructions(&self) -> BaseInstructions {
         let config = self.get_config().await;
         let instructions = self.get_base_instructions().await;
-        if !config.update_plan_enabled
+        let mut instructions = if !config.update_plan_enabled
             && config.model_catalog.is_none()
             && matches!(
                 instructions.provenance,
                 Some(BaseInstructionsProvenance::Model { .. })
-            )
-        {
+            ) {
             BaseInstructions {
                 text: codex_prompts::without_update_plan_instructions(&instructions.text),
                 ..instructions
             }
         } else {
             instructions
+        };
+        // Instructions someone wrote for this session (the user's own, a reviewer's policy)
+        // are left as they are.
+        if matches!(
+            instructions.provenance,
+            Some(BaseInstructionsProvenance::Model { .. })
+        ) {
+            instructions.text = with_tool_names_note(&instructions.text);
         }
+        instructions
     }
 
     // Merges connector IDs into the session-level explicit connector selection.
@@ -5231,8 +5251,9 @@ impl Session {
                 .push(DeveloperInstructions::new(developer_instructions).render_fragment());
         }
         if crate::follow_through::gives_guidance(turn_context, &session_source) {
-            developer_sections
-                .push(DeveloperInstructions::new(crate::follow_through::GUIDANCE).render_fragment());
+            developer_sections.push(
+                DeveloperInstructions::new(crate::follow_through::GUIDANCE).render_fragment(),
+            );
         }
         let step_candidates = step_context.extension_data.get::<ToolSuggestCandidates>();
         // Prompt-only recommendations have no install handler to capture candidates for the step.

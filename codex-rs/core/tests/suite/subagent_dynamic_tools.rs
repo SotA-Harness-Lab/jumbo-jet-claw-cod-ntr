@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+
 //! Verifies fresh V2 subagents can use inherited client tools when enabled.
 
 use anyhow::Result;
@@ -10,9 +15,9 @@ use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::sse;
@@ -40,8 +45,12 @@ async fn fresh_v2_subagent_can_call_parent_dynamic_tool_when_enabled() -> Result
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let spawn_args =
-        json!({"message": CHILD_PROMPT, "task_name": "echo_worker", "fork_turns": "none"});
+    // The agent runs in the background, so that the root turn ends while it works.
+    let spawn_args = json!({
+        "description": "echo worker",
+        "prompt": CHILD_PROMPT,
+        "run_in_background": true,
+    });
     mount_sse_once_match(
         &server,
         |request: &wiremock::Request| {
@@ -49,12 +58,7 @@ async fn fresh_v2_subagent_can_call_parent_dynamic_tool_when_enabled() -> Result
         },
         sse(vec![
             ev_response_created("root-spawn"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "collaboration",
-                "spawn_agent",
-                &spawn_args.to_string(),
-            ),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
             ev_completed("root-spawn"),
         ]),
     )
