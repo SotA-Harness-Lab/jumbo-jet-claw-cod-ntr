@@ -129,7 +129,7 @@ So the version reported is taken from `[version]`, when the program starts:
 - Otherwise `upstream` is reported. At every start from a terminal the program looks up the latest
   official Codex release in the background (the `latest` tag of the npm package `@openai/codex`)
   and writes it to `upstream`, leaving the rest of the file as it is, so the next start reports it
-  and nobody waits. A start with nobody at it (`ccn exec` in a script, the background server)
+  and nobody waits. A start with nobody at it (`jjcn exec` in a script, the background server)
   reports what `upstream` says and looks nothing up.
 - With neither set, the build's own version is reported, and the lookup is made at any start. When
   the build's version is `0.0.0`, the program asks whether to wait for the lookup: wait, and this
@@ -138,7 +138,7 @@ So the version reported is taken from `[version]`, when the program starts:
 
 The version is settled once for each process: a background server already running keeps the one it
 started with until it is restarted. The TUI's header shows the build's own version with the one
-reported beside it (`v0.0.0, reporting 0.172.0`) when the two differ; `ccn --version` and the version checks
+reported beside it (`v0.0.0, reporting 0.172.0`) when the two differ; `jjcn --version` and the version checks
 between the CLI and the background server keep the build's own.
 
 ## What is read

@@ -171,7 +171,7 @@ fn strict_config_is_not_supported_for_cloud_command() -> Result<()> {
         .assert()
         .failure()
         .stderr(contains(
-            "`--strict-config` is not supported for `codex cloud`",
+            "`--strict-config` is not supported for `jjcn cloud`",
         ));
 
     Ok(())
@@ -426,7 +426,7 @@ fn no_daemon_rejects_queue_and_explicit_remote_targets() -> Result<()> {
         let args = args.split_whitespace().collect::<Vec<_>>();
         let home = TempDir::new()?;
         let expected = if args.contains(&"queue") && !args.contains(&"--remote") {
-            "--no-daemon cannot be used with codex queue."
+            "--no-daemon cannot be used with jjcn queue."
         } else {
             "--no-daemon cannot be used with --remote."
         };

@@ -38,6 +38,30 @@ class RenameTest(unittest.TestCase):
         ]))
         self.assertEqual([line for line, _, _ in changes], [1, 2, 3, 4, 5, 6, 7])
 
+    def test_renames_the_command_in_messages(self):
+        text = "\n".join([
+            '"Run `ccn login` to sign in, then `ccn resume --last`."',
+            "/// Use `ccn mcp login <NAME>`, or ccn --help.",
+            'let mut command = vec!["ccn".to_string(), "resume".to_string()];',
+            'format!("`ccn {subcommand}` does not take --strict-config")',
+            "Run `ccn` again.",
+            '"  \\u{1b}[36mccn resume <ID>\\u{1b}[39m",',
+            "  \x1b[36mccn doctor --all\x1b[39m",
+            "try <ESC>[38;5;117mccn doctor<ESC>[39m",
+        ])
+        renamed, changes = rename(text)
+        self.assertEqual(renamed, "\n".join([
+            '"Run `jjcn login` to sign in, then `jjcn resume --last`."',
+            "/// Use `jjcn mcp login <NAME>`, or jjcn --help.",
+            'let mut command = vec!["jjcn".to_string(), "resume".to_string()];',
+            'format!("`jjcn {subcommand}` does not take --strict-config")',
+            "Run `jjcn` again.",
+            '"  \\u{1b}[36mjjcn resume <ID>\\u{1b}[39m",',
+            "  \x1b[36mjjcn doctor --all\x1b[39m",
+            "try <ESC>[38;5;117mjjcn doctor<ESC>[39m",
+        ]))
+        self.assertEqual([line for line, _, _ in changes], [1, 2, 3, 4, 5, 6, 7, 8])
+
     def test_keeps_the_settings_file_variables_temporary_files_and_prose(self):
         text = "\n".join([
             "Reads `$CODEX_HOME/ccn-config.toml`.",

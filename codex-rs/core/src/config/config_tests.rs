@@ -14664,3 +14664,24 @@ async fn other_markdown_files_beside_claude_code_subagents_raise_no_warning() ->
     assert_eq!(warnings, Vec::<String>::new());
     Ok(())
 }
+
+#[tokio::test]
+async fn usage_data_is_sent_only_when_the_configuration_turns_it_on() -> std::io::Result<()> {
+    for (toml, expected) in [
+        ("", false),
+        ("[analytics]\n", false),
+        ("[analytics]\nenabled = false\n", false),
+        ("[analytics]\nenabled = true\n", true),
+    ] {
+        let codex_home = tempdir()?;
+        let cfg: ConfigToml = toml::from_str(toml).expect("config should parse");
+        let config = Config::load_from_base_config_with_overrides(
+            cfg,
+            ConfigOverrides::default(),
+            codex_home.abs(),
+        )
+        .await?;
+        assert_eq!(config.analytics_enabled, Some(expected), "config: {toml:?}");
+    }
+    Ok(())
+}

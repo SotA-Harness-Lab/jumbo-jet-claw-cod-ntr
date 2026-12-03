@@ -790,7 +790,7 @@ impl StatusHistoryCell {
                 (None, None) => "ChatGPT".to_string(),
             },
             StatusAccountDisplay::ApiKey => {
-                tr!("API key configured (run codex login to use ChatGPT)").to_string()
+                tr!("API key configured (run jjcn login to use ChatGPT)").to_string()
             }
         });
 

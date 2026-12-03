@@ -12,6 +12,13 @@ import os
 import re
 import subprocess
 
+# The subcommands a message can name after the command.
+SUBCOMMANDS = (
+    "login logout exec resume fork mcp update features doctor sandbox app-server plugin review agents "
+    "archive unarchive delete completion debug execpolicy cloud apply queue migrate-nfs-db "
+    "migrate-rollouts remote-control tcp-tunnel exec-server git-credential"
+).replace("-", r"\-").split()
+
 RENAMES = [
     # The background server's directories and sockets.
     (re.compile(r"\bccn-app-server-(daemon|control)\b"), r"jjcn-app-server-\1"),
@@ -32,6 +39,15 @@ RENAMES = [
     (re.compile(r"`ccn app-server\b"), "`jjcn app-server"),
     (re.compile(r"\b(the generic|the|binary is) `ccn`"), r"\1 `jjcn`"),
     (re.compile(r"\bBuilds ccn's\b"), "Builds jjcn's"),
+    # The command in the program's own messages: `ccn login`, `ccn resume --last`, a command line
+    # built from its parts.
+    (re.compile(r"(?<![\w./_-])ccn (?=(?:%s)\b|--|-c\b|-m\b)" % "|".join(SUBCOMMANDS)), "jjcn "),
+    (re.compile(r"`ccn`(?= to | again|\.)"), "`jjcn`"),
+    (re.compile(r'vec!\["ccn"\.to_string\(\)'), 'vec!["jjcn".to_string()'),
+    (re.compile(r"`ccn \{"), "`jjcn {"),
+    # The same after a colour code, written as an escape in source, as the character, or as a
+    # snapshot spells it.
+    (re.compile(r"((?:\\u\{1b\}|\x1b|<ESC>)\[[0-9;]*m)ccn (?=(?:%s)\b|--)" % "|".join(SUBCOMMANDS)), r"\1jjcn "),
     # Snapshot files of the CLI crate, named after its binary.
     (re.compile(r"\bsnapshots/ccn__"), "snapshots/jjcn__"),
 ]

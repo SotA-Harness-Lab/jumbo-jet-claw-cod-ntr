@@ -117,7 +117,7 @@
       "description": "Analytics settings loaded from config.toml. Fields are optional so we can apply defaults.",
       "properties": {
         "enabled": {
-          "description": "When `false`, disables OpenAI analytics across Codex product surfaces in this profile. Custom OTLP metrics exporters remain enabled; set `otel.metrics_exporter = \"none\"` to disable them.",
+          "description": "When `true`, sends usage data to OpenAI (analytics events and the built-in metrics exporter); off when unset or `false`. Custom OTLP metrics exporters are independent of it; set `otel.metrics_exporter = \"none\"` to disable them.",
           "type": "boolean"
         }
       },
@@ -7949,7 +7949,7 @@
           "$ref": "#/definitions/AnalyticsConfigToml"
         }
       ],
-      "description": "When `enabled` is `false`, disables OpenAI analytics across Codex product surfaces on this machine. Custom OTLP metrics exporters are controlled by `otel.metrics_exporter`. When unset, the default depends on the client."
+      "description": "When `enabled` is `true`, sends usage data to OpenAI (analytics events and the built-in metrics exporter). Custom OTLP metrics exporters are controlled by `otel.metrics_exporter`. When unset, no usage data is sent."
     },
     "approval_policy": {
       "allOf": [

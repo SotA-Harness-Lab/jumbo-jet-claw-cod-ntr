@@ -1270,9 +1270,11 @@ pub struct Config {
     /// or placeholder replacement will occur for fast keypress bursts.
     pub disable_paste_burst: bool,
 
-    /// When `false`, disables OpenAI analytics across Codex product surfaces on this machine.
-    /// Custom OTLP metrics exporters are controlled by `otel.metrics_exporter`.
-    /// Voluntarily left as Optional because the default value might depend on the client.
+    /// Whether usage data is sent to OpenAI (analytics events and the built-in metrics
+    /// exporter): `Some(true)` only when `analytics.enabled = true` is configured, and
+    /// `Some(false)` otherwise, whatever the client. Custom OTLP metrics exporters are
+    /// controlled by `otel.metrics_exporter`. A value built without loading a configuration
+    /// may hold `None`, which the callers read as their own default.
     pub analytics_enabled: Option<bool>,
 
     /// When `false`, disables feedback uploads and background Guardian review retention. Explicit local exports remain available.
@@ -2311,7 +2313,7 @@ impl Config {
     }
     /// This is a secondary way of creating [Config], which is appropriate when
     /// the harness is meant to be used with a specific configuration that
-    /// ignores user settings. For example, the `codex exec` subcommand is
+    /// ignores user settings. For example, the `jjcn exec` subcommand is
     /// designed to use [AskForApproval::Never] exclusively.
     ///
     /// Further, [ConfigOverrides] contains some options that are not supported
@@ -5161,7 +5163,13 @@ impl Config {
                 .and_then(|tui| tui.disable_paste_burst)
                 .or(cfg.disable_paste_burst)
                 .unwrap_or(false),
-            analytics_enabled: cfg.analytics.as_ref().and_then(|a| a.enabled),
+            // Usage data goes to OpenAI only when the configuration asks for it.
+            analytics_enabled: Some(
+                cfg.analytics
+                    .as_ref()
+                    .and_then(|a| a.enabled)
+                    .unwrap_or(false),
+            ),
             feedback_enabled: cfg
                 .feedback
                 .as_ref()

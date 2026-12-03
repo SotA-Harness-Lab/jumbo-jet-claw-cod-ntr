@@ -62,7 +62,7 @@ pub struct ClaudePluginRoot {
 }
 
 /// Claude Code's `CLAUDE_CODE_ENTRYPOINT` for a Codex session started from `source`: the
-/// TUI is `cli`, `codex exec` is `sdk-cli` as for `claude -p`. A subagent the model started
+/// TUI is `cli`, `jjcn exec` is `sdk-cli` as for `claude -p`. A subagent the model started
 /// gets the entrypoint of the process's session, as Claude Code's subagents share its
 /// environment. Sessions of other sources get none, since Claude Code has no counterpart for
 /// them.

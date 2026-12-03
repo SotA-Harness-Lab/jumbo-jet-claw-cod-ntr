@@ -64,7 +64,7 @@ pub(crate) async fn validate_resume_target(
             .parent_thread_id
             .map_or_else(String::new, |parent_id| {
                 tr!(
-                    "\nResume its parent session instead: codex resume {parent_id}",
+                    "\nResume its parent session instead: jjcn resume {parent_id}",
                     parent_id
                 )
             });

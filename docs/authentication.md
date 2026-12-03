@@ -13,8 +13,6 @@ Three things are worth knowing first:
 - **jjcn shares its login with Codex.** Both keep it under `CODEX_HOME` (`~/.codex` when the variable is
   not set). If you are already signed in with Codex on this machine, jjcn is signed in too, and signing
   out in one signs out the other.
-- **The program's own messages say `codex`.** Some hints that jjcn prints still name the command
-  `codex` (for example ``Use `codex login --device-auth` instead``). Type `jjcn` in its place.
 
 ## Quick start
 

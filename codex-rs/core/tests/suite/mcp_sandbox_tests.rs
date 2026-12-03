@@ -218,7 +218,7 @@ impl Respond for SandboxMcpServer {
                     // Use a cmdlet that works in PowerShell's Constrained Language Mode.
                     "Set-Content -LiteralPath $env:CODEX_TEST_WRITE_PATH -Value 'sandboxed' -Encoding Ascii -NoNewline -ErrorAction Stop",
                 ]);
-                let output = command.output().expect("launch codex sandbox");
+                let output = command.output().expect("launch jjcn sandbox");
                 let report = json!({
                     "success": output.status.success(),
                     "stdout": String::from_utf8_lossy(&output.stdout),

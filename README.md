@@ -192,7 +192,7 @@ ClawCod NTR as well as what it adds, so there is no need to read their documenta
 - [**Authentication**](./docs/authentication.md)
 - [**Configuration**](./docs/config.md) and an [**example configuration**](./docs/example-config.md)
 - [**The sandbox and approvals**](./docs/sandbox.md) and [**command rules**](./docs/execpolicy.md)
-- [**Non-interactive mode**](./docs/exec.md): `ccn exec` in scripts and CI
+- [**Non-interactive mode**](./docs/exec.md): `jjcn exec` in scripts and CI
 - [**Instruction files**](./docs/agents_md.md): `AGENTS.md` and `CLAUDE.md`
 - [**Skills**](./docs/skills.md) and [**slash commands**](./docs/slash_commands.md)
 - [**Claude Code compatibility**](./docs/claude-compat.md): every Claude Code feature and how it
