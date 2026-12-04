@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: ThreadManager::new takes no usage-data client
+
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -52,7 +57,6 @@ fn test_thread_manager(
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         codex_extension_api::empty_extension_registry(),
         Arc::new(codex_core::test_support::EmptyUserInstructionsProvider),
-        /*analytics_events_client*/ None,
         codex_core::passthrough_image_store(),
         codex_core::ThreadStoreBuilder::from_config(config, /*state_db*/ None).build(),
         /*agent_graph_store*/ None,

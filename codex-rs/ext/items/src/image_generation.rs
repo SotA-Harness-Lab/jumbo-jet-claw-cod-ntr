@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
 use codex_utils_absolute_path::AbsolutePathBuf;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -53,14 +58,6 @@ pub struct ImageGenerationItem {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<_>", optional)]
     pub input_images: Vec<ImageGenerationInputImage>,
-    /// Exact nested ImageGen request ID retained only for in-process analytics.
-    ///
-    /// This is deliberately excluded from the extension/app-server wire shape
-    /// and rollout persistence because it is not a client-facing item field.
-    #[serde(skip)]
-    #[schemars(skip)]
-    #[ts(skip)]
-    pub imagegen_request_id: Option<String>,
     /// Image generation identifier for the generated image, when provided by the image backend.
     #[serde(default)]
     pub generation_id: Option<String>,

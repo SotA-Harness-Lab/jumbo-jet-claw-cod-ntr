@@ -13,14 +13,11 @@ use tokio::time::Duration;
 use tokio::time::Instant;
 use tokio::time::Sleep;
 
-use super::SharedPluginMetricsSidecar;
 use super::UnifiedExecContext;
 use super::process::OutputBuffers;
 use super::process::OutputHandles;
 use super::process::UnifiedExecProcess;
-use super::take_plugin_metrics_sidecar;
 use crate::exec::MAX_EXEC_OUTPUT_DELTAS_PER_CALL;
-use crate::plugins::metrics::finish_and_track_measurements;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::tools::events::ToolEmitter;
@@ -170,13 +167,11 @@ pub(crate) fn spawn_exit_watcher(
     output_buffer: Arc<Mutex<OutputBuffers>>,
     started_at: Instant,
     network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
-    plugin_metrics_sidecar: Option<SharedPluginMetricsSidecar>,
     initial_exec_command_active: Arc<std::sync::atomic::AtomicBool>,
 ) {
     let session_ref = Arc::clone(&context.session);
     let turn_ref = Arc::clone(&context.step_context.turn);
     let model_info = Arc::clone(&context.step_context.settings.model_info);
-    let model_context = context.step_context.model_context();
     let call_id = context.call_id.clone();
     let exit_token = process.cancellation_token();
     let output_drained = process.output_drained_notify();
@@ -221,13 +216,8 @@ pub(crate) fn spawn_exit_watcher(
         };
 
         let duration = Instant::now().saturating_duration_since(started_at);
-        let plugin_metrics_sidecar = plugin_metrics_sidecar
-            .as_ref()
-            .and_then(take_plugin_metrics_sidecar);
         if let Some(message) = process.failure_message() {
-            drop(plugin_metrics_sidecar);
             emit_failed_exec_end_for_unified_exec(
-                process.sandbox_type(),
                 session_ref,
                 turn_ref,
                 model_info,
@@ -245,17 +235,7 @@ pub(crate) fn spawn_exit_watcher(
         } else {
             let exit_code = process.exit_code().unwrap_or(-1);
             let timed_out = process.timed_out();
-            finish_and_track_measurements(
-                plugin_metrics_sidecar,
-                exit_code,
-                &session_ref,
-                &turn_ref,
-                &model_context,
-                &call_id,
-            )
-            .await;
             emit_exec_end_for_unified_exec(
-                process.sandbox_type(),
                 session_ref,
                 turn_ref,
                 model_info,
@@ -367,7 +347,6 @@ impl Emitter {
 /// text when the transcript is empty.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn emit_exec_end_for_unified_exec(
-    sandbox_type: Option<codex_protocol::sandbox::SandboxType>,
     session_ref: Arc<Session>,
     turn_ref: Arc<TurnContext>,
     model_info: Arc<CatalogModel>,
@@ -391,14 +370,13 @@ pub(crate) async fn emit_exec_end_for_unified_exec(
         duration,
         timed_out,
     };
-    let mut event_ctx = ToolEventCtx::new(
+    let event_ctx = ToolEventCtx::new(
         session_ref.as_ref(),
         turn_ref.as_ref(),
         &model_info,
         &call_id,
         /*turn_diff_tracker*/ None,
     );
-    event_ctx.sandbox_type = sandbox_type;
     let emitter = ToolEmitter::unified_exec(
         &command,
         cwd,
@@ -419,7 +397,6 @@ pub(crate) async fn emit_exec_end_for_unified_exec(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn emit_failed_exec_end_for_unified_exec(
-    sandbox_type: Option<codex_protocol::sandbox::SandboxType>,
     session_ref: Arc<Session>,
     turn_ref: Arc<TurnContext>,
     model_info: Arc<CatalogModel>,
@@ -451,14 +428,13 @@ pub(crate) async fn emit_failed_exec_end_for_unified_exec(
         duration,
         timed_out: false,
     };
-    let mut event_ctx = ToolEventCtx::new(
+    let event_ctx = ToolEventCtx::new(
         session_ref.as_ref(),
         turn_ref.as_ref(),
         &model_info,
         &call_id,
         /*turn_diff_tracker*/ None,
     );
-    event_ctx.sandbox_type = sandbox_type;
     let emitter = ToolEmitter::unified_exec(
         &command,
         cwd,

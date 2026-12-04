@@ -1,6 +1,11 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
+use codex_api::ApiError;
 use codex_api::ImageEditRequest;
 use codex_api::ImageGenerationRequest;
-use codex_api::ImageRequestError;
 use codex_api::ImageResponse;
 use codex_api::ImagesClient;
 use codex_api::ReqwestTransport;
@@ -20,17 +25,14 @@ const X_CODEX_IMAGE_TURN_ID_HEADER: &str = "x-codex-image-turn-id";
 pub(crate) struct ImageBackendError {
     message: String,
     codex_error: Box<CodexErr>,
-    imagegen_request_id: Option<String>,
 }
 
 impl ImageBackendError {
-    fn from_image_request(error: ImageRequestError) -> Self {
-        let (error, imagegen_request_id) = error.into_parts();
+    fn from_api_error(error: ApiError) -> Self {
         let message = error.to_string();
         Self {
             message,
             codex_error: Box::new(map_api_error(error)),
-            imagegen_request_id,
         }
     }
 
@@ -38,7 +40,6 @@ impl ImageBackendError {
         Self {
             codex_error: Box::new(CodexErr::Stream(message.clone())),
             message,
-            imagegen_request_id: None,
         }
     }
 
@@ -48,10 +49,6 @@ impl ImageBackendError {
 
     pub(crate) fn codex_error(&self) -> &CodexErr {
         &self.codex_error
-    }
-
-    pub(crate) fn imagegen_request_id(&self) -> Option<&str> {
-        self.imagegen_request_id.as_deref()
     }
 }
 
@@ -106,7 +103,7 @@ impl CodexImagesBackend {
         request: ImageGenerationRequest,
         turn_id: &str,
         codex_turn_metadata: Option<&str>,
-    ) -> Result<(ImageResponse, Option<String>), ImageBackendError> {
+    ) -> Result<ImageResponse, ImageBackendError> {
         self.client()
             .await?
             .generate(
@@ -114,7 +111,7 @@ impl CodexImagesBackend {
                 image_request_headers(self.originator.as_deref(), turn_id, codex_turn_metadata),
             )
             .await
-            .map_err(ImageBackendError::from_image_request)
+            .map_err(ImageBackendError::from_api_error)
     }
 
     /// Sends a standalone image edit request through the configured Images client.
@@ -123,7 +120,7 @@ impl CodexImagesBackend {
         request: ImageEditRequest,
         turn_id: &str,
         codex_turn_metadata: Option<&str>,
-    ) -> Result<(ImageResponse, Option<String>), ImageBackendError> {
+    ) -> Result<ImageResponse, ImageBackendError> {
         self.client()
             .await?
             .edit(
@@ -131,7 +128,7 @@ impl CodexImagesBackend {
                 image_request_headers(self.originator.as_deref(), turn_id, codex_turn_metadata),
             )
             .await
-            .map_err(ImageBackendError::from_image_request)
+            .map_err(ImageBackendError::from_api_error)
     }
 }
 

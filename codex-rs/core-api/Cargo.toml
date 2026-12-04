@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: no dependency on codex-analytics
+
 [package]
 edition.workspace = true
 license.workspace = true
@@ -16,7 +21,6 @@ workspace = true
 [dependencies]
 codex-app-server-protocol = { workspace = true }
 codex-arg0 = { workspace = true }
-codex-analytics = { workspace = true }
 codex-config = { workspace = true }
 codex-core = { workspace = true }
 codex-extension-api = { workspace = true }

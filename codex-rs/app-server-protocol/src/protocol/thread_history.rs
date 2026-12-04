@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
 use crate::protocol::item_builders::build_command_execution_begin_item;
 use crate::protocol::item_builders::build_command_execution_end_item;
 use crate::protocol::item_builders::build_file_change_approval_request_item;
@@ -1073,7 +1078,6 @@ impl ThreadHistoryBuilder {
             failure: None,
             saved_path: None,
             input_images: Vec::new(),
-            imagegen_request_id: None,
             generation_id: None,
         });
         self.upsert_item_in_current_turn(item);
@@ -1089,7 +1093,6 @@ impl ThreadHistoryBuilder {
             failure: payload.failure.clone(),
             saved_path: payload.saved_path.clone(),
             input_images: payload.input_images.clone(),
-            imagegen_request_id: None,
             generation_id: payload.generation_id.clone(),
         });
         self.upsert_item_in_current_turn(item);
@@ -2734,7 +2737,6 @@ mod tests {
                         failure: None,
                         saved_path: Some(saved_path.clone()),
                         input_images: input_images.clone(),
-                        imagegen_request_id: None,
                         generation_id: None,
                     },
                 )),
@@ -2776,7 +2778,6 @@ mod tests {
                 failure: None,
                 saved_path: Some(saved_path),
                 input_images,
-                imagegen_request_id: None,
                 generation_id: None,
             })]
         );
@@ -2798,8 +2799,6 @@ mod tests {
                 .to_string(),
         }];
         let command_item = CoreTurnItem::CommandExecution(CoreCommandExecutionItem {
-            model_context: None,
-            sandbox_type: None,
             id: "exec-1".to_string(),
             plugin_id: Some("sample@openai-curated".to_string()),
             script_path: Some("scripts/run.py".to_string()),
@@ -2884,8 +2883,6 @@ mod tests {
                 .item_payloads()
                 .collect::<Vec<_>>(),
             [&ThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: "exec-1".to_string(),
                 plugin_id: Some("sample@openai-curated".to_string()),
                 script_path: Some("scripts/run.py".to_string()),
@@ -2911,8 +2908,6 @@ mod tests {
         assert_eq!(
             turns[0].item_payloads().collect::<Vec<_>>(),
             [&ThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: "exec-1".to_string(),
                 plugin_id: Some("sample@openai-curated".to_string()),
                 script_path: Some("scripts/run.py".to_string()),
@@ -3135,7 +3130,6 @@ mod tests {
                     path: test_path_buf("/tmp/reference.png").abs(),
                     sha256: "ab".repeat(32),
                 }],
-                        imagegen_request_id: None,
                         generation_id: None,
                     })),
                 ],
@@ -3635,8 +3629,6 @@ mod tests {
         assert_eq!(
             turns[0].items[2].payload,
             ThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: "exec-1".into(),
                 plugin_id: None,
                 script_path: None,
@@ -3913,8 +3905,6 @@ mod tests {
         assert_eq!(
             turns[0].items[1].payload,
             ThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: "exec-declined".into(),
                 plugin_id: None,
                 script_path: None,
@@ -3967,7 +3957,6 @@ mod tests {
             }),
             EventMsg::GuardianAssessment(GuardianAssessmentEvent {
                 review_reason: None,
-                model_context: None,
                 id: "review-guardian-exec".into(),
                 target_item_id: Some("guardian-exec".into()),
                 plugin_id: Some("sample@openai-curated".into()),
@@ -3990,7 +3979,6 @@ mod tests {
             }),
             EventMsg::GuardianAssessment(GuardianAssessmentEvent {
                 review_reason: None,
-                model_context: None,
                 id: "review-guardian-exec".into(),
                 target_item_id: Some("guardian-exec".into()),
                 plugin_id: Some("sample@openai-curated".into()),
@@ -4030,8 +4018,6 @@ mod tests {
         assert_eq!(
             item.payload,
             ThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: "guardian-exec".into(),
                 plugin_id: Some("sample@openai-curated".into()),
                 script_path: Some("scripts/run.py".into()),
@@ -4072,7 +4058,6 @@ mod tests {
             }),
             EventMsg::GuardianAssessment(GuardianAssessmentEvent {
                 review_reason: None,
-                model_context: None,
                 id: "review-guardian-execve".into(),
                 target_item_id: Some("guardian-execve".into()),
                 plugin_id: Some("sample@openai-curated".into()),
@@ -4106,8 +4091,6 @@ mod tests {
         assert_eq!(
             turns[0].items[1].payload,
             ThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: "guardian-execve".into(),
                 plugin_id: Some("sample@openai-curated".into()),
                 script_path: Some("scripts/run.py".into()),
@@ -4318,8 +4301,6 @@ mod tests {
         assert_eq!(
             turns[0].items[1].payload,
             ThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: "exec-late".into(),
                 plugin_id: None,
                 script_path: None,

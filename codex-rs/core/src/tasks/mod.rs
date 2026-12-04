@@ -52,8 +52,6 @@ use crate::state::RunningTask;
 use crate::state::TaskKind;
 use crate::state::TurnState;
 use crate::turn_diff_tracker::TurnDiffTracker;
-use codex_analytics::TurnProfileFact;
-use codex_analytics::TurnTokenUsageFact;
 use codex_context_fragments::RenderedFragment;
 use codex_otel::SessionTelemetry;
 use codex_otel::TURN_E2E_DURATION_METRIC;
@@ -909,7 +907,6 @@ impl Session {
                 err.details(),
             )
             .await;
-            self.track_turn_codex_error(turn_context.as_ref(), &err);
             let error_event = err.to_error_event(/*message_prefix*/ None);
             crate::hook_runtime::run_stop_failure_hooks(
                 self,
@@ -1005,13 +1002,6 @@ impl Session {
                 "codex.turn.token_usage.total_tokens",
                 turn_token_usage.total_tokens,
             );
-            self.services
-                .analytics_events_client
-                .track_turn_token_usage(TurnTokenUsageFact {
-                    turn_id: turn_context.sub_id.clone(),
-                    thread_id: self.thread_id.to_string(),
-                    token_usage: turn_token_usage,
-                });
             token_usage_by_model.emit(turn_telemetry, tmp_mem);
         }
         emit_turn_memory_metric(
@@ -1031,12 +1021,6 @@ impl Session {
             .complete_profile_and_duration_ms()
             .await;
         crate::turn_timing::record_terminal_turn_profile(self.thread_id, &turn_context, &profile);
-        self.services
-            .analytics_events_client
-            .track_turn_profile(TurnProfileFact {
-                turn_id: turn_context.sub_id.clone(),
-                profile,
-            });
         let idle_cause = if matches!(
             abort.as_ref().map(|(reason, _)| reason),
             Some(TurnAbortReason::Interrupted | TurnAbortReason::BudgetLimited)
@@ -1297,12 +1281,6 @@ impl Session {
             &task.turn_context,
             &profile,
         );
-        self.services
-            .analytics_events_client
-            .track_turn_profile(TurnProfileFact {
-                turn_id: task.turn_context.sub_id.clone(),
-                profile,
-            });
         self.emit_turn_abort_lifecycle(reason.clone(), task.turn_context.extension_data.as_ref())
             .await;
         let event = EventMsg::TurnAborted(TurnAbortedEvent {

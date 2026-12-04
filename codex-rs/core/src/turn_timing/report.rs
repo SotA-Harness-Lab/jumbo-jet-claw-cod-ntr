@@ -1,9 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: use the turn profile types of this crate
+
 //! Report the frozen critical path over the same interval as the turn profile.
 
 use super::TurnProfileState;
 use super::duration_to_u64_ms;
-use codex_analytics::TurnCriticalPath;
-use codex_analytics::TurnCriticalPathDurations;
+use super::profile::TurnCriticalPath;
+use super::profile::TurnCriticalPathDurations;
 use codex_otel::TURN_CRITICAL_PATH_CAPTURE_METRIC;
 use codex_otel::TURN_CRITICAL_PATH_COMPONENT_METRIC;
 use codex_otel::TURN_CRITICAL_PATH_DURATION_METRIC;
@@ -33,7 +38,7 @@ pub(super) fn completed_critical_path(state: &TurnProfileState, end: Instant) ->
 
 pub(super) fn record_turn_profile_metrics(
     turn: &super::TurnContext,
-    profile: &codex_analytics::TurnProfile,
+    profile: &super::profile::TurnProfile,
 ) {
     let telemetry = &turn.session_telemetry;
     let sku = codex_otel::bounded_product_sku(turn.config.apps_mcp_product_sku.as_deref())

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+
 //! Checks client attribution on exported storage metrics through the public RPC API.
 
 use super::connection_handling_websocket::connect_websocket;
@@ -51,7 +56,7 @@ pub(super) async fn configure_collector(codex_home: &Path) -> Result<MockServer>
         .open(codex_home.join("config.toml"))?;
     writeln!(
         config,
-        "\n[analytics]\nenabled = true\n[otel.metrics_exporter.otlp-http]\nendpoint = {endpoint:?}\nprotocol = \"json\""
+        "\n[otel.metrics_exporter.otlp-http]\nendpoint = {endpoint:?}\nprotocol = \"json\""
     )?;
     Ok(collector)
 }

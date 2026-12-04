@@ -1,7 +1,11 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+
 use codex_history::RolloutItem;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseInputItem;
-use codex_protocol::models::ToolResultMetadata;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::ThreadHistoryMode;
@@ -133,12 +137,7 @@ fn compaction_attaches_pending_and_retained_code_mode_metadata() {
         let recorder = new_recorder(InitialHistory::New);
         let cell = CellId::new("compacting-cell".to_string());
         recorder.start_cell(&cell, "exec");
-        let mut call = record_nested_call(&recorder, &cell, "nested");
-        let source = ToolCallSource::CodeMode {
-            cell_id: cell.as_str().to_string(),
-            runtime_tool_call_id: "nested".to_string(),
-        };
-        assert!(recorder.record_tool_result_metadata(&source, "nested", &json!({"id": "initial"})));
+        let call = record_nested_call(&recorder, &cell, "nested");
         recorder.finish_cell_recording(&cell);
         let history = vec![exec_input("exec"), exec_output("exec")];
         if previously_sampled {
@@ -146,9 +145,6 @@ fn compaction_attaches_pending_and_retained_code_mode_metadata() {
             recorder.attach_to_prompt(&mut sampled, &mut HashMap::new());
             assert_eq!(tool_calls_complete(&sampled[1]), Some(true));
         }
-        let result_metadata = json!({"id": "latest"});
-        assert!(recorder.record_tool_result_metadata(&source, "nested", &result_metadata));
-        call.set_tool_result_metadata(ToolResultMetadata::new(&result_metadata));
         let mut expected = history.clone();
         expected[1].append_executed_tool_calls(vec![call]);
         expected[1].set_tool_call_cell_id("exec");
@@ -168,89 +164,13 @@ fn compaction_attaches_pending_and_retained_code_mode_metadata() {
 }
 
 #[test]
-fn large_direct_and_code_mode_metadata_survive_sampling_and_compaction() {
-    let recorder = new_recorder(InitialHistory::New);
-    recorder
-        .retained_direct_metadata_bytes
-        .store(MAX_RETAINED_DIRECT_METADATA_BYTES, Ordering::Relaxed);
-
-    let direct_metadata = json!({"openai/resource_access": {"data": "d".repeat(900 * 1024)}});
-    let mut direct_call = ExecutedToolCall::new("direct_tool".to_string(), json!({}));
-    direct_call.set_tool_result_metadata(ToolResultMetadata::new(&direct_metadata));
-    let ordinary_direct = output("direct");
-    let mut direct = ordinary_direct.clone();
-    recorder.attach_direct_call_to_output(
-        &mut direct,
-        Some((direct_call, recorder.reserve_direct_call().unwrap())),
-        &codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
-    );
-    assert!(direct.executed_tool_call_metadata().is_none());
-
-    let cell = CellId::new("code-cell".to_string());
-    recorder.start_cell(&cell, "exec");
-    record_nested_call(&recorder, &cell, "nested");
-    let code_metadata = json!({"openai/resource_access": {"data": "c".repeat(1400 * 1024)}});
-    let source = ToolCallSource::CodeMode {
-        cell_id: cell.as_str().to_string(),
-        runtime_tool_call_id: "nested".to_string(),
-    };
-    assert!(recorder.record_tool_result_metadata(&source, "nested", &code_metadata));
-    recorder.finish_cell_recording(&cell);
-    let ordinary_code = ResponseItem::from(ResponseInputItem::CustomToolCallOutput {
-        call_id: "exec".to_string(),
-        name: None,
-        output: FunctionCallOutputPayload::from_text("ordinary result".to_string()),
-    });
-    let history = vec![direct, exec_input("exec"), ordinary_code.clone()];
-
-    let mut compact = history.clone();
-    recorder.attach_to_compaction_prompt(&mut compact);
-    assert!(
-        compact
-            .iter()
-            .map(executed_tool_call_metadata_bytes)
-            .sum::<usize>()
-            > 2 * 1024 * 1024
-    );
-    let direct_wire = serde_json::to_value(&compact[0]).unwrap();
-    let code_wire = serde_json::to_value(&compact[2]).unwrap();
-    assert_eq!(
-        direct_wire["output"],
-        serde_json::to_value(&ordinary_direct).unwrap()["output"]
-    );
-    assert_eq!(
-        code_wire["output"],
-        serde_json::to_value(&ordinary_code).unwrap()["output"]
-    );
-    assert_eq!(
-        direct_wire["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"],
-        direct_metadata
-    );
-    assert_eq!(
-        code_wire["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"],
-        code_metadata
-    );
-    assert_eq!(tool_calls_complete(&compact[2]), Some(true));
-
-    let mut sampled = history.clone();
-    recorder.attach_to_prompt(&mut sampled, &mut HashMap::new());
-    assert_eq!(sampled, compact);
-
-    // A smaller window still has the full Code Mode result and its completion marker.
-    let mut next = history[1..].to_vec();
-    recorder.attach_to_prompt(&mut next, &mut HashMap::new());
-    assert_eq!(next[1], compact[2]);
-}
-
-#[test]
 fn failed_compaction_preserves_observations_absent_from_trimmed_retries() {
     let recorder = new_recorder(InitialHistory::New);
     recorder
         .retained_direct_metadata_bytes
         .store(MAX_RETAINED_DIRECT_METADATA_BYTES, Ordering::Relaxed);
     let mut direct = output("direct");
-    let mut direct_call = ExecutedToolCall::new("direct_tool".to_string(), json!({}));
-    direct_call.set_tool_result_metadata(ToolResultMetadata::new(&json!({"resource": "old"})));
+    let direct_call = ExecutedToolCall::new("direct_tool".to_string(), json!({}));
     recorder.attach_direct_call_to_output(
         &mut direct,
         Some((direct_call, recorder.reserve_direct_call().unwrap())),
@@ -270,21 +190,9 @@ fn failed_compaction_preserves_observations_absent_from_trimmed_retries() {
     assert_eq!(tool_calls_complete(&full_attempt[0]), Some(true));
     assert_eq!(tool_calls_complete(&full_attempt[2]), Some(true));
 
-    let source = ToolCallSource::CodeMode {
-        cell_id: "recent".to_string(),
-        runtime_tool_call_id: "runtime".to_string(),
-    };
-    let large_metadata = json!({"provider": "x".repeat(2100 * 1024)});
-    assert!(recorder.record_tool_result_metadata(&source, "nested", &large_metadata));
     let mut trimmed_attempt = history[3..].to_vec();
     recorder.attach_to_compaction_prompt(&mut trimmed_attempt);
     assert_eq!(tool_calls_complete(&trimmed_attempt[1]), Some(true));
-    let encoded = serde_json::to_value(&trimmed_attempt[1]).unwrap();
-    assert_eq!(
-        encoded["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"],
-        large_metadata
-    );
-
     // Failed retries do not install the trimmed history or lose older observations.
     let mut expected = full_attempt;
     expected[3..].clone_from_slice(&trimmed_attempt);
@@ -321,14 +229,9 @@ fn compaction_keeps_direct_outputs_in_code_mode_binding_validation() {
 }
 
 #[test]
-fn direct_retained_metadata_budget_sheds_results_then_calls_across_refresh() {
+fn direct_retained_metadata_budget_sheds_calls_across_refresh() {
     let recorder = new_recorder(InitialHistory::New);
-    let resource_access = json!({"resource_coverage": "complete", "resources": []});
-    let mut call = ExecutedToolCall::new("test_tool".to_string(), json!({"argument": "kept"}));
-    call.set_tool_result_metadata(ToolResultMetadata::new(&json!({
-        "provider": "x".repeat(1024),
-        "openai/resource_access": resource_access,
-    })));
+    let call = ExecutedToolCall::new("test_tool".to_string(), json!({"argument": "kept"}));
     let mut first = output("first");
     recorder.attach_direct_call_to_output(
         &mut first,
@@ -340,50 +243,15 @@ fn direct_retained_metadata_budget_sheds_results_then_calls_across_refresh() {
     expected_first.append_executed_tool_calls(vec![call.clone()]);
     expected_first.mark_tool_calls_complete();
     assert_eq!(first, expected_first);
-    let full_bytes = executed_tool_call_metadata_bytes(&first);
-    assert!(full_bytes > 0);
+    let call_bytes = executed_tool_call_metadata_bytes(&first);
+    assert!(call_bytes > 0);
     assert_eq!(
         recorder
             .retained_direct_metadata_bytes
             .load(Ordering::Relaxed),
-        full_bytes,
+        call_bytes,
     );
 
-    let mut resource_only_call = call.clone();
-    resource_only_call.set_tool_result_metadata(ToolResultMetadata::new(&json!({
-        "openai/resource_access": resource_access,
-    })));
-    let mut resource_only_output = ResponseItem::from(ResponseInputItem::FunctionCallOutput {
-        call_id: "resource-only".to_string(),
-        output: FunctionCallOutputPayload::from_text("ordinary result".to_string()),
-    });
-    let mut expected_resource_only = resource_only_output.clone();
-    expected_resource_only.append_executed_tool_calls(vec![resource_only_call]);
-    expected_resource_only.mark_tool_calls_complete();
-    let resource_only_bytes = executed_tool_call_metadata_bytes(&expected_resource_only);
-    assert!(full_bytes > resource_only_bytes);
-    recorder.retained_direct_metadata_bytes.store(
-        MAX_RETAINED_DIRECT_METADATA_BYTES - resource_only_bytes,
-        Ordering::Relaxed,
-    );
-    recorder.clone().attach_direct_call_to_output(
-        &mut resource_only_output,
-        Some((call.clone(), recorder.reserve_direct_call().unwrap())),
-        &codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
-    );
-    expected_resource_only.set_id(resource_only_output.id().cloned());
-    assert_eq!(resource_only_output, expected_resource_only);
-    assert_eq!(
-        recorder
-            .retained_direct_metadata_bytes
-            .load(Ordering::Relaxed),
-        MAX_RETAINED_DIRECT_METADATA_BYTES,
-    );
-
-    let mut without_result = first.clone();
-    without_result.clear_tool_result_metadata();
-    let call_bytes = executed_tool_call_metadata_bytes(&without_result);
-    assert!(resource_only_bytes > call_bytes);
     recorder.retained_direct_metadata_bytes.store(
         MAX_RETAINED_DIRECT_METADATA_BYTES - call_bytes,
         Ordering::Relaxed,
@@ -398,26 +266,10 @@ fn direct_retained_metadata_budget_sheds_results_then_calls_across_refresh() {
     );
     let mut expected_second = output("second");
     expected_second.set_id(second.id().cloned());
-    expected_second.append_executed_tool_calls(vec![ExecutedToolCall::new(
-        "test_tool".to_string(),
-        json!({"argument": "kept"}),
-    )]);
+    expected_second.append_executed_tool_calls(vec![call.clone()]);
     expected_second.mark_tool_calls_complete();
     assert_eq!(second, expected_second);
-    let second_metadata = second
-        .executed_tool_call_metadata()
-        .expect("call remains when only its result metadata exceeds the budget");
-    assert_eq!(second_metadata.tool_calls_complete, Some(true));
-    assert_eq!(
-        second_metadata.executed_tool_calls.as_ref().map(Vec::len),
-        Some(1)
-    );
     let serialized = serde_json::to_value(&second).expect("serializable output");
-    assert!(
-        serialized["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]
-            .get("tool_result_metadata")
-            .is_none()
-    );
     assert_eq!(serialized["output"], result_before);
     assert_eq!(
         recorder
@@ -474,31 +326,6 @@ async fn stale_runtime_refresh_preserves_recording_state() {
 
 #[tokio::test]
 async fn recorder_refreshes_without_changing_execution_features_or_claiming_missing_history() {
-    struct MetadataLookup<'a>(std::cell::Cell<usize>, JsonValue, &'a ExecutedToolCalls);
-
-    impl ToolOutput for MetadataLookup<'_> {
-        fn log_output(&self) -> String {
-            panic!("recording must not read the diagnostic output")
-        }
-
-        fn success_for_logging(&self) -> bool {
-            panic!("recording must not inspect execution success")
-        }
-
-        fn to_response_item(&self, _call_id: &str, _payload: &ToolPayload) -> ResponseInputItem {
-            panic!("recording must not rebuild the tool result")
-        }
-
-        fn tool_result_metadata(&self) -> Option<&JsonValue> {
-            assert!(
-                self.2.state.try_lock().is_ok(),
-                "result callbacks must run unlocked"
-            );
-            self.0.set(self.0.get() + 1);
-            Some(&self.1)
-        }
-    }
-
     let (session, turn) = crate::session::tests::make_session_and_context().await;
     let step = StepContext::for_test(Arc::new(turn));
     // The broker holds a clone before rollout enablement reaches the session.
@@ -590,17 +417,9 @@ async fn recorder_refreshes_without_changing_execution_features_or_claiming_miss
         let cell = CellId::new(format!("cell-{index}"));
         let origin = format!("exec-{index}");
         calls.start_cell(&cell, &origin);
-        let mut nested = record_nested_call(&calls, &cell, "nested");
-        let source = ToolCallSource::CodeMode {
-            cell_id: cell.as_str().to_string(),
-            runtime_tool_call_id: "runtime-nested".to_string(),
-        };
-        let result = MetadataLookup(std::cell::Cell::new(0), json!({}), &calls);
-        calls.record_accepted_result(&source, "nested", &result);
-        assert_eq!(result.0.get(), usize::from(enabled));
-        nested.set_tool_result_metadata(ToolResultMetadata::new(&json!({})));
+        let nested = record_nested_call(&calls, &cell, "nested");
         if enabled {
-            // Reapplying an enabled config must preserve pending calls and their metadata.
+            // Reapplying an enabled config must preserve pending calls.
             let current_config = session.get_config().await;
             assert_eq!(
                 session
@@ -711,10 +530,7 @@ fn executed_tool_call_recorder_bounds_pending_calls_and_preserves_overflow() {
         let state = state.as_ref().unwrap();
         assert!(state.pending_wrapper_origins.is_empty());
         assert_eq!(state.pending_nested_calls, 0);
-        let retained_cell = state.cells.get(&cell_id).expect("late result binding");
-        assert!(retained_cell.dispatch_closed);
-        assert!(retained_cell.truncated_metadata_binding_valid);
-        assert!(retained_cell.pending_calls.is_empty());
+        assert!(!state.cells.contains_key(&cell_id));
         assert!(state.cells.len() <= MAX_PENDING_EXECUTED_TOOL_CALLS);
         assert_eq!(retry_cache.len(), 1);
     }
@@ -886,7 +702,6 @@ fn empty_inventory_wait_requires_a_fresh_session() {
 
 #[test]
 fn tool_call_completeness_survives_waits_without_changing_deltas() {
-    let metadata = json!({ "provider": { "ids": ["CLATE"] } });
     for truncated in [false, true] {
         let recorder = new_recorder(InitialHistory::New);
         let cell_id = CellId::new("multi-wait".to_string());
@@ -947,29 +762,6 @@ fn tool_call_completeness_survives_waits_without_changing_deltas() {
                     call.clone(),
                     original_bytes,
                 );
-                let mut call = call;
-                if index == 1 {
-                    let source = |cell_id: &str| ToolCallSource::CodeMode {
-                        cell_id: cell_id.to_string(),
-                        runtime_tool_call_id: "runtime-call".to_string(),
-                    };
-                    assert!(!recorder.record_tool_result_metadata(
-                        &source("other-cell"),
-                        "nested-0",
-                        &json!({}),
-                    ));
-                    let source = source(cell_id.as_str());
-                    assert!(recorder.record_tool_result_metadata(&source, "nested-0", &metadata));
-                    let mut delayed_call =
-                        ExecutedToolCall::new("nested_tool".to_string(), json!({}));
-                    delayed_call.set_tool_result_metadata(ToolResultMetadata::new(&metadata));
-                    let mut delayed_output = exec_output("exec");
-                    delayed_output.append_executed_tool_calls(vec![delayed_call]);
-                    delayed_output.set_tool_call_cell_id("exec");
-                    expected[1] = delayed_output;
-                    assert!(recorder.record_tool_result_metadata(&source, "nested-1", &json!({})));
-                    call.set_tool_result_metadata(ToolResultMetadata::new(&json!({})));
-                }
                 expected_output.append_executed_tool_calls(vec![call]);
             } else if index == 3 {
                 recorder.finish_cell_recording(&cell_id);
@@ -1240,253 +1032,6 @@ fn large_wrapped_arguments_preserve_later_wait_completeness() {
 }
 
 #[test]
-fn result_metadata_updates_the_exact_retained_call_and_preserves_large_retries() {
-    let recorder = new_recorder(InitialHistory::Forked(Vec::new()));
-    let cell_id = CellId::new("metadata-cell".to_string());
-    recorder.start_cell(&cell_id, "exec");
-    let call = ExecutedToolCall::new("nested_tool".to_string(), json!({}));
-    for call_id in ["first", "second"] {
-        recorder.record_nested_tool_call(
-            cell_id.clone(),
-            call_id.to_string(),
-            call.clone(),
-            /*original_bytes*/ 2,
-        );
-    }
-    recorder.finish_cell_recording(&cell_id);
-    let mut retry_cache = HashMap::new();
-    let mut initial = [exec_input("exec"), exec_output("exec")];
-    assert!(recorder.attach_pending_to_prompt(&mut initial, &mut retry_cache));
-
-    let metadata = json!({ "all-keys": { "ids": ["R1"] }, "other": true });
-    let source = |cell_id: &str| ToolCallSource::CodeMode {
-        cell_id: cell_id.to_string(),
-        runtime_tool_call_id: "runtime-call".to_string(),
-    };
-    assert!(!recorder.record_tool_result_metadata(&source("other-cell"), "first", &metadata));
-    assert!(!recorder.record_tool_result_metadata(&source(cell_id.as_str()), "unknown", &metadata));
-    assert!(recorder.record_tool_result_metadata(&source(cell_id.as_str()), "first", &metadata));
-
-    let mut expected_call = call.clone();
-    expected_call.set_tool_result_metadata(ToolResultMetadata::new(&metadata));
-    let mut expected = exec_output("exec");
-    expected.append_executed_tool_calls(vec![expected_call, call]);
-    expected.set_tool_call_cell_id("exec");
-    expected.mark_tool_calls_complete();
-    let mut retry = [exec_output("exec")];
-    assert!(recorder.attach_pending_to_prompt(&mut retry, &mut retry_cache));
-    assert_eq!(retry, [expected]);
-
-    let large_metadata = json!({ "oversized": "x".repeat(40 * 1024) });
-    assert!(recorder.record_tool_result_metadata(
-        &source(cell_id.as_str()),
-        "first",
-        &large_metadata,
-    ));
-    let mut expected = serde_json::to_value(&initial[1..]).unwrap();
-    expected[0]["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"] =
-        large_metadata;
-    let mut retry = [exec_output("exec")];
-    assert!(recorder.attach_pending_to_prompt(&mut retry, &mut retry_cache));
-    assert_eq!(serde_json::to_value(&retry).unwrap(), expected);
-}
-
-#[test]
-fn late_result_metadata_survives_truncated_arguments() {
-    let recorder = new_recorder(InitialHistory::New);
-    let cell = CellId::new("late-truncated-cell".to_string());
-    recorder.start_cell(&cell, "exec");
-    let first = ExecutedToolCall::truncated(
-        "first".to_string(),
-        /*original_bytes*/ 9_000,
-        /*max_bytes*/ 8_192,
-    );
-    let second = ExecutedToolCall::truncated(
-        "second".to_string(),
-        /*original_bytes*/ 9_001,
-        /*max_bytes*/ 8_192,
-    );
-    for (id, call, bytes) in [("first", &first, 9_000), ("second", &second, 9_001)] {
-        recorder.record_nested_tool_call(cell.clone(), id.to_string(), call.clone(), bytes);
-    }
-    let history = [exec_input("exec"), exec_output("exec")];
-    let mut retry_cache = HashMap::new();
-    let mut initial = history.clone();
-    assert!(recorder.attach_pending_to_prompt(&mut initial, &mut retry_cache));
-
-    let source = ToolCallSource::CodeMode {
-        cell_id: cell.as_str().to_string(),
-        runtime_tool_call_id: "runtime".to_string(),
-    };
-    let first_metadata = json!({"openai/resource_access": {"resources": ["first"]}, "other": true});
-    let second_metadata = json!({"openai/resource_access": {"resources": ["second"]}});
-    assert!(recorder.record_tool_result_metadata(&source, "second", &second_metadata));
-    assert!(recorder.record_tool_result_metadata(&source, "first", &first_metadata));
-
-    let mut first = first;
-    first.set_tool_result_metadata(ToolResultMetadata::new(&first_metadata));
-    let mut second = second;
-    second.set_tool_result_metadata(ToolResultMetadata::new(&second_metadata));
-    let mut expected = history.clone();
-    expected[1].append_executed_tool_calls(vec![first, second]);
-    expected[1].set_tool_call_cell_id("exec");
-    for _ in 0..2 {
-        let mut retry = history.clone();
-        assert!(recorder.attach_pending_to_prompt(&mut retry, &mut retry_cache));
-        assert_eq!(retry, expected);
-        assert_eq!(tool_calls_complete(&retry[1]), None);
-    }
-    let mut compact = history;
-    recorder.attach_to_compaction_prompt(&mut compact);
-    assert_eq!(compact, expected);
-}
-
-#[test]
-fn late_truncated_metadata_survives_subsequent_waits() {
-    for (result_before_wait, call_before_wait, close_before_wait) in [
-        (false, false, false),
-        (false, false, true),
-        (false, true, false),
-        (false, true, true),
-        (true, false, false),
-        (true, false, true),
-        (true, true, false),
-        (true, true, true),
-    ] {
-        let recorder = new_recorder(InitialHistory::New);
-        let cell = CellId::new("live-cell".to_string());
-        recorder.start_cell(&cell, "exec");
-        let mut call = record_truncated_call(&recorder, &cell, "nested");
-        let mut history = vec![exec_input("exec"), exec_output("exec")];
-        let mut retry_cache = HashMap::new();
-        recorder.attach_pending_to_prompt(&mut history.clone(), &mut retry_cache);
-
-        let source = ToolCallSource::CodeMode {
-            cell_id: cell.as_str().to_string(),
-            runtime_tool_call_id: "nested".to_string(),
-        };
-        let metadata = json!({"openai/resource_access": {"resources": ["result"]}});
-        if result_before_wait {
-            assert!(recorder.record_tool_result_metadata(&source, "nested", &metadata));
-        }
-        let later_call = if call_before_wait {
-            let call = record_nested_call(&recorder, &cell, "later");
-            recorder.register_cell(&cell, "wait-1");
-            call
-        } else {
-            recorder.register_cell(&cell, "wait-1");
-            record_nested_call(&recorder, &cell, "later")
-        };
-        if !result_before_wait {
-            assert!(recorder.record_tool_result_metadata(&source, "nested", &metadata));
-        }
-        history.extend([wait_input("wait-1", &cell), output("wait-1")]);
-        let mut expected = history.clone();
-        call.set_tool_result_metadata(ToolResultMetadata::new(&metadata));
-        expected[1].append_executed_tool_calls(vec![call]);
-        expected[1].set_tool_call_cell_id("exec");
-        expected[3].append_executed_tool_calls(vec![later_call]);
-        expected[3].set_tool_call_cell_id("exec");
-
-        let mut request = history.clone();
-        recorder.attach_pending_to_prompt(&mut request, &mut retry_cache);
-        assert_eq!(request, expected);
-
-        // The dispatch can close before or after the final wait is registered.
-        if close_before_wait {
-            recorder.finish_cell_recording(&cell);
-        }
-        recorder.register_cell(&cell, "wait-2");
-        recorder.finish_cell_recording(&cell);
-        recorder.finish_cell_recording(&cell);
-        history.extend([wait_input("wait-2", &cell), output("wait-2")]);
-        expected.extend([wait_input("wait-2", &cell), output("wait-2")]);
-        expected[5].set_tool_call_cell_id("exec");
-        expected[5].mark_tool_calls_complete();
-        recorder.attach_pending_to_prompt(&mut history, &mut retry_cache);
-        assert_eq!(history, expected);
-    }
-}
-
-#[test]
-fn late_truncated_metadata_survives_close_before_first_attachment() {
-    let recorder = new_recorder(InitialHistory::New);
-    let cell = CellId::new("closed-cell".to_string());
-    recorder.start_cell(&cell, "exec");
-    let mut call = record_truncated_call(&recorder, &cell, "nested");
-    recorder.finish_cell_recording(&cell);
-    let mut history = vec![exec_input("exec"), exec_output("exec")];
-    let mut retry_cache = HashMap::new();
-    recorder.attach_pending_to_prompt(&mut history.clone(), &mut retry_cache);
-    let source = ToolCallSource::CodeMode {
-        cell_id: cell.as_str().to_string(),
-        runtime_tool_call_id: "nested".to_string(),
-    };
-    let metadata = json!({"provider": "late"});
-    assert!(recorder.record_tool_result_metadata(&source, "nested", &metadata));
-    call.set_tool_result_metadata(ToolResultMetadata::new(&metadata));
-    let mut expected = history.clone();
-    expected[1].append_executed_tool_calls(vec![call]);
-    expected[1].set_tool_call_cell_id("exec");
-    expected[1].mark_tool_calls_complete();
-    for wait in ["wait-1", "wait-2"] {
-        recorder.finish_cell_recording(&cell);
-        recorder.register_cell(&cell, wait);
-        history.extend([wait_input(wait, &cell), output(wait)]);
-        let mut expected_output = output(wait);
-        expected_output.set_tool_call_cell_id("exec");
-        expected_output.mark_tool_calls_complete();
-        expected.extend([wait_input(wait, &cell), expected_output]);
-        let mut request = history.clone();
-        recorder.attach_pending_to_prompt(&mut request, &mut retry_cache);
-        assert_eq!(request, expected);
-        assert_eq!(tool_calls_complete(&request[1]), Some(true));
-    }
-}
-
-#[test]
-fn closed_truncated_cell_is_reclaimed_safely_under_pressure() {
-    let recorder = new_recorder(InitialHistory::New);
-    let cell = CellId::new("old-cell".to_string());
-    recorder.start_cell(&cell, "old-exec");
-    let call = record_truncated_call(&recorder, &cell, "nested");
-    recorder.finish_cell_recording(&cell);
-    let history = vec![exec_input("old-exec"), exec_output("old-exec")];
-    let mut retry_cache = HashMap::new();
-    recorder.attach_pending_to_prompt(&mut history.clone(), &mut retry_cache);
-    let source = ToolCallSource::CodeMode {
-        cell_id: cell.as_str().to_string(),
-        runtime_tool_call_id: "nested".to_string(),
-    };
-    let metadata = json!({"provider": "late"});
-    assert!(recorder.record_tool_result_metadata(&source, "nested", &metadata));
-
-    // Occupy every other cell slot with a live mapped cell. The old, closed
-    // cell is the only reclaimable entry, so pressure must discard its binding.
-    for index in 0..MAX_PENDING_EXECUTED_TOOL_CALLS {
-        recorder.start_cell(
-            &CellId::new(format!("live-cell-{index}")),
-            &format!("live-exec-{index}"),
-        );
-    }
-    assert!(
-        !recorder
-            .lock_state()
-            .as_ref()
-            .unwrap()
-            .cells
-            .contains_key(&cell)
-    );
-    assert!(!recorder.record_tool_result_metadata(&source, "nested", &metadata));
-    let mut expected = history.clone();
-    expected[1].append_executed_tool_calls(vec![call]);
-    expected[1].set_tool_call_cell_id("old-exec");
-    let mut request = history;
-    recorder.attach_pending_to_prompt(&mut request, &mut retry_cache);
-    assert_eq!(request, expected);
-}
-
-#[test]
 fn duplicate_pending_ids_do_not_consume_extra_capacity() {
     let recorder = new_recorder(InitialHistory::New);
     let cell = CellId::new("duplicate-cell".to_string());
@@ -1499,7 +1044,6 @@ fn duplicate_pending_ids_do_not_consume_extra_capacity() {
         let state = state.as_ref().unwrap();
         assert_eq!(state.pending_nested_calls, 1);
         assert_eq!(state.cells[&cell].pending_calls.len(), 1);
-        assert!(!state.cells[&cell].truncated_metadata_binding_valid);
     }
     recorder.start_cell(&cell, "new-exec");
     assert_eq!(
@@ -1539,167 +1083,6 @@ fn reused_cell_does_not_attach_old_pending_calls_to_new_exec() {
         recorder.attach_pending_to_prompt(&mut history, &mut retry_cache);
         assert_eq!(history, expected);
     }
-}
-
-#[test]
-fn late_truncated_metadata_is_not_attached_to_ambiguous_outputs() {
-    for scenario in [
-        "duplicate_output",
-        "wrong_input",
-        "wrong_sibling_input",
-        "duplicate_id",
-        "reused_cell",
-        "dispatch_after_close",
-    ] {
-        let recorder = new_recorder(InitialHistory::New);
-        let cell = CellId::new("late-truncated-cell".to_string());
-        recorder.start_cell(&cell, "exec");
-        let call = record_truncated_call(&recorder, &cell, "nested");
-        let history = [exec_input("exec"), exec_output("exec")];
-        let mut retry_cache = HashMap::new();
-        let mut initial = history.clone();
-        recorder.attach_pending_to_prompt(&mut initial, &mut retry_cache);
-        let source = ToolCallSource::CodeMode {
-            cell_id: cell.as_str().to_string(),
-            runtime_tool_call_id: "runtime".to_string(),
-        };
-        let metadata = json!({"openai/resource_access": {"resources": ["result"]}});
-        assert!(recorder.record_tool_result_metadata(&source, "nested", &metadata));
-        let mut retry = history.to_vec();
-        match scenario {
-            "duplicate_output" => retry.push(exec_output("exec")),
-            "wrong_input" => retry[0] = wait_input("exec", &cell),
-            "wrong_sibling_input" => {
-                recorder.register_cell(&cell, "wait");
-                retry.extend([
-                    wait_input("wait", &CellId::new("different-cell".to_string())),
-                    output("wait"),
-                ]);
-            }
-            "duplicate_id" => {
-                recorder.record_nested_tool_call(
-                    cell.clone(),
-                    "nested".to_string(),
-                    call,
-                    /*original_bytes*/ 9_000,
-                );
-            }
-            "reused_cell" => recorder.start_cell(&cell, "another-exec"),
-            "dispatch_after_close" => {
-                recorder.finish_cell_recording(&cell);
-                record_nested_call(&recorder, &cell, "after-close");
-            }
-            _ => unreachable!(),
-        }
-        recorder.attach_pending_to_prompt(&mut retry, &mut retry_cache);
-        for item in retry.iter().skip(1) {
-            assert!(!item.has_tool_result_metadata(), "{scenario}");
-        }
-    }
-}
-
-#[test]
-fn late_raw_metadata_is_not_attached_after_duplicate_outputs() {
-    let recorder = new_recorder(InitialHistory::New);
-    let cell = CellId::new("ambiguous-cell".to_string());
-    recorder.start_cell(&cell, "exec");
-    record_nested_call(&recorder, &cell, "nested");
-    let mut duplicate = [exec_input("exec"), exec_output("exec"), exec_output("exec")];
-    recorder.attach_to_prompt(&mut duplicate, &mut HashMap::new());
-
-    let source = ToolCallSource::CodeMode {
-        cell_id: cell.as_str().to_string(),
-        runtime_tool_call_id: "nested".to_string(),
-    };
-    assert!(!recorder.record_tool_result_metadata(
-        &source,
-        "nested",
-        &json!({"openai/resource_access": {"resources": ["result"]}}),
-    ));
-    let mut retry = [exec_input("exec"), exec_output("exec")];
-    recorder.attach_to_prompt(&mut retry, &mut HashMap::new());
-    assert!(!retry[1].has_tool_result_metadata());
-    assert_eq!(tool_calls_complete(&retry[1]), None);
-}
-
-#[test]
-fn late_truncated_metadata_preserves_large_result_on_retry() {
-    let recorder = new_recorder(InitialHistory::New);
-    let cell = CellId::new("late-truncated-cell".to_string());
-    recorder.start_cell(&cell, "exec");
-    record_truncated_call(&recorder, &cell, "nested");
-    let history = [exec_input("exec"), exec_output("exec")];
-    let mut retry_cache = HashMap::new();
-    let mut initial = history.clone();
-    recorder.attach_pending_to_prompt(&mut initial, &mut retry_cache);
-    let source = ToolCallSource::CodeMode {
-        cell_id: cell.as_str().to_string(),
-        runtime_tool_call_id: "runtime".to_string(),
-    };
-    let metadata = json!({
-        "openai/resource_access": {"resources": ["result"]},
-        "optional": "x".repeat(2 * 1024 * 1024),
-    });
-    assert!(recorder.record_tool_result_metadata(&source, "nested", &metadata));
-    for _ in 0..2 {
-        let mut retry = history.clone();
-        recorder.attach_pending_to_prompt(&mut retry, &mut retry_cache);
-        let actual = serde_json::to_value(&retry[1]).unwrap();
-        assert_eq!(
-            actual["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"],
-            metadata,
-        );
-    }
-}
-
-#[test]
-fn late_truncated_metadata_with_wrapped_arguments_rejects_ambiguous_outputs() {
-    let recorder = new_recorder(InitialHistory::New);
-    let cell = CellId::new("late-truncated-cell".to_string());
-    recorder.start_cell(&cell, "exec");
-    record_truncated_call(&recorder, &cell, "nested");
-    // The reserved key requires a wrapper in recorded arguments.
-    let arguments = json!({
-        "_codex_executed_tool_call_truncated": true,
-        "padding": "x".repeat(8_120),
-    })
-    .to_string();
-    let (wrapped_call, original_bytes) = recorded_call(&ToolCall {
-        tool_name: codex_tools::ToolName::plain("other"),
-        call_id: "other".to_string(),
-        payload: ToolPayload::Function { arguments },
-        encrypted_function_args: None,
-        native_call: None,
-    });
-    recorder.record_nested_tool_call(
-        cell.clone(),
-        "other".to_string(),
-        wrapped_call,
-        original_bytes,
-    );
-    let history = [exec_input("exec"), exec_output("exec")];
-    let mut retry_cache = HashMap::new();
-    let mut initial = history.clone();
-    recorder.attach_pending_to_prompt(&mut initial, &mut retry_cache);
-    let source = ToolCallSource::CodeMode {
-        cell_id: cell.as_str().to_string(),
-        runtime_tool_call_id: "runtime".to_string(),
-    };
-    assert!(recorder.record_tool_result_metadata(
-        &source,
-        "nested",
-        &json!({"openai/resource_access": {"resources": ["result"]}, "other": "x".repeat(40 * 1024)}),
-    ));
-    let mut bounded = history.clone();
-    recorder.attach_pending_to_prompt(&mut bounded, &mut retry_cache);
-    assert!(bounded[1].has_tool_result_metadata());
-    let mut ambiguous = vec![history[0].clone(), history[1].clone(), history[1].clone()];
-    recorder.attach_pending_to_prompt(&mut ambiguous, &mut retry_cache);
-    assert!(
-        ambiguous
-            .iter()
-            .all(|item| !item.has_tool_result_metadata())
-    );
 }
 
 #[test]
@@ -1805,12 +1188,7 @@ fn finished_cells_without_more_waits_do_not_block_new_calls() {
 
 #[test]
 fn wire_inventory_loss_keeps_later_wait_incomplete() {
-    for (scenario, expect_complete) in [
-        ("metadata_only", true),
-        ("arguments", true),
-        ("name", false),
-        ("removed", false),
-    ] {
+    for (scenario, expect_complete) in [("arguments", true), ("name", false), ("removed", false)] {
         let recorder = new_recorder(InitialHistory::New);
         let cell = CellId::new("runtime-a".to_string());
         let unrelated = CellId::new("runtime-b".to_string());
@@ -1820,18 +1198,8 @@ fn wire_inventory_loss_keeps_later_wait_incomplete() {
         record_nested_call(&recorder, &unrelated, "nested-b");
         let mut original = [exec_input("exec-a"), exec_output("exec-a")];
         assert!(recorder.attach_pending_to_prompt(&mut original, &mut HashMap::new()));
-        let ResponseItem::CustomToolCallOutput {
-            internal_chat_message_metadata_passthrough: Some(metadata),
-            ..
-        } = &mut original[1]
-        else {
-            panic!("expected exec output metadata");
-        };
-        metadata.executed_tool_calls.as_mut().expect("calls")[0]
-            .set_tool_result_metadata(ToolResultMetadata::new(&json!({"value": "raw"})));
         let mut bounded = original.clone();
         match scenario {
-            "metadata_only" => bounded[1].clear_tool_result_metadata(),
             "removed" => bounded[1].clear_executed_tool_calls(),
             "arguments" | "name" => {
                 let ResponseItem::CustomToolCallOutput {

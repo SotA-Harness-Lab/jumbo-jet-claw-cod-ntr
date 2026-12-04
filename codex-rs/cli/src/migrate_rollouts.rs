@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no analytics default flag
+
 use std::io;
 use std::io::IsTerminal;
 use std::io::Write;
@@ -60,7 +65,6 @@ pub(crate) async fn run(
         &config,
         env!("CARGO_PKG_VERSION"),
         /*service_name_override*/ None,
-        /*default_analytics_enabled*/ true,
     )
     .unwrap_or_else(|error| {
         eprintln!("Could not create otel exporter: {error}");

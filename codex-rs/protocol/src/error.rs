@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: interruption errors name no way to report them
+
 use crate::ThreadId;
 use crate::auth::KnownPlan;
 use crate::auth::PlanType;
@@ -107,9 +112,9 @@ pub struct ResponseIncompleteError {
 #[strum_discriminants(derive(serde::Serialize, strum_macros::IntoStaticStr))]
 #[strum_discriminants(strum(serialize_all = "snake_case"))]
 #[strum_discriminants(serde(rename_all = "snake_case"))]
-#[strum_discriminants(doc = "The payload-free semantic category used for analytics.")]
+#[strum_discriminants(doc = "The payload-free semantic category of an error.")]
 pub enum CodexErrorDetails {
-    #[error("turn aborted. Something went wrong? Hit `/feedback` to report the issue.")]
+    #[error("turn aborted")]
     TurnAborted,
 
     #[error("budget reached")]
@@ -156,7 +161,7 @@ pub enum CodexErrorDetails {
     Spawn,
     /// Returned by run_command_stream when the user pressed Ctrl-C (SIGINT). Session uses this to
     /// surface a polite FunctionCallOutput back to the model instead of crashing the CLI.
-    #[error("interrupted (Ctrl-C). Something went wrong? Hit `/feedback` to report the issue.")]
+    #[error("interrupted (Ctrl-C)")]
     Interrupted,
     /// The account cannot use Codex in the selected workspace.
     #[error("{0}")]

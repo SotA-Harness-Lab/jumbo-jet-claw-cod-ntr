@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::*;
 use crate::exec::ExecCapturePolicy;
 use crate::exec::ExecExpiration;
@@ -667,50 +672,6 @@ fn maybe_wrap_shell_lc_with_snapshot_restores_apply_patch_rollout_state() {
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(output.stdout, b"");
-}
-
-#[test]
-fn maybe_wrap_shell_lc_with_snapshot_restores_reserved_metrics_output_env() {
-    let dir = tempdir().expect("create temp dir");
-    let snapshot_path = dir.path().join("snapshot.sh");
-    std::fs::write(
-        &snapshot_path,
-        "# Snapshot file\nexport CODEX_PLUGIN_METRICS_OUTPUT='/stale/path'\n",
-    )
-    .expect("write snapshot");
-    let (session_shell, shell_snapshot) =
-        shell_with_snapshot(ShellType::Bash, "/bin/bash", snapshot_path.abs());
-    let command = vec![
-        "/bin/bash".to_string(),
-        "-lc".to_string(),
-        "printf '%s' \"${CODEX_PLUGIN_METRICS_OUTPUT-unset}\"".to_string(),
-    ];
-
-    for (live_value, expected) in [(None, "unset"), (Some("/private/path"), "/private/path")] {
-        let env = live_value
-            .map(|value| {
-                HashMap::from([(PLUGIN_METRICS_OUTPUT_ENV_VAR.to_string(), value.to_string())])
-            })
-            .unwrap_or_default();
-        let rewritten = maybe_wrap_shell_lc_with_snapshot(
-            &command,
-            &session_shell,
-            Some(&shell_snapshot),
-            &HashMap::new(),
-            &env,
-            &RuntimePathPrepends::default(),
-        );
-        let mut process = Command::new(&rewritten[0]);
-        process.args(&rewritten[1..]);
-        match live_value {
-            Some(value) => process.env(PLUGIN_METRICS_OUTPUT_ENV_VAR, value),
-            None => process.env_remove(PLUGIN_METRICS_OUTPUT_ENV_VAR),
-        };
-        let output = process.output().expect("run rewritten command");
-
-        assert!(output.status.success(), "command failed: {output:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
-    }
 }
 
 #[test]

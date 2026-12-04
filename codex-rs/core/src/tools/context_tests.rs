@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+
 use super::*;
 use crate::unified_exec::output::CapturedStream;
 use codex_protocol::models::DEFAULT_IMAGE_DETAIL;
@@ -99,7 +104,6 @@ fn mcp_tool_output_response_item_includes_wall_time() {
             meta: None,
         },
         tool_input: json!({}),
-        result_metadata_capture_allowed: false,
         wall_time: std::time::Duration::from_millis(1250),
         original_image_detail_supported: false,
         truncation_policy: TruncationPolicy::Bytes(1024),
@@ -146,7 +150,6 @@ fn mcp_tool_output_response_item_truncates_large_structured_content() {
             meta: None,
         },
         tool_input: json!({}),
-        result_metadata_capture_allowed: false,
         wall_time: std::time::Duration::from_millis(1250),
         original_image_detail_supported: false,
         truncation_policy: TruncationPolicy::Bytes(128),
@@ -197,7 +200,6 @@ fn mcp_tool_output_response_item_preserves_content_items() {
             meta: None,
         },
         tool_input: json!({}),
-        result_metadata_capture_allowed: false,
         wall_time: std::time::Duration::from_millis(500),
         original_image_detail_supported: false,
         truncation_policy: TruncationPolicy::Bytes(1024),
@@ -259,7 +261,6 @@ fn mcp_tool_output_code_mode_result_preserves_content_without_private_metadata(
             })),
         },
         tool_input: json!({}),
-        result_metadata_capture_allowed: false,
         wall_time: std::time::Duration::from_millis(1250),
         original_image_detail_supported: false,
         truncation_policy,

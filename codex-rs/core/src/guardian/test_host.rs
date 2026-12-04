@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types come from codex-guardian-reviewer
+
 //! Explicit ThreadManager host for core's context-adapter unit tests.
 //! Application-level tests install the real Guardian extension instead.
 
@@ -40,7 +45,6 @@ pub(crate) fn install(session: &Session, config: &Config) {
         Arc::new(CodexHomeUserInstructionsProvider::new(
             config.codex_home.clone(),
         )),
-        /*analytics_events_client*/ None,
         crate::passthrough_image_store(),
         Arc::clone(&session.services.thread_store),
         /*agent_graph_store*/ None,
@@ -64,7 +68,7 @@ pub(crate) fn install(session: &Session, config: &Config) {
                     let (mut options, state) = context.thread_options(kind, snapshot).await;
                     if matches!(
                         kind,
-                        codex_analytics::GuardianReviewSessionKind::EphemeralForked
+                        codex_guardian_reviewer::GuardianReviewSessionKind::EphemeralForked
                     ) {
                         options.config.ephemeral = true;
                     }

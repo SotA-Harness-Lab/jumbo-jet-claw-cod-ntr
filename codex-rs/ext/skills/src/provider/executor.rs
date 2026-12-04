@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the scope reported with a skill invocation is named invocation_scope
+
 use std::collections::HashMap;
 use std::collections::HashSet;
 
@@ -73,7 +78,7 @@ pub(crate) fn attribute_executor_plugins(
             .find(|plugin| plugin.selected_root_id.as_ref() == Some(&skill.authority.id))
         {
             skill.plugin_id = Some(plugin.plugin_id.as_str().to_string());
-            skill.analytics_scope = Some(SkillScope::User);
+            skill.invocation_scope = Some(SkillScope::User);
         }
     }
 }

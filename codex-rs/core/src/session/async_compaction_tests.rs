@@ -1,8 +1,13 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 //! Background compaction eligibility and cancellation.
 
 use super::*;
-use codex_analytics::CompactionReason;
-use codex_analytics::CompactionTrigger;
+use crate::compact::CompactionReason;
+use crate::compact::CompactionTrigger;
 use codex_login::CodexAuth;
 use codex_protocol::models::AudioReference;
 use codex_protocol::models::ContentItem;

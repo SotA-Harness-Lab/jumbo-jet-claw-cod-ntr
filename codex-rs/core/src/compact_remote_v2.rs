@@ -20,9 +20,10 @@ use crate::client_common::SamplingEvent;
 use crate::client_common::SamplingStream;
 use crate::client_common::SamplingUsage;
 use crate::compact::CompactedHistoryMetadata;
-use crate::compact::CompactionAnalyticsAttempt;
-use crate::compact::CompactionAnalyticsDetails;
-use crate::compact::compaction_status_from_result;
+use crate::compact::CompactionImplementation;
+use crate::compact::CompactionPhase;
+use crate::compact::CompactionReason;
+use crate::compact::CompactionTrigger;
 use crate::compact_model_fallback::record_model_fallback;
 use crate::compact_model_fallback::should_retry_with_current_model;
 use crate::compact_pending_input::MAX_RETAINED_AGENT_MESSAGE_TOKENS;
@@ -45,10 +46,6 @@ use crate::session::SamplingInterrupt;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
-use codex_analytics::CompactionImplementation;
-use codex_analytics::CompactionPhase;
-use codex_analytics::CompactionReason;
-use codex_analytics::CompactionTrigger;
 use codex_async_utils::OrCancelExt;
 use codex_context_fragments::set_annotated_content;
 use codex_context_fragments::to_annotated_content;
@@ -70,6 +67,7 @@ use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::ImageReference;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
+#[cfg(test)]
 use codex_protocol::protocol::TokenUsage;
 use codex_protocol::protocol::TruncationPolicy;
 use codex_rollout_trace::InferenceTraceContext;
@@ -192,36 +190,12 @@ async fn run_remote_compact_task_inner(
 ) -> CodexResult<bool> {
     let turn_context = &step_context.turn;
     let trigger = compaction_metadata.trigger();
-    let reason = compaction_metadata.reason();
-    let implementation = compaction_metadata.implementation();
     let phase = compaction_metadata.phase();
-    let mut analytics_details = CompactionAnalyticsDetails {
-        active_context_tokens_before: Some(sess.get_total_token_usage().await),
-        ..Default::default()
-    };
-    let attempt = CompactionAnalyticsAttempt::begin(
-        sess.as_ref(),
-        turn_context.as_ref(),
-        trigger,
-        reason,
-        implementation,
-        phase,
-    )
-    .await;
     let pre_compact_outcome = run_pre_compact_hooks(sess, turn_context, trigger).await;
     match pre_compact_outcome {
         PreCompactHookOutcome::Continue { .. } => {}
         PreCompactHookOutcome::Stopped => {
-            let error = CodexErr::TurnAborted;
-            attempt
-                .track(
-                    sess.as_ref(),
-                    codex_analytics::CompactionStatus::Interrupted,
-                    Some(&error),
-                    analytics_details,
-                )
-                .await;
-            return Err(error);
+            return Err(CodexErr::TurnAborted);
         }
     }
     let started_item = if candidate.is_none() && !sess.defer_compaction_start(turn_context, phase) {
@@ -244,7 +218,6 @@ async fn run_remote_compact_task_inner(
         client_session,
         &world_state,
         compaction_metadata,
-        &mut analytics_details,
         started_item.as_ref(),
         candidate.map(|candidate| *candidate),
         fallback,
@@ -259,22 +232,14 @@ async fn run_remote_compact_task_inner(
         }
         return Ok(false);
     }
-    let status = compaction_status_from_result(&result);
-    let codex_error = result.as_ref().err();
     if result.is_ok() && !interrupted {
         crate::claude_rules::forget_shown_files(sess).await;
         let post_compact_outcome =
             run_post_compact_hooks(sess, turn_context, trigger, /*compact_summary*/ None).await;
         if let PostCompactHookOutcome::Stopped = post_compact_outcome {
-            attempt
-                .track(sess.as_ref(), status, codex_error, analytics_details)
-                .await;
             return Err(CodexErr::TurnAborted);
         }
     }
-    attempt
-        .track(sess.as_ref(), status, codex_error, analytics_details)
-        .await;
     let result = if interrupted {
         Err(CodexErr::TurnAborted)
     } else {
@@ -290,7 +255,6 @@ async fn run_remote_compact_task_inner(
             Err(err)
         }
         Err(err) => {
-            sess.track_turn_codex_error(turn_context, &err);
             // Pre-turn failures are reported by run_turn after preserving the incoming prompt.
             if !matches!(phase, CompactionPhase::PreTurn) {
                 let event = EventMsg::Error(
@@ -306,7 +270,6 @@ async fn run_remote_compact_task_inner(
 struct RemoteCompactionV2Output {
     compaction_output: ResponseItem,
     response_id: String,
-    token_usage: Option<TokenUsage>,
 }
 
 async fn run_remote_compaction_request_v2(
@@ -452,7 +415,6 @@ async fn collect_compaction_output(
     let mut compaction_count = 0usize;
     let mut compaction_output = None;
     let mut completed_response_id = None;
-    let mut completed_token_usage = None;
     loop {
         let event = match request_kind {
             CompactionRequestKind::Foreground(cancellation) => {
@@ -532,7 +494,6 @@ async fn collect_compaction_output(
                 sess.record_rollout_budget_usage(&turn_context.sub_id, &usage)
                     .await?;
                 completed_response_id = Some(response_id);
-                completed_token_usage = usage.provider;
                 break;
             }
             _ => {}
@@ -557,7 +518,6 @@ async fn collect_compaction_output(
     Ok(RemoteCompactionV2Output {
         compaction_output,
         response_id,
-        token_usage: completed_token_usage,
     })
 }
 
@@ -568,7 +528,7 @@ fn build_v2_compacted_history(
     features: &Features,
     image_budget: RetainedImageBudget,
     audio_durations: &FileAudioDurations,
-) -> (Vec<ResponseItemEnvelope>, usize) {
+) -> Vec<ResponseItemEnvelope> {
     debug_assert_eq!(prompt_input.len(), prompt_input_metadata.len());
     let prompt_input = prompt_input
         .into_iter()
@@ -592,10 +552,6 @@ fn build_v2_compacted_history(
     )
     .into_values()
     .collect::<Vec<_>>();
-    let retained_image_count = retained
-        .iter()
-        .map(|envelope| retained_input_image_count(&envelope.item))
-        .sum::<usize>();
     let mut checkpoint = ResponseItemEnvelope::new(compaction_output);
     if no_file_error_sources {
         checkpoint
@@ -603,9 +559,7 @@ fn build_v2_compacted_history(
             .get_or_insert_default()
             .compaction_without_file_error_sources = true;
     }
-    let retained =
-        crate::compact_pending_input::insert_summary(retained, checkpoint, pending_sequence);
-    (retained, retained_image_count)
+    crate::compact_pending_input::insert_summary(retained, checkpoint, pending_sequence)
 }
 
 pub(crate) fn retained_client_items(
@@ -995,7 +949,7 @@ mod tests {
     fn build_without_metadata(
         input: Vec<ResponseItem>,
         output: ResponseItem,
-    ) -> (Vec<ResponseItemEnvelope>, usize) {
+    ) -> Vec<ResponseItemEnvelope> {
         let metadata = vec![None; input.len()];
         build_v2_compacted_history(
             input,
@@ -1082,7 +1036,7 @@ mod tests {
             internal_chat_message_metadata_passthrough: None,
         };
 
-        let (history, _) = build_without_metadata(input, output.clone());
+        let history = build_without_metadata(input, output.clone());
 
         assert_eq!(
             raw(history),
@@ -1115,7 +1069,7 @@ mod tests {
             if enabled {
                 features.enable(Feature::RetainClientDeveloperMessages);
             }
-            let (history, _) = build_v2_compacted_history(
+            let history = build_v2_compacted_history(
                 vec![
                     harness.clone(),
                     client.clone(),
@@ -1204,47 +1158,9 @@ mod tests {
             internal_chat_message_metadata_passthrough: None,
         };
 
-        let (history, _) = build_without_metadata(input, output.clone());
+        let history = build_without_metadata(input, output.clone());
 
         assert_eq!(raw(history), vec![old, new, output]);
-    }
-
-    #[test]
-    fn build_v2_compacted_history_counts_retained_input_images() {
-        let input = vec![ResponseItem::Message {
-            status: None,
-            encrypted_content: None,
-            id: None,
-            role: "user".to_string(),
-            content: vec![
-                ContentItem::InputText {
-                    text: "user".to_string(),
-                },
-                ContentItem::InputImage {
-                    image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,abc".to_string(),
-                    },
-                    detail: None,
-                },
-                ContentItem::InputImage {
-                    image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,def".to_string(),
-                    },
-                    detail: None,
-                },
-            ],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        }];
-        let output = ResponseItem::Compaction {
-            id: None,
-            encrypted_content: "new".to_string(),
-            internal_chat_message_metadata_passthrough: None,
-        };
-
-        let (_, retained_image_count) = build_without_metadata(input, output);
-
-        assert_eq!(retained_image_count, 2);
     }
 
     #[test]
@@ -1670,18 +1586,6 @@ mod tests {
             Some(codex_protocol::ResponseUsageMetadata {
                 amount: Some("0.125".to_string()),
                 metadata: Some(serde_json::json!({ "extra": { "label": "example" } })),
-            })
-        );
-        assert_eq!(
-            output.token_usage,
-            Some(TokenUsage {
-                input_tokens: 123_456,
-                cached_input_tokens: 7_890,
-                cache_write_input_tokens: 0,
-                output_tokens: 42,
-                reasoning_output_tokens: 5,
-                total_tokens: 123_498,
-                codex_rollout_budget_units: None,
             })
         );
     }

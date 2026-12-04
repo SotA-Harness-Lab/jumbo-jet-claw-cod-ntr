@@ -1,17 +1,18 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: skill invocations are reported through OpenTelemetry only
+
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use codex_analytics::AnalyticsEventsClient;
-use codex_analytics::InvocationType;
-use codex_analytics::build_track_events_context;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionMetrics;
 use codex_extension_api::FunctionCallError;
 use codex_extension_api::JsonToolOutput;
 use codex_extension_api::ResponsesApiTool;
-use codex_extension_api::ThreadOriginator;
 use codex_extension_api::ToolCall;
 use codex_extension_api::ToolExecutor;
 use codex_extension_api::ToolName;
@@ -72,7 +73,7 @@ pub(crate) fn skill_tools(
     let mcp_resources = session_store
         .get::<SkillsSessionState>()
         .and_then(|state| state.mcp_resources.clone());
-    let analytics = SkillAnalytics::from_stores(session_store, thread_store);
+    let invocations = SkillInvocationRecorder::from_stores(session_store, thread_store);
     let metrics = step_store
         .get::<Arc<dyn ExtensionMetrics>>()
         .map(|metrics| Arc::clone(metrics.as_ref()));
@@ -81,7 +82,7 @@ pub(crate) fn skill_tools(
         providers,
         mcp_resources,
         thread_state,
-        analytics,
+        invocations,
         step_state,
     };
     let mut tools: Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> = vec![
@@ -102,26 +103,17 @@ pub(crate) fn skill_tools(
     tools
 }
 
+/// Reports skill invocations as OpenTelemetry events and metrics.
 #[derive(Clone)]
-pub(crate) struct SkillAnalytics {
-    client: AnalyticsEventsClient,
+pub(crate) struct SkillInvocationRecorder {
     telemetry: Option<Arc<SessionTelemetry>>,
     metrics: Option<Arc<dyn ExtensionMetrics>>,
     turn_metrics: Option<Arc<SkillTurnMetrics>>,
-    thread_id: String,
-    product_client_id: String,
 }
 
-impl SkillAnalytics {
-    pub(crate) fn from_stores(
-        session_store: &ExtensionData,
-        thread_store: &ExtensionData,
-    ) -> Option<Self> {
-        let client = session_store.get::<AnalyticsEventsClient>()?;
-        let originator = thread_store.get::<ThreadOriginator>()?;
-
-        Some(Self {
-            client: client.as_ref().clone(),
+impl SkillInvocationRecorder {
+    pub(crate) fn from_stores(session_store: &ExtensionData, thread_store: &ExtensionData) -> Self {
+        Self {
             telemetry: session_store.get::<SessionTelemetry>(),
             metrics: session_store
                 .get::<SkillsSessionState>()
@@ -133,34 +125,33 @@ impl SkillAnalytics {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .upgrade(),
-            thread_id: thread_store.level_id().to_string(),
-            product_client_id: originator.0.clone(),
-        })
+        }
     }
 
-    pub(crate) fn track_skill_invocation(
+    pub(crate) fn record_skill_invocation(
         &self,
         skill: &SkillCatalogEntry,
         source: &SkillSourceLocation,
-        model: String,
-        turn_id: String,
-        invocation_type: InvocationType,
+        model: &str,
+        turn_id: &str,
+        invocation_type: SkillInvocationType,
     ) {
-        let invocation = skill.invocation(source, invocation_type);
+        let plugin_id = source.plugin_id.as_deref();
+        let invoke_type = match &invocation_type {
+            SkillInvocationType::Explicit => "explicit",
+            SkillInvocationType::Implicit => "implicit",
+        };
         if let Some(telemetry) = &self.telemetry {
             telemetry
                 .as_ref()
                 .clone()
-                .with_model(&model, &model)
+                .with_model(model, model)
                 .skill_invocation(SkillInvocationEvent {
-                    turn_id: &turn_id,
+                    turn_id,
                     skill_name: &skill.name,
-                    scope: skill.analytics_scope,
-                    plugin_id: invocation.plugin_id.as_deref(),
-                    invocation_type: match invocation_type {
-                        InvocationType::Explicit => SkillInvocationType::Explicit,
-                        InvocationType::Implicit => SkillInvocationType::Implicit,
-                    },
+                    scope: skill.invocation_scope,
+                    plugin_id,
+                    invocation_type,
                 });
         }
         let turn_metrics = self
@@ -168,22 +159,16 @@ impl SkillAnalytics {
             .as_ref()
             .filter(|turn| turn.turn_id == turn_id);
         if let Some(turn_metrics) = &turn_metrics {
-            turn_metrics.record_plugin(invocation.plugin_id.as_deref());
+            turn_metrics.record_plugin(plugin_id);
         }
         if let Some(metrics) = &self.metrics {
             let skill_name_tag = sanitize_metric_tag_value(skill.name.as_str());
-            let plugin_id_tag = sanitize_metric_tag_value(
-                invocation.plugin_id.as_deref().unwrap_or("unattributed"),
-            );
-            let model_slug_tag = sanitize_metric_tag_value(model.as_str());
+            let plugin_id_tag = sanitize_metric_tag_value(plugin_id.unwrap_or("unattributed"));
+            let model_slug_tag = sanitize_metric_tag_value(model);
             let reasoning_effort = turn_metrics
                 .as_ref()
                 .map(|turn| turn.reasoning_effort.as_str())
                 .unwrap_or("unknown");
-            let invoke_type = match invocation_type {
-                InvocationType::Explicit => "explicit",
-                InvocationType::Implicit => "implicit",
-            };
             metrics.counter(
                 "codex.skill.injected",
                 /*inc*/ 1,
@@ -197,16 +182,6 @@ impl SkillAnalytics {
                 ],
             );
         }
-        self.client.track_skill_invocations(
-            build_track_events_context(
-                model,
-                self.thread_id.clone(),
-                turn_id,
-                self.product_client_id.clone(),
-                turn_metrics.and_then(|turn| turn.turn_metadata.clone()),
-            ),
-            vec![invocation],
-        );
     }
 }
 
@@ -216,7 +191,7 @@ struct SkillToolContext {
     providers: SkillProviders,
     mcp_resources: Option<Arc<McpResourceClient>>,
     thread_state: Arc<SkillsThreadState>,
-    analytics: Option<SkillAnalytics>,
+    invocations: SkillInvocationRecorder,
     step_state: Arc<SkillsStepState>,
 }
 

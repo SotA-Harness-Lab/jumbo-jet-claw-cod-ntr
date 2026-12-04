@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 use std::cell::Cell;
 use std::fs;
 use std::io::Write;
@@ -458,8 +463,6 @@ async fn paginated_command_history_caps_aggregated_output() {
     create_paginated_thread(&store, thread_id).await;
     let output = format!("head\n{}\ntail", "x".repeat(128 * 1024));
     let command = CommandExecutionItem {
-        sandbox_type: None,
-        model_context: None,
         id: "exec-1".to_string(),
         plugin_id: None,
         script_path: None,

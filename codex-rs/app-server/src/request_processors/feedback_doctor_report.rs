@@ -1,8 +1,13 @@
-//! Builds a redacted doctor report attachment for feedback uploads.
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback reports are saved locally only
+
+//! Builds a redacted doctor report attachment for feedback reports.
 //!
-//! Feedback upload should never depend on doctor succeeding. This module runs
+//! Saving feedback should never depend on doctor succeeding. This module runs
 //! the configured Codex executable as a subprocess, accepts only valid JSON from
-//! `codex doctor --json --feedback`, derives a small set of Sentry tags, and otherwise
+//! `codex doctor --json --feedback`, derives a small set of report tags, and otherwise
 //! skips the attachment with a warning. Keeping the report generation out of the
 //! app-server process avoids sharing doctor internals across crates while still
 //! using the CLI's JSON report format with bounded database scans.
@@ -25,11 +30,11 @@ use tracing::warn;
 const DOCTOR_FEEDBACK_REPORT_TIMEOUT: Duration = Duration::from_secs(35);
 const MAX_DOCTOR_TAG_VALUE_LEN: usize = 256;
 
-/// Redacted doctor report data that can be merged into a feedback upload.
+/// Redacted doctor report data that can be merged into a feedback report.
 pub(crate) struct DoctorFeedbackReport {
-    /// JSON support report to upload as `codex-doctor-report.json`.
+    /// JSON support report attached as `codex-doctor-report.json`.
     pub(crate) attachment: FeedbackAttachment,
-    /// Low-cardinality Sentry tags derived from the report status and check ids.
+    /// Low-cardinality report tags derived from the report status and check ids.
     pub(crate) tags: BTreeMap<String, String>,
 }
 
@@ -37,7 +42,7 @@ pub(crate) struct DoctorFeedbackReport {
 /// feedback attachment.
 ///
 /// Failure to spawn Codex, finish before the timeout, or parse JSON means the
-/// feedback upload proceeds without the doctor report. Callers should merge the
+/// feedback report is saved without the doctor report. Callers should merge the
 /// returned tags without overriding explicit client-provided tags.
 pub(crate) async fn doctor_feedback_report(
     config: &Config,

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 //! Builds and sends foreground and speculative remote V2 compaction attempts.
 
 use crate::context::UserGoalUpdate;
@@ -13,7 +18,10 @@ use super::RemoteCompactionV2Output;
 use super::run_remote_compaction_request_v2;
 use crate::Prompt;
 use crate::client::ModelClientSession;
-use crate::compact::CompactionAnalyticsDetails;
+use crate::compact::CompactionImplementation;
+use crate::compact::CompactionPhase;
+use crate::compact::CompactionReason;
+use crate::compact::CompactionTrigger;
 use crate::compact_remote_history::trim_function_call_history_to_fit_context_window;
 use crate::context::world_state::WorldState;
 use crate::context_manager::ContextManager;
@@ -23,16 +31,11 @@ use crate::responses_metadata::CompactionTurnMetadata;
 use crate::session::CompactionPrefix;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
-use codex_analytics::CompactionImplementation;
-use codex_analytics::CompactionPhase;
-use codex_analytics::CompactionReason;
-use codex_analytics::CompactionTrigger;
 use codex_history::CodexHarnessMetadata;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::protocol::TokenUsage;
 use codex_rollout_trace::CompactionTraceContext;
 use codex_tools::ToolSpec;
 use tokio_util::sync::CancellationToken;
@@ -46,7 +49,6 @@ pub(super) struct RemoteCompactV2Attempt {
     pub(super) prompt_input_metadata: Vec<Option<CodexHarnessMetadata>>,
     pub(super) compaction_output: ResponseItem,
     pub(super) compaction_response_id: String,
-    pub(super) token_usage: Option<TokenUsage>,
     /// Keeps a session created for standalone compaction alive through lifecycle completion.
     pub(super) owned_client_session: Option<ModelClientSession>,
 }
@@ -78,7 +80,6 @@ pub(super) async fn run_remote_compact_v2_attempt(
     step_context: &Arc<StepContext>,
     compaction_trace: &CompactionTraceContext,
     compaction_metadata: CompactionTurnMetadata,
-    analytics_details: &mut CompactionAnalyticsDetails,
     input: RemoteCompactV2AttemptInput<'_>,
 ) -> CodexResult<RemoteCompactV2Attempt> {
     let turn_context = &step_context.turn;
@@ -107,28 +108,18 @@ pub(super) async fn run_remote_compact_v2_attempt(
             } else {
                 sess.get_prompt_base_instructions().await
             };
-            let (rewritten_outputs, estimated_deleted_tokens) =
-                trim_function_call_history_to_fit_context_window(
-                    &mut history,
-                    turn_context,
-                    turn_context.model_context_window(),
-                    &base_instructions,
-                );
+            let rewritten_outputs = trim_function_call_history_to_fit_context_window(
+                &mut history,
+                turn_context,
+                turn_context.model_context_window(),
+                &base_instructions,
+            );
             if rewritten_outputs > 0 {
                 info!(
                     turn_id = %turn_context.sub_id,
                     rewritten_outputs,
                     "rewrote history outputs before remote compaction v2"
                 );
-            }
-            if estimated_deleted_tokens > 0 {
-                let max_local_deleted_tokens = sess.estimated_tokens_since_last_usage().await;
-                analytics_details.active_context_tokens_before = analytics_details
-                    .active_context_tokens_before
-                    .map(|active_context_tokens_before| {
-                        active_context_tokens_before
-                            .saturating_sub(estimated_deleted_tokens.min(max_local_deleted_tokens))
-                    });
             }
             let trace_input_history = compaction_trace
                 .is_enabled()
@@ -224,7 +215,6 @@ pub(super) async fn run_remote_compact_v2_attempt(
     let RemoteCompactionV2Output {
         compaction_output,
         response_id,
-        token_usage,
     } = loop {
         Arc::make_mut(&mut prompt)
             .input
@@ -277,7 +267,6 @@ pub(super) async fn run_remote_compact_v2_attempt(
         prompt_input_metadata,
         compaction_output,
         compaction_response_id: response_id,
-        token_usage,
         owned_client_session,
     })
 }
@@ -363,7 +352,6 @@ pub(crate) async fn run_background_compaction(
         &step_context,
         &CompactionTraceContext::disabled(),
         metadata,
-        &mut CompactionAnalyticsDetails::default(),
         RemoteCompactV2AttemptInput::Background(prepared_input),
     )
     .await?;

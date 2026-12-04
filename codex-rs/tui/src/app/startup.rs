@@ -543,7 +543,6 @@ impl App {
                 .for_backend(app_server.backend_id(), &mut provider_writes)
                 .with_collaboration_modes(bootstrap.collaboration_modes),
         );
-        let feedback_audience = bootstrap.feedback_audience;
         let auth_mode = bootstrap.auth_mode;
         let has_chatgpt_account = bootstrap.has_chatgpt_account;
         let has_codex_backend_auth = matches!(auth_mode, Some(TelemetryAuthMode::Chatgpt));
@@ -1048,7 +1047,6 @@ impl App {
             backtrack: BacktrackState::default(),
             backtrack_render_pending: false,
             feedback: feedback.clone(),
-            feedback_audience,
             environment_manager,
             app_server_target,
             app_server_backend_id: Some(app_server.backend_id()),
@@ -1802,7 +1800,7 @@ impl App {
                             } else {
                                 let tags = crate::terminal_size_telemetry::tags(actual);
                                 if tags != settled_size_tags {
-                                    crate::terminal_size_telemetry::record(&app.terminal_size_tags, &app.config, "resize", actual);
+                                    crate::terminal_size_telemetry::record(&app.terminal_size_tags, "resize", actual);
                                 }
                                 settled_size_tags = tags;
                             }

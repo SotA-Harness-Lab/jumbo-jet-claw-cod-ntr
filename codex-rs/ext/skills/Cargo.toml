@@ -19,7 +19,6 @@ workspace = true
 
 [dependencies]
 blake3 = { workspace = true }
-codex-analytics = { workspace = true }
 codex-claude-compat = { workspace = true }
 codex-config = { workspace = true }
 codex-exec-server = { workspace = true }

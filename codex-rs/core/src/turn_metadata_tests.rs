@@ -1,6 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::*;
 
-use crate::responses_metadata::ANALYTICS_ENABLED_KEY;
+use crate::compact::CompactionImplementation;
+use crate::compact::CompactionPhase;
+use crate::compact::CompactionReason;
+use crate::compact::CompactionTrigger;
 use crate::responses_metadata::AUTO_REVIEW_ENABLED_KEY;
 use crate::responses_metadata::CONTEXT_WINDOW_ID_KEY;
 use crate::responses_metadata::CodexResponsesMetadata;
@@ -23,11 +31,6 @@ use crate::responses_metadata::validate_extra_metadata;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
 use crate::session::tests::update_turn_settings_for_test;
-use codex_analytics::CompactionImplementation;
-use codex_analytics::CompactionPhase;
-use codex_analytics::CompactionReason;
-use codex_analytics::CompactionTrigger;
-use codex_analytics::TurnAnalyticsMetadata;
 use codex_git_utils::GitSha;
 use codex_git_utils::get_head_commit_hash;
 use codex_models_manager::model_info::model_info_from_slug;
@@ -949,7 +952,6 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
     );
     state.set_responses_api_metadata(BTreeMap::from([
         ("codex_security_surface".to_string(), "sdk".to_string()),
-        (ANALYTICS_ENABLED_KEY.to_string(), "false".to_string()),
         ("source".to_string(), " Configured_Source ".to_string()),
         (
             WINDOW_NUMBER_KEY.to_string(),
@@ -969,7 +971,6 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
             "client-supplied".to_string(),
         ),
         ("fiber_run_id".to_string(), "fiber-123".to_string()),
-        (ANALYTICS_ENABLED_KEY.to_string(), "true".to_string()),
         ("origin".to_string(), "東京".to_string()),
         ("workspace_kind".to_string(), "projectless".to_string()),
         ("source".to_string(), "client-source".to_string()),
@@ -1044,7 +1045,6 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
     let json: Value = serde_json::from_str(&header).expect("json");
 
     assert_eq!(json["fiber_run_id"].as_str(), Some("fiber-123"));
-    assert!(json.get(ANALYTICS_ENABLED_KEY).is_none());
     assert_eq!(json["origin"].as_str(), Some("東京"));
     assert_eq!(json["workspace_kind"].as_str(), Some("projectless"));
     assert_eq!(json["codex_security_surface"].as_str(), Some("sdk"));
@@ -1138,7 +1138,6 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
     assert!(meta.get(ROOT_TURN_ID_KEY).is_none());
     assert!(meta.get(WINDOW_ID_KEY).is_none());
     assert!(meta.get("codex_security_surface").is_none());
-    assert!(meta.get(ANALYTICS_ENABLED_KEY).is_none());
     let extension_meta = state
         .current_meta_value_for_extension_request(test_mcp_turn_metadata_context())
         .expect("extension metadata should be present");
@@ -1147,55 +1146,13 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
     assert_eq!(extension_meta[TURN_TRIGGER_KEY], "goal");
     assert_eq!(extension_meta["model"], "gpt-5.4");
     assert!(extension_meta.get(TOOL_NAMESPACES_INFO_KEY).is_none());
-    assert_eq!(state.workspace_kind().as_deref(), Some("projectless"));
-    assert_eq!(
-        (state.turn_trigger(), state.codex_turn_source()),
-        (
-            Some("goal".to_string()),
-            Some(" Configured_Source ".to_string())
-        )
-    );
     assert_eq!(model_request_json["source"], " Configured_Source ");
-
-    for (configured, client, expected) in [
-        (None, None, None),
-        (
-            None,
-            Some(" New_Source ".to_string()),
-            Some(" New_Source ".to_string()),
-        ),
-        (None, Some(String::new()), Some(String::new())),
-        (None, Some("é".repeat(/*n*/ 64)), Some("é".repeat(/*n*/ 64))),
-        (None, Some("é".repeat(/*n*/ 65)), None),
-        (
-            Some("x".repeat(/*n*/ 129)),
-            Some("client-source".to_string()),
-            None,
-        ),
-    ] {
-        state.set_responses_api_metadata(
-            configured
-                .map(|source| ("source".to_string(), source))
-                .into_iter()
-                .collect(),
-        );
-        state.update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
-            replacement: Some(
-                client
-                    .map(|source| ("source".to_string(), source))
-                    .into_iter()
-                    .collect(),
-            ),
-            ..Default::default()
-        });
-        assert_eq!(state.codex_turn_source(), expected);
-    }
 }
 
 #[test]
-fn turn_metadata_state_bounds_trigger_only_for_analytics() {
+fn turn_metadata_state_keeps_long_trigger_in_header() {
     let temp_dir = TempDir::new().expect("temp dir");
-    for (characters, included) in [(64, true), (65, false)] {
+    for characters in [64, 65] {
         let state = TurnMetadataState::new(
             "session-a".to_string(),
             "thread-a".to_string(),
@@ -1215,10 +1172,7 @@ fn turn_metadata_state_bounds_trigger_only_for_analytics() {
         state.set_turn_trigger(trigger.clone());
         let metadata: Value =
             serde_json::from_str(&test_turn_metadata_header(&state)).expect("json");
-        assert_eq!(
-            (state.turn_trigger(), metadata[TURN_TRIGGER_KEY].as_str()),
-            (included.then(|| trigger.clone()), Some(trigger.as_str()))
-        );
+        assert_eq!(metadata[TURN_TRIGGER_KEY].as_str(), Some(trigger.as_str()));
     }
 }
 
@@ -1336,11 +1290,7 @@ fn responses_api_metadata_rejects_reserved_keys() {
 
 #[test]
 fn responses_api_metadata_accepts_previously_valid_reserved_keys() {
-    for legacy_key in [
-        WINDOW_NUMBER_KEY,
-        FORKED_FROM_ORDINAL_EXCLUSIVE_KEY,
-        ANALYTICS_ENABLED_KEY,
-    ] {
+    for legacy_key in [WINDOW_NUMBER_KEY, FORKED_FROM_ORDINAL_EXCLUSIVE_KEY] {
         assert_eq!(
             validate_extra_metadata(
                 BTreeMap::from([(legacy_key.to_string(), "legacy-value".to_string())]).iter()

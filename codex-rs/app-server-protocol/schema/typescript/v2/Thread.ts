@@ -81,7 +81,7 @@ originator: string | null, /**
  * Origin of the thread (CLI, VSCode, codex exec, codex app-server, etc.).
  */
 source: SessionSource, /**
- * Optional analytics source classification for this thread.
+ * Optional source classification for this thread.
  */
 threadSource: ThreadSource | null, /**
  * Optional random unique nickname assigned to an AgentControl-spawned sub-agent.

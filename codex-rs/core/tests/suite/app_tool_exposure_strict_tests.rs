@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 //! App omissions cannot bypass strict deferral; app access restrictions still apply.
 use super::*;
 use pretty_assertions::assert_eq;
@@ -67,7 +72,6 @@ enabled = false
                 .features
                 .enable(Feature::CodeModeOnlyStrictThirdPartyTools)
                 .expect("strict third-party tools");
-            config.analytics_enabled = Some(false);
         });
     let test = builder.build_with_auto_env(&server).await?;
     test.submit_turn("Look up my calendar.").await?;

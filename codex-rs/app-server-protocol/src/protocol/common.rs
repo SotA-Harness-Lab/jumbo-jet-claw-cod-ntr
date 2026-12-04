@@ -1481,12 +1481,6 @@ client_request_definitions! {
         response: v2::SendAddCreditsNudgeEmailResponse,
     },
 
-    FeedbackUpload => "feedback/upload" {
-        params: v2::FeedbackUploadParams,
-        serialization: None,
-        response: v2::FeedbackUploadResponse,
-    },
-
     FeedbackSave => "feedback/save" {
         params: v2::FeedbackSaveParams,
         serialization: None,

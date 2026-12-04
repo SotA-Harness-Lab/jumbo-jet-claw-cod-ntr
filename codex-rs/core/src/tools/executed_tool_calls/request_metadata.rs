@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+
 //! Attaches host observations to request metadata without changing tool execution.
 
 use super::*;
@@ -89,103 +94,6 @@ impl ExecutedToolCalls {
             }
         }
 
-        let has_truncated_bindings = state
-            .retained_calls
-            .values()
-            .any(|retained| !retained.truncated_call_index_by_id.is_empty())
-            || state.cells.values().any(|cell| {
-                cell.truncated_metadata_binding_valid
-                    && cell.pending_calls.values().any(|call| {
-                        matches!(
-                            call.arguments(),
-                            ExecutedToolCallArguments::Truncated { .. }
-                        ) && !call.has_tool_result_metadata()
-                    })
-            });
-        if has_truncated_bindings {
-            // A conflicting sibling output invalidates the new late backfill too.
-            // Check every known output before cloning any retained calls into this request.
-            let mut untrusted_cells = HashSet::new();
-            for (index, item) in items.iter().enumerate() {
-                let Some(call_id) = output_call_id(item) else {
-                    continue;
-                };
-                let key = (std::mem::discriminant(item), call_id.to_string());
-                let retained = state.retained_calls.get(&key);
-                let binding = retained
-                    .and_then(|retained| {
-                        Some((
-                            retained.runtime_cell_id.as_ref()?,
-                            retained.cell_id.as_deref()?,
-                            true,
-                        ))
-                    })
-                    .or_else(|| {
-                        let cell_id = state.output_cells.get(call_id)?;
-                        let origin = state.cells.get(cell_id)?.originating_call_id.as_deref()?;
-                        Some((cell_id, origin, false))
-                    });
-                let Some((cell_id, origin, previously_retained)) = binding else {
-                    continue;
-                };
-                let empty_inventory = item.executed_tool_call_metadata().is_none_or(|metadata| {
-                    metadata.executed_tool_calls.is_none() && metadata.cell_id.is_none()
-                });
-                let matches_input = match input_indices.get(call_id) {
-                    None => previously_retained,
-                    Some(input_index) => input_index.is_some_and(|input_index| {
-                        input_index < index
-                            && code_mode_input_matches_output(
-                                &items[input_index],
-                                item,
-                                origin,
-                                cell_id,
-                            )
-                    }),
-                };
-                let matches_retry = retained.is_none_or(|retained| {
-                    retry_cache
-                        .get(&key)
-                        .filter(|_| !retained.result_metadata_updated)
-                        .is_none_or(|cached| {
-                            cached.len() == retained.calls.len()
-                                && cached.iter().zip(&retained.calls).all(|(cached, current)| {
-                                    cached.name == current.name
-                                        && cached.arguments() == current.arguments()
-                                })
-                        })
-                });
-                if output_counts.get(call_id) != Some(&1)
-                    || !matches_input
-                    || !empty_inventory
-                    || !matches_retry
-                {
-                    untrusted_cells.insert(cell_id.clone());
-                }
-            }
-            for cell_id in &untrusted_cells {
-                if let Some(cell) = state.cells.get_mut(cell_id) {
-                    cell.truncated_metadata_binding_valid = false;
-                }
-            }
-            for retained in state.retained_calls.values_mut() {
-                if retained
-                    .runtime_cell_id
-                    .as_ref()
-                    .is_some_and(|id| untrusted_cells.contains(id))
-                {
-                    retained.clear_late_truncated_metadata();
-                }
-            }
-        }
-
-        // Updated records supersede older retry snapshots.
-        retry_cache.retain(|key, _| {
-            !state
-                .retained_calls
-                .get(key)
-                .is_some_and(|retained| retained.result_metadata_updated)
-        });
         let mut pending_outputs = retry_cache
             .keys()
             .chain(state.retained_calls.keys())
@@ -217,8 +125,6 @@ impl ExecutedToolCalls {
             } else {
                 let mut runtime_cell_id = None;
                 let mut calls = Vec::new();
-                let mut call_index_by_id = HashMap::new();
-                let mut truncated_call_index_by_id = HashMap::new();
                 if let Some(output_cell_id) = state.output_cells.remove(call_id)
                     && let Some(cell) = state.cells.get_mut(&output_cell_id)
                 {
@@ -245,39 +151,16 @@ impl ExecutedToolCalls {
                     let valid_output = output_counts.get(call_id) == Some(&1) && matches_input;
                     if !valid_output {
                         cell.completion = CellCompletion::Incomplete;
-                        cell.truncated_metadata_binding_valid = false;
                     }
                     let pending_calls = cell.pending_calls.len();
-                    for (call_id, call) in cell.pending_calls.drain(..) {
-                        if matches!(call.arguments(), ExecutedToolCallArguments::Raw(_)) {
-                            call_index_by_id.insert(call_id, calls.len());
-                        } else if cell.truncated_metadata_binding_valid
-                            && !call.has_tool_result_metadata()
-                        {
-                            truncated_call_index_by_id.insert(call_id, calls.len());
-                        }
-                        calls.push(call);
-                    }
+                    calls.extend(cell.pending_calls.drain(..).map(|(_, call)| call));
                     complete = cell.completion == CellCompletion::Complete
                         && (state.can_prove_wait_completion
                             || matches!(item, ResponseItem::CustomToolCallOutput { .. }));
-                    let has_retained_truncated_calls =
-                        state.retained_calls.values().any(|retained| {
-                            retained.runtime_cell_id.as_ref() == Some(&output_cell_id)
-                                && !retained.truncated_call_index_by_id.is_empty()
-                        });
-                    let keep_truncated_binding = cell.truncated_metadata_binding_valid
-                        && cell.observed_truncated_call
-                        && (!cell.dispatch_closed
-                            || !truncated_call_index_by_id.is_empty()
-                            || has_retained_truncated_calls);
                     if matches!(
                         cell.completion,
                         CellCompletion::Complete | CellCompletion::Incomplete
-                    ) && !keep_truncated_binding
-                    {
-                        // Retain the original binding while a live cell can dispatch or
-                        // a closed cell still has results eligible for late backfill.
+                    ) {
                         state.cells.remove(&output_cell_id);
                     }
                     state.pending_nested_calls =
@@ -297,10 +180,6 @@ impl ExecutedToolCalls {
                         complete,
                         cell_id: cell_id.clone(),
                         runtime_cell_id,
-                        call_index_by_id,
-                        truncated_call_index_by_id,
-                        late_truncated_indices: HashSet::new(),
-                        result_metadata_updated: false,
                     },
                 );
                 calls
@@ -369,7 +248,6 @@ impl ExecutedToolCalls {
         for cell_id in &invalid_cells {
             if let Some(cell) = state.cells.get_mut(cell_id) {
                 cell.completion = CellCompletion::Incomplete;
-                cell.truncated_metadata_binding_valid = false;
             }
         }
         if !invalid_cells.is_empty() {
@@ -380,8 +258,6 @@ impl ExecutedToolCalls {
                     .is_some_and(|cell_id| invalid_cells.contains(cell_id))
                 {
                     retained.complete = false;
-                    retained.call_index_by_id.clear();
-                    retained.clear_late_truncated_metadata();
                 }
             }
         }

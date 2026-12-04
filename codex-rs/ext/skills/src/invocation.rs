@@ -3,11 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: detect a skill read through the Read tool
 
-use codex_analytics::InvocationType;
-use codex_analytics::SkillInvocation;
-use codex_analytics::SkillInvocationLocation;
 use codex_exec_server::LOCAL_ENVIRONMENT_ID;
 use codex_extension_api::ExtensionData;
+use codex_protocol::protocol::SkillScope;
 use codex_skills::ImplicitSkillAccess;
 use codex_skills::SkillMetadata;
 use codex_skills::detect_implicit_skill_invocation_for_command;
@@ -23,23 +21,37 @@ use crate::catalog::SkillResourceId;
 use crate::catalog::SkillSourceKind;
 use crate::catalog::SkillSourceLocation;
 
+/// The skill that a command or a file read reaches.
+#[derive(Clone, Debug)]
+pub struct SkillInvocation {
+    pub skill_name: String,
+    pub location: SkillInvocationLocation,
+    /// The plugin that provides the route the access used.
+    pub plugin_id: Option<String>,
+}
+
+/// Where the invoked skill's main prompt lives.
+#[derive(Clone, Debug)]
+pub enum SkillInvocationLocation {
+    /// A skill loaded from the host; `path` is its `SKILL.md`.
+    Host { path: PathUri, scope: SkillScope },
+    /// A skill of the step's catalog; `id` is its main prompt resource.
+    Resource {
+        id: String,
+        scope: Option<SkillScope>,
+    },
+}
+
 impl SkillCatalogEntry {
     /// Uses merged identity and scope, with plugin attribution from the route actually used.
-    pub(crate) fn invocation(
-        &self,
-        source: &SkillSourceLocation,
-        invocation_type: InvocationType,
-    ) -> SkillInvocation {
+    pub(crate) fn invocation(&self, source: &SkillSourceLocation) -> SkillInvocation {
         SkillInvocation {
             skill_name: self.name.clone(),
             location: SkillInvocationLocation::Resource {
                 id: self.main_prompt.as_str().to_owned(),
-                skill_id: self.canonical_skill_id.clone(),
-                scope: self.analytics_scope,
+                scope: self.invocation_scope,
             },
             plugin_id: source.plugin_id.clone(),
-            remote_plugin_id: self.remote_plugin_id.clone(),
-            invocation_type,
         }
     }
 }
@@ -105,8 +117,6 @@ fn host_skill_invocation(skill: SkillMetadata) -> SkillInvocation {
             scope: skill.scope,
         },
         plugin_id: skill.plugin_id,
-        remote_plugin_id: skill.remote_plugin_id,
-        invocation_type: InvocationType::Implicit,
     }
 }
 
@@ -146,12 +156,12 @@ fn executor_skill_invocation(
             )
         }) {
             if entry.enabled && matches_route(&entry.authority, &entry.main_prompt) {
-                return Some(entry.invocation(&entry.primary_source(), InvocationType::Implicit));
+                return Some(entry.invocation(&entry.primary_source()));
             }
             if let Some(source) = entry.sources.iter().find(|source| {
                 source.enabled && matches_route(&source.authority, &source.main_prompt)
             }) {
-                return Some(entry.invocation(source, InvocationType::Implicit));
+                return Some(entry.invocation(source));
             }
         }
     }

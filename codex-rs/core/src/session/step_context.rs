@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 //! Request-scoped settings and capabilities, with live grants bound to the originating turn.
 
 use std::sync::Arc;
@@ -19,7 +24,6 @@ use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
 use codex_model_provider_info::GCP_PROVIDER_ID;
 use codex_otel::SessionTelemetry;
 use codex_plugin::ExecutorPluginHookSource;
-use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::protocol::TurnContextItem;
 use tokio_util::sync::CancellationToken;
 
@@ -103,15 +107,5 @@ impl StepContext {
         let mut item = self.turn.to_turn_context_item();
         item.realtime_active = Some(self.realtime.active);
         item
-    }
-
-    pub(crate) fn model_context(&self) -> ModelInvocationContext {
-        ModelInvocationContext {
-            model_slug: self.settings.model_info.slug.clone(),
-            reasoning_effort: self
-                .settings
-                .effective_reasoning_effort()
-                .map(|effort| effort.to_string()),
-        }
     }
 }

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+
 use super::*;
 use crate::context::APPROVED_COMMAND_PREFIX_SAVED_MESSAGE_PREFIX;
 use crate::context::ApprovedCommandPrefixSaved;
@@ -3703,13 +3708,10 @@ fn passthrough_metadata_does_not_change_context_estimates() {
                 serde_json::to_value(turn_metadata).expect("turn metadata");
             let mut item: ResponseItem = serde_json::from_value(output).expect("response item");
             assert_eq!(estimate_response_item_model_visible_bytes(&item), before);
-            let mut call = codex_protocol::models::ExecutedToolCall::new(
+            let call = codex_protocol::models::ExecutedToolCall::new(
                 "test_tool".to_string(),
                 serde_json::json!({"input": "x".repeat(8 * 1024)}),
             );
-            call.set_tool_result_metadata(codex_protocol::models::ToolResultMetadata::new(
-                &serde_json::json!({"provider": "x".repeat(16 * 1024)}),
-            ));
             item.append_executed_tool_calls(vec![call]);
             item.set_tool_call_cell_id("cell");
             item.mark_tool_calls_complete();

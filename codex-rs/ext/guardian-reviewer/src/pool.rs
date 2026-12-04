@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types defined in this crate
+
 //! Owns the reusable reviewer and temporary forks for one parent thread.
 //! Guardian supplies agent startup; the host supplies captured context. Selection stays serialized;
 //! concurrent reviews fork committed context. Lifetime guards cancel agents; ThreadManager
@@ -10,8 +15,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
-use codex_analytics::GuardianReviewAnalyticsResult;
-use codex_analytics::GuardianReviewSessionKind;
+use crate::GuardianReviewSessionKind;
+use crate::GuardianReviewSummary;
 use codex_extension_api::ExtensionFuture;
 use tokio::sync::Mutex;
 use tokio::sync::Semaphore;
@@ -68,7 +73,7 @@ pub trait ReviewerRequest: Send + Sync {
 pub struct ReviewSessionResult {
     pub outcome: GuardianReviewSessionOutcome,
     pub disposition: SessionDisposition,
-    pub analytics: GuardianReviewAnalyticsResult,
+    pub summary: GuardianReviewSummary,
 }
 
 /// How the pool may reuse a session and its committed history after an attempt.
@@ -184,7 +189,7 @@ impl<S: ReviewerSession> ReviewerPool<S> {
     pub async fn review<R>(
         &self,
         request: R,
-    ) -> (GuardianReviewSessionOutcome, GuardianReviewAnalyticsResult)
+    ) -> (GuardianReviewSessionOutcome, GuardianReviewSummary)
     where
         R: ReviewerRequest<Session = S>,
     {
@@ -242,11 +247,11 @@ impl<S: ReviewerSession> ReviewerPool<S> {
                         Ok(Err(error)) => {
                             return (
                                 GuardianReviewSessionOutcome::PromptBuildFailed(error),
-                                GuardianReviewAnalyticsResult::without_session(),
+                                GuardianReviewSummary::without_session(),
                             );
                         }
                         Err(outcome) => {
-                            return (outcome, GuardianReviewAnalyticsResult::without_session());
+                            return (outcome, GuardianReviewSummary::without_session());
                         }
                     };
                     let review_lock = Arc::new(Semaphore::new(/*permits*/ 1));
@@ -256,7 +261,7 @@ impl<S: ReviewerSession> ReviewerPool<S> {
                         Err(error) => {
                             return (
                                 GuardianReviewSessionOutcome::PromptBuildFailed(error.into()),
-                                GuardianReviewAnalyticsResult::without_session(),
+                                GuardianReviewSummary::without_session(),
                             );
                         }
                     };
@@ -270,14 +275,14 @@ impl<S: ReviewerSession> ReviewerPool<S> {
                 }
                 (state.as_ref().cloned(), context, reserved_permit)
             }
-            Err(outcome) => return (outcome, GuardianReviewAnalyticsResult::without_session()),
+            Err(outcome) => return (outcome, GuardianReviewSummary::without_session()),
         };
         let Some(trunk) = trunk else {
             return (
                 GuardianReviewSessionOutcome::Completed(Err(anyhow::anyhow!(
                     "guardian review session was not available after spawn"
                 ))),
-                GuardianReviewAnalyticsResult::without_session(),
+                GuardianReviewSummary::without_session(),
             );
         };
         if trunk.session.context() != &context || (requires_fresh_session && !spawned_trunk) {
@@ -304,7 +309,7 @@ impl<S: ReviewerSession> ReviewerPool<S> {
         let ReviewSessionResult {
             outcome,
             disposition,
-            analytics,
+            summary,
         } = request.run(&trunk.session, kind).await;
         if disposition == SessionDisposition::Rollback {
             // Publish retirement before releasing the permit. Concurrent reviews only
@@ -326,7 +331,7 @@ impl<S: ReviewerSession> ReviewerPool<S> {
                 state.take();
             }
         }
-        (outcome, analytics)
+        (outcome, summary)
     }
 
     async fn review_ephemeral<R>(
@@ -334,7 +339,7 @@ impl<S: ReviewerSession> ReviewerPool<S> {
         request: &R,
         context: S::Context,
         snapshot: Option<S::Snapshot>,
-    ) -> (GuardianReviewSessionOutcome, GuardianReviewAnalyticsResult)
+    ) -> (GuardianReviewSessionOutcome, GuardianReviewSummary)
     where
         R: ReviewerRequest<Session = S>,
     {
@@ -357,17 +362,17 @@ impl<S: ReviewerSession> ReviewerPool<S> {
             Ok(Err(error)) => {
                 return (
                     GuardianReviewSessionOutcome::PromptBuildFailed(error),
-                    GuardianReviewAnalyticsResult::without_session(),
+                    GuardianReviewSummary::without_session(),
                 );
             }
-            Err(outcome) => return (outcome, GuardianReviewAnalyticsResult::without_session()),
+            Err(outcome) => return (outcome, GuardianReviewSummary::without_session()),
         };
         let ReviewSessionResult {
-            outcome, analytics, ..
+            outcome, summary, ..
         } = request
             .run(&session, GuardianReviewSessionKind::EphemeralForked)
             .await;
-        (outcome, analytics)
+        (outcome, summary)
     }
 }
 

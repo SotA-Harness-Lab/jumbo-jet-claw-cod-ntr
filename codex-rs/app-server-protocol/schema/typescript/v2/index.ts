@@ -25,7 +25,6 @@ export type { AgentMessageDeltaNotification } from "./AgentMessageDeltaNotificat
 export type { AgentMessageDisplay } from "./AgentMessageDisplay";
 export type { AgentMessageModeration } from "./AgentMessageModeration";
 export type { AllowDenyRequirement } from "./AllowDenyRequirement";
-export type { AnalyticsConfig } from "./AnalyticsConfig";
 export type { AnswerAnnotation } from "./AnswerAnnotation";
 export type { AnswerReplacement } from "./AnswerReplacement";
 export type { AppBranding } from "./AppBranding";
@@ -179,8 +178,6 @@ export type { ExternalAgentImportedConnectorSource } from "./ExternalAgentImport
 export type { FeedbackRequirements } from "./FeedbackRequirements";
 export type { FeedbackSaveParams } from "./FeedbackSaveParams";
 export type { FeedbackSaveResponse } from "./FeedbackSaveResponse";
-export type { FeedbackUploadParams } from "./FeedbackUploadParams";
-export type { FeedbackUploadResponse } from "./FeedbackUploadResponse";
 export type { FileChangeApprovalDecision } from "./FileChangeApprovalDecision";
 export type { FileChangeOutputDeltaNotification } from "./FileChangeOutputDeltaNotification";
 export type { FileChangePatchUpdatedNotification } from "./FileChangePatchUpdatedNotification";

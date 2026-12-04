@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 use super::*;
 use codex_app_server_protocol::ThreadItem;
 use pretty_assertions::assert_eq;
@@ -287,8 +292,6 @@ async fn adjacent_exploration_groups_across_reasoning_live_and_replayed() {
         ] {
             let command = vec!["bash".to_string(), "-lc".to_string(), script.to_string()];
             let mut item = AppServerThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: id.to_string(),
                 command: codex_shell_command::parse_command::shlex_join(&command),
                 cwd: chat.config.cwd.clone().into(),
@@ -382,8 +385,6 @@ async fn replayed_commands_preserve_individual_output_and_failure_status() {
     let cwd = chat.config.cwd.clone();
     let replayed_command = |id: &str, output: &str, source: ExecCommandSource| {
         AppServerThreadItemPayload::CommandExecution {
-            model_context: None,
-            sandbox_type: None,
             id: id.to_string(),
             command: format!("printf {output}"),
             cwd: cwd.clone().into(),
@@ -585,8 +586,6 @@ async fn exec_end_without_begin_uses_event_command() {
     handle_exec_end(
         &mut chat,
         AppServerThreadItemPayload::CommandExecution {
-            model_context: None,
-            sandbox_type: None,
             id: "call-orphan".to_string(),
             command: codex_shell_command::parse_command::shlex_join(&command),
             cwd: cwd.into(),

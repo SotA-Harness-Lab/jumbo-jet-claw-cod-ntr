@@ -12,18 +12,6 @@
       ],
       "type": "string"
     },
-    "AnalyticsConfig": {
-      "additionalProperties": true,
-      "properties": {
-        "enabled": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
     "AppConfig": {
       "properties": {
         "approvals_reviewer": {
@@ -470,16 +458,6 @@
     "Config": {
       "additionalProperties": true,
       "properties": {
-        "analytics": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/AnalyticsConfig"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "approval_policy": {
           "anyOf": [
             {

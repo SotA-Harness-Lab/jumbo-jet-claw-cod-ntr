@@ -760,7 +760,6 @@ fn external_agent_config_import_params_accept_legacy_plugin_details() {
                     ..Default::default()
                 }),
             }],
-            source: None,
             provider_id: None,
             migration_source: None,
         }
@@ -2153,7 +2152,6 @@ fn config_granular_approval_policy_is_marked_experimental() {
         model_reasoning_summary: None,
         model_verbosity: None,
         service_tier: None,
-        analytics: None,
         apps: None,
         browser_use: None,
         computer_use: None,
@@ -2189,7 +2187,6 @@ fn config_approvals_reviewer_is_marked_experimental() {
         model_reasoning_summary: None,
         model_verbosity: None,
         service_tier: None,
-        analytics: None,
         apps: None,
         browser_use: None,
         computer_use: None,
@@ -3468,8 +3465,6 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
     );
 
     let command_item = TurnItem::CommandExecution(CommandExecutionItem {
-        model_context: None,
-        sandbox_type: None,
         id: "exec-1".to_string(),
         plugin_id: Some("sample@openai-curated".to_string()),
         script_path: Some("scripts/run.py".to_string()),
@@ -3499,8 +3494,6 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
     assert_eq!(
         ThreadItemPayload::from(command_item),
         ThreadItemPayload::CommandExecution {
-            model_context: None,
-            sandbox_type: None,
             id: "exec-1".to_string(),
             plugin_id: Some("sample@openai-curated".to_string()),
             script_path: Some("scripts/run.py".to_string()),

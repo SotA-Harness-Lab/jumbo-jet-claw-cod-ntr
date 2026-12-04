@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
 
-//! Collects a feedback note with audience-specific disclosure and independent log consent.
-//! The editor and submission controls remain visible when the disclosure must scroll.
-//! Ctrl+S saves on local connections. Enter sends when uploads are enabled and the paste burst has ended.
+//! Collects a feedback note that is saved with the report in a local ZIP file.
+//! The editor and save controls remain visible when the disclosure must scroll.
+//! Enter saves once the paste burst has ended.
 
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -25,40 +25,31 @@ use std::time::Instant;
 
 use crate::app_event::AppEvent;
 use crate::app_event::FeedbackCategory;
-use crate::app_event::FeedbackDestination;
 use crate::app_event_sender::AppEventSender;
 use crate::key_hint;
 use crate::key_hint::has_ctrl_or_alt;
 use crate::render::renderable::Renderable;
-use crate::terminal_hyperlinks::mark_underlined_hyperlink;
 use crate::wrapping::RtOptions;
 use crate::wrapping::word_wrap_lines;
 
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
-use super::feedback_view::FeedbackAudience;
 use super::paste_burst::PasteBurst;
 use super::textarea::TextArea;
 use super::textarea::TextAreaState;
-
-const SAVE_LOCALLY: key_hint::KeyBinding = key_hint::ctrl(KeyCode::Char('s'));
-const FEEDBACK_POLICY_URL: &str = "https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance";
-const EMPLOYEE_FEEDBACK_FAQ_URL: &str = "https://go/codex-employee-feedback-faq";
 
 enum IntroContent {
     Full,
     DisclosureOnly,
 }
 
-/// Minimal input overlay to collect an optional feedback note, then submit it
+/// Minimal input overlay to collect an optional feedback note, then save it
 /// through the app-server-managed feedback flow.
 pub(crate) struct FeedbackNoteView {
     category: FeedbackCategory,
     turn_id: Option<String>,
     app_event_tx: AppEventSender,
     include_logs: bool,
-    upload_audience: Option<FeedbackAudience>,
-    can_save: bool,
 
     // UI state
     textarea: TextArea,
@@ -75,16 +66,12 @@ impl FeedbackNoteView {
         turn_id: Option<String>,
         app_event_tx: AppEventSender,
         include_logs: bool,
-        upload_audience: Option<FeedbackAudience>,
-        can_save: bool,
     ) -> Self {
         Self {
             category,
             turn_id,
             app_event_tx,
             include_logs,
-            upload_audience,
-            can_save,
             textarea: TextArea::new(),
             textarea_state: RefCell::new(TextAreaState::default()),
             paste_burst: PasteBurst::default(),
@@ -94,7 +81,7 @@ impl FeedbackNoteView {
         }
     }
 
-    fn submit(&mut self, destination: FeedbackDestination) {
+    fn submit(&mut self) {
         let note = self.textarea.text().trim().to_string();
         let reason = if note.is_empty() { None } else { Some(note) };
         self.app_event_tx.send(AppEvent::SubmitFeedback {
@@ -102,18 +89,12 @@ impl FeedbackNoteView {
             reason,
             turn_id: self.turn_id.clone(),
             include_logs: self.include_logs,
-            destination,
         });
         self.complete = true;
     }
 
     fn handle_key_event_at(&mut self, key_event: KeyEvent, now: Instant) {
         match key_event {
-            key if SAVE_LOCALLY.is_press(key) => {
-                if self.can_save {
-                    self.submit(FeedbackDestination::LocalZip);
-                }
-            }
             KeyEvent {
                 code: KeyCode::PageUp,
                 ..
@@ -149,8 +130,8 @@ impl FeedbackNoteView {
                     self.textarea.insert_str("\n");
                 } else if modifiers != KeyModifiers::NONE {
                     self.textarea.input(key_event);
-                } else if self.upload_audience.is_some() {
-                    self.submit(FeedbackDestination::OpenAi);
+                } else {
+                    self.submit();
                 }
             }
             KeyEvent {
@@ -238,7 +219,7 @@ impl Renderable for FeedbackNoteView {
 
         buf.set_style(area, crate::style::user_message_style());
 
-        // Four rows leave room for one intro line; show the disclosure before submission.
+        // Four rows leave room for one intro line; show the disclosure before saving.
         let intro_content = if area.height == 4 {
             IntroContent::DisclosureOnly
         } else {
@@ -276,14 +257,6 @@ impl Renderable for FeedbackNoteView {
                 buf,
             );
         }
-        if let Some(audience) = self.upload_audience {
-            let url = match audience {
-                FeedbackAudience::OpenAiEmployee => EMPLOYEE_FEEDBACK_FAQ_URL,
-                FeedbackAudience::External => FEEDBACK_POLICY_URL,
-            };
-            mark_underlined_hyperlink(buf, intro_area, url);
-        }
-
         // Input line
         if input_area.width >= 2 {
             for row in 0..input_area.height {
@@ -348,26 +321,21 @@ impl Renderable for FeedbackNoteView {
 
         let hint_y = hint_blank_y.saturating_add(hint_spacing);
         if hint_y < area.y.saturating_add(area.height) {
-            let action_line = |save: &str, send: &str| {
-                let mut actions = Vec::new();
-                if self.can_save {
-                    actions.push((SAVE_LOCALLY.display_label(), save.to_owned()));
-                }
-                if self.upload_audience.is_some() {
-                    actions.push((
+            let action_line = |save: &str| {
+                super::footer::footer_hint_items_line(&[
+                    (
                         key_hint::plain(KeyCode::Enter).display_label(),
-                        send.to_owned(),
-                    ));
-                }
-                actions.push((
-                    key_hint::plain(KeyCode::Esc).display_label(),
-                    tr!("cancel").into(),
-                ));
-                super::footer::footer_hint_items_line(&actions)
+                        save.to_owned(),
+                    ),
+                    (
+                        key_hint::plain(KeyCode::Esc).display_label(),
+                        tr!("cancel").into(),
+                    ),
+                ])
             };
-            let mut hints = action_line(tr!("save ZIP"), tr!("send to OpenAI"));
+            let mut hints = action_line(tr!("save ZIP"));
             if hints.width() > usize::from(area.width) {
-                hints = action_line(tr!("save"), tr!("send"));
+                hints = action_line(tr!("save"));
             }
             Paragraph::new(hints).render(
                 Rect {
@@ -384,7 +352,7 @@ impl Renderable for FeedbackNoteView {
 
 impl FeedbackNoteView {
     fn input_area(&self, area: Rect) -> Rect {
-        // Reserve the editor and submit/cancel hints before allocating disclosure rows.
+        // Reserve the editor and save/cancel hints before allocating disclosure rows.
         let footer_height = if area.height > 4 { 2 } else { 1 };
         let input_height = self
             .input_height(area.width)
@@ -407,42 +375,15 @@ impl FeedbackNoteView {
 
     fn intro_lines(&self, width: u16, content: IntroContent) -> Vec<Line<'static>> {
         let (title, _) = feedback_title_and_placeholder(self.category);
-        let mut lines = match content {
+        let mut lines: Vec<Line<'static>> = match content {
             IntroContent::Full => vec![title.bold().into(), "".into()],
             IntroContent::DisclosureOnly => Vec::new(),
         };
-        match self.upload_audience {
-            None => lines.push(tr!("Feedback uploads are disabled.").dim().into()),
-            Some(FeedbackAudience::OpenAiEmployee) => {
-                lines.push(
-                    tr!("Feedback sent to OpenAI may be used to improve our models and products")
-                        .bold()
-                        .into(),
-                );
-                lines.push(Line::from(vec![
-                    tr!("By submitting feedback, you agree that OpenAI can use your feedback for safety purposes and internal model training, as explained in more detail ").dim(),
-                    tr!("here")
-                        .fg(crate::style::accent_color())
-                        .underlined(),
-                    tr!(". Please avoid sharing tented information under NDA, or privileged, HR-related, or sensitive personal information.").dim(),
-                ]));
-            }
-            Some(FeedbackAudience::External) => lines.push(Line::from(vec![
-                tr!("Feedback sent to OpenAI can be used to improve ChatGPT. ").dim(),
-                tr!("Learn more")
-                    .fg(crate::style::accent_color())
-                    .underlined(),
-                ".".dim(),
-            ])),
-        }
-        if self.can_save {
-            let disclosure = if self.upload_audience.is_some() {
-                tr!("You can also save feedback to a ZIP file, which is not sent to OpenAI.")
-            } else {
-                tr!("You can save feedback to a ZIP file, which is not sent to OpenAI.")
-            };
-            lines.push(disclosure.dim().into());
-        }
+        lines.push(
+            tr!("The report is saved to a ZIP file on this computer.")
+                .dim()
+                .into(),
+        );
         word_wrap_lines(
             lines,
             RtOptions::new(usize::from(width.max(1)))
@@ -459,25 +400,25 @@ fn gutter() -> Span<'static> {
 fn feedback_title_and_placeholder(category: FeedbackCategory) -> (String, String) {
     match category {
         FeedbackCategory::BadResult => (
-            tr!("Tell us more (bad result)").to_string(),
-            tr!("(optional) Write a short description to help us further").to_string(),
+            tr!("Add a note (bad result)").to_string(),
+            tr!("(optional) Write a short description to keep with the report").to_string(),
         ),
         FeedbackCategory::GoodResult => (
-            tr!("Tell us more (good result)").to_string(),
-            tr!("(optional) Write a short description to help us further").to_string(),
+            tr!("Add a note (good result)").to_string(),
+            tr!("(optional) Write a short description to keep with the report").to_string(),
         ),
         FeedbackCategory::Bug => (
-            tr!("Tell us more (bug)").to_string(),
-            tr!("(optional) Write a short description to help us further").to_string(),
+            tr!("Add a note (bug)").to_string(),
+            tr!("(optional) Write a short description to keep with the report").to_string(),
         ),
         FeedbackCategory::SafetyCheck => (
-            tr!("Tell us more (safety check)").to_string(),
-            tr!("(optional) Share what was refused and why it should have been allowed")
+            tr!("Add a note (safety check)").to_string(),
+            tr!("(optional) Describe what was refused and why it should have been allowed")
                 .to_string(),
         ),
         FeedbackCategory::Other => (
-            tr!("Tell us more (other)").to_string(),
-            tr!("(optional) Write a short description to help us further").to_string(),
+            tr!("Add a note (other)").to_string(),
+            tr!("(optional) Write a short description to keep with the report").to_string(),
         ),
     }
 }

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
 use crate::auth::SharedAuthProvider;
 use crate::endpoint::session::EndpointSession;
 use crate::error::ApiError;
@@ -7,43 +12,14 @@ use crate::images::ImageResponse;
 use crate::provider::Provider;
 use codex_client::HttpTransport;
 use codex_client::RequestTelemetry;
-use codex_client::TransportError;
 use http::HeaderMap;
 use http::Method;
 use serde::Serialize;
 use serde_json::to_value;
 use std::sync::Arc;
 
-const X_CODEX_IMAGEGEN_REQUEST_ID_HEADER: &str = "x-codex-imagegen-request-id";
-
 pub struct ImagesClient<T: HttpTransport> {
     session: EndpointSession<T>,
-}
-
-/// Image request failure with the nested ImageGen request ID, when available.
-#[derive(Debug)]
-pub struct ImageRequestError {
-    error: ApiError,
-    imagegen_request_id: Option<String>,
-}
-
-impl ImageRequestError {
-    fn from_api_error(error: ApiError) -> Self {
-        let imagegen_request_id = match &error {
-            ApiError::Transport(TransportError::Http { headers, .. }) => {
-                headers.as_ref().and_then(imagegen_request_id_from_headers)
-            }
-            _ => None,
-        };
-        Self {
-            error,
-            imagegen_request_id,
-        }
-    }
-
-    pub fn into_parts(self) -> (ApiError, Option<String>) {
-        (self.error, self.imagegen_request_id)
-    }
 }
 
 impl<T: HttpTransport> ImagesClient<T> {
@@ -63,7 +39,7 @@ impl<T: HttpTransport> ImagesClient<T> {
         &self,
         request: &ImageGenerationRequest,
         extra_headers: HeaderMap,
-    ) -> Result<(ImageResponse, Option<String>), ImageRequestError> {
+    ) -> Result<ImageResponse, ApiError> {
         self.post_image_request(
             "images/generations",
             request,
@@ -77,7 +53,7 @@ impl<T: HttpTransport> ImagesClient<T> {
         &self,
         request: &ImageEditRequest,
         extra_headers: HeaderMap,
-    ) -> Result<(ImageResponse, Option<String>), ImageRequestError> {
+    ) -> Result<ImageResponse, ApiError> {
         self.post_image_request("images/edits", request, extra_headers, "image edit")
             .await
     }
@@ -88,31 +64,16 @@ impl<T: HttpTransport> ImagesClient<T> {
         request: &R,
         extra_headers: HeaderMap,
         operation: &str,
-    ) -> Result<(ImageResponse, Option<String>), ImageRequestError> {
-        let body = to_value(request).map_err(|e| ImageRequestError {
-            error: ApiError::Stream(format!("failed to encode {operation} request: {e}")),
-            imagegen_request_id: None,
-        })?;
+    ) -> Result<ImageResponse, ApiError> {
+        let body = to_value(request)
+            .map_err(|e| ApiError::Stream(format!("failed to encode {operation} request: {e}")))?;
         let resp = self
             .session
             .execute(Method::POST, path, extra_headers, Some(body))
-            .await
-            .map_err(ImageRequestError::from_api_error)?;
-        let imagegen_request_id = imagegen_request_id_from_headers(&resp.headers);
-        let response = serde_json::from_slice(&resp.body).map_err(|e| ImageRequestError {
-            error: ApiError::Stream(format!("failed to decode {operation} response: {e}")),
-            imagegen_request_id: imagegen_request_id.clone(),
-        })?;
-        Ok((response, imagegen_request_id))
+            .await?;
+        serde_json::from_slice(&resp.body)
+            .map_err(|e| ApiError::Stream(format!("failed to decode {operation} response: {e}")))
     }
-}
-
-fn imagegen_request_id_from_headers(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get(X_CODEX_IMAGEGEN_REQUEST_ID_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .filter(|request_id| !request_id.is_empty())
-        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -148,19 +109,13 @@ mod tests {
     struct CapturingTransport {
         last_request: Arc<Mutex<Option<Request>>>,
         response_body: Arc<Vec<u8>>,
-        response_headers: HeaderMap,
     }
 
     impl CapturingTransport {
         fn new(response_body: Vec<u8>) -> Self {
-            Self::with_response_headers(response_body, HeaderMap::new())
-        }
-
-        fn with_response_headers(response_body: Vec<u8>, response_headers: HeaderMap) -> Self {
             Self {
                 last_request: Arc::new(Mutex::new(None)),
                 response_body: Arc::new(response_body),
-                response_headers,
             }
         }
     }
@@ -170,7 +125,7 @@ mod tests {
             *self.last_request.lock().expect("lock request store") = Some(req);
             Ok(Response {
                 status: StatusCode::OK,
-                headers: self.response_headers.clone(),
+                headers: HeaderMap::new(),
                 body: self.response_body.as_ref().clone().into(),
             })
         }
@@ -246,20 +201,10 @@ mod tests {
 
     #[tokio::test]
     async fn generate_posts_typed_request_and_parses_image_response() {
-        let mut response_headers = HeaderMap::new();
-        response_headers.insert(
-            X_CODEX_IMAGEGEN_REQUEST_ID_HEADER,
-            http::HeaderValue::from_static("req-imagegen-123"),
-        );
-        response_headers.insert(
-            "x-request-id",
-            http::HeaderValue::from_static("req-outer-456"),
-        );
-        let transport =
-            CapturingTransport::with_response_headers(response_body(), response_headers);
+        let transport = CapturingTransport::new(response_body());
         let client = ImagesClient::new(transport.clone(), provider(), Arc::new(DummyAuth));
 
-        let (response, imagegen_request_id) = client
+        let response = client
             .generate(
                 &ImageGenerationRequest {
                     output: None,
@@ -276,7 +221,6 @@ mod tests {
             .expect("image generation request should succeed");
 
         assert_eq!(response, expected_response());
-        assert_eq!(imagegen_request_id.as_deref(), Some("req-imagegen-123"));
 
         let request = captured_request(&transport);
         assert_eq!(
@@ -309,7 +253,7 @@ mod tests {
         let transport = CapturingTransport::new(body);
         let client = ImagesClient::new(transport, provider(), Arc::new(DummyAuth));
 
-        let (response, _) = client
+        let response = client
             .generate(
                 &ImageGenerationRequest {
                     output: None,
@@ -340,7 +284,7 @@ mod tests {
         let transport = CapturingTransport::new(response_body());
         let client = ImagesClient::new(transport.clone(), provider(), Arc::new(DummyAuth));
 
-        let (response, imagegen_request_id) = client
+        let response = client
             .edit(
                 &ImageEditRequest {
                     output: None,
@@ -365,7 +309,6 @@ mod tests {
             .expect("image edit request should succeed");
 
         assert_eq!(response, expected_response());
-        assert_eq!(imagegen_request_id, None);
 
         let request = captured_request(&transport);
         assert_eq!(request.url, "https://example.com/api/codex/images/edits");
@@ -404,7 +347,6 @@ mod tests {
             )
             .await
             .expect_err("image response without data should fail");
-        let (error, _) = error.into_parts();
 
         let ApiError::Stream(message) = error else {
             panic!("expected image response decode error");

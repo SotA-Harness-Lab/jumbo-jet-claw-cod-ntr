@@ -138,7 +138,6 @@ impl ReviewHost for super::super::runtime::ReviewRuntime {
             Err(decision) => return Err(decision),
         };
         context.capture_project_instructions(&session).await;
-        let model_context = context.model_context();
         let turn = Arc::clone(context.turn());
         let GuardianReviewOptions {
             plugin_attribution_override,
@@ -181,7 +180,6 @@ impl ReviewHost for super::super::runtime::ReviewRuntime {
             .unzip();
         let report =
             codex_guardian_reviewer::ReviewReport::new(codex_guardian_reviewer::ReviewMetadata {
-                thread_id: session.thread_id.to_string(),
                 turn_id: assessment_turn_id,
                 review_id: review_id.to_owned(),
                 target_item_id,
@@ -191,8 +189,6 @@ impl ReviewHost for super::super::runtime::ReviewRuntime {
                 reviewed_action: guardian_reviewed_action(&request),
                 action: guardian_assessment_action(&request),
                 review_reason,
-                model_context,
-                timeout: turn.config.guardian_review_timeout,
             });
         let root_history = session
             .services
@@ -218,13 +214,13 @@ impl ReviewHost for super::super::runtime::ReviewRuntime {
         cancellation: &CancellationToken,
     ) -> (
         GuardianReviewOutcome,
-        GuardianReviewAnalyticsResult,
+        GuardianReviewSummary,
         Option<ApprovalEvidence>,
     ) {
         if self.history_reset.is_cancelled() || cancellation.is_cancelled() {
             return (
                 GuardianReviewOutcome::Error(GuardianReviewError::Cancelled),
-                GuardianReviewAnalyticsResult::without_session(),
+                GuardianReviewSummary::without_session(),
                 None,
             );
         }
@@ -243,7 +239,7 @@ impl ReviewHost for super::super::runtime::ReviewRuntime {
         {
             return (
                 GuardianReviewOutcome::Error(GuardianReviewError::Cancelled),
-                GuardianReviewAnalyticsResult::without_session(),
+                GuardianReviewSummary::without_session(),
                 None,
             );
         }
@@ -269,7 +265,7 @@ impl ReviewHost for super::super::runtime::ReviewRuntime {
                 root_versions,
             });
         drop(history);
-        let (outcome, analytics) = run_guardian_review_session_before_deadline(
+        let (outcome, summary) = run_guardian_review_session_before_deadline(
             Arc::clone(&self.session),
             prepared.context.clone(),
             prepared.request.clone(),
@@ -294,7 +290,7 @@ impl ReviewHost for super::super::runtime::ReviewRuntime {
             GuardianReviewOutcome::Completed(_) => review_evidence,
             GuardianReviewOutcome::CachedApproval | GuardianReviewOutcome::Error(_) => None,
         };
-        (outcome, analytics, review_evidence)
+        (outcome, summary, review_evidence)
     }
 
     async fn cached_approval_is_current(&self, prepared: &PreparedApproval) -> bool {

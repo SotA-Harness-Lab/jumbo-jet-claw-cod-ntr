@@ -6,16 +6,14 @@
 //! Exercises async approval and authorization at the host boundary while cleanup is gated.
 
 use super::*;
+use crate::GuardianApprovalRequestSource;
+use crate::GuardianReviewedAction;
 use crate::ReviewMetadata;
-use codex_analytics::AnalyticsEventsClient;
-use codex_analytics::GuardianApprovalRequestSource;
-use codex_analytics::GuardianReviewedAction;
 use codex_extension_api::ExtensionData;
 use codex_otel::SessionTelemetry;
 use codex_protocol::ThreadId;
 use codex_protocol::approvals::GuardianAssessmentAction;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::openai_models::GuardianScope;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::SessionSource;
@@ -61,24 +59,18 @@ impl ReviewHost for GatedHost {
         Ok((
             (),
             ReviewReport::new(ReviewMetadata {
-                thread_id: "thread".into(),
                 turn_id: "turn".into(),
                 review_id: approval_id.into(),
                 target_item_id: Some("call".into()),
                 plugin_id: None,
                 script_path: None,
                 approval_request_source: GuardianApprovalRequestSource::MainTurn,
-                reviewed_action: GuardianReviewedAction::RequestPermissions {},
+                reviewed_action: GuardianReviewedAction::RequestPermissions,
                 action: Some(GuardianAssessmentAction::RequestPermissions {
                     reason: None,
                     permissions: Default::default(),
                 }),
                 review_reason: reason,
-                timeout: Some(crate::REVIEW_TIMEOUT),
-                model_context: ModelInvocationContext {
-                    model_slug: "test".into(),
-                    reasoning_effort: None,
-                },
             }),
         ))
     }
@@ -87,11 +79,7 @@ impl ReviewHost for GatedHost {
         _: &(),
         _: ReviewDeadline,
         cancellation: &CancellationToken,
-    ) -> (
-        GuardianReviewOutcome,
-        GuardianReviewAnalyticsResult,
-        Option<()>,
-    ) {
+    ) -> (GuardianReviewOutcome, GuardianReviewSummary, Option<()>) {
         self.started.notify_one();
         cancellation.cancelled().await;
         self.cleaning.notify_one();
@@ -102,7 +90,7 @@ impl ReviewHost for GatedHost {
             GuardianReviewOutcome::Completed(
                 crate::parse_guardian_assessment(r#"{"outcome":"deny"}"#).unwrap(),
             ),
-            GuardianReviewAnalyticsResult::without_session(),
+            GuardianReviewSummary::without_session(),
             Some(()),
         )
     }
@@ -165,7 +153,6 @@ async fn async_approval_revalidates_without_waiting_for_tracked_cleanup(state: A
         "test".into(),
         SessionSource::Exec,
     );
-    let analytics = AnalyticsEventsClient::disabled();
     let action = json!({});
     let request = ReviewRequest {
         serving_assessment: None,
@@ -191,7 +178,6 @@ async fn async_approval_revalidates_without_waiting_for_tracked_cleanup(state: A
         model: &model,
         telemetry: &telemetry,
         log_assessments: false,
-        analytics: &analytics,
         metrics: None,
     };
     let decision = request.review(
@@ -258,24 +244,18 @@ impl ReviewHost for DenyingHost {
         Ok((
             (),
             ReviewReport::new(ReviewMetadata {
-                thread_id: "thread".into(),
                 turn_id: "turn".into(),
                 review_id: approval_id.into(),
                 target_item_id: Some("call".into()),
                 plugin_id: None,
                 script_path: None,
                 approval_request_source: GuardianApprovalRequestSource::MainTurn,
-                reviewed_action: GuardianReviewedAction::RequestPermissions {},
+                reviewed_action: GuardianReviewedAction::RequestPermissions,
                 action: Some(GuardianAssessmentAction::RequestPermissions {
                     reason: None,
                     permissions: Default::default(),
                 }),
                 review_reason: reason,
-                timeout: Some(crate::REVIEW_TIMEOUT),
-                model_context: ModelInvocationContext {
-                    model_slug: "test".into(),
-                    reasoning_effort: None,
-                },
             }),
         ))
     }
@@ -284,16 +264,12 @@ impl ReviewHost for DenyingHost {
         _: &(),
         _: ReviewDeadline,
         _: &CancellationToken,
-    ) -> (
-        GuardianReviewOutcome,
-        GuardianReviewAnalyticsResult,
-        Option<()>,
-    ) {
+    ) -> (GuardianReviewOutcome, GuardianReviewSummary, Option<()>) {
         (
             GuardianReviewOutcome::Completed(
                 crate::parse_guardian_assessment(r#"{"outcome":"deny"}"#).unwrap(),
             ),
-            GuardianReviewAnalyticsResult::without_session(),
+            GuardianReviewSummary::without_session(),
             None,
         )
     }
@@ -340,7 +316,6 @@ async fn the_denial_limit_asks_the_user_or_interrupts_the_turn(asks_user: bool) 
         "test".into(),
         SessionSource::Exec,
     );
-    let analytics = AnalyticsEventsClient::disabled();
     let action = json!({});
     let request = ReviewRequest {
         serving_assessment: None,
@@ -366,7 +341,6 @@ async fn the_denial_limit_asks_the_user_or_interrupts_the_turn(asks_user: bool) 
         model: &model,
         telemetry: &telemetry,
         log_assessments: false,
-        analytics: &analytics,
         metrics: None,
     };
 

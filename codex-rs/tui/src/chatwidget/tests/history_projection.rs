@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 //! Persisted tool cells must match initial replay in compact and detailed presentations.
 
 use super::*;
@@ -17,8 +22,6 @@ async fn older_tool_projection_matches_initial_replay() {
         id: "command".to_string(),
         plugin_id: None,
         script_path: None,
-        model_context: None,
-        sandbox_type: None,
         command: command.to_string(),
         cwd: chat.config.cwd.clone().into(),
         process_id: None,
@@ -43,8 +46,6 @@ async fn older_tool_projection_matches_initial_replay() {
             id: name.to_string(),
             plugin_id: None,
             script_path: None,
-            model_context: None,
-            sandbox_type: None,
             command: command.clone(),
             cwd: chat.config.cwd.clone().into(),
             process_id: None,

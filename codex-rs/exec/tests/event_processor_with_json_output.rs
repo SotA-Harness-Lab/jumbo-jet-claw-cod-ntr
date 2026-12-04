@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 use codex_app_server_protocol::CollabAgentState as ApiCollabAgentState;
 use codex_app_server_protocol::CollabAgentStatus as ApiCollabAgentStatus;
 use codex_app_server_protocol::CollabAgentTool;
@@ -170,8 +175,6 @@ fn turn_started_emits_turn_started_event() {
 fn command_execution_started_and_completed_translate_to_thread_events() {
     let mut processor = EventProcessorWithJsonOutput::new(/*last_message_path*/ None);
     let command_item = ThreadItemPayload::CommandExecution {
-        model_context: None,
-        sandbox_type: None,
         id: "cmd-1".to_string(),
         command: "ls".to_string(),
         cwd: test_path_buf("/tmp/project").abs().into(),
@@ -217,8 +220,6 @@ fn command_execution_started_and_completed_translate_to_thread_events() {
             "thread-1".to_string(),
             "turn-1".to_string(),
             ThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: "cmd-1".to_string(),
                 command: "ls".to_string(),
                 cwd: test_path_buf("/tmp/project").abs().into(),
@@ -1454,8 +1455,6 @@ fn turn_completion_reconciles_started_items_from_turn_items() {
             "thread-1".to_string(),
             "turn-1".to_string(),
             ThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: "cmd-1".to_string(),
                 command: "ls".to_string(),
                 cwd: test_path_buf("/tmp/project").abs().into(),
@@ -1498,8 +1497,6 @@ fn turn_completion_reconciles_started_items_from_turn_items() {
                 root_turn_id: None,
                 items_view: codex_app_server_protocol::TurnItemsView::Full,
                 items: vec![ThreadItem::untimed(ThreadItemPayload::CommandExecution {
-                    model_context: None,
-                    sandbox_type: None,
                     id: "cmd-1".to_string(),
                     command: "ls".to_string(),
                     cwd: test_path_buf("/tmp/project").abs().into(),

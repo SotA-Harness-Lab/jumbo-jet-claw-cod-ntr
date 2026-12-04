@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 use codex_direct_tool_timing::ToolBatchTiming;
 use codex_direct_tool_timing::ToolTimingGuard;
 use codex_features::Feature;
@@ -91,8 +96,6 @@ async fn command_approval_holds_an_elicitation_until_response(capture: bool, pro
                 .request_command_approval(
                     turn_context.as_ref(),
                     ExecApprovalKind::Command,
-                    crate::guardian::GuardianReviewContext::from(turn_context.clone())
-                        .model_context(),
                     prompt_id,
                     Some("call-1"),
                     /*approval_id*/ None,

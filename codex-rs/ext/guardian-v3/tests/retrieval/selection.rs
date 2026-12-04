@@ -1,9 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types come from codex-guardian-reviewer
+
 //! Reviewer tools and model-driven selection share a fixed Guardian catalog.
 
-use codex_analytics::GuardianReviewSessionKind;
 use codex_core::guardian_review::prepare_review_prewarm;
 use codex_extension_api::SessionIsolation;
 use codex_extension_api::ToolPolicy;
+use codex_guardian_reviewer::GuardianReviewSessionKind;
 use codex_guardian_reviewer::ReviewDeadline;
 use codex_guardian_reviewer::SessionDisposition;
 use codex_guardian_v3::CHANNEL_SELECTION_INSTRUCTIONS;

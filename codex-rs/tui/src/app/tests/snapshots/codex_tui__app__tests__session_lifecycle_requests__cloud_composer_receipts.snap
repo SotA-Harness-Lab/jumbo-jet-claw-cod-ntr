@@ -6,7 +6,7 @@ expression: "rendered_receipts.join(\"\\n\\n\")"
 
 › follow up
 
-■ Conversation interrupted - use /feedback if something went wrong
+■ Conversation interrupted
 • Working (0s • esc to interrupt)
 
 
@@ -16,15 +16,15 @@ expression: "rendered_receipts.join(\"\\n\\n\")"
   ? for shortcuts
 
 ── Steered ──
-■ Conversation interrupted - use /feedback if something went wrong
-■ Conversation interrupted - use /feedback if something went wrong
+■ Conversation interrupted
+■ Conversation interrupted
 › follow up
 
   gpt-test default · /tmp/project
 
 ── Unconfirmed ──
 ■ Cloud submission could not be confirmed: cloud/submitUserMessage transport error: cloud backend dropped its response
-■ Conversation interrupted - use /feedback if something went wrong
+■ Conversation interrupted
 • Queued follow-up inputs
   ↳ follow up
     ⇧← edit last queued message
@@ -45,7 +45,7 @@ expression: "rendered_receipts.join(\"\\n\\n\")"
   tab to queue message
 
 ── Duplicate ──
-■ Conversation interrupted - use /feedback if something went wrong
+■ Conversation interrupted
 • Queued follow-up inputs
   ↳ follow up
     ⇧← edit last queued message

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+
 // Release builds exceed rustc's default query depth when laying out the async
 // MessageProcessor::handle_initialized_client_request future.
 #![recursion_limit = "256"]
@@ -105,8 +110,8 @@ pub mod legacy_core {
 }
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
-// Covers the embedded drain, its analytics flush, and final task join.
-const IN_PROCESS_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(45);
+// Covers the embedded drain and final task join.
+const IN_PROCESS_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Raw app-server request result for typed in-process requests.
 ///
@@ -241,7 +246,7 @@ pub struct InProcessClientStartArgs {
     pub embedded_network_policy: EmbeddedNetworkPolicy,
     /// Feedback sink used by app-server/core telemetry and logs.
     pub feedback: CodexFeedback,
-    /// SQLite tracing layer used to flush recently emitted logs before feedback upload.
+    /// SQLite tracing layer used to flush recently emitted logs before feedback is saved.
     pub log_db: Option<LogDbLayer>,
     /// Process-wide SQLite state handle shared with the embedded app-server.
     pub state_db: Option<StateDbHandle>,

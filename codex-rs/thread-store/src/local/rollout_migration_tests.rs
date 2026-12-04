@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -565,7 +570,6 @@ async fn migration_preserves_image_generation_failure_metadata() {
         }),
         saved_path: None,
         input_images: Vec::new(),
-        imagegen_request_id: None,
         generation_id: None,
     };
     let image_completion =
@@ -629,7 +633,6 @@ async fn migration_preserves_image_generation_input_observations() {
                 .expect("absolute input path"),
             sha256: "ab".repeat(32),
         }],
-        imagegen_request_id: None,
         generation_id: Some("gen-image-123".to_string()),
     };
     let image_completion =

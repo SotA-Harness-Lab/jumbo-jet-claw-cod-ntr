@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the scope reported with a skill invocation is named invocation_scope
+
 //! Projects executor-owned discovery metadata into skill catalogs without reopening host paths.
 
 use codex_exec_server::ExecutorCapabilityDiscoveryV2Snapshot;
@@ -45,7 +50,7 @@ impl ExecutorSkillProvider {
                     };
                     entry.remote_plugin_id = plugin.remote_plugin_id.clone();
                     entry.plugin_id = Some(plugin.id.clone());
-                    entry.analytics_scope = Some(SkillScope::User);
+                    entry.invocation_scope = Some(SkillScope::User);
                     catalog.push_entry(entry);
                 }
             }

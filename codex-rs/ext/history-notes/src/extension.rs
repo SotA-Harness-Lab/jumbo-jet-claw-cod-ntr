@@ -1,10 +1,12 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the thread hint is fetched without reporting its status
+
 //! Installs the HTTP-backed history and notes contributor.
 
 use std::sync::Arc;
 
-use codex_analytics::AnalyticsEventsClient;
-use codex_analytics::ThreadHintStatus;
-use codex_analytics::ThreadHintStatusEvent;
 use codex_core::config::Config;
 use codex_extension_api::ConfigContributor;
 use codex_extension_api::ContentItemKind;
@@ -97,21 +99,12 @@ impl ConfigContributor<Config> for HistoryNotesExtension {
 impl ContextContributor for HistoryNotesExtension {
     fn contribute_thread_context<'a>(
         &'a self,
-        session_store: &'a ExtensionData,
+        _session_store: &'a ExtensionData,
         thread_store: &'a ExtensionData,
     ) -> ExtensionFuture<'a, Vec<PromptFragment>> {
         Box::pin(async move {
             let Some(backend) = thread_store.get::<HttpBackend>() else {
                 return Vec::new();
-            };
-            let track_status = |status| {
-                if let Some(analytics) = session_store.get::<AnalyticsEventsClient>() {
-                    analytics.track_thread_hint_status(ThreadHintStatusEvent {
-                        thread_id: thread_store.level_id().to_string(),
-                        status,
-                        occurred_at_ms: codex_analytics::now_unix_millis(),
-                    });
-                }
             };
             let Ok(result) = backend
                 .call(
@@ -121,18 +114,14 @@ impl ContextContributor for HistoryNotesExtension {
                 )
                 .await
             else {
-                track_status(ThreadHintStatus::Failed);
                 return Vec::new();
             };
             let Some(text) = result.get("text").and_then(serde_json::Value::as_str) else {
-                track_status(ThreadHintStatus::Failed);
                 return Vec::new();
             };
             if text.len() > MAX_THREAD_HINT_BYTES {
-                track_status(ThreadHintStatus::Failed);
                 return Vec::new();
             }
-            track_status(ThreadHintStatus::Succeeded);
             if text.is_empty() {
                 return Vec::new();
             }

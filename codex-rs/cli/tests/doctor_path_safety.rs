@@ -78,8 +78,6 @@ impl Fixture {
 cli_auth_credentials_store = "file"
 check_for_update_on_startup = false
 model_provider = "local"
-[analytics]
-enabled = false
 [model_providers.local]
 name = "local test"
 base_url = "http://127.0.0.1:9/v1"
@@ -631,7 +629,7 @@ async fn feedback_with_logs_does_not_execute_path_helpers() -> Result<()> {
     let fixture = Fixture::new()?;
     let proxy = TcpListener::bind("127.0.0.1:0").await?;
     let proxy_uri = format!("http://{}", proxy.local_addr()?);
-    // Reject all outbound traffic locally, including the final feedback upload.
+    // Reject all outbound traffic locally.
     let proxy_task = tokio::spawn(async move {
         while let Ok((stream, _)) = proxy.accept().await {
             let mut stream = BufReader::new(stream);
@@ -674,20 +672,21 @@ async fn feedback_with_logs_does_not_execute_path_helpers() -> Result<()> {
         ])
         .build_initialized_with_timeout(Duration::from_secs(/*secs*/ 30))
         .await?;
+    let saved = fixture.root.path().join("feedback.zip");
     let request_id = app_server
         .send_raw_request(
-            "feedback/upload",
+            "feedback/save",
             Some(json!({
-                "classification": "bug", "includeLogs": true
+                "classification": "bug", "includeLogs": true, "savePath": saved
             })),
         )
         .await?;
-    let error = timeout(
+    timeout(
         Duration::from_secs(/*secs*/ 45),
-        app_server.read_stream_until_error_message(RequestId::Integer(request_id)),
+        app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
     )
     .await??;
-    assert!(error.error.message.contains("failed to upload feedback"));
+    assert!(saved.is_file(), "feedback ZIP was not written");
     assert!(!fixture.marker.exists(), "feedback executed a PATH helper");
     timeout(
         Duration::from_secs(/*secs*/ 10),

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: define the turn profile types here
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
@@ -6,7 +11,6 @@ use std::time::Instant;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use codex_analytics::TurnProfile;
 use codex_direct_tool_timing::DirectToolTimings;
 use codex_otel::TURN_TTFM_DURATION_METRIC;
 use codex_protocol::ThreadId;
@@ -20,8 +24,10 @@ use crate::stream_events_utils::raw_assistant_output_text_from_item;
 use codex_direct_tool_timing::ToolBatchTiming;
 use codex_utils_critical_path::CriticalPath;
 use codex_utils_critical_path::WorkKind;
+use profile::TurnCriticalPath;
+use profile::TurnProfile;
 
-// Reuse the finalized analytics counters instead of counting sampled child spans.
+// Reuse the finalized profile counters instead of counting sampled child spans.
 // Recovery can complete the same turn ID again, so consumers must retain the
 // completion event's trace and timestamp rather than deduplicating by turn alone.
 pub(crate) fn record_terminal_turn_profile(
@@ -29,10 +35,7 @@ pub(crate) fn record_terminal_turn_profile(
     turn: &TurnContext,
     profile: &TurnProfile,
 ) {
-    if !matches!(
-        profile.critical_path,
-        codex_analytics::TurnCriticalPath::Disabled
-    ) {
+    if !matches!(profile.critical_path, TurnCriticalPath::Disabled) {
         turn.turn_timing_state
             .critical_path_metrics
             .get_or_init(|| {
@@ -580,6 +583,7 @@ fn response_item_records_turn_ttft(item: &ResponseItem) -> bool {
     }
 }
 
+pub(crate) mod profile;
 mod report;
 pub(crate) mod review_execution;
 

@@ -639,15 +639,16 @@ says how each is treated.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `analytics.enabled` | `false` | `true` sends usage data to OpenAI: analytics events and the built-in metrics. |
-| `feedback.enabled` | `true` | `false` turns off sending feedback with `/feedback`. |
+| `feedback.enabled` | `true` | `false` keeps failed Guardian reviews out of the diagnostics that `/feedback` saves. |
 | `check_for_update_on_startup` | `true` | `false` stops the check for a new version at startup. |
 | `[otel]` | no export | Export of logs, traces and metrics with OpenTelemetry. |
 
-```toml
-[analytics]
-enabled = true
+jjcn sends no usage data, metrics or feedback to OpenAI, and has no setting that turns such
+sending on. `/feedback` saves a ZIP of logs and diagnostics on this computer, with `feedback.enabled`
+set either way. Logs, traces and metrics leave the machine only through an exporter you configure
+under `[otel]`.
 
+```toml
 [otel]
 environment = "<ENVIRONMENT_NAME>"
 exporter = { otlp-http = { endpoint = "<COLLECTOR_URL>", protocol = "binary" } }
@@ -656,9 +657,12 @@ log_user_prompt = false
 
 `otel.exporter`, `otel.trace_exporter` and `otel.metrics_exporter` each take `"none"`, an
 `otlp-http` table (`endpoint` and `protocol` required; `headers` and `tls` optional) or an
-`otlp-grpc` table (`endpoint` required). `otel.metrics_exporter` also accepts `"statsig"`, its
-default, which sends metrics only while `analytics.enabled` is `true`. `otel.environment` is `dev` when not set. The
-remaining `[otel]` keys are in the reference below.
+`otlp-grpc` table (`endpoint` required); each is `"none"` when not set. `otel.environment` is `dev`
+when not set. The remaining `[otel]` keys are in the reference below.
+
+`config.toml` is shared with Codex, which has settings jjcn does not: an `[analytics]` table, at
+the top level or in a profile, and `otel.metrics_exporter = "statsig"` are accepted and have no
+effect.
 
 ## Reference: keys of `config.toml`
 
@@ -790,9 +794,9 @@ model, the provider or the platform.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `analytics` | table | not set | `enabled`: `true` sends usage data to OpenAI (default `false`). |
-| `feedback` | table | `enabled = true` | `enabled`: `false` turns off feedback uploads. |
-| `otel` | table | no export | `environment` (default `dev`), `exporter`, `trace_exporter`, `metrics_exporter` (default `statsig`), `log_user_prompt`, `log_agent_responses` (default `false`), `log_guardian_assessments` (default `false`), `log_sse_deltas` (default `true`), `tool_result.max_bytes` (default `2048`), `headers_helper`, `headers_helper_refresh_interval_ms` (default 29 minutes), `span_attributes`, `tracestate`. |
+| `analytics` | table | not set | Accepted for a `config.toml` shared with Codex; has no effect. |
+| `feedback` | table | `enabled = true` | `enabled`: `false` keeps failed Guardian reviews out of the diagnostics that `/feedback` saves. |
+| `otel` | table | no export | `environment` (default `dev`), `exporter`, `trace_exporter`, `metrics_exporter` (default `none`), `log_user_prompt`, `log_agent_responses` (default `false`), `log_guardian_assessments` (default `false`), `log_sse_deltas` (default `true`), `tool_result.max_bytes` (default `2048`), `headers_helper`, `headers_helper_refresh_interval_ms` (default 29 minutes), `span_attributes`, `tracestate`. |
 
 ### Kept for other clients, experimental, or without effect
 

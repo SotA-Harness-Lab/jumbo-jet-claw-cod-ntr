@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types defined in this crate
+
 //! Owns Guardian conversation bookkeeping and synchronous review policy independently
 //! of the host session runtime.
 //! The host supplies review attempts and enforces the resulting decision on the bound action.
@@ -43,6 +48,7 @@ mod review;
 mod review_action;
 mod review_evidence;
 mod review_state;
+mod review_summary;
 pub use review_state::CheckpointRecovery;
 pub use review_state::GuardianReviewForkSnapshot;
 pub use review_state::GuardianReviewHistory;
@@ -103,6 +109,14 @@ pub use prompt::compose_guardian_prompt_with_preparation;
 
 pub use review::ReviewHost;
 pub use review_action::ReviewAction;
+pub use review_summary::GuardianApprovalRequestSource;
+pub use review_summary::GuardianReviewDecision;
+pub use review_summary::GuardianReviewFailureReason;
+pub use review_summary::GuardianReviewSessionKind;
+pub use review_summary::GuardianReviewSessionSummary;
+pub use review_summary::GuardianReviewSummary;
+pub use review_summary::GuardianReviewTerminalStatus;
+pub use review_summary::GuardianReviewedAction;
 
 pub use completion::ReviewCompletion;
 pub use completion::complete_review;

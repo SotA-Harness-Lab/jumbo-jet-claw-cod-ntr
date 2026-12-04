@@ -7,11 +7,11 @@
 
 use anyhow::Context;
 use anyhow::Result;
+use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use app_test_support::create_command_execution_sse_response;
 use app_test_support::create_mock_responses_server_sequence;
 use app_test_support::create_mock_responses_server_sequence_unchecked;
-use app_test_support::write_mock_responses_config_toml_with_chatgpt_base_url;
 use codex_app_server::INPUT_TOO_LARGE_ERROR_CODE;
 use codex_app_server::INVALID_PARAMS_ERROR_CODE;
 use codex_app_server_protocol::AdditionalContextEntry;
@@ -37,9 +37,6 @@ use std::collections::HashMap;
 use tempfile::TempDir;
 use tokio::time::timeout;
 
-use super::analytics::mount_analytics_capture;
-use super::analytics::wait_for_analytics_event;
-
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[tokio::test]
@@ -49,12 +46,7 @@ async fn turn_steer_requires_active_turn() -> Result<()> {
     std::fs::create_dir(&codex_home)?;
 
     let server = create_mock_responses_server_sequence(vec![]).await;
-    write_mock_responses_config_toml_with_chatgpt_base_url(
-        &codex_home,
-        &server.uri(),
-        &server.uri(),
-    )?;
-    mount_analytics_capture(&server, &codex_home).await?;
+    MockResponsesConfig::new(&server.uri()).write(&codex_home)?;
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(&codex_home)
@@ -89,21 +81,6 @@ async fn turn_steer_requires_active_turn() -> Result<()> {
     )
     .await??;
     assert_eq!(steer_err.error.code, -32600);
-
-    let event =
-        wait_for_analytics_event(&server, DEFAULT_READ_TIMEOUT, "codex_turn_steer_event").await?;
-    assert_eq!(event["event_params"]["thread_id"], thread.id);
-    assert_eq!(event["event_params"]["result"], "rejected");
-    assert_eq!(event["event_params"]["num_input_images"], 0);
-    assert_eq!(
-        event["event_params"]["expected_turn_id"],
-        "turn-does-not-exist"
-    );
-    assert_eq!(
-        event["event_params"]["accepted_turn_id"],
-        serde_json::Value::Null
-    );
-    assert_eq!(event["event_params"]["rejection_reason"], "no_active_turn");
 
     let malformed_request = mcp
         .send_turn_steer_request(TurnSteerParams {
@@ -177,12 +154,7 @@ async fn turn_steer_rejects_oversized_text_input() -> Result<()> {
         )?,
     ])
     .await;
-    write_mock_responses_config_toml_with_chatgpt_base_url(
-        &codex_home,
-        &server.uri(),
-        &server.uri(),
-    )?;
-    mount_analytics_capture(&server, &codex_home).await?;
+    MockResponsesConfig::new(&server.uri()).write(&codex_home)?;
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(&codex_home)
@@ -296,12 +268,7 @@ async fn turn_steer_returns_active_turn_id(tool_outputs: bool) -> Result<()> {
         app_test_support::create_final_assistant_message_sse_response("Done")?,
     ])
     .await;
-    write_mock_responses_config_toml_with_chatgpt_base_url(
-        &codex_home,
-        &server.uri(),
-        &server.uri(),
-    )?;
-    mount_analytics_capture(&server, &codex_home).await?;
+    MockResponsesConfig::new(&server.uri()).write(&codex_home)?;
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(&codex_home)
@@ -396,19 +363,6 @@ async fn turn_steer_returns_active_turn_id(tool_outputs: bool) -> Result<()> {
     })
     .await??;
 
-    let event =
-        wait_for_analytics_event(&server, DEFAULT_READ_TIMEOUT, "codex_turn_steer_event").await?;
-    assert_eq!(event["event_params"]["thread_id"], thread.id);
-    assert_eq!(event["event_params"]["session_id"], thread.session_id);
-    assert_eq!(event["event_params"]["result"], "accepted");
-    assert_eq!(event["event_params"]["num_input_images"], 0);
-    assert_eq!(event["event_params"]["expected_turn_id"], turn.id);
-    assert_eq!(event["event_params"]["accepted_turn_id"], turn.id);
-    assert_eq!(
-        event["event_params"]["rejection_reason"],
-        serde_json::Value::Null
-    );
-
     timeout(
         DEFAULT_READ_TIMEOUT,
         mcp.read_stream_until_notification_message("turn/completed"),
@@ -480,12 +434,7 @@ async fn turn_steer_rejects_context_only_input_without_merging_context() -> Resu
         app_test_support::create_final_assistant_message_sse_response("Done")?,
     ])
     .await;
-    write_mock_responses_config_toml_with_chatgpt_base_url(
-        &codex_home,
-        &server.uri(),
-        &server.uri(),
-    )?;
-    mount_analytics_capture(&server, &codex_home).await?;
+    MockResponsesConfig::new(&server.uri()).write(&codex_home)?;
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(&codex_home)

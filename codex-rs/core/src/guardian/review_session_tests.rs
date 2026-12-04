@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types come from codex-guardian-reviewer
+
 use super::*;
 use crate::agents_md_manager::AgentsMdManager;
 use crate::context::ContextualUserFragment;
@@ -733,7 +738,7 @@ async fn run_review_on_reused_session_waits_for_submitted_turn() {
     let ReviewSessionResult {
         outcome,
         disposition,
-        analytics: analytics_result,
+        summary: review_summary,
     } = review.await.expect("review task should complete");
     let GuardianReviewSessionOutcome::Completed(Ok(last_agent_message)) = outcome else {
         panic!("expected submitted turn completion");
@@ -742,7 +747,7 @@ async fn run_review_on_reused_session_waits_for_submitted_turn() {
         last_agent_message.as_ref().map(GuardianReviewResponse::raw),
         Some("fresh")
     );
-    assert_eq!(analytics_result.time_to_first_token_ms, Some(42));
+    assert_eq!(review_summary.time_to_first_token_ms, Some(42));
     assert_eq!(disposition, SessionDisposition::Reusable);
 }
 
@@ -824,7 +829,7 @@ async fn wait_for_guardian_review_ignores_prior_turn_errors() {
         .await
         .expect("queue current turn completion");
 
-    let mut analytics_result = GuardianReviewAnalyticsResult::without_session();
+    let mut review_summary = GuardianReviewSummary::without_session();
     let codex_guardian_reviewer::ReviewTurnResult {
         outcome,
         disposition,
@@ -836,7 +841,7 @@ async fn wait_for_guardian_review_ignores_prior_turn_errors() {
             tokio::time::Instant::now() + Duration::from_secs(1),
         ),
         /*external_cancel*/ None,
-        &mut analytics_result,
+        &mut review_summary,
     )
     .await;
 
@@ -844,7 +849,7 @@ async fn wait_for_guardian_review_ignores_prior_turn_errors() {
         panic!("expected current turn completion");
     };
     assert!(last_agent_message.is_none());
-    assert_eq!(analytics_result.time_to_first_token_ms, Some(42));
+    assert_eq!(review_summary.time_to_first_token_ms, Some(42));
     assert_eq!(disposition, SessionDisposition::Reusable);
     assert!(turn_completed);
 }
@@ -873,7 +878,7 @@ async fn wait_for_guardian_review_preserves_structured_session_error() {
         .await
         .expect("queue current turn completion");
 
-    let mut analytics_result = GuardianReviewAnalyticsResult::without_session();
+    let mut review_summary = GuardianReviewSummary::without_session();
     let codex_guardian_reviewer::ReviewTurnResult {
         outcome,
         disposition,
@@ -885,7 +890,7 @@ async fn wait_for_guardian_review_preserves_structured_session_error() {
             tokio::time::Instant::now() + Duration::from_secs(1),
         ),
         /*external_cancel*/ None,
-        &mut analytics_result,
+        &mut review_summary,
     )
     .await;
 
@@ -913,7 +918,7 @@ async fn wait_for_guardian_review_ignores_prior_turn_aborts() {
         .await
         .expect("queue current turn completion");
 
-    let mut analytics_result = GuardianReviewAnalyticsResult::without_session();
+    let mut review_summary = GuardianReviewSummary::without_session();
     let codex_guardian_reviewer::ReviewTurnResult {
         outcome,
         disposition,
@@ -925,7 +930,7 @@ async fn wait_for_guardian_review_ignores_prior_turn_aborts() {
             tokio::time::Instant::now() + Duration::from_secs(1),
         ),
         /*external_cancel*/ None,
-        &mut analytics_result,
+        &mut review_summary,
     )
     .await;
 
@@ -936,7 +941,7 @@ async fn wait_for_guardian_review_ignores_prior_turn_aborts() {
         last_agent_message.as_ref().map(GuardianReviewResponse::raw),
         Some("fresh")
     );
-    assert_eq!(analytics_result.time_to_first_token_ms, Some(42));
+    assert_eq!(review_summary.time_to_first_token_ms, Some(42));
     assert_eq!(disposition, SessionDisposition::Reusable);
     assert!(turn_completed);
 }
@@ -958,7 +963,7 @@ async fn wait_for_guardian_review_timeout_drains_expected_turn_after_stale_termi
             .expect("queue current turn abort");
     });
 
-    let mut analytics_result = GuardianReviewAnalyticsResult::without_session();
+    let mut review_summary = GuardianReviewSummary::without_session();
     let codex_guardian_reviewer::ReviewTurnResult {
         outcome,
         disposition,
@@ -970,7 +975,7 @@ async fn wait_for_guardian_review_timeout_drains_expected_turn_after_stale_termi
             tokio::time::Instant::now() + Duration::from_millis(10),
         ),
         /*external_cancel*/ None,
-        &mut analytics_result,
+        &mut review_summary,
     )
     .await;
 
@@ -1001,7 +1006,7 @@ async fn wait_for_guardian_review_cancel_drains_expected_turn_after_stale_termin
     let external_cancel = CancellationToken::new();
     external_cancel.cancel();
 
-    let mut analytics_result = GuardianReviewAnalyticsResult::without_session();
+    let mut review_summary = GuardianReviewSummary::without_session();
     let codex_guardian_reviewer::ReviewTurnResult {
         outcome,
         disposition,
@@ -1013,7 +1018,7 @@ async fn wait_for_guardian_review_cancel_drains_expected_turn_after_stale_termin
             tokio::time::Instant::now() + Duration::from_secs(1),
         ),
         Some(&external_cancel),
-        &mut analytics_result,
+        &mut review_summary,
     )
     .await;
 
@@ -1044,7 +1049,7 @@ async fn interrupt_and_drain_turn_ignores_prior_turn_completion() {
         "current-turn",
         codex_guardian_reviewer::ReviewDeadline::At(tokio::time::Instant::now()),
         Some(&cancellation),
-        &mut GuardianReviewAnalyticsResult::without_session(),
+        &mut GuardianReviewSummary::without_session(),
     )
     .await;
     assert_eq!(result.disposition, SessionDisposition::Rollback);

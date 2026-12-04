@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types come from codex-guardian-reviewer
+
 //! Runs Guardian agents through ThreadManager and owns their background tasks.
 //! Context stays in the temporary core adapter. Parent stop joins all reviewer
 //! work before the parent closes its history, including partial startup.
@@ -85,7 +90,7 @@ impl ThreadLifecycleContributor<Config> for GuardianExtension {
                             let (mut options, state) = context.thread_options(kind, snapshot).await;
                             if matches!(
                                 kind,
-                                codex_analytics::GuardianReviewSessionKind::EphemeralForked
+                                codex_guardian_reviewer::GuardianReviewSessionKind::EphemeralForked
                             ) {
                                 options.config.ephemeral = true;
                             }

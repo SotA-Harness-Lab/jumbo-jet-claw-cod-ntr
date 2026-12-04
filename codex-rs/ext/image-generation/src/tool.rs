@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
 use std::collections::HashMap;
 use std::io;
 
@@ -190,7 +195,6 @@ impl ImageGenerationTool {
                     failure: None,
                     saved_path: None,
                     input_images: Vec::new(),
-                    imagegen_request_id: None,
                     generation_id: None,
                 },
                 EventMsg::ImageGenerationBegin(ImageGenerationBeginEvent {
@@ -214,32 +218,22 @@ impl ImageGenerationTool {
             (
                 format!("image generation failed: {}", error.message()),
                 usage_limit_failure(error.codex_error()),
-                error.imagegen_request_id().map(str::to_string),
             )
         })
-        .and_then(|(response, imagegen_request_id)| {
+        .and_then(|response| {
             let transparent_background = match response.background {
                 Some(ImageBackground::Transparent) => Some(true),
                 Some(ImageBackground::Opaque) => Some(false),
                 Some(ImageBackground::Auto) | None => None,
             };
             match response.data.into_iter().next() {
-                Some(data) => Ok((
-                    data.b64_json,
-                    transparent_background,
-                    imagegen_request_id,
-                    data.generation_id,
-                )),
-                None => Err((
-                    "image generation returned no image data".to_string(),
-                    None,
-                    imagegen_request_id,
-                )),
+                Some(data) => Ok((data.b64_json, transparent_background, data.generation_id)),
+                None => Err(("image generation returned no image data".to_string(), None)),
             }
         });
-        let (result, transparent_background, imagegen_request_id, generation_id) = match result {
+        let (result, transparent_background, generation_id) = match result {
             Ok(result) => result,
-            Err((message, failure, imagegen_request_id)) => {
+            Err((message, failure)) => {
                 let item = ImageGenerationItem {
                     id: call.call_id.clone(),
                     status: "failed".to_string(),
@@ -251,7 +245,6 @@ impl ImageGenerationTool {
                     failure,
                     saved_path: None,
                     input_images: Vec::new(),
-                    imagegen_request_id,
                     generation_id: None,
                 };
                 let legacy_event = legacy_end_event(&item);
@@ -316,7 +309,6 @@ impl ImageGenerationTool {
             failure: None,
             saved_path: saved_path.clone(),
             input_images,
-            imagegen_request_id,
             generation_id,
         };
         let legacy_event = legacy_end_event(&item);

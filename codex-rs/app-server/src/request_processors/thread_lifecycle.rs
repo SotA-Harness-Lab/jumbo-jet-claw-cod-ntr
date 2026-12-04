@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+
 use super::thread_processor::THREAD_ITEMS_MAX_LIMIT;
 use super::thread_processor::thread_turns_page_size;
 use super::*;
@@ -1251,7 +1256,6 @@ pub(super) async fn handle_pending_thread_resume_request(
         workspace_roots,
         reasoning_effort,
         collaboration_mode,
-        originator,
         ..
     } = config_snapshot;
     let instruction_sources = pending.instruction_sources;
@@ -1280,9 +1284,7 @@ pub(super) async fn handle_pending_thread_resume_request(
         turns_backwards_cursor,
         items_backwards_cursor,
     };
-    outgoing
-        .send_response_with_thread_originator(request_id, response, originator)
-        .await;
+    outgoing.send_response(request_id, response).await;
     // Warm metadata-only resumes skip history reconstruction. Cold paginated children can
     // replay usage using attribution captured before the listener was attached.
     if let Some(token_usage_turn_id) = token_usage_turn_id {

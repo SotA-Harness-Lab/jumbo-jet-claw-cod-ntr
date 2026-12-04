@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: guardian request source type comes from the reviewer crate
+
 //! Restores compacted retained evidence and checks complete synchronous requests.
 //! Restored records are budgeted and persisted before sampling, including continuations.
 //! Recovery uses the section policy captured with those records.
@@ -149,8 +154,7 @@ pub(crate) async fn prepare_prompt(
         }
         restored = session
             .prepare_conversation_items_for_history(step.turn.as_ref(), model, messages)
-            .await
-            .0;
+            .await;
         prompt
             .input
             .extend(restored.iter().map(|envelope| envelope.item.clone()));

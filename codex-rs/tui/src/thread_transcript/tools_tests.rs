@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 use super::*;
 use crate::test_support::PathBufExt;
 use crate::test_support::test_path_buf;
@@ -14,8 +19,6 @@ fn command_item(status: CommandExecutionStatus) -> ThreadItemPayload {
         id: "command".to_string(),
         plugin_id: None,
         script_path: None,
-        model_context: None,
-        sandbox_type: None,
         command: "cargo check".to_string(),
         cwd: LegacyAppPathString::from_string("/tmp/project"),
         process_id: None,

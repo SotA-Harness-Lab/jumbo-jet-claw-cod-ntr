@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: describe the thread source classification
+
 use anyhow::Result;
 use chrono::DateTime;
 use chrono::Utc;
@@ -146,7 +151,7 @@ pub struct ThreadMetadata {
     pub source: String,
     /// Persisted thread history contract selected when this thread was created.
     pub history_mode: ThreadHistoryMode,
-    /// Optional analytics source classification for this thread.
+    /// Optional source classification for this thread.
     pub thread_source: Option<ThreadSource>,
     /// Optional random unique nickname assigned to an AgentControl-spawned sub-agent.
     pub agent_nickname: Option<String>,

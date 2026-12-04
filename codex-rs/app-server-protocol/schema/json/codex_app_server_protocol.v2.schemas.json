@@ -694,18 +694,6 @@
       ],
       "type": "string"
     },
-    "AnalyticsConfig": {
-      "additionalProperties": true,
-      "properties": {
-        "enabled": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
     "AnswerAnnotation": {
       "oneOf": [
         {
@@ -4474,30 +4462,6 @@
             },
             "method": {
               "enum": [
-                "feedback/upload"
-              ],
-              "title": "Feedback/uploadRequestMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/FeedbackUploadParams"
-            }
-          },
-          "required": [
-            "id",
-            "method",
-            "params"
-          ],
-          "title": "Feedback/uploadRequest",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "id": {
-              "$ref": "#/definitions/RequestId"
-            },
-            "method": {
-              "enum": [
                 "feedback/save"
               ],
               "title": "Feedback/saveRequestMethod",
@@ -5795,16 +5759,6 @@
     "Config": {
       "additionalProperties": true,
       "properties": {
-        "analytics": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/AnalyticsConfig"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "approval_policy": {
           "anyOf": [
             {
@@ -8033,14 +7987,7 @@
           ]
         },
         "providerId": {
-          "description": "Opaque provider identifier supplied by the caller for analytics attribution and import history display. This does not select the migration source.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source": {
-          "description": "Optional identifier for the product that initiated the import.",
+          "description": "Opaque provider identifier supplied by the caller for import history display. This does not select the migration source.",
           "type": [
             "string",
             "null"
@@ -8283,7 +8230,7 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
         "promptHash": {
-          "description": "Same prompt hash as feedback/upload; null when prompt metadata is absent.",
+          "description": "Whitespace-normalized SHA-256 of the session base instructions, matching the report's `prompt_hash` tag. Does not include later developer messages. Null when the reported rollout has no prompt metadata.",
           "type": [
             "string",
             "null"
@@ -8301,73 +8248,6 @@
         "threadId"
       ],
       "title": "FeedbackSaveResponse",
-      "type": "object"
-    },
-    "FeedbackUploadParams": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "classification": {
-          "type": "string"
-        },
-        "extraLogFiles": {
-          "items": {
-            "type": "string"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "includeLogs": {
-          "type": "boolean"
-        },
-        "reason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "tags": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "threadId": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "classification"
-      ],
-      "title": "FeedbackUploadParams",
-      "type": "object"
-    },
-    "FeedbackUploadResponse": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "promptHash": {
-          "default": null,
-          "description": "Whitespace-normalized SHA-256 of the session base instructions, matching the uploaded `prompt_hash` tag. Does not include later developer messages. Null when the reported rollout has no prompt metadata.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "threadId"
-      ],
-      "title": "FeedbackUploadResponse",
       "type": "object"
     },
     "FileChangeOutputDeltaNotification": {
@@ -13429,8 +13309,7 @@
       "oneOf": [
         {
           "enum": [
-            "none",
-            "statsig"
+            "none"
           ],
           "type": "string"
         },
@@ -20647,7 +20526,7 @@
               "type": "null"
             }
           ],
-          "description": "Optional analytics source classification for this thread."
+          "description": "Optional source classification for this thread."
         },
         "turns": {
           "description": "Only populated on `thread/resume`, `thread/fork`, and `thread/read` (when `includeTurns` is true) responses. For all other responses and notifications returning a Thread, the turns field will be an empty list.",
@@ -21206,7 +21085,7 @@
               "type": "null"
             }
           ],
-          "description": "Optional client-supplied analytics source classification for this forked thread."
+          "description": "Optional client-supplied source classification for this forked thread."
         }
       },
       "required": [
@@ -24779,7 +24658,7 @@
               "type": "null"
             }
           ],
-          "description": "Optional client-supplied analytics source classification for this thread."
+          "description": "Optional client-supplied source classification for this thread."
         }
       },
       "title": "ThreadStartParams",

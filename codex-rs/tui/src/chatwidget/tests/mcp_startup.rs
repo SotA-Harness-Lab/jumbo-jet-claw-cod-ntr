@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 use super::helpers::drain_insert_history_transcript as drain_insert_history;
 use super::*;
 use pretty_assertions::assert_eq;
@@ -685,7 +690,6 @@ async fn mcp_startup_complete_preserves_review_status() {
 
     chat.on_guardian_assessment(GuardianAssessmentEvent {
         review_reason: None,
-        model_context: None,
         id: "guardian-1".to_string(),
         target_item_id: Some("guardian-target-1".to_string()),
         plugin_id: None,

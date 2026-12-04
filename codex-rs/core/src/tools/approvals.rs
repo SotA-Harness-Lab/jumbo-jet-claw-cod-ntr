@@ -28,8 +28,8 @@ use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::tools::sandboxing::PermissionRequestPayload;
 use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::with_cached_approval;
-use codex_analytics::GuardianApprovalRequestSource;
 use codex_config::types::AppToolApproval;
+use codex_guardian_reviewer::GuardianApprovalRequestSource;
 use codex_hooks::PermissionRequestDecision;
 use codex_otel::ToolDecisionSource;
 use codex_prompts::ResolvedModelMessages;
@@ -839,7 +839,6 @@ impl Session {
                         } else {
                             ExecApprovalKind::Command
                         },
-                        ctx.review_context.model_context(),
                         ctx.call_id.clone(),
                         Some(&ctx.call_id),
                         human_once.then(|| uuid::Uuid::new_v4().to_string()),
@@ -903,7 +902,6 @@ impl Session {
                 self.request_command_approval(
                     ctx.review_context.turn(),
                     ExecApprovalKind::WriteStdin,
-                    ctx.review_context.model_context(),
                     id.clone(),
                     Some(&ctx.call_id),
                     Some(approval_id.clone()),
@@ -982,7 +980,6 @@ impl Session {
                 self.request_command_approval(
                     ctx.review_context.turn(),
                     ExecApprovalKind::Command,
-                    ctx.review_context.model_context(),
                     ctx.call_id.clone(),
                     trigger.as_ref().map(|trigger| trigger.call_id.as_str()),
                     /*approval_id*/ None,

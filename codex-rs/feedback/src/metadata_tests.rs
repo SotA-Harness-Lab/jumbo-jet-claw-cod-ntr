@@ -1,10 +1,13 @@
-//! Exercise dynamic tag collection, upload serialization, and bounded updates.
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback reports are saved locally only
+
+//! Exercise dynamic tag collection, report serialization, and bounded updates.
 
 use crate::CodexFeedback;
 use crate::*;
 use pretty_assertions::assert_eq;
-use sentry::protocol::Envelope;
-use sentry::protocol::EnvelopeItem;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -35,7 +38,7 @@ fn refreshing_logs_preserves_captured_metadata() {
 }
 
 #[test]
-fn dynamic_tags_survive_upload_alongside_static_fields() {
+fn dynamic_tags_survive_in_reports_alongside_static_fields() {
     let feedback = CodexFeedback::new();
     let _guard = tracing_subscriber::registry()
         .with(feedback.metadata_layer())
@@ -57,7 +60,7 @@ fn dynamic_tags_survive_upload_alongside_static_fields() {
     expected.insert("model".to_string(), "test-model".to_string());
     let snapshot = feedback.snapshot(/*session_id*/ None);
     assert_eq!(snapshot.tags, expected);
-    let event = snapshot.feedback_event(
+    let report = snapshot.feedback_report(
         "bug", /*reason*/ None, /*tags*/ None, /*session_source*/ None,
     );
     expected.extend([
@@ -68,10 +71,8 @@ fn dynamic_tags_survive_upload_alongside_static_fields() {
             env!("CARGO_PKG_VERSION").to_string(),
         ),
     ]);
-    assert_eq!(event.tags, expected);
-    let mut envelope = Envelope::new();
-    envelope.add_item(EnvelopeItem::Event(event));
-    let (_, size) = crate::upload::encode_envelope(&envelope).unwrap();
+    assert_eq!(report.tags, expected);
+    let size = serde_json::to_vec(&report.to_json()).unwrap().len();
     assert!(size < crate::MAX_EVENT_BYTES);
 }
 

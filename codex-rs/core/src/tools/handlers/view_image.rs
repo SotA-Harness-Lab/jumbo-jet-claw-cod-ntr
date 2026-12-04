@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use codex_exec_server::GetMetadataOptions;
 use codex_exec_server::ReadFileOptions;
 use codex_protocol::items::ImageViewItem;
@@ -232,10 +237,6 @@ impl CoreToolRuntime for ViewImageHandler {
         invocation: &ToolInvocation,
     ) -> Result<ToolEnvironments, FunctionCallError> {
         function_tool_environment(invocation, |args: ToolEnvironmentArgs| args.environment_id)
-    }
-
-    fn is_builtin_control_tool(&self) -> bool {
-        true
     }
 }
 

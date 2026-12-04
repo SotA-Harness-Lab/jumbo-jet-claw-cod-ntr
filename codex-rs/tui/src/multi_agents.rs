@@ -230,7 +230,7 @@ pub(crate) fn tool_call_history_cell(
     let prompt = prompt.as_deref().unwrap_or_default();
 
     match tool {
-        // V2 uses SubAgentActivity for display; these variants are analytics-only.
+        // V2 uses SubAgentActivity for display; these variants render no history cell.
         CollabAgentTool::SendMessage
         | CollabAgentTool::FollowupTask
         | CollabAgentTool::InterruptAgent

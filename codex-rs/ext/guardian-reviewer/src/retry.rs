@@ -1,11 +1,16 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types defined in this crate
+
 //! Applies one review's attempt budget, deadline and cancellation to host-owned sessions.
 //! Resubmissions are independent; this layer keeps no state between approval requests.
 //! Changed local evidence retries cooperatively without service backoff, under the same limits.
 
 use crate::GuardianReviewError;
 use crate::GuardianReviewOutcome;
+use crate::GuardianReviewSummary;
 use crate::ReviewDeadline;
-use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_protocol::protocol::CodexErrorInfo;
 use rand::Rng;
 use std::future::Future;
@@ -28,7 +33,7 @@ pub async fn run_with_retry<Evidence, F, Attempt>(
     mut run_attempt: F,
 ) -> (
     GuardianReviewOutcome,
-    GuardianReviewAnalyticsResult,
+    GuardianReviewSummary,
     Option<Evidence>,
 )
 where
@@ -36,7 +41,7 @@ where
     Attempt: Future<
         Output = (
             GuardianReviewOutcome,
-            GuardianReviewAnalyticsResult,
+            GuardianReviewSummary,
             Option<Evidence>,
         ),
     >,
@@ -49,12 +54,12 @@ where
     let mut attempt_count = 1;
     let mut context_changed = false;
     loop {
-        let (outcome, mut analytics_result, evidence) = run_attempt(deadline).await;
-        analytics_result.attempt_count = attempt_count;
-        context_changed |= analytics_result.context_changed;
-        analytics_result.context_changed = context_changed;
+        let (outcome, mut review_summary, evidence) = run_attempt(deadline).await;
+        review_summary.attempt_count = attempt_count;
+        context_changed |= review_summary.context_changed;
+        review_summary.context_changed = context_changed;
         if attempt_count >= max_attempts || !should_retry_guardian_review(&outcome) {
-            return (outcome, analytics_result, evidence);
+            return (outcome, review_summary, evidence);
         }
         let retry_at = match &outcome {
             GuardianReviewOutcome::Error(GuardianReviewError::Session { retry_at, .. }) => {
@@ -97,7 +102,7 @@ where
             }
         }
         if let Some(error) = wait_error {
-            return (GuardianReviewOutcome::Error(error), analytics_result, None);
+            return (GuardianReviewOutcome::Error(error), review_summary, None);
         }
         attempt_count += 1;
     }

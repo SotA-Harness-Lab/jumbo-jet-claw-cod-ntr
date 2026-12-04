@@ -1610,7 +1610,6 @@ impl App {
         account: SessionAccount,
     ) {
         self.account_email_request_id = None;
-        self.feedback_audience = account.feedback_audience();
         init.has_chatgpt_account = account.has_chatgpt_account();
         init.has_codex_backend_auth = init.has_chatgpt_account;
         init.requires_openai_auth = account.requires_openai_auth;

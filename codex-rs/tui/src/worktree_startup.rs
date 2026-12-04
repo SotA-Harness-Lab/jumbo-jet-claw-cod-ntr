@@ -156,11 +156,9 @@ pub(super) async fn prepare(
         )?;
         let state =
             init_state_db_for_app_server_target(&source, &AppServerTarget::Embedded).await?;
-        let mut lookup_config = source.clone();
-        lookup_config.analytics_enabled = Some(false);
         let client = start_embedded_app_server(
             arg0_paths.clone(),
-            lookup_config,
+            source.clone(),
             cli_overrides.clone(),
             loader_overrides.clone(),
             strict_config,

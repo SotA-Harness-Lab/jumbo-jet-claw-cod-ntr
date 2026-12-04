@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 mod display;
 
 pub use display::AgentMessageDisplay;
@@ -264,24 +269,8 @@ pub fn is_safe_plugin_relative_path(path: &str) -> bool {
         })
 }
 
-/// Immutable model labels carried within command lifecycle events for analytics.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelInvocationContext {
-    pub model_slug: String,
-    pub reasoning_effort: Option<String>,
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq)]
 pub struct CommandExecutionItem {
-    /// Observed process backend for live analytics; None means unknown or not launched.
-    #[serde(skip)]
-    #[schemars(skip)]
-    #[ts(skip)]
-    pub sandbox_type: Option<crate::sandbox::SandboxType>,
-    #[serde(skip)]
-    #[schemars(skip)]
-    #[ts(skip)]
-    pub model_context: Option<ModelInvocationContext>,
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

@@ -1168,14 +1168,7 @@
           ]
         },
         "providerId": {
-          "description": "Opaque provider identifier supplied by the caller for analytics attribution and import history display. This does not select the migration source.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source": {
-          "description": "Optional identifier for the product that initiated the import.",
+          "description": "Opaque provider identifier supplied by the caller for import history display. This does not select the migration source.",
           "type": [
             "string",
             "null"
@@ -1284,50 +1277,6 @@
       "required": [
         "classification",
         "savePath"
-      ],
-      "type": "object"
-    },
-    "FeedbackUploadParams": {
-      "properties": {
-        "classification": {
-          "type": "string"
-        },
-        "extraLogFiles": {
-          "items": {
-            "type": "string"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "includeLogs": {
-          "type": "boolean"
-        },
-        "reason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "tags": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "threadId": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "classification"
       ],
       "type": "object"
     },
@@ -4920,7 +4869,7 @@
               "type": "null"
             }
           ],
-          "description": "Optional client-supplied analytics source classification for this forked thread."
+          "description": "Optional client-supplied source classification for this forked thread."
         }
       },
       "required": [
@@ -6038,7 +5987,7 @@
               "type": "null"
             }
           ],
-          "description": "Optional client-supplied analytics source classification for this thread."
+          "description": "Optional client-supplied source classification for this thread."
         }
       },
       "type": "object"
@@ -8933,30 +8882,6 @@
         "params"
       ],
       "title": "Account/sendAddCreditsNudgeEmailRequest",
-      "type": "object"
-    },
-    {
-      "properties": {
-        "id": {
-          "$ref": "#/definitions/RequestId"
-        },
-        "method": {
-          "enum": [
-            "feedback/upload"
-          ],
-          "title": "Feedback/uploadRequestMethod",
-          "type": "string"
-        },
-        "params": {
-          "$ref": "#/definitions/FeedbackUploadParams"
-        }
-      },
-      "required": [
-        "id",
-        "method",
-        "params"
-      ],
-      "title": "Feedback/uploadRequest",
       "type": "object"
     },
     {

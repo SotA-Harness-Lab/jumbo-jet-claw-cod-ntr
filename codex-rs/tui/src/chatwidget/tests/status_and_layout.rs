@@ -239,22 +239,6 @@ async fn daybreak_refusal_offers_enable_for_the_next_turn() {
         "daybreak_recourse_picker",
         render_bottom_popup(&chat, /*width*/ 80)
     );
-    chat.handle_key_event(KeyCode::Char('5').into());
-    assert!(
-        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
-            event,
-            AppEvent::OpenFeedbackConsent {
-                category: crate::app_event::FeedbackCategory::SafetyCheck
-            }
-        ))
-    );
-    chat.open_feedback_consent(
-        crate::app_event::FeedbackCategory::SafetyCheck,
-        /*can_save*/ true,
-    );
-    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Include logs and session history?"));
-    chat.handle_key_event(KeyCode::Esc.into());
-    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("1. Overview"));
     chat.handle_key_event(KeyCode::Char('4').into());
     assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
         event, AppEvent::PersistDaybreakSelection { thread_id: id, enabled: true } if id == thread_id
@@ -6133,8 +6117,6 @@ async fn chatwidget_exec_and_status_layout_vt100_snapshot() {
     handle_exec_begin(
         &mut chat,
         AppServerThreadItemPayload::CommandExecution {
-            model_context: None,
-            sandbox_type: None,
             id: "c1".into(),
             command: codex_shell_command::parse_command::shlex_join(&command),
             cwd: cwd.clone().into(),
@@ -6152,8 +6134,6 @@ async fn chatwidget_exec_and_status_layout_vt100_snapshot() {
     handle_exec_end(
         &mut chat,
         AppServerThreadItemPayload::CommandExecution {
-            model_context: None,
-            sandbox_type: None,
             id: "c1".into(),
             command: codex_shell_command::parse_command::shlex_join(&command),
             cwd: cwd.into(),

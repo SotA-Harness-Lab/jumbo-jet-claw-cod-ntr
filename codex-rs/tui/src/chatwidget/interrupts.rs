@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 //! Defer prompt overlays and tool activity until assistant streams finish.
 //!
 //! Turn termination settles background activity without opening queued prompts.
@@ -211,8 +216,6 @@ mod tests {
 
     fn command_execution(call_id: &str) -> ThreadItemPayload {
         ThreadItemPayload::CommandExecution {
-            model_context: None,
-            sandbox_type: None,
             id: call_id.to_string(),
             command: "true".to_string(),
             cwd: AbsolutePathBuf::current_dir().expect("current dir").into(),

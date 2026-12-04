@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 //! Reviews opted-in function calls synchronously before dispatch, preserving their native wire data.
 
 use crate::function_tool::FunctionCallError;
@@ -10,7 +15,7 @@ use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::sandboxing::ApprovalRequestReasons;
-use codex_analytics::GuardianApprovalRequestSource;
+use codex_guardian_reviewer::GuardianApprovalRequestSource;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::ReviewDecision;
 

@@ -1,7 +1,11 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: goal changes are reported through thread events and metrics only
+
 //! Extension crate for the `/goal` feature.
 
 mod accounting;
-mod analytics;
 mod api;
 mod events;
 mod extension;

@@ -17,23 +17,8 @@ use ratatui::widgets::Wrap;
 use crate::app_event::AppEvent;
 use crate::app_event::FeedbackCategory;
 use crate::app_event_sender::AppEventSender;
-use crate::history_cell;
 
 use super::popup_consts::standard_popup_hint_line;
-
-const BASE_CLI_BUG_ISSUE_URL: &str =
-    "https://github.com/openai/codex/issues/new?template=3-cli.yml";
-/// Internal routing link for employee feedback follow-ups. This must not be shown to external users.
-const CODEX_FEEDBACK_INTERNAL_URL: &str = "http://go/codex-feedback-internal";
-
-/// The target audience for feedback disclosure and follow-up instructions.
-///
-/// This controls displayed copy and links, not feedback upload behavior.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FeedbackAudience {
-    OpenAiEmployee,
-    External,
-}
 
 pub(crate) fn should_show_feedback_connectivity_details(
     category: FeedbackCategory,
@@ -50,107 +35,6 @@ pub(crate) fn feedback_classification(category: FeedbackCategory) -> &'static st
         FeedbackCategory::SafetyCheck => "safety_check",
         FeedbackCategory::Other => "other",
     }
-}
-
-pub(crate) fn feedback_success_cell(
-    category: FeedbackCategory,
-    include_logs: bool,
-    thread_id: &str,
-    feedback_audience: FeedbackAudience,
-) -> history_cell::WebHyperlinkHistoryCell {
-    let prefix = if include_logs {
-        tr!("• Feedback uploaded.")
-    } else {
-        tr!("• Feedback recorded (no logs).")
-    };
-    let issue_url = issue_url_for_category(category, thread_id, feedback_audience);
-    let mut lines = vec![Line::from(match issue_url.as_ref() {
-        Some(_) if feedback_audience == FeedbackAudience::OpenAiEmployee => {
-            tr!("{prefix} You can share this in #codex-feedback:", prefix)
-        }
-        Some(_) => tr!(
-            "{prefix} Please open an issue using the following URL:",
-            prefix
-        ),
-        None => tr!("{prefix} Thanks for the feedback!", prefix),
-    })];
-    match issue_url {
-        Some(url) if feedback_audience == FeedbackAudience::OpenAiEmployee => {
-            lines.extend([
-                "".into(),
-                Line::from(vec![
-                    "  ".into(),
-                    url.fg(crate::style::accent_color()).underlined(),
-                ]),
-                "".into(),
-                Line::from(vec![
-                    tr!("  Sentry Feedback ID: ").into(),
-                    thread_id.to_string().bold(),
-                ]),
-                Line::from(vec![
-                    tr!("  Sentry URL: ").into(),
-                    format!("https://go/codex-feedback/{thread_id}")
-                        .fg(crate::style::accent_color())
-                        .underlined(),
-                ]),
-            ]);
-        }
-        Some(url) => {
-            lines.extend([
-                "".into(),
-                Line::from(vec![
-                    "  ".into(),
-                    url.fg(crate::style::accent_color()).underlined(),
-                ]),
-                "".into(),
-                Line::from(vec![
-                    tr!("  Or mention your thread ID ").into(),
-                    thread_id.to_string().bold(),
-                    tr!(" in an existing issue.").into(),
-                ]),
-            ]);
-        }
-        None => {
-            lines.extend([
-                "".into(),
-                Line::from(vec![
-                    tr!("  Thread ID: ").into(),
-                    thread_id.to_string().bold(),
-                ]),
-            ]);
-        }
-    }
-    history_cell::WebHyperlinkHistoryCell::new(lines)
-}
-
-fn issue_url_for_category(
-    category: FeedbackCategory,
-    thread_id: &str,
-    feedback_audience: FeedbackAudience,
-) -> Option<String> {
-    // Only certain categories provide a follow-up link. We intentionally keep
-    // the external GitHub behavior identical while routing internal users to
-    // the internal go link.
-    match category {
-        FeedbackCategory::Bug
-        | FeedbackCategory::BadResult
-        | FeedbackCategory::SafetyCheck
-        | FeedbackCategory::Other => Some(match feedback_audience {
-            FeedbackAudience::OpenAiEmployee => slack_feedback_url(thread_id),
-            FeedbackAudience::External => {
-                format!("{BASE_CLI_BUG_ISSUE_URL}&steps=Uploaded%20thread:%20{thread_id}")
-            }
-        }),
-        FeedbackCategory::GoodResult => None,
-    }
-}
-
-/// Build the internal follow-up URL.
-///
-/// We accept a `thread_id` so the call site stays symmetric with the external
-/// path, but we currently point to a fixed channel without prefilling text.
-fn slack_feedback_url(_thread_id: &str) -> String {
-    CODEX_FEEDBACK_INTERNAL_URL.to_string()
 }
 
 // Build the selection popup params for feedback categories.
@@ -213,14 +97,13 @@ fn make_feedback_item(
     }
 }
 
-/// Choose optional attachments before saving or sending the report.
+/// Choose optional attachments before saving the report.
 pub(crate) fn feedback_consent_params(
     app_event_tx: AppEventSender,
     category: FeedbackCategory,
     rollout_path: Option<std::path::PathBuf>,
     auto_review_rollout_filename: Option<String>,
     include_windows_sandbox_log: bool,
-    can_save: bool,
     feedback_diagnostics: &FeedbackDiagnostics,
 ) -> super::SelectionViewParams {
     let yes_action: super::SelectionAction = Box::new({
@@ -245,13 +128,7 @@ pub(crate) fn feedback_consent_params(
         }
     });
 
-    let disclosure = if can_save {
-        tr!(
-            "Saving a ZIP does not submit feedback to OpenAI.\nFiles may contain prompts, commands, and tool output:"
-        )
-    } else {
-        tr!("Files may contain prompts, commands, and tool output:")
-    };
+    let disclosure = tr!("Files may contain prompts, commands, and tool output:");
     let mut header_lines: Vec<Box<dyn crate::render::renderable::Renderable>> = vec![
         Line::from(tr!("Include logs and session history?").bold()).into(),
         Line::from("").into(),
@@ -396,23 +273,8 @@ mod tests {
         lines.join("\n")
     }
 
-    fn render_cell(cell: &impl history_cell::HistoryCell, width: u16) -> String {
-        cell.display_lines(width)
-            .into_iter()
-            .map(|line| {
-                line.spans
-                    .into_iter()
-                    .map(|span| span.content.into_owned())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
     #[test]
-    fn feedback_upload_consent_lists_doctor_report() {
+    fn feedback_consent_lists_doctor_report() {
         let (tx_raw, _rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
         let params = feedback_consent_params(
@@ -421,17 +283,16 @@ mod tests {
             Some(std::path::PathBuf::from("rollout.jsonl")),
             Some("auto-review-rollout.jsonl".to_string()),
             /*include_windows_sandbox_log*/ false,
-            /*can_save*/ true,
             &FeedbackDiagnostics::default(),
         );
 
         let rendered = render_renderable(params.header.as_ref(), /*width*/ 60);
 
-        insta::assert_snapshot!("feedback_upload_consent_lists_doctor_report", rendered);
+        insta::assert_snapshot!("feedback_consent_lists_doctor_report", rendered);
     }
 
     #[test]
-    fn feedback_upload_consent_lists_windows_sandbox_log_when_included() {
+    fn feedback_consent_lists_windows_sandbox_log_when_included() {
         let (tx_raw, _rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
         let params = feedback_consent_params(
@@ -440,14 +301,13 @@ mod tests {
             Some(std::path::PathBuf::from("rollout.jsonl")),
             Some("auto-review-rollout.jsonl".to_string()),
             /*include_windows_sandbox_log*/ true,
-            /*can_save*/ true,
             &FeedbackDiagnostics::default(),
         );
 
         let rendered = render_renderable(params.header.as_ref(), /*width*/ 60);
 
         insta::assert_snapshot!(
-            "feedback_upload_consent_lists_windows_sandbox_log_when_included",
+            "feedback_consent_lists_windows_sandbox_log_when_included",
             rendered
         );
     }
@@ -475,119 +335,5 @@ mod tests {
             ),
             false
         );
-    }
-
-    #[test]
-    fn issue_url_available_for_bug_bad_result_safety_check_and_other() {
-        let bug_url = issue_url_for_category(
-            FeedbackCategory::Bug,
-            "thread-1",
-            FeedbackAudience::OpenAiEmployee,
-        );
-        let expected_slack_url = "http://go/codex-feedback-internal".to_string();
-        assert_eq!(bug_url.as_deref(), Some(expected_slack_url.as_str()));
-
-        let bad_result_url = issue_url_for_category(
-            FeedbackCategory::BadResult,
-            "thread-2",
-            FeedbackAudience::OpenAiEmployee,
-        );
-        assert!(bad_result_url.is_some());
-
-        let other_url = issue_url_for_category(
-            FeedbackCategory::Other,
-            "thread-3",
-            FeedbackAudience::OpenAiEmployee,
-        );
-        assert!(other_url.is_some());
-
-        let safety_check_url = issue_url_for_category(
-            FeedbackCategory::SafetyCheck,
-            "thread-4",
-            FeedbackAudience::OpenAiEmployee,
-        );
-        assert!(safety_check_url.is_some());
-
-        assert!(
-            issue_url_for_category(
-                FeedbackCategory::GoodResult,
-                "t",
-                FeedbackAudience::OpenAiEmployee
-            )
-            .is_none()
-        );
-        let bug_url_non_employee =
-            issue_url_for_category(FeedbackCategory::Bug, "t", FeedbackAudience::External);
-        let expected_external_url = "https://github.com/openai/codex/issues/new?template=3-cli.yml&steps=Uploaded%20thread:%20t";
-        assert_eq!(bug_url_non_employee.as_deref(), Some(expected_external_url));
-    }
-
-    #[test]
-    fn feedback_success_cell_matches_external_bug_copy() {
-        let rendered = render_cell(
-            &feedback_success_cell(
-                FeedbackCategory::Bug,
-                /*include_logs*/ true,
-                "thread-1",
-                FeedbackAudience::External,
-            ),
-            /*width*/ 120,
-        );
-        assert_eq!(
-            rendered,
-            "• Feedback uploaded. Please open an issue using the following URL:\n\n  https://github.com/openai/codex/issues/new?template=3-cli.yml&steps=Uploaded%20thread:%20thread-1\n\n  Or mention your thread ID thread-1 in an existing issue."
-        );
-    }
-
-    #[test]
-    fn feedback_success_cell_matches_employee_bug_copy() {
-        let rendered = render_cell(
-            &feedback_success_cell(
-                FeedbackCategory::Bug,
-                /*include_logs*/ true,
-                "thread-2",
-                FeedbackAudience::OpenAiEmployee,
-            ),
-            /*width*/ 120,
-        );
-        insta::assert_snapshot!("feedback_success_employee", rendered);
-    }
-
-    #[test]
-    fn feedback_success_cell_matches_good_result_copy() {
-        let rendered = render_cell(
-            &feedback_success_cell(
-                FeedbackCategory::GoodResult,
-                /*include_logs*/ false,
-                "thread-3",
-                FeedbackAudience::External,
-            ),
-            /*width*/ 120,
-        );
-        assert_eq!(
-            rendered,
-            "• Feedback recorded (no logs). Thanks for the feedback!\n\n  Thread ID: thread-3"
-        );
-    }
-
-    #[test]
-    fn feedback_success_cell_uses_issue_links_for_remaining_categories() {
-        for category in [
-            FeedbackCategory::BadResult,
-            FeedbackCategory::SafetyCheck,
-            FeedbackCategory::Other,
-        ] {
-            let rendered = render_cell(
-                &feedback_success_cell(
-                    category,
-                    /*include_logs*/ false,
-                    "thread-4",
-                    FeedbackAudience::External,
-                ),
-                /*width*/ 120,
-            );
-            assert!(rendered.contains("Please open an issue using the following URL:"));
-            assert!(rendered.contains("thread-4"));
-        }
     }
 }

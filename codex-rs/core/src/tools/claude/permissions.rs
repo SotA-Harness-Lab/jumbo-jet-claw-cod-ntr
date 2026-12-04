@@ -534,13 +534,11 @@ async fn ask_user(
         | PermissionInput::Url(text)
         | PermissionInput::Content(text) => shown.push(text.to_string()),
     }
-    let review = GuardianReviewContext::from(&invocation.step_context);
     let decision = invocation
         .session
         .request_command_approval(
             &invocation.step_context.turn,
             ExecApprovalKind::Command,
-            review.model_context(),
             invocation.call_id.clone(),
             Some(&invocation.call_id),
             /*approval_id*/ None,

@@ -199,7 +199,7 @@ fn queue_rejects_unsupported_options() -> Result<()> {
             "`--dangerously-bypass-hook-trust`",
         ),
         (
-            "-c model=other queue -c analytics.enabled=false",
+            "-c model=other queue -c check_for_update_on_startup=false",
             "`model` config override",
         ),
         ("queue -s read-only", "`--sandbox`"),
@@ -312,7 +312,7 @@ async fn remote_session_commands_with_workload_identity_use_server_auth() -> Res
         .mount_as_scoped(&model)
         .await;
     MockResponsesConfig::new(&model.uri())
-        .with_root_config("features.plugins = false\nanalytics.enabled = false")
+        .with_root_config("features.plugins = false")
         .with_provider_config("env_key = \"CODEX_QUEUE_SERVER_API_KEY\"")
         .write(codex_home.path())?;
     let _server = TestAppServer::builder()
@@ -766,7 +766,7 @@ async fn queue_rejects_overrides_that_bypass_local_daemon() -> Result<()> {
             "-C",
             ".",
             "-c",
-            "analytics.enabled=false",
+            "check_for_update_on_startup=false",
             "--thread",
             THREAD_ID,
             "--message",

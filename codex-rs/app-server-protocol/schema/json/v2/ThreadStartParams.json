@@ -418,7 +418,7 @@
           "type": "null"
         }
       ],
-      "description": "Optional client-supplied analytics source classification for this thread."
+      "description": "Optional client-supplied source classification for this thread."
     }
   },
   "title": "ThreadStartParams",

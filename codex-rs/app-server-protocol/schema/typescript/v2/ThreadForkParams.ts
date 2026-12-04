@@ -31,7 +31,7 @@ model?: string | null, modelProvider?: string | null, serviceTier?: string | nul
  * and subsequent turns.
  */
 approvalsReviewer?: ApprovalsReviewer | null, sandbox?: SandboxMode | null, config?: { [key in string]?: JsonValue } | null, baseInstructions?: string | null, developerInstructions?: string | null, ephemeral?: boolean, /**
- * Optional client-supplied analytics source classification for this forked thread.
+ * Optional client-supplied source classification for this forked thread.
  */
 threadSource?: ThreadSource | null, /**
  * When true, return only thread metadata and live fork state without

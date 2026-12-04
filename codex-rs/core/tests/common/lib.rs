@@ -239,10 +239,6 @@ pub async fn load_default_config_for_test_with_cloud_config_bundle(
             .disable(feature)
             .expect("test config should allow disabling plugin recommendations");
     }
-    // A loaded configuration turns usage data off unless `analytics.enabled` is set. The tests
-    // examine the events themselves, so they start from a configuration that leaves the choice
-    // open, which the clients read as on.
-    config.analytics_enabled = None;
     config
 }
 

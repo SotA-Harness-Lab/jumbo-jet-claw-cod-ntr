@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+
 //! Dispatcher harness with a controllable native provider for lifecycle tests.
 //! Public stdio and WebSocket framing are exercised in the integration suite.
 
@@ -16,8 +21,6 @@ use app_test_support::ChatGptAuthFixture;
 use app_test_support::write_chatgpt_auth;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use codex_analytics::AnalyticsEventsClient;
-use codex_analytics::AppServerRpcTransport;
 use codex_arg0::Arg0DispatchPaths;
 use codex_config::CloudConfigBundleLoader;
 use codex_config::LoaderOverrides;
@@ -150,14 +153,10 @@ impl Harness {
             Arc::new(codex_config::NoopThreadConfigLoader),
         );
         let (sender, messages) = mpsc::channel(/*buffer*/ 16);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            sender,
-            AnalyticsEventsClient::disabled(),
-        ));
+        let outgoing = Arc::new(OutgoingMessageSender::new(sender));
         let processor = Arc::new(MessageProcessor::new(MessageProcessorArgs {
             cloud_skill_provider: None,
             outgoing: Arc::clone(&outgoing),
-            analytics_events_client: AnalyticsEventsClient::disabled(),
             arg0_paths: Arg0DispatchPaths::default(),
             startup_cwd: Some(config.cwd.to_path_buf()),
             config,
@@ -174,13 +173,6 @@ impl Harness {
             runtime_auth_slot: None,
             installation_id: "11111111-1111-4111-8111-111111111111".into(),
             code_mode_session_provider: None,
-            rpc_transport: match origin {
-                ConnectionOrigin::InProcess => AppServerRpcTransport::InProcess,
-                ConnectionOrigin::Stdio | ConnectionOrigin::RemoteControl => {
-                    AppServerRpcTransport::Stdio
-                }
-                ConnectionOrigin::WebSocket => AppServerRpcTransport::Websocket,
-            },
             remote_control_handle: None,
             plugin_startup_tasks: None,
         }));

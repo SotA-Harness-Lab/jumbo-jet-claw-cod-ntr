@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: skill invocation type lives in this crate
+
 //! Exercises V2 catalog merging, retained read routes, and unchanged legacy rendering.
 
 use super::*;
@@ -1226,24 +1231,16 @@ async fn v2_implicit_and_explicit_invocations_retain_their_step_catalog() -> Tes
         )
     };
     let original = detect(&harness.step_store).expect("prepared step skill");
-    assert_eq!(original.remote_plugin_id, cloud.remote_plugin_id);
     assert_eq!(original.plugin_id.as_deref(), Some("matching"));
-    assert_matches!(&original.location, codex_analytics::SkillInvocationLocation::Resource { id, .. } if id == cloud.main_prompt.as_str());
+    assert_matches!(&original.location, codex_skills_extension::SkillInvocationLocation::Resource { id, .. } if id == cloud.main_prompt.as_str());
 
     let next_step = ExtensionData::new("step-2");
     harness.turn_store.insert(SelectedPluginSnapshot::default());
     harness.render_step(&next_step).await?;
     assert_eq!(
-        detect(&harness.step_store).map(|invocation| (
-            invocation.skill_name,
-            invocation.plugin_id,
-            invocation.remote_plugin_id,
-        )),
-        Some((
-            original.skill_name,
-            original.plugin_id,
-            original.remote_plugin_id
-        )),
+        detect(&harness.step_store)
+            .map(|invocation| (invocation.skill_name, invocation.plugin_id,)),
+        Some((original.skill_name, original.plugin_id)),
     );
     assert!(detect(&next_step).is_none());
     for (step_store, allowed) in [(&harness.step_store, true), (&next_step, false)] {

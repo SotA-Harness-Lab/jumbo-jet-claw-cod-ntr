@@ -5,12 +5,8 @@ import type { ExternalAgentConfigMigrationItem } from "./ExternalAgentConfigMigr
 
 export type ExternalAgentConfigImportParams = { migrationItems: Array<ExternalAgentConfigMigrationItem>,
 /**
- * Optional identifier for the product that initiated the import.
- */
-source?: string | null,
-/**
- * Opaque provider identifier supplied by the caller for analytics attribution and import
- * history display. This does not select the migration source.
+ * Opaque provider identifier supplied by the caller for import history display. This does
+ * not select the migration source.
  */
 providerId?: string | null,
 /**

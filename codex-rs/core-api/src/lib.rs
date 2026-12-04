@@ -1,8 +1,12 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 //! Public facade for thread management APIs built on `codex-core`.
 
 #![deny(private_bounds, private_interfaces, unreachable_pub)]
 
-pub use codex_analytics::AnalyticsEventsClient;
 pub use codex_app_server_protocol::ServerNotification;
 pub use codex_app_server_protocol::item_event_to_server_notification;
 pub use codex_arg0::Arg0DispatchPaths;

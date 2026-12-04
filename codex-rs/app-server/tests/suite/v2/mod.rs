@@ -10,7 +10,6 @@ mod account_system_proxy;
 mod account_gcp;
 mod account_thread_usage;
 mod agent_message_board;
-mod analytics;
 mod app_installed;
 mod app_list;
 mod app_read;
@@ -32,6 +31,7 @@ mod collaboration_mode_list;
 #[cfg(unix)]
 mod command_exec;
 mod compaction;
+mod completed_message_counts;
 #[path = "config_model_provider_requirements_tests.rs"]
 mod config_model_provider_requirements;
 mod config_requirements_application;
@@ -53,8 +53,6 @@ mod connection_handling_websocket;
 mod connection_handling_websocket_compression;
 #[cfg(unix)]
 mod connection_handling_websocket_unix;
-#[path = "critical_path_analytics_tests.rs"]
-mod critical_path_analytics;
 #[cfg(unix)]
 mod curated_mcp_sync;
 mod current_time;

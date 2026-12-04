@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::SessionTask;
 use super::SessionTaskResult;
 use super::TASK_COMPACT_METRIC;
@@ -670,8 +675,8 @@ async fn hard_abort_drops_timing_guards_before_profile_completion() {
 
 #[tokio::test]
 async fn turn_critical_path_metrics_count_each_capture_once() {
-    use codex_analytics::TurnCriticalPath;
-    use codex_analytics::TurnCriticalPathDurations;
+    use crate::turn_timing::profile::TurnCriticalPath;
+    use crate::turn_timing::profile::TurnCriticalPathDurations;
 
     let (session, mut context, _rx) = make_session_and_context_with_rx().await;
     let context = Arc::get_mut(&mut context).unwrap();

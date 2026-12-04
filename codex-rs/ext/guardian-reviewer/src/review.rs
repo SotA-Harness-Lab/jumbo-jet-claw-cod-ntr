@@ -10,11 +10,11 @@
 use crate::GuardianReviewError;
 use crate::GuardianReviewOutcome;
 use crate::GuardianReviewSessionLimits;
+use crate::GuardianReviewSummary;
 use crate::ReviewDeadline;
 use crate::ReviewDenials;
 use crate::ReviewReport;
 use crate::ReviewRequest;
-use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::SynchronousApprovalReviewer;
 use codex_protocol::approvals::GuardianReviewReason;
@@ -64,7 +64,7 @@ pub trait ReviewHost: Clone + Send + Sync + 'static {
     ) -> impl Future<
         Output = (
             GuardianReviewOutcome,
-            GuardianReviewAnalyticsResult,
+            GuardianReviewSummary,
             Option<Self::Evidence>,
         ),
     > + Send;
@@ -152,25 +152,25 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                     .await
                 }
             });
-            let (outcome, analytics, evidence) = if let Some(async_approval) = async_approval {
+            let (outcome, summary, evidence) = if let Some(async_approval) = async_approval {
                 tokio::select! {
                     biased;
                     result = &mut review => result,
                     () = async_approval => {
                         cancellation.cancel();
-                        let analytics = if let Some(runtime) = self.thread_store.get::<crate::ReviewerTasks>() {
+                        let summary = if let Some(runtime) = self.thread_store.get::<crate::ReviewerTasks>() {
                             // Keep driving the same attempt: its pool reservation stays held
                             // until it drains, and parent shutdown joins the tracked cleanup.
                             runtime.tasks.spawn(async move { let _ = review.await; });
                             // Final session and usage metadata are not available yet.
-                            GuardianReviewAnalyticsResult {
+                            GuardianReviewSummary {
                                 attempt_count: attempts.load(Ordering::Relaxed),
-                                ..GuardianReviewAnalyticsResult::without_session()
+                                ..GuardianReviewSummary::without_session()
                             }
                         } else {
                             // Hosts without a lifetime tracker must finish cleanup here.
-                            let (_, analytics, _) = review.await;
-                            analytics
+                            let (_, summary, _) = review.await;
+                            summary
                         };
                         let outcome = if !self.host.cached_approval_is_current(&prepared).await
                             || self.cancellation.is_cancelled() {
@@ -180,20 +180,19 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                         } else {
                             GuardianReviewOutcome::CachedApproval
                         };
-                        (outcome, analytics, None)
+                        (outcome, summary, None)
                     }
                 }
             } else {
                 review.await
             };
-            let completed_at_ms = codex_analytics::now_unix_millis();
             let cached_approval = matches!(outcome, GuardianReviewOutcome::CachedApproval);
             let (completed, elapsed) = report.complete(
                 outcome,
                 self.model,
                 self.require_guardian,
-                analytics,
-                completed_at_ms.try_into().unwrap_or_default(),
+                summary,
+                i64::try_from(crate::reporting::now_unix_millis()).unwrap_or_default(),
             );
             if self.log_assessments
                 && !cached_approval
@@ -202,13 +201,7 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                 self.telemetry
                     .guardian_assessment(event, completed.assessment_outcome);
             }
-            report.track(
-                self.telemetry,
-                self.analytics,
-                completed.analytics,
-                completed_at_ms,
-                elapsed,
-            );
+            report.emit_metrics(self.telemetry, &completed.summary, elapsed);
             if let Some(message) = completed.warning {
                 self.host
                     .emit(EventMsg::GuardianWarning(WarningEvent { message }))

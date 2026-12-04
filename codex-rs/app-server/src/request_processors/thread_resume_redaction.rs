@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
 #[cfg(test)]
 use codex_app_server_protocol::GeneratedImageRef;
 use codex_app_server_protocol::McpToolCallResult;
@@ -120,7 +125,6 @@ mod tests {
                 failure: None,
                 saved_path: Some(test_path_buf("/tmp/ig-1.png").abs()),
                 input_images: Vec::new(),
-                imagegen_request_id: None,
                 generation_id: None,
             }),
         ]);

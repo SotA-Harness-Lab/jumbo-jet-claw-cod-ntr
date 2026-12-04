@@ -181,7 +181,7 @@ async fn worktree_start_and_fork(backend: &str) -> anyhow::Result<()> {
     fs::create_dir(source.join(".codex"))?;
     fs::write(
         source.join(".codex/config.toml"),
-        "model = \"destination-model\"\nanalytics.enabled = false\ncli_auth_credentials_store = \"file\"\n",
+        "model = \"destination-model\"\ncli_auth_credentials_store = \"file\"\n",
     )?;
     git(&source, &["init", "--quiet"])?;
     git(&source, &["add", "."])?;
@@ -195,7 +195,6 @@ async fn worktree_start_and_fork(backend: &str) -> anyhow::Result<()> {
             r#"
 cli_auth_credentials_store = "file"
 chatgpt_base_url = "{}/source/backend-api"
-analytics.enabled = false
 check_for_update_on_startup = false
 features.daemon_auto_start = {}
 features.mcp_oauth_refresh_coordination = true
@@ -228,7 +227,7 @@ trust_level = "trusted"
     )?;
     fs::write(
         source.join(".codex/config.toml"),
-        "model = \"source-model\"\nanalytics.enabled = true\n",
+        "model = \"source-model\"\n",
     )?;
     app_test_support::write_chatgpt_auth(
         &home,
@@ -319,7 +318,7 @@ trust_level = "trusted"
     let mut owner = None;
     let mut previous: Vec<String> = Vec::new();
     let prompt = "describe checkout";
-    for (fork, explicit_cd, analytics, auth_failure) in [
+    for (fork, explicit_cd, export_metrics, auth_failure) in [
         (false, false, false, false),
         (true, false, false, false),
         (true, true, false, false),
@@ -416,11 +415,8 @@ trust_level = "trusted"
         if explicit_cd {
             args.extend(["--cd".into(), source.join(".codex").display().to_string()]);
         }
-        if analytics {
+        if export_metrics {
             args.extend([
-                "-c".into(),
-                // An explicit collector is independent of built-in analytics consent.
-                "analytics.enabled=false".into(),
                 "-c".into(),
                 format!(
                     "otel.metrics_exporter={{otlp-http={{endpoint=\"{}/metrics\",protocol=\"json\"}}}}",
@@ -542,7 +538,7 @@ trust_level = "trusted"
         } else {
             Ok(())
         };
-        if backend == "daemon" && !analytics && matches!(observed, Ok(Ok(_))) {
+        if backend == "daemon" && !export_metrics && matches!(observed, Ok(Ok(_))) {
             session.writer_sender().send(b"/status\r".to_vec()).await?;
             tokio::time::timeout(Duration::from_secs(/*secs*/ 10), async {
                 while !output.contains("Local background server") {
@@ -561,7 +557,7 @@ trust_level = "trusted"
             .await
             .with_context(|| format!("daemon status timed out: {output}"))??;
         }
-        if analytics {
+        if export_metrics {
             for reason in ["turn_start", "resize"] {
                 let started = Instant::now();
                 let wait = if reason == "resize" {
@@ -661,7 +657,7 @@ trust_level = "trusted"
             .filter(|request| request.url.path() == "/metrics")
             .map(|request| serde_json::from_slice::<Value>(&request.body))
             .collect::<serde_json::Result<Vec<_>>>()?;
-        if analytics {
+        if export_metrics {
             let exported = metrics
                 .iter()
                 .flat_map(|payload| payload["resourceMetrics"].as_array().into_iter().flatten())

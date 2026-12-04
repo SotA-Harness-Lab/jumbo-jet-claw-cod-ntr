@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback is saved as a local ZIP only
+
 //! Shared App fixtures for app submodule unit tests.
 //!
 //! This module keeps heavyweight `App` construction and config-inspection helpers available to
@@ -100,7 +105,6 @@ pub(crate) async fn make_test_app() -> Box<App> {
         backtrack: BacktrackState::default(),
         backtrack_render_pending: false,
         feedback: codex_feedback::CodexFeedback::new(),
-        feedback_audience: FeedbackAudience::External,
         environment_manager: Arc::new(EnvironmentManager::default_for_tests()),
         app_server_target: crate::AppServerTarget::Embedded,
         app_server_backend_id: None,

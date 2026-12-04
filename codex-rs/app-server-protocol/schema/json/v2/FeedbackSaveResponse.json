@@ -7,7 +7,7 @@
   },
   "properties": {
     "promptHash": {
-      "description": "Same prompt hash as feedback/upload; null when prompt metadata is absent.",
+      "description": "Whitespace-normalized SHA-256 of the session base instructions, matching the report's `prompt_hash` tag. Does not include later developer messages. Null when the reported rollout has no prompt metadata.",
       "type": [
         "string",
         "null"

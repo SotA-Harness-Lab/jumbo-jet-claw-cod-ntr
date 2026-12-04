@@ -1937,8 +1937,6 @@ async fn thread_items_list_defers_requested_outputs() -> Result<()> {
                 status,
                 aggregated_output: output.cloned(),
                 exit_code,
-                sandbox_type: None,
-                model_context: None,
                 plugin_id: None,
                 script_path: None,
                 process_id: None,

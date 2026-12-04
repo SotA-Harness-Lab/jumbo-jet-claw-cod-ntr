@@ -251,19 +251,20 @@ pub enum HistoryPersistence {
 
 // ===== Analytics configuration =====
 
-/// Analytics settings loaded from config.toml. Fields are optional so we can apply defaults.
+/// Compatibility-only `[analytics]` table: it loads and has no effect.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct AnalyticsConfigToml {
-    /// When `true`, sends usage data to OpenAI (analytics events and the built-in metrics exporter); off when unset or `false`.
-    /// Custom OTLP metrics exporters are independent of it; set `otel.metrics_exporter = "none"` to disable them.
+    /// No-op setting retained for compatibility.
     pub enabled: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct FeedbackConfigToml {
-    /// When `false`, disables feedback uploads and background Guardian review retention. Explicit local exports remain available.
+    /// When `false`, failed Guardian reviews are not retained for diagnostics reports, and the
+    /// warning about unsaved diagnostic logs does not suggest `/feedback`. Saving a diagnostics
+    /// ZIP with `/feedback` stays available.
     pub enabled: Option<bool>,
 }
 
@@ -619,8 +620,9 @@ pub struct OtelTlsConfig {
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "kebab-case")]
 pub enum OtelExporterKind {
+    /// Exports nothing. The value `statsig` is read as `none`.
+    #[serde(alias = "statsig")]
     None,
-    Statsig,
     OtlpHttp {
         endpoint: String,
         #[serde(default)]
@@ -672,8 +674,7 @@ pub struct OtelConfigToml {
     /// Optional trace exporter
     pub trace_exporter: Option<OtelExporterKind>,
 
-    /// Metrics exporter. Defaults to `statsig`, which follows `analytics.enabled`.
-    /// Custom OTLP exporters are independent of `analytics.enabled`; `none` disables metrics export.
+    /// Metrics exporter. Defaults to `none`, which exports no metrics.
     pub metrics_exporter: Option<OtelExporterKind>,
 
     /// Attributes to add to every exported trace span.
@@ -714,7 +715,7 @@ impl Default for OtelConfig {
             environment: DEFAULT_OTEL_ENVIRONMENT.to_owned(),
             exporter: OtelExporterKind::None,
             trace_exporter: OtelExporterKind::None,
-            metrics_exporter: OtelExporterKind::Statsig,
+            metrics_exporter: OtelExporterKind::None,
             span_attributes: HashMap::new(),
             tracestate: BTreeMap::new(),
         }

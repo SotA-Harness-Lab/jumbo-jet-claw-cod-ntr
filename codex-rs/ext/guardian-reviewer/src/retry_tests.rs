@@ -1,9 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types defined in this crate
+
 #[cfg(test)]
 use super::*;
 use crate::GuardianAssessment;
+use crate::GuardianReviewFailureReason;
 use crate::GuardianReviewResponse;
 use crate::GuardianReviewSessionOutcome;
-use codex_analytics::GuardianReviewFailureReason;
 use codex_protocol::protocol::GuardianAssessmentOutcome;
 use codex_protocol::protocol::GuardianRiskLevel;
 use codex_protocol::protocol::GuardianUserAuthorization;
@@ -193,7 +198,7 @@ async fn stale_authorization_uses_the_shared_attempt_budget(
     let mut attempts = 0;
     let started_at = Instant::now();
     let deadline = ReviewDeadline::from_timeout(timeout);
-    let (outcome, analytics, evidence) = run_with_retry(
+    let (outcome, summary, evidence) = run_with_retry(
         GuardianReviewSessionLimits {
             max_attempts: 3,
             deadline,
@@ -211,7 +216,7 @@ async fn stale_authorization_uses_the_shared_attempt_budget(
                     } else {
                         GuardianReviewOutcome::Error(GuardianReviewError::StaleAuthorization)
                     },
-                    GuardianReviewAnalyticsResult::without_session(),
+                    GuardianReviewSummary::without_session(),
                     Some(attempt),
                 )
             }
@@ -233,7 +238,7 @@ async fn stale_authorization_uses_the_shared_attempt_budget(
     }
     let expected_attempts = success_on_attempt.min(3);
     assert_eq!(
-        (attempts, analytics.attempt_count, evidence),
+        (attempts, summary.attempt_count, evidence),
         (
             expected_attempts,
             expected_attempts,
@@ -246,7 +251,7 @@ async fn stale_authorization_uses_the_shared_attempt_budget(
 async fn stale_authorization_does_not_extend_the_deadline() {
     let deadline = ReviewDeadline::At(Instant::now() + Duration::from_secs(/*secs*/ 1));
     let mut attempts = 0;
-    let (outcome, analytics, _) = run_with_retry(
+    let (outcome, summary, _) = run_with_retry(
         GuardianReviewSessionLimits {
             max_attempts: 3,
             deadline,
@@ -260,7 +265,7 @@ async fn stale_authorization_does_not_extend_the_deadline() {
                 deadline.wait().await;
                 (
                     GuardianReviewOutcome::Error(GuardianReviewError::StaleAuthorization),
-                    GuardianReviewAnalyticsResult::without_session(),
+                    GuardianReviewSummary::without_session(),
                     None::<()>,
                 )
             }
@@ -271,5 +276,5 @@ async fn stale_authorization_does_not_extend_the_deadline() {
         outcome,
         GuardianReviewOutcome::Error(GuardianReviewError::Timeout)
     ));
-    assert_eq!((attempts, analytics.attempt_count), (1, 1));
+    assert_eq!((attempts, summary.attempt_count), (1, 1));
 }

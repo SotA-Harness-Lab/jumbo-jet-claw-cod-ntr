@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback is saved as a local ZIP only
+
 //! Account details shared by startup and fresh threads, resolved by the connected server.
 
 use super::*;
@@ -56,17 +61,6 @@ impl SessionAccount {
         match &self.display {
             Some(StatusAccountDisplay::ChatGpt { email, .. }) => email.as_deref(),
             Some(StatusAccountDisplay::ApiKey) | None => None,
-        }
-    }
-
-    pub(crate) fn feedback_audience(&self) -> FeedbackAudience {
-        if self
-            .email()
-            .is_some_and(|email| email.ends_with("@openai.com"))
-        {
-            FeedbackAudience::OpenAiEmployee
-        } else {
-            FeedbackAudience::External
         }
     }
 }

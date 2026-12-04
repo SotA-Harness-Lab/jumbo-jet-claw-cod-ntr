@@ -147,7 +147,7 @@ async fn external_agent_config_migration_over_shared_transport() -> Result<()> {
             expected.push((
                 "externalAgentConfig/import".to_string(),
                 json!({
-                    "migrationItems": items, "source": "cli", "providerId": source,
+                    "migrationItems": items, "providerId": source,
                     "migrationSource": source
                 }),
             ));

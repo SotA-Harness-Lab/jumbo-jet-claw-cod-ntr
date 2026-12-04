@@ -1,6 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: skill invocations are reported through OpenTelemetry only
+
 use std::sync::Arc;
 
-use codex_analytics::InvocationType;
 use codex_extension_api::ExtensionMetrics;
 use codex_extension_api::FunctionCallError;
 use codex_extension_api::ToolCall;
@@ -8,6 +12,7 @@ use codex_extension_api::ToolExecutor;
 use codex_extension_api::ToolExecutorFuture;
 use codex_extension_api::ToolName;
 use codex_extension_api::ToolSpec;
+use codex_otel::SkillInvocationType;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
@@ -431,16 +436,13 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ReadTool {
                         });
                 }
 
-                if requested_resource == main_prompt
-                    && args.cursor.is_none()
-                    && let Some(analytics) = self.context.analytics.as_ref()
-                {
-                    analytics.track_skill_invocation(
+                if requested_resource == main_prompt && args.cursor.is_none() {
+                    self.context.invocations.record_skill_invocation(
                         skill_entry,
                         &selected_source,
-                        call.model.clone(),
-                        call.turn_id.clone(),
-                        InvocationType::Implicit,
+                        &call.model,
+                        &call.turn_id,
+                        SkillInvocationType::Implicit,
                     );
                 }
 

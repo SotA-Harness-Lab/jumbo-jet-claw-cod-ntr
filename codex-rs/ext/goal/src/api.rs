@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: goal changes are reported through thread events and metrics only
+
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -335,8 +340,9 @@ impl GoalService {
         drop(goal_state_permit);
         drop(runtime);
 
-        if let (Some(runtime), Some(goal)) = (self.runtime_for_thread(thread_id), cleared_goal)
-            && let Err(err) = runtime.apply_external_goal_clear(goal).await
+        if cleared
+            && let Some(runtime) = self.runtime_for_thread(thread_id)
+            && let Err(err) = runtime.apply_external_goal_clear().await
         {
             tracing::warn!("failed to apply external goal clear runtime effects: {err}");
         }

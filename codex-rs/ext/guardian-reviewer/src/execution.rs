@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types defined in this crate
+
 //! Executes reviewer turns, including deadlines, cancellation and terminal event matching.
 //! A session is reusable only after its submitted turn has completed or drained.
 //! Interrupted turns roll back admitted context; completed inference errors can retain it.
@@ -6,8 +11,8 @@ use crate::ReviewDeadline;
 use std::future::Future;
 use std::time::Duration;
 
+use crate::GuardianReviewSummary;
 use anyhow::anyhow;
-use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
@@ -71,7 +76,7 @@ pub async fn wait_for_guardian_review(
     expected_turn_id: &str,
     deadline: ReviewDeadline,
     external_cancel: Option<&CancellationToken>,
-    analytics_result: &mut GuardianReviewAnalyticsResult,
+    review_summary: &mut GuardianReviewSummary,
 ) -> ReviewTurnResult {
     let timeout = deadline.wait();
     tokio::pin!(timeout);
@@ -117,7 +122,7 @@ pub async fn wait_for_guardian_review(
                     }
                     Ok(event) => match event.msg {
                         EventMsg::TurnComplete(turn_complete) => {
-                            analytics_result.time_to_first_token_ms = turn_complete
+                            review_summary.time_to_first_token_ms = turn_complete
                                 .time_to_first_token_ms
                                 .and_then(|ms| u64::try_from(ms).ok());
                             if turn_complete.last_agent_message.is_none()

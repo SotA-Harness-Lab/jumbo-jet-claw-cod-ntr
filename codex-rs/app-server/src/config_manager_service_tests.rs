@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: analytics settings are ignored and no built-in metrics exporter exists
+
 use super::*;
 use anyhow::Result;
 use axum::http::HeaderValue;
@@ -2016,7 +2021,7 @@ headers_helper_refresh_interval_ms = 60000
 tool_result = { max_bytes = 1234 }
 log_user_prompt = true
 environment = "user"
-exporter = "statsig"
+exporter = { otlp-grpc = { endpoint = "http://127.0.0.1:4317" } }
 span_attributes = { "service.name" = "user-service", "service.version" = "user-version" }
 tracestate = { managed = { tenant = "user-tenant", region = "us" }, local = { tenant = "preserved" }, empty = { tenant = "also-preserved" } }"#,
     )

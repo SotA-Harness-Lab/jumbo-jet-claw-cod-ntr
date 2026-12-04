@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::*;
 use crate::config::Constrained;
 use crate::exec_policy::ExecPolicyManager;
@@ -1374,7 +1379,6 @@ async fn guardian_subagent_does_not_inherit_parent_exec_policy_rules() {
         turn_extension_init: Default::default(),
         client_mcp_extensions: ClientMcpExtensions::default(),
         reserved_thread_id: None,
-        analytics_events_client: None,
         image_store: crate::thread_manager::passthrough_image_store(),
         thread_store,
         attestation_provider: None,

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no analytics default flag
+
 //! Executor telemetry and shutdown coordination shared by both entry points.
 
 use std::future::Future;
@@ -5,7 +10,6 @@ use std::future::Future;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
 
-const DEFAULT_ANALYTICS_ENABLED: bool = false;
 const DEFAULT_LOG_FILTER: &str = "error,opentelemetry_sdk=off,opentelemetry_otlp=off";
 const OTEL_SERVICE_NAME: &str = "codex-exec-server";
 
@@ -31,7 +35,6 @@ pub(crate) fn init(
             config,
             env!("CARGO_PKG_VERSION"),
             Some(OTEL_SERVICE_NAME),
-            DEFAULT_ANALYTICS_ENABLED,
         )
         .unwrap_or_else(|error| {
             eprintln!("Could not create otel exporter: {error}");

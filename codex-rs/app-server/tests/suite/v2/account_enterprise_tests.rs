@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+
 //! Account API regressions for enterprise policy, persisted authority, and login attempts.
 
 use super::*;
@@ -420,8 +425,7 @@ async fn enterprise_login_attempt_lifecycle() -> Result<()> {
         .with_root_config(&format!(
             r#"cli_auth_credentials_store = "file"
 chatgpt_base_url = "{origin}/backend-api"
-mcp_oauth_callback_port = {callback_port}
-analytics = {{ enabled = false }}"#
+mcp_oauth_callback_port = {callback_port}"#
         ))
         .with_provider_config("requires_openai_auth = true")
         .with_extra_config(&format!(
@@ -1678,8 +1682,7 @@ async fn enterprise_login_setup_is_cancelled_by_account_changes() -> Result<()> 
             .with_root_config(&format!(
                 r#"cli_auth_credentials_store = "file"
 chatgpt_base_url = "{origin}/backend-api"
-mcp_oauth_callback_port = {callback_port}
-analytics = {{ enabled = false }}"#
+mcp_oauth_callback_port = {callback_port}"#
             ))
             .with_provider_config("requires_openai_auth = true")
             .with_extra_config(&format!(

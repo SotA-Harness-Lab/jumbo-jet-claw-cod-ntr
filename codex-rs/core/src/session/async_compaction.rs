@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 //! Holds the current speculative request, polled at checkpoints or awaited when compaction is due.
 //! Discarded requests still charge completed usage; session shutdown cancels remaining network work.
 //! Snapshot capture and launch registration hold session state; prompt preparation does not.
@@ -5,6 +10,7 @@
 use codex_login::AuthOwner;
 use std::sync::Arc;
 
+use crate::compact::CompactionPhase;
 use crate::compact_remote_v2::BackgroundCompactionCandidate;
 use crate::compact_remote_v2::capture_background_input;
 use crate::compact_remote_v2::run_background_compaction;
@@ -13,7 +19,6 @@ use crate::session::context_window::ContextWindowTokenStatus;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
-use codex_analytics::CompactionPhase;
 use codex_features::Feature;
 use codex_model_provider::RemoteCompactionSupport;
 use codex_otel::auth_storage::AuthStorageOriginator;

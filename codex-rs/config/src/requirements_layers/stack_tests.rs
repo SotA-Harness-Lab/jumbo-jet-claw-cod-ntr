@@ -372,7 +372,7 @@ log_user_prompt = true
 environment = "low"
 exporter = { otlp-http = { endpoint = "https://low.example", protocol = "json", headers = { stale = "low" }, tls = { ca-certificate = "low-ca.pem" } } }
 trace_exporter = { otlp-grpc = { endpoint = "https://low.example", tls = { client-certificate = "low-client.pem" } } }
-metrics_exporter = "statsig"
+metrics_exporter = { otlp-grpc = { endpoint = "https://low.example/metrics" } }
 span_attributes = { shared = "low", lower = "preserved" }
 tracestate = { shared = { tenant = "low", region = "us" }, lower = { tenant = "preserved" }, empty = {} }
 "#,

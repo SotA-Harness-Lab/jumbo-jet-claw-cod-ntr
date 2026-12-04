@@ -2,74 +2,47 @@
 source: tui/src/bottom_pane/feedback_note_view_tests.rs
 expression: "rendered.join(\"\\n\\n\")"
 ---
-40x12 initial
-▌ Tell us more (bug)
+24x6 initial
+▌ Add a note (bug)
 ▌
-▌ Feedback sent to OpenAI may be used to
-▌ improve our models and products
-▌ By submitting feedback, you agree that
-▌ OpenAI can use your feedback for
-▌ safety purposes and internal model
-▌ training, as explained in more detail
 ▌
 ▌ A visible note.
-pgup/pgdn scroll disclosure
-⌃s save · enter send · esc cancel
+pgup/pgdn scroll disclos
+enter save · esc cancel
 
-40x12 scrolled
-▌ safety purposes and internal model
-▌ training, as explained in more detail
-▌ here. Please avoid sharing tented
-▌ information under NDA, or privileged,
-▌ HR-related, or sensitive personal
-▌ information.
-▌ You can also save feedback to a ZIP
-▌ file, which is not sent to OpenAI.
+24x6 scrolled
+▌ The report is saved to
+▌ a ZIP file on this
 ▌
 ▌ A visible note.
-pgup/pgdn scroll disclosure
-⌃s save · enter send · esc cancel
+pgup/pgdn scroll disclos
+enter save · esc cancel
 
-40x12 restored
-▌ Tell us more (bug)
+24x6 restored
+▌ Add a note (bug)
 ▌
-▌ Feedback sent to OpenAI may be used to
-▌ improve our models and products
-▌ By submitting feedback, you agree that
-▌ OpenAI can use your feedback for
-▌ safety purposes and internal model
-▌ training, as explained in more detail
 ▌
 ▌ A visible note.
-pgup/pgdn scroll disclosure
-⌃s save · enter send · esc cancel
+pgup/pgdn scroll disclos
+enter save · esc cancel
 
-80x8 initial
-▌ Tell us more (bug)
-▌
-▌ Feedback sent to OpenAI may be used to improve our models and products
-▌ By submitting feedback, you agree that OpenAI can use your feedback for safety
+40x5 initial
+▌ Add a note (bug)
 ▌
 ▌ A visible note.
 pgup/pgdn scroll disclosure
-⌃s save ZIP · enter send to OpenAI · esc cancel
+enter save ZIP · esc cancel
 
-80x8 scrolled
-▌ purposes and internal model training, as explained in more detail here. Please
-▌ avoid sharing tented information under NDA, or privileged, HR-related, or
-▌ sensitive personal information.
-▌ You can also save feedback to a ZIP file, which is not sent to OpenAI.
+40x5 scrolled
+▌
 ▌
 ▌ A visible note.
 pgup/pgdn scroll disclosure
-⌃s save ZIP · enter send to OpenAI · esc cancel
+enter save ZIP · esc cancel
 
-80x8 restored
-▌ Tell us more (bug)
-▌
-▌ Feedback sent to OpenAI may be used to improve our models and products
-▌ By submitting feedback, you agree that OpenAI can use your feedback for safety
+40x5 restored
+▌ Add a note (bug)
 ▌
 ▌ A visible note.
 pgup/pgdn scroll disclosure
-⌃s save ZIP · enter send to OpenAI · esc cancel
+enter save ZIP · esc cancel

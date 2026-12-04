@@ -1,9 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types come from codex-guardian-reviewer
+
 //! Whole originals enter a real retained conversation without scheduling inference.
 
-use codex_analytics::GuardianReviewSessionKind;
 use codex_core::guardian_review::prepare_review_prewarm;
 use codex_extension_api::SessionIsolation;
 use codex_extension_api::ToolPolicy;
+use codex_guardian_reviewer::GuardianReviewSessionKind;
 use codex_guardian_v3::DeliveryState;
 use codex_message_board::AgentMessageBoard;
 use codex_protocol::config_types::ApprovalsReviewer;

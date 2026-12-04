@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 //! Hosts approval decisions and the isolated synchronous reviewer.
 //! The extension chooses policy and evidence; core enforces permissions and mandatory
 //! review requirements. Each approval retains its issuing context and cancellation.
@@ -37,7 +42,6 @@ pub(crate) use score_authorization::ServingAssessment;
 pub(crate) mod test_host;
 
 use codex_protocol::RequestCountry;
-use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::openai_models::CatalogModel;
 use std::sync::Arc;
 
@@ -123,17 +127,6 @@ impl GuardianReviewContext {
                 .agents_md_manager
                 .project_snapshot(&self.turn.config, &self.environments)
                 .await;
-        }
-    }
-
-    pub(crate) fn model_context(&self) -> ModelInvocationContext {
-        ModelInvocationContext {
-            model_slug: self.model_info.slug.clone(),
-            reasoning_effort: self
-                .reasoning_effort
-                .as_ref()
-                .or(self.model_info.default_reasoning_level.as_ref())
-                .map(ToString::to_string),
         }
     }
 

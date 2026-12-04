@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 //! Reports terminal process-creation failures as command attempts without a process handle.
 //! Approval rejections retain their own lifecycle, and sandbox denials remain retryable.
 //! Once started, failure event publication survives caller cancellation.
@@ -55,15 +60,13 @@ pub(super) async fn with_launch_failure_events(
     let message = message.clone();
     // Dropping the join handle on cancellation leaves both lifecycle events running.
     let publish = async move {
-        let model_context = step_context.model_context();
-        let mut event_ctx = ToolEventCtx::new(
+        let event_ctx = ToolEventCtx::new(
             session.as_ref(),
             step_context.turn.as_ref(),
             &step_context.settings.model_info,
             &call_id,
             /*turn_diff_tracker*/ None,
         );
-        event_ctx.model_context = Some(&model_context);
         emitter.emit(event_ctx, ToolEventStage::Begin).await;
         emitter
             .emit(

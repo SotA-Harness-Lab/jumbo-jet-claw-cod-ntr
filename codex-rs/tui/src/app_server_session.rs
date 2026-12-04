@@ -48,7 +48,6 @@ pub(crate) use startup_launch::StartupLaunchChoices;
 
 use crate::app_event::PermissionProfileSelection;
 use crate::app_event_sender::AppEventSender;
-use crate::bottom_pane::FeedbackAudience;
 use crate::dynamic_tools_mcp::DynamicToolMcpServer;
 use crate::dynamic_tools_mcp::ThreadToolTransport;
 use crate::legacy_core::config::Config;
@@ -382,7 +381,6 @@ pub(crate) struct AppServerBootstrap {
     pub(crate) requires_openai_auth: bool,
     /// Cloud supplies its model when it starts or resumes a thread.
     pub(crate) default_model: Option<String>,
-    pub(crate) feedback_audience: FeedbackAudience,
     pub(crate) has_chatgpt_account: bool,
     pub(crate) available_models: Vec<ModelPreset>,
     pub(crate) collaboration_modes: Vec<codex_protocol::config_types::CollaborationModeMask>,
@@ -1087,7 +1085,6 @@ impl AppServerSession {
             duration: started_at.elapsed(),
             account_email: account.email().map(str::to_owned),
             auth_mode: account.auth_mode(),
-            feedback_audience: account.feedback_audience(),
             has_chatgpt_account: account.has_chatgpt_account(),
             status_account_display: account.display,
             plan_type: account.plan,
@@ -3388,14 +3385,12 @@ mod tests {
                 bootstrap.account_email.as_deref(),
                 bootstrap.auth_mode,
                 bootstrap.plan_type,
-                bootstrap.feedback_audience,
                 bootstrap.has_chatgpt_account,
             ),
             (
                 Some("teammate@openai.com"),
                 Some(TelemetryAuthMode::Chatgpt),
                 Some(codex_protocol::account::PlanType::Plus),
-                FeedbackAudience::OpenAiEmployee,
                 true,
             )
         );

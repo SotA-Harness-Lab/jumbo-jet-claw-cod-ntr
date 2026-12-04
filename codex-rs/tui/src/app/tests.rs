@@ -5200,8 +5200,6 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         status,
         source: Default::default(),
         command_actions: Vec::new(),
-        model_context: None,
-        sandbox_type: None,
         process_id: None,
         plugin_id: None,
         script_path: None,
@@ -5258,14 +5256,10 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         .await?;
     drain_app_events(&mut app, &mut tui, &mut app_server, &mut app_event_rx).await?;
     read_side_history(&mut app, &mut tui, "child")?;
-    // The upload finishes before the app event loop can park the now-inactive child.
+    // The save finishes before the app event loop can park the now-inactive child.
     app.app_event_tx.send(AppEvent::FeedbackSubmitted {
         origin_thread_id: Some(side_thread_id),
-        category: FeedbackCategory::Bug,
-        include_logs: false,
-        result: Ok(crate::app_event::FeedbackReceipt::Uploaded {
-            thread_id: "uploaded-thread".to_string(),
-        }),
+        result: Ok("/tmp/feedback/codex-diagnostics.zip".to_string()),
     });
     app.select_agent_thread(&mut tui, &mut app_server, parent_thread_id)
         .await?;
@@ -5280,7 +5274,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     );
     assert!(app.transcript_cells.iter().any(|cell| {
         lines_to_single_string(&cell.display_lines(/*width*/ 120))
-            .contains("Feedback recorded (no logs).")
+            .contains("Feedback ZIP saved to /tmp/feedback/codex-diagnostics.zip")
     }));
 
     // A completion restored with the parent draft must not receive the chooser's Enter.
@@ -9236,7 +9230,6 @@ async fn make_test_app() -> Box<App> {
         backtrack: BacktrackState::default(),
         backtrack_render_pending: false,
         feedback: codex_feedback::CodexFeedback::new(),
-        feedback_audience: FeedbackAudience::External,
         environment_manager: Arc::new(EnvironmentManager::default_for_tests()),
         app_server_target: crate::AppServerTarget::Embedded,
         app_server_backend_id: None,
@@ -9381,7 +9374,6 @@ pub(super) async fn make_test_app_with_channels() -> (
             backtrack: BacktrackState::default(),
             backtrack_render_pending: false,
             feedback: codex_feedback::CodexFeedback::new(),
-            feedback_audience: FeedbackAudience::External,
             environment_manager: Arc::new(EnvironmentManager::default_for_tests()),
             app_server_target: crate::AppServerTarget::Embedded,
             app_server_backend_id: None,
@@ -10547,33 +10539,32 @@ async fn feedback_submission_stages_logs_cleans_up_and_emits_error_history_cell(
         }
         let mut params = background_requests::build_feedback_params(
             /*origin_thread_id*/ None,
-            Some(PathBuf::from("existing-rollout.jsonl")),
             FeedbackCategory::Bug,
             /*reason*/ None,
             /*turn_id*/ None,
             include_logs,
-            crate::app_event::FeedbackDestination::OpenAi,
         );
-        // Reject before network upload, after the client has staged its diagnostics.
+        // Reject before the ZIP is written, after the client has staged its diagnostics.
         params.thread_id = Some("invalid-thread-id".into());
-        let error = feedback_upload::deliver_feedback(
+        let error = feedback_save::save_feedback(
             server.request_handle(),
             Some(AppServerPath::from_app_server(
                 home.path().display().to_string(),
             )),
             params,
             app.feedback.clone(),
-            crate::app_event::FeedbackDestination::OpenAi,
         )
         .await
         .unwrap_err();
         assert!(format!("{error:#}").contains("invalid thread id"));
         let recorded = std::mem::take(&mut *requests.lock().unwrap());
-        let upload = recorded
+        let save = recorded
             .iter()
-            .find(|r| r.method == "feedback/upload")
+            .find(|r| r.method == "feedback/save")
             .unwrap();
-        let upload: FeedbackUploadParams = serde_json::from_value(upload.params.clone().unwrap())?;
+        let save: codex_app_server_protocol::FeedbackSaveParams =
+            serde_json::from_value(save.params.clone().unwrap())?;
+        let saved = save.feedback;
         if include_logs && !staging_fails {
             let write = recorded
                 .iter()
@@ -10585,27 +10576,21 @@ async fn feedback_submission_stages_logs_cleans_up_and_emits_error_history_cell(
                 expected_logs.as_bytes()
             );
             assert_eq!(
-                upload.extra_log_files,
-                Some(vec![
-                    PathBuf::from("existing-rollout.jsonl"),
-                    PathBuf::from(write["path"].as_str().unwrap())
-                ])
+                saved.extra_log_files,
+                Some(vec![PathBuf::from(write["path"].as_str().unwrap())])
             );
             assert_eq!(std::fs::read_dir(&tmp)?.count(), 0);
         } else if staging_fails {
-            assert_eq!(
-                upload.extra_log_files,
-                Some(vec![PathBuf::from("existing-rollout.jsonl")])
-            );
+            assert_eq!(saved.extra_log_files, None);
             assert!(
-                upload
+                saved
                     .reason
                     .unwrap()
                     .contains("TUI client logs were omitted")
             );
         } else {
-            assert_eq!(recorded.len(), 1);
-            assert_eq!(upload.extra_log_files, None);
+            assert!(!recorded.iter().any(|r| r.method == "fs/writeFile"));
+            assert_eq!(saved.extra_log_files, None);
             assert!(!tmp.exists());
         }
     }
@@ -10614,9 +10599,7 @@ async fn feedback_submission_stages_logs_cleans_up_and_emits_error_history_cell(
 
     app.handle_feedback_submitted(
         /*origin_thread_id*/ None,
-        FeedbackCategory::Bug,
-        /*include_logs*/ true,
-        Err("Failed to upload feedback: boom".to_string()),
+        Err("Failed to save feedback ZIP: boom".to_string()),
     )
     .await;
 
@@ -10626,16 +10609,13 @@ async fn feedback_submission_stages_logs_cleans_up_and_emits_error_history_cell(
     };
     assert_eq!(
         lines_to_single_string(&cell.display_lines(/*width*/ 120)),
-        "■ Failed to upload feedback: boom"
+        "■ Failed to save feedback ZIP: boom"
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn local_feedback_saves_a_zip_with_only_consented_logs_and_never_uploads() -> Result<()> {
-    use crate::app_event::FeedbackDestination;
-    use crate::app_event::FeedbackReceipt;
-
+async fn local_feedback_saves_a_zip_with_only_consented_logs() -> Result<()> {
     let (mut app, mut events, _op_rx) = make_test_app_with_channels().await;
     let (server, requests, proxy) =
         session_lifecycle_requests::start_recording_remote_app_server(&app.config).await?;
@@ -10646,7 +10626,6 @@ async fn local_feedback_saves_a_zip_with_only_consented_logs_and_never_uploads()
         /*reason*/ None,
         /*turn_id*/ None,
         /*include_logs*/ true,
-        FeedbackDestination::LocalZip,
     );
     assert!(next_history_message(&mut events).contains("requires a local app server"));
 
@@ -10654,29 +10633,22 @@ async fn local_feedback_saves_a_zip_with_only_consented_logs_and_never_uploads()
     let save = |directory: &std::path::Path, include_logs| {
         let params = background_requests::build_feedback_params(
             /*origin_thread_id*/ None,
-            Some(directory.join("rollout-not-yet-created.jsonl")),
             FeedbackCategory::Bug,
             Some("Review before sharing".into()),
             /*turn_id*/ None,
             include_logs,
-            FeedbackDestination::LocalZip,
         );
-        feedback_upload::deliver_feedback(
+        feedback_save::save_feedback(
             server.request_handle(),
             Some(AppServerPath::from_app_server(
                 directory.display().to_string(),
             )),
             params,
             app.feedback.clone(),
-            FeedbackDestination::LocalZip,
         )
     };
     for include_logs in [true, false] {
-        let receipt = save(home.path(), include_logs).await?;
-        let FeedbackReceipt::Saved { path } = receipt else {
-            panic!("expected a saved ZIP");
-        };
-        let path = PathBuf::from(path);
+        let path = PathBuf::from(save(home.path(), include_logs).await?);
         assert_eq!(path.parent(), Some(home.path().join("feedback").as_path()));
         assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("zip"));
         let name = path.file_stem().unwrap().to_str().unwrap();
@@ -10701,9 +10673,8 @@ async fn local_feedback_saves_a_zip_with_only_consented_logs_and_never_uploads()
             recorded.iter().any(|r| r.method == "fs/writeFile"),
             include_logs
         );
-        assert!(!recorded.iter().any(|r| r.method == "feedback/upload"));
     }
-    // A destination this server cannot write must never turn into an upload.
+    // A destination this server cannot write reports the directory it could not create.
     let invalid_home = home.path().join("plain-file");
     std::fs::write(&invalid_home, "not a directory")?;
     let error = save(&invalid_home, /*include_logs*/ false)
@@ -10714,8 +10685,6 @@ async fn local_feedback_saves_a_zip_with_only_consented_logs_and_never_uploads()
         message.starts_with("Failed to save feedback ZIP: Could not create the feedback directory")
     );
     assert!(message.contains("fs/createDirectory"));
-    let recorded = std::mem::take(&mut *requests.lock().unwrap());
-    assert!(!recorded.iter().any(|r| r.method == "feedback/upload"));
     server.shutdown().await?;
     proxy.await??;
     Ok(())
@@ -10726,12 +10695,7 @@ async fn feedback_saved_receipt_shows_the_full_archive_path() {
     let (mut app, mut events, _op_rx) = make_test_app_with_channels().await;
     app.handle_feedback_submitted(
         /*origin_thread_id*/ None,
-        FeedbackCategory::Bug,
-        /*include_logs*/ false,
-        Ok(crate::app_event::FeedbackReceipt::Saved {
-            path: "/home/dev/.codex/feedback/codex-diagnostics-2026-11-09T23-53-00Z-a1b2c3d4.zip"
-                .into(),
-        }),
+        Ok("/home/dev/.codex/feedback/codex-diagnostics-2026-11-09T23-53-00Z-a1b2c3d4.zip".into()),
     )
     .await;
     insta::assert_snapshot!("feedback_saved_receipt", next_history_message(&mut events));
@@ -10766,11 +10730,7 @@ async fn feedback_submission_for_inactive_thread_replays_into_origin_thread() {
 
     app.handle_feedback_submitted(
         Some(origin_thread_id),
-        FeedbackCategory::Bug,
-        /*include_logs*/ true,
-        Ok(crate::app_event::FeedbackReceipt::Uploaded {
-            thread_id: "uploaded-thread".to_string(),
-        }),
+        Ok("/tmp/feedback/codex-diagnostics.zip".to_string()),
     )
     .await;
 
@@ -10800,10 +10760,11 @@ async fn feedback_submission_for_inactive_thread_replays_into_origin_thread() {
             rendered_cells.push(lines_to_single_string(&cell.display_lines(/*width*/ 120)));
         }
     }
-    assert!(rendered_cells.iter().any(|cell| {
-        cell.contains("• Feedback uploaded. Please open an issue using the following URL:")
-            && cell.contains("uploaded-thread")
-    }));
+    assert!(
+        rendered_cells.iter().any(
+            |cell| cell.contains("• Feedback ZIP saved to /tmp/feedback/codex-diagnostics.zip")
+        )
+    );
 }
 
 fn next_history_message(events: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) -> String {

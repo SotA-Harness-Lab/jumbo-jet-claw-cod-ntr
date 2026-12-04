@@ -1,4 +1,9 @@
-//! Shared plugin package models, identifiers, and telemetry summaries.
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
+//! Shared plugin package models, identifiers, and capability summaries.
 
 use std::collections::HashSet;
 
@@ -84,14 +89,4 @@ pub struct ExecutorPluginHookSource {
     pub manifest_path: PathUri,
     pub source_relative_path: String,
     pub hooks: HookEventsToml,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginTelemetryMetadata {
-    /// Local plugin identifier used by Codex configuration and the plugin cache,
-    /// when it has been resolved.
-    pub plugin_id: Option<PluginId>,
-    /// Optional backend identifier for remote plugins.
-    pub remote_plugin_id: Option<String>,
-    pub capability_summary: Option<PluginCapabilitySummary>,
 }

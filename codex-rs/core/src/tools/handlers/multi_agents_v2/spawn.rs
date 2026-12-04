@@ -1,15 +1,16 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::*;
 use crate::agent::role::DEFAULT_ROLE_NAME;
 use crate::agent::types::SpawnAgentForkMode;
-use crate::codex_thread::ThreadConfigSnapshot;
 use crate::thread_spawn::ThreadSpawnError;
 use crate::thread_spawn::ThreadSpawnRequest;
-use crate::tools::handlers::multi_agents::collab_tool_call_status;
 use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
 use crate::tools::handlers::multi_agents_spec::create_spawn_agent_tool_v2;
 use crate::tools::handlers::multi_agents_v2::message_tool::message_content;
-use crate::turn_timing::now_unix_timestamp_ms;
-use codex_protocol::ThreadId;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_tools::ToolSpec;
 use std::num::NonZeroUsize;
@@ -45,63 +46,13 @@ impl ToolExecutor<ToolInvocation> for Handler {
     where
         ToolInvocation: 'a,
     {
-        Box::pin(async move {
-            let analytics = invocation.session.services.analytics_events_client.clone();
-            let sender_thread_id = invocation.session.thread_id;
-            let turn_id = invocation.step_context.turn.sub_id.clone();
-            let call_id = invocation.call_id.clone();
-            let started_at_ms = now_unix_timestamp_ms();
-            let result = handle_spawn_agent(invocation).await;
-            let completed_at_ms = now_unix_timestamp_ms();
-            let (status, receiver_thread_ids, agents_states) = match &result {
-                Ok((_, thread_id, agent_status, _)) => (
-                    collab_tool_call_status(agent_status, Some(*thread_id)),
-                    vec![*thread_id],
-                    [(*thread_id, agent_status.clone())].into_iter().collect(),
-                ),
-                Err(_) => (
-                    CollabAgentToolCallStatus::Failed,
-                    Vec::new(),
-                    Default::default(),
-                ),
-            };
-            let agent_snapshot = result.as_ref().ok().map(|(_, _, _, snapshot)| snapshot);
-
-            analytics.track_collab_tool_call(
-                turn_id,
-                CollabAgentToolCallItem {
-                    id: call_id,
-                    tool: CollabAgentTool::SpawnAgent,
-                    status,
-                    sender_thread_id,
-                    receiver_thread_ids,
-                    receiver_agents: Vec::new(),
-                    prompt: None,
-                    model: agent_snapshot.map(|snapshot| snapshot.model.clone()),
-                    reasoning_effort: agent_snapshot
-                        .and_then(|snapshot| snapshot.reasoning_effort.clone()),
-                    agents_states,
-                },
-                started_at_ms,
-                completed_at_ms,
-            );
-
-            result.map(|(output, _, _, _)| boxed_tool_output(output))
-        })
+        Box::pin(async move { handle_spawn_agent(invocation).await.map(boxed_tool_output) })
     }
 }
 
 async fn handle_spawn_agent(
     invocation: ToolInvocation,
-) -> Result<
-    (
-        SpawnAgentResult,
-        ThreadId,
-        AgentStatus,
-        ThreadConfigSnapshot,
-    ),
-    FunctionCallError,
-> {
+) -> Result<SpawnAgentResult, FunctionCallError> {
     let ToolInvocation {
         session,
         step_context,
@@ -154,7 +105,6 @@ async fn handle_spawn_agent(
     let agent_snapshot = spawned.config;
     let new_agent_path = spawned.task_name;
     let new_thread_id = spawned_agent.thread_id;
-    let agent_status = spawned_agent.status;
     let nickname = agent_snapshot
         .session_source
         .get_nickname()
@@ -189,7 +139,7 @@ async fn handle_spawn_agent(
             nickname,
         }
     };
-    Ok((output, new_thread_id, agent_status, agent_snapshot))
+    Ok(output)
 }
 
 impl CoreToolRuntime for Handler {

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: ThreadManager::new takes no usage-data client
+
 use super::*;
 use crate::CodexThread;
 use crate::StateDbHandle;
@@ -3851,7 +3856,6 @@ async fn spawn_agent_full_fork_legacy_compaction_rebuilds_child_instructions_onc
             Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
             empty_extension_registry(),
             Arc::new(crate::test_support::EmptyUserInstructionsProvider),
-            /*analytics_events_client*/ None,
             crate::thread_manager::passthrough_image_store(),
             crate::ThreadStoreBuilder::from_config(&parent_config, harness.state_db.clone())
                 .build(),
@@ -5031,7 +5035,6 @@ async fn resume_thread_subagent_restores_stored_metadata() {
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
         Arc::new(crate::test_support::EmptyUserInstructionsProvider),
-        /*analytics_events_client*/ None,
         crate::thread_manager::passthrough_image_store(),
         thread_store.clone(),
         /*agent_graph_store*/ None,

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: daemon observations follow the configured metrics exporter
+
 //! Records automatic daemon startup and ensures launch observations survive setup failures.
 
 use super::*;
@@ -43,13 +48,12 @@ pub(super) async fn record_start(
         Err(_) => "failed",
     };
     // Failure can happen before normal TUI telemetry is initialized. This short-lived
-    // provider uses exactly the same consent and identity construction as TUI startup.
+    // provider uses exactly the same identity construction as TUI startup.
     let Ok(Ok(Some(otel))) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         codex_app_server_client::build_otel_provider(
             config,
             env!("CARGO_PKG_VERSION"),
             /*service_name_override*/ None,
-            /*default_analytics_enabled*/ true,
         )
     })) else {
         return;

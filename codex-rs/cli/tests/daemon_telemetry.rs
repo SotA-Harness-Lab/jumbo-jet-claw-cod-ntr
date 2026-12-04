@@ -14,13 +14,7 @@ use wiremock::ResponseTemplate;
 
 #[tokio::test]
 async fn foreground_update_honors_metrics_exporter_and_reports_unconfirmed() -> anyhow::Result<()> {
-    for (analytics_config, analytics_default_enabled, metrics_enabled) in [
-        ("", false, true),
-        ("", true, true),
-        ("analytics.enabled = true\n", false, true),
-        ("analytics.enabled = false\n", true, true),
-        ("analytics.enabled = true\n", true, false),
-    ] {
+    for metrics_enabled in [true, false] {
         let codex = codex_utils_cargo_bin::cargo_bin("jjcn")?;
         let server = MockServer::start().await;
         Mock::given(wiremock::matchers::path("/metrics"))
@@ -31,7 +25,7 @@ async fn foreground_update_honors_metrics_exporter_and_reports_unconfirmed() -> 
         std::fs::write(
             home.path().join("config.toml"),
             format!(
-                "cli_auth_credentials_store = \"file\"\n{analytics_config}[otel]\nmetrics_exporter = {{ otlp-http = {{ endpoint = \"{}/metrics\", protocol = \"json\" }} }}\n",
+                "cli_auth_credentials_store = \"file\"\n[otel]\nmetrics_exporter = {{ otlp-http = {{ endpoint = \"{}/metrics\", protocol = \"json\" }} }}\n",
                 server.uri(),
             ),
         )?;
@@ -42,9 +36,6 @@ async fn foreground_update_honors_metrics_exporter_and_reports_unconfirmed() -> 
             .env("CODEX_HOME", home.path())
             .env_remove(codex_app_server_daemon::telemetry::HANDOFF_ENV)
             .arg("app-server");
-        if analytics_default_enabled {
-            command.arg("--analytics-default-enabled");
-        }
         if !metrics_enabled {
             command.args(["-c", "otel.metrics_exporter=\"none\""]);
         }

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
 use super::*;
 use crate::test_support::boxed_future;
 use codex_app_server_protocol::GeneratedImageRef;
@@ -885,7 +890,6 @@ pub(super) fn handle_image_generation_end(
                 failure: None,
                 saved_path,
                 input_images: Vec::new(),
-                imagegen_request_id: None,
                 generation_id: None,
             }),
             /*started_at_ms*/ None,
@@ -998,8 +1002,6 @@ pub(super) fn begin_exec_with_source(
         .map(|parsed| AppServerCommandAction::from_core_with_cwd(parsed, &chat.config.cwd))
         .collect();
     let item = AppServerThreadItemPayload::CommandExecution {
-        model_context: None,
-        sandbox_type: None,
         id: call_id.to_string(),
         command: codex_shell_command::parse_command::shlex_join(&command),
         cwd: chat.config.cwd.clone().into(),
@@ -1025,8 +1027,6 @@ pub(super) fn begin_unified_exec_startup(
 ) -> AppServerThreadItemPayload {
     let command = vec!["bash".to_string(), "-lc".to_string(), raw_cmd.to_string()];
     let item = AppServerThreadItemPayload::CommandExecution {
-        model_context: None,
-        sandbox_type: None,
         id: call_id.to_string(),
         command: codex_shell_command::parse_command::shlex_join(&command),
         cwd: chat.config.cwd.clone().into(),
@@ -1266,8 +1266,6 @@ pub(super) fn end_exec(
     handle_exec_end(
         chat,
         AppServerThreadItemPayload::CommandExecution {
-            model_context: None,
-            sandbox_type: None,
             id,
             command,
             cwd,

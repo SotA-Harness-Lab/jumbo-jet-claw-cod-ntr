@@ -182,14 +182,6 @@ class AllowDenyRequirement(Enum):
     deny = "deny"
 
 
-class AnalyticsConfig(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    enabled: bool | None = None
-
-
 class WellbeingPromptHelplineAnswerReplacement(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -1472,32 +1464,6 @@ class FeedbackRequirements(BaseModel):
         populate_by_name=True,
     )
     enabled: bool | None = None
-
-
-class FeedbackUploadParams(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    classification: str
-    extra_log_files: Annotated[list[str] | None, Field(alias="extraLogFiles")] = None
-    include_logs: Annotated[bool | None, Field(alias="includeLogs")] = None
-    reason: str | None = None
-    tags: dict[str, Any] | None = None
-    thread_id: Annotated[str | None, Field(alias="threadId")] = None
-
-
-class FeedbackUploadResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    prompt_hash: Annotated[
-        str | None,
-        Field(
-            alias="promptHash",
-            description="Whitespace-normalized SHA-256 of the session base instructions, matching the uploaded `prompt_hash` tag. Does not include later developer messages. Null when the reported rollout has no prompt metadata.",
-        ),
-    ] = None
-    thread_id: Annotated[str, Field(alias="threadId")]
 
 
 class FileChangeOutputDeltaNotification(BaseModel):
@@ -3260,11 +3226,6 @@ class NullableGetAccountTokenUsageParams(RootModel[GetAccountTokenUsageParams | 
     root: Annotated[
         GetAccountTokenUsageParams | None, Field(title="Nullable_GetAccountTokenUsageParams")
     ]
-
-
-class OtelExporterValue(Enum):
-    none = "none"
-    statsig = "statsig"
 
 
 class OtelHttpProtocol(Enum):
@@ -8496,15 +8457,6 @@ class AccountSendAddCreditsNudgeEmailRequest(BaseModel):
     params: SendAddCreditsNudgeEmailParams
 
 
-class FeedbackUploadRequest(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: RequestId
-    method: Annotated[Literal["feedback/upload"], Field(title="Feedback/uploadRequestMethod")]
-    params: FeedbackUploadParams
-
-
 class CommandExecWriteRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9072,7 +9024,7 @@ class FeedbackSaveResponse(BaseModel):
         str | None,
         Field(
             alias="promptHash",
-            description="Same prompt hash as feedback/upload; null when prompt metadata is absent.",
+            description="Whitespace-normalized SHA-256 of the session base instructions, matching the report's `prompt_hash` tag. Does not include later developer messages. Null when the reported rollout has no prompt metadata.",
         ),
     ] = None
     saved_path: Annotated[LegacyAppPathString, Field(alias="savedPath")]
@@ -9893,8 +9845,8 @@ class OtlpGrpcOtelExporter(BaseModel):
     otlp_grpc: Annotated[OtlpGrpc, Field(alias="otlp-grpc")]
 
 
-class OtelExporter(RootModel[OtelExporterValue | OtlpHttpOtelExporter | OtlpGrpcOtelExporter]):
-    root: OtelExporterValue | OtlpHttpOtelExporter | OtlpGrpcOtelExporter
+class OtelExporter(RootModel[Literal["none"] | OtlpHttpOtelExporter | OtlpGrpcOtelExporter]):
+    root: Literal["none"] | OtlpHttpOtelExporter | OtlpGrpcOtelExporter
 
 
 class OtelRequirements(BaseModel):
@@ -10958,7 +10910,7 @@ class ThreadForkParams(BaseModel):
         ThreadSource | None,
         Field(
             alias="threadSource",
-            description="Optional client-supplied analytics source classification for this forked thread.",
+            description="Optional client-supplied source classification for this forked thread.",
         ),
     ] = None
 
@@ -11592,7 +11544,7 @@ class ThreadStartParams(BaseModel):
         ThreadSource | None,
         Field(
             alias="threadSource",
-            description="Optional client-supplied analytics source classification for this thread.",
+            description="Optional client-supplied source classification for this thread.",
         ),
     ] = None
 
@@ -12063,7 +12015,6 @@ class Config(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
-    analytics: AnalyticsConfig | None = None
     approval_policy: AskForApproval | None = None
     approvals_reviewer: Annotated[
         ApprovalsReviewer | None,
@@ -13292,12 +13243,8 @@ class ExternalAgentConfigImportParams(BaseModel):
         str | None,
         Field(
             alias="providerId",
-            description="Opaque provider identifier supplied by the caller for analytics attribution and import history display. This does not select the migration source.",
+            description="Opaque provider identifier supplied by the caller for import history display. This does not select the migration source.",
         ),
-    ] = None
-    source: Annotated[
-        str | None,
-        Field(description="Optional identifier for the product that initiated the import."),
     ] = None
 
 
@@ -13639,10 +13586,7 @@ class Thread(BaseModel):
     status: Annotated[ThreadStatus, Field(description="Current runtime status for the thread.")]
     thread_source: Annotated[
         ThreadSource | None,
-        Field(
-            alias="threadSource",
-            description="Optional analytics source classification for this thread.",
-        ),
+        Field(alias="threadSource", description="Optional source classification for this thread."),
     ] = None
     turns: Annotated[
         list[Turn],
@@ -14137,7 +14081,6 @@ class ClientRequest(
         | AccountUsageReadRequest
         | AccountWorkspaceMessagesReadRequest
         | AccountSendAddCreditsNudgeEmailRequest
-        | FeedbackUploadRequest
         | FeedbackSaveRequest
         | CommandExecRequest
         | CommandExecWriteRequest
@@ -14250,7 +14193,6 @@ class ClientRequest(
         | AccountUsageReadRequest
         | AccountWorkspaceMessagesReadRequest
         | AccountSendAddCreditsNudgeEmailRequest
-        | FeedbackUploadRequest
         | FeedbackSaveRequest
         | CommandExecRequest
         | CommandExecWriteRequest

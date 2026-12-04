@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+
 //! Records attempted calls at existing execution boundaries. Request metadata policy
 //! lives in the private request metadata module; this recorder must never dispatch or await tools.
 
@@ -24,9 +29,7 @@ use codex_protocol::ResponseItemId;
 use codex_protocol::mcp::McpAttribution;
 use codex_protocol::mcp::McpAttributionSource;
 use codex_protocol::models::ExecutedToolCall;
-use codex_protocol::models::ExecutedToolCallArguments;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::models::ToolResultMetadata;
 use codex_protocol::models::executed_tool_call_metadata_bytes;
 use codex_protocol::models::normalize_executed_tool_call_completeness;
 use codex_protocol::openai_models::ToolMode;
@@ -35,7 +38,6 @@ use serde_json::Value as JsonValue;
 
 use crate::session::step_context::StepContext;
 use crate::tools::context::ToolCallSource;
-use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::metadata_metrics;
 use crate::tools::router::ToolCall;
@@ -48,7 +50,7 @@ use seen_ids::SeenIds;
 const MAX_PENDING_EXECUTED_TOOL_CALLS: usize = 256;
 // Limits new Direct metadata retained in history and the append-only rollout
 // during one recorder lifetime. A new process cannot recover the exact prior
-// budget because raw result metadata is intentionally not deserialized.
+// budget because recorded calls are intentionally not deserialized.
 const MAX_RETAINED_DIRECT_METADATA_BYTES: usize = 1024 * 1024;
 
 type ExecutedToolCallCache =
@@ -64,7 +66,7 @@ pub(crate) struct ExecutedToolCalls {
     mcp_attribution: mcp_attribution::McpAttributionRecorder,
 }
 
-// Avoid exposing recorded call arguments or result metadata through client Debug output.
+// Avoid exposing recorded call arguments through client Debug output.
 impl std::fmt::Debug for ExecutedToolCalls {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -102,8 +104,6 @@ struct ExecutedToolCallRecorderState {
     retained_calls: HashMap<(std::mem::Discriminant<ResponseItem>, String), RetainedToolCalls>,
     pending_nested_calls: usize,
     seen_ids: SeenIds,
-    // Keep nested IDs separate so this conservative filter cannot change existing completeness.
-    seen_nested_ids: SeenIds,
     can_prove_wait_completion: bool,
     pending_wrapper_origins: HashSet<String>,
 }
@@ -115,24 +115,6 @@ struct RetainedToolCalls {
     complete: bool,
     cell_id: Option<String>,
     runtime_cell_id: Option<CellId>,
-    // Invocation IDs stay local and are retained only with their original output's calls.
-    call_index_by_id: HashMap<String, usize>,
-    // Track newly backfilled metadata separately from pre-existing observations.
-    truncated_call_index_by_id: HashMap<String, usize>,
-    late_truncated_indices: HashSet<usize>,
-    result_metadata_updated: bool,
-}
-
-impl RetainedToolCalls {
-    fn clear_late_truncated_metadata(&mut self) {
-        for index in self.late_truncated_indices.drain() {
-            if let Some(call) = self.calls.get_mut(index) {
-                call.set_tool_result_metadata(ToolResultMetadata::default());
-                self.result_metadata_updated = true;
-            }
-        }
-        self.truncated_call_index_by_id.clear();
-    }
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -149,8 +131,6 @@ struct RecordedCell {
     pending_calls: IndexMap<String, ExecutedToolCall>,
     completion: CellCompletion,
     originating_call_id: Option<String>,
-    truncated_metadata_binding_valid: bool,
-    observed_truncated_call: bool,
     dispatch_closed: bool,
 }
 
@@ -160,13 +140,11 @@ impl ExecutedToolCallRecorderState {
         for cell in self.cells.values_mut() {
             if cell.originating_call_id.as_deref() == Some(origin) {
                 cell.completion = CellCompletion::Incomplete;
-                cell.truncated_metadata_binding_valid = false;
             }
         }
         for ((_, output_id), retained) in &mut self.retained_calls {
             if output_id == origin || retained.cell_id.as_deref() == Some(origin) {
                 retained.complete = false;
-                retained.clear_late_truncated_metadata();
             }
         }
     }
@@ -184,12 +162,10 @@ impl ExecutedToolCallRecorderState {
     fn invalidate_cell(&mut self, cell_id: &CellId) {
         if let Some(cell) = self.cells.get_mut(cell_id) {
             cell.completion = CellCompletion::Incomplete;
-            cell.truncated_metadata_binding_valid = false;
         }
         for retained in self.retained_calls.values_mut() {
             if retained.runtime_cell_id.as_ref() == Some(cell_id) {
                 retained.complete = false;
-                retained.clear_late_truncated_metadata();
             }
         }
     }
@@ -437,25 +413,12 @@ impl ExecutedToolCalls {
         }
         let retained = self.retained_direct_metadata_bytes.load(Ordering::Relaxed);
         let available = MAX_RETAINED_DIRECT_METADATA_BYTES.saturating_sub(retained);
-        let mut bytes = executed_tool_call_metadata_bytes(item);
-        let original_bytes = bytes;
-        if bytes > available {
-            item.retain_tool_resource_access_or_omit_metadata(bytes - available);
-            bytes = executed_tool_call_metadata_bytes(item);
-        }
-        if bytes > available {
-            item.omit_tool_result_metadata(bytes - available);
-            bytes = executed_tool_call_metadata_bytes(item);
-        }
-        if bytes > available {
-            item.clear_tool_result_metadata();
-            bytes = executed_tool_call_metadata_bytes(item);
-        }
+        let bytes = executed_tool_call_metadata_bytes(item);
         if bytes > available {
             item.clear_executed_tool_calls();
             metadata_metrics::record_shedding(
                 "direct_retained",
-                original_bytes,
+                bytes,
                 executed_tool_call_metadata_bytes(item),
                 codex_otel::global().as_ref(),
             );
@@ -466,7 +429,7 @@ impl ExecutedToolCalls {
             .store(retained + bytes, Ordering::Relaxed);
         metadata_metrics::record_shedding(
             "direct_retained",
-            original_bytes,
+            bytes,
             bytes,
             codex_otel::global().as_ref(),
         );
@@ -483,22 +446,6 @@ impl ExecutedToolCalls {
         };
         if !state.seen_ids.observe_call_id(call_id) {
             state.invalidate_origin(call_id);
-        }
-    }
-
-    pub(crate) fn record_accepted_result(
-        &self,
-        source: &ToolCallSource,
-        call_id: &str,
-        result: &dyn ToolOutput,
-    ) {
-        if !matches!(source, ToolCallSource::CodeMode { .. }) {
-            return;
-        }
-        // Release the lock before calling the output's trait method.
-        let recording = self.lock_state().is_some();
-        if recording && let Some(metadata) = result.tool_result_metadata() {
-            self.record_tool_result_metadata(source, call_id, metadata);
         }
     }
 
@@ -546,14 +493,6 @@ impl ExecutedToolCalls {
         let Some(state) = state.as_mut() else {
             return;
         };
-        let unique_nested_id = state.seen_nested_ids.observe_call_id(&call_id);
-        if !unique_nested_id {
-            for retained in state.retained_calls.values_mut() {
-                if retained.truncated_call_index_by_id.contains_key(&call_id) {
-                    retained.clear_late_truncated_metadata();
-                }
-            }
-        }
         if state
             .cells
             .get(&cell_id)
@@ -573,19 +512,11 @@ impl ExecutedToolCalls {
         let at_pending_call_limit = state.pending_nested_calls == MAX_PENDING_EXECUTED_TOOL_CALLS;
         let cell = state.cells.entry(cell_id).or_default();
         let duplicate_call_id = cell.pending_calls.contains_key(&call_id);
-        if !unique_nested_id || duplicate_call_id {
-            cell.truncated_metadata_binding_valid = false;
-        }
         let call = if at_pending_call_limit {
             ExecutedToolCall::truncated(call.name, original_bytes, /*max_bytes*/ 0)
         } else {
             call
         };
-        let truncated = matches!(
-            call.arguments(),
-            ExecutedToolCallArguments::Truncated { .. }
-        );
-        cell.observed_truncated_call |= truncated;
         cell.completion = if cell.completion == CellCompletion::Recording
             && !duplicate_call_id
             && call.has_complete_inventory()
@@ -598,61 +529,6 @@ impl ExecutedToolCalls {
         if !duplicate_call_id {
             state.pending_nested_calls += 1;
         }
-    }
-
-    fn record_tool_result_metadata(
-        &self,
-        source: &ToolCallSource,
-        call_id: &str,
-        metadata: &JsonValue,
-    ) -> bool {
-        let ToolCallSource::CodeMode { cell_id, .. } = source else {
-            return false;
-        };
-        let metadata = ToolResultMetadata::new(metadata);
-        let has_metadata = metadata.is_some();
-        let mut state = self.lock_state();
-        let Some(state) = state.as_mut() else {
-            return false;
-        };
-        let call = state
-            .cells
-            .get_mut(&CellId::new(cell_id.clone()))
-            .and_then(|cell| cell.pending_calls.get_mut(call_id));
-        if let Some(call) = call {
-            call.set_tool_result_metadata(metadata);
-            return has_metadata;
-        }
-        let retained_call = state.retained_calls.values_mut().find_map(|retained| {
-            if retained.runtime_cell_id.as_ref()?.as_str() != cell_id.as_str() {
-                return None;
-            }
-            let index = *retained.call_index_by_id.get(call_id)?;
-            Some((retained, index))
-        });
-        if let Some((retained, index)) = retained_call {
-            // Older retry copies must not overwrite this output's accepted result metadata.
-            retained.result_metadata_updated = true;
-            retained.calls[index].set_tool_result_metadata(metadata);
-            return has_metadata;
-        }
-        let mut candidates = state.retained_calls.values_mut().filter_map(|retained| {
-            if retained.runtime_cell_id.as_ref()?.as_str() != cell_id.as_str() {
-                return None;
-            }
-            let index = *retained.truncated_call_index_by_id.get(call_id)?;
-            Some((retained, index))
-        });
-        let Some((retained, index)) = candidates.next() else {
-            return false;
-        };
-        if candidates.next().is_some() {
-            return false;
-        }
-        retained.late_truncated_indices.insert(index);
-        retained.result_metadata_updated = true;
-        retained.calls[index].set_tool_result_metadata(metadata);
-        has_metadata
     }
 
     pub(crate) fn register_cell(&self, cell_id: &CellId, output_call_id: &str) {
@@ -689,8 +565,6 @@ impl ExecutedToolCalls {
         if let Some(cell) = state.cells.get_mut(cell_id) {
             // Failed indexing must not make a known historical ID look fresh.
             cell.dispatch_closed = false;
-            cell.truncated_metadata_binding_valid =
-                unique_cell && unique_origin && history_ids_indexed;
             cell.completion = if unique_cell && unique_origin && history_ids_indexed {
                 CellCompletion::Recording
             } else {
@@ -704,12 +578,6 @@ impl ExecutedToolCalls {
         let Some(state) = state.as_mut() else {
             return;
         };
-        // A closed cell may still be referenced by the final wait output. Keep its
-        // original binding while late truncated results remain eligible for backfill.
-        let has_retained_truncated_calls = state.retained_calls.values().any(|retained| {
-            retained.runtime_cell_id.as_ref() == Some(cell_id)
-                && !retained.truncated_call_index_by_id.is_empty()
-        });
         if let Some(cell) = state.cells.get_mut(cell_id) {
             cell.dispatch_closed = true;
             match cell.completion {
@@ -719,7 +587,7 @@ impl ExecutedToolCalls {
                 }
                 CellCompletion::Unobserved | CellCompletion::Incomplete => {
                     // Drop unverified cells only after emitting any partial records.
-                    if cell.pending_calls.is_empty() && !has_retained_truncated_calls {
+                    if cell.pending_calls.is_empty() {
                         state.cells.remove(cell_id);
                     }
                 }

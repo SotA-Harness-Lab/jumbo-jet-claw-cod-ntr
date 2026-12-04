@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the goal extension takes no usage-data client
+
 #![recursion_limit = "256"]
 #![allow(clippy::expect_used)]
 
@@ -8,7 +13,6 @@ use std::sync::PoisonError;
 use std::sync::Weak;
 use std::time::Duration;
 
-use codex_analytics::AnalyticsEventsClient;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionEventSink;
 use codex_extension_api::ExtensionRegistryBuilder;
@@ -1658,7 +1662,6 @@ async fn installed_tools_with_start(
     install_with_backend(
         &mut builder,
         runtime,
-        AnalyticsEventsClient::disabled(),
         /*metrics_client*/ None,
         Weak::new(),
         goal_service,
@@ -1715,7 +1718,6 @@ impl GoalExtensionHarness {
         install_with_backend(
             &mut builder,
             runtime,
-            AnalyticsEventsClient::disabled(),
             /*metrics_client*/ None,
             Weak::new(),
             Arc::clone(&goal_service),

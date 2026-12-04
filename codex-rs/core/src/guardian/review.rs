@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types come from codex-guardian-reviewer
+
 //! Supplies host review preparation and context-dependent configuration.
 //! Guardian's extension owns routing, execution, reporting and denial accounting.
 
@@ -5,8 +10,6 @@
 mod request;
 pub(super) use request::ReviewAuthorization;
 
-use codex_analytics::GuardianApprovalRequestSource;
-use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_core_plugins::PluginCommandAttribution;
 use codex_features::Feature;
 use codex_guardian_reviewer::GuardianAssessment;
@@ -14,6 +17,7 @@ use codex_guardian_reviewer::GuardianReviewError;
 use codex_guardian_reviewer::GuardianReviewOutcome;
 #[cfg(test)]
 use codex_guardian_reviewer::GuardianReviewSessionLimits;
+use codex_guardian_reviewer::GuardianReviewSummary;
 use codex_guardian_reviewer::ReviewDeadline;
 use codex_guardian_reviewer::ReviewModel;
 use codex_guardian_reviewer::run_before_review_deadline;
@@ -95,7 +99,7 @@ pub(crate) struct GuardianReviewOptions {
     /// Requires Guardian rather than a manual approval; cached evidence may still satisfy it.
     pub(crate) require_guardian: bool,
     pub(crate) plugin_attribution_override: Option<PluginCommandAttribution>,
-    pub(crate) approval_request_source: GuardianApprovalRequestSource,
+    pub(crate) approval_request_source: codex_guardian_reviewer::GuardianApprovalRequestSource,
     pub(crate) external_cancel: Option<CancellationToken>,
     /// Escalate from extension fast approval to the synchronous Guardian reviewer.
     pub(crate) require_synchronous_review: bool,
@@ -262,13 +266,13 @@ async fn run_guardian_review_session_before_deadline(
     category: GuardianScope,
     reasons: ApprovalRequestReasons,
     options: ReviewAttemptOptions,
-) -> (GuardianReviewOutcome, GuardianReviewAnalyticsResult) {
+) -> (GuardianReviewOutcome, GuardianReviewSummary) {
     let Some((pool, config)) = select_synchronous_reviewer(&session, &context) else {
         return (
             GuardianReviewOutcome::Error(GuardianReviewError::prompt_build(anyhow::anyhow!(
                 "Guardian extension is not installed for this thread"
             ))),
-            GuardianReviewAnalyticsResult::without_session(),
+            GuardianReviewSummary::without_session(),
         );
     };
     let session_config = match run_before_review_deadline(
@@ -282,14 +286,11 @@ async fn run_guardian_review_session_before_deadline(
         Ok(Err(err)) => {
             return (
                 GuardianReviewOutcome::Error(GuardianReviewError::prompt_build(err)),
-                GuardianReviewAnalyticsResult::without_session(),
+                GuardianReviewSummary::without_session(),
             );
         }
         Err(outcome) => {
-            return (
-                outcome.into(),
-                GuardianReviewAnalyticsResult::without_session(),
-            );
+            return (outcome.into(), GuardianReviewSummary::without_session());
         }
     };
     let input = ReviewInput {
@@ -300,12 +301,12 @@ async fn run_guardian_review_session_before_deadline(
         reasons,
     };
     let params = input.into_params(session_config, category, options);
-    let (session_outcome, session_analytics_result) = Box::pin(
+    let (session_outcome, session_summary) = Box::pin(
         super::review_session::run_guardian_review_session(pool, params),
     )
     .await;
 
-    (session_outcome.into(), session_analytics_result)
+    (session_outcome.into(), session_summary)
 }
 
 #[cfg(test)]
@@ -316,7 +317,7 @@ pub(super) async fn run_guardian_review_session_with_retry(
     reasons: ApprovalRequestReasons,
     external_cancel: Option<CancellationToken>,
     max_attempts: i64,
-) -> (GuardianReviewOutcome, GuardianReviewAnalyticsResult) {
+) -> (GuardianReviewOutcome, GuardianReviewSummary) {
     run_guardian_review_session_with_retry_before_deadline(
         session,
         context,
@@ -339,9 +340,9 @@ async fn run_guardian_review_session_with_retry_before_deadline(
     reasons: ApprovalRequestReasons,
     external_cancel: Option<CancellationToken>,
     limits: GuardianReviewSessionLimits,
-) -> (GuardianReviewOutcome, GuardianReviewAnalyticsResult) {
+) -> (GuardianReviewOutcome, GuardianReviewSummary) {
     let context = context.into();
-    let (outcome, analytics, _) = run_with_retry(
+    let (outcome, summary, _) = run_with_retry(
         limits,
         external_cancel.as_ref(),
         /*telemetry*/ None,
@@ -359,11 +360,11 @@ async fn run_guardian_review_session_with_retry_before_deadline(
                 },
             );
             async move {
-                let (outcome, analytics) = attempt.await;
-                (outcome, analytics, None::<()>)
+                let (outcome, summary) = attempt.await;
+                (outcome, summary, None::<()>)
             }
         },
     )
     .await;
-    (outcome, analytics)
+    (outcome, summary)
 }

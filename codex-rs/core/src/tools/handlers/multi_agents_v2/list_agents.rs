@@ -1,4 +1,8 @@
-use super::analytics::ToolCallAnalytics;
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::*;
 use crate::tools::handlers::multi_agents_spec::create_list_agents_tool;
 use codex_tools::ToolSpec;
@@ -22,12 +26,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
     where
         ToolInvocation: 'a,
     {
-        Box::pin(async move {
-            let analytics = ToolCallAnalytics::new(&invocation, CollabAgentTool::ListAgents);
-            let result = self.handle_call(invocation).await;
-            analytics.finish(&result);
-            result
-        })
+        Box::pin(self.handle_call(invocation))
     }
 }
 

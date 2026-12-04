@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: analytics settings are ignored and no built-in metrics exporter exists
+
 use anyhow::Result;
 use app_test_support::TestAppServer;
 use app_test_support::test_path_buf_with_windows;
@@ -698,13 +703,10 @@ region = "us"
     Ok(())
 }
 
-#[test_case::test_case("json", "none"; "json_and_disabled_metrics")]
-#[test_case::test_case("binary", "statsig"; "binary_and_statsig_metrics")]
+#[test_case::test_case("json"; "json")]
+#[test_case::test_case("binary"; "binary")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn config_requirements_read_redacts_otel_exporter_headers(
-    protocol: &str,
-    metrics_exporter: &str,
-) -> Result<()> {
+async fn config_requirements_read_redacts_otel_exporter_headers(protocol: &str) -> Result<()> {
     let codex_home = TempDir::new()?;
     let mut mcp = TestAppServer::builder()
         .with_codex_home(codex_home.path())
@@ -723,11 +725,10 @@ log_guardian_assessments = false
 environment = "managed"
 exporter = { otlp-http = { endpoint = "http://127.0.0.1:1/v1/logs", protocol = "$PROTOCOL", headers = { Authorization = "Bearer managed-token" }, tls = { ca-certificate = "ca.pem", client-certificate = "client.pem", client-private-key = "client-key.pem" } } }
 trace_exporter = { otlp-grpc = { endpoint = "http://127.0.0.1:4317", headers = { "x-api-key" = "managed-grpc-secret" }, tls = { ca-certificate = "ca.pem" } } }
-metrics_exporter = "$METRICS_EXPORTER"
+metrics_exporter = "none"
 span_attributes = { "service.name" = "managed-service" }
 tracestate = { managed = { tenant = "enterprise" } }"#
-            .replace("$PROTOCOL", protocol)
-            .replace("$METRICS_EXPORTER", metrics_exporter),
+            .replace("$PROTOCOL", protocol),
     )?;
     let request_id = mcp.send_config_requirements_read_request().await?;
     let response: serde_json::Value =
@@ -764,7 +765,7 @@ tracestate = { managed = { tenant = "enterprise" } }"#
                     },
                 },
             },
-            "metrics_exporter": metrics_exporter,
+            "metrics_exporter": "none",
             "span_attributes": { "service.name": "managed-service" },
             "tracestate": { "managed": { "tenant": "enterprise" } },
         })

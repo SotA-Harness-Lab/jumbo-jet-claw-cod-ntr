@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+
 //! Narrow history tools backed by the parent's current MCP connection and authorization.
 //! No executable binding or policy snapshot survives between calls. App approval gates fail closed.
 
@@ -174,7 +179,6 @@ impl<'call> ToolExecutor<ToolCall<'call>> for HistoryTool {
                 Ok(Box::new(McpToolOutput {
                     result,
                     tool_input: arguments,
-                    result_metadata_capture_allowed: false,
                     wall_time: started.elapsed(),
                     original_image_detail_supported: false,
                     truncation_policy,

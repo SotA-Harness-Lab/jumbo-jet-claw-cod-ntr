@@ -191,7 +191,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
         format!(
             "model = \"gpt-5.6-terra\"\n\
          cli_auth_credentials_store = \"file\"\n\
-         suppress_unstable_features_warning = true\nanalytics.enabled = false\n\
+         suppress_unstable_features_warning = true\n\
          windows.sandbox = \"unelevated\"\n\
          tui.disable_paste_burst = true\n\
          {}\n\

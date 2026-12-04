@@ -313,7 +313,7 @@ cannot be combined with items.
 | `/usage` | `[daily \| weekly \| cumulative]` | Opens the account's usage menu, where you can also redeem a reset of a usage limit. With an argument it opens that view of the usage history directly. Needs a ChatGPT sign-in. |
 | `/warnings` | none | Shows the warnings kept from this session, with their details. |
 | `/debug-config` | none | Prints the layers the configuration came from and where each requirement comes from. Not in the popup: type it in full. |
-| `/feedback` | none | Sends logs to the maintainers, or saves them as a ZIP file. |
+| `/feedback` | none | Saves a report of the session as a ZIP file on this computer. You pick a category, choose whether the logs and the session history go into it, and can add a note; the file is written to `~/.codex/feedback/codex-diagnostics-<TIME>-<ID>.zip` (under `CODEX_HOME` when that is set) and its path is printed. Nothing is sent over the network. Not available in a session on a remote server or in the Cloud. |
 | `/rollout` | none | Debug builds only: prints the path of the session's rollout file. |
 | `/test-approval` | none | Debug builds only: shows a sample approval request. |
 | `/debug-m-drop`, `/debug-m-update` | none | Leftovers for memory maintenance. In this build they only print a notice. Do not use them. |

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use std::sync::Arc;
 use std::sync::Weak;
 
@@ -130,30 +135,6 @@ impl CoreToolRuntime for ExtensionToolAdapter {
             })
             .collect::<Result<_, _>>()
             .map(ToolEnvironments::Arguments)
-    }
-
-    fn is_builtin_control_tool(&self) -> bool {
-        let tool_name = self.0.tool_name();
-        if tool_name.is_default_namespace() {
-            return matches!(
-                tool_name.name.as_str(),
-                "get_goal" | "create_goal" | "update_goal"
-            );
-        }
-        matches!(
-            (tool_name.namespace.as_deref(), tool_name.name.as_str()),
-            (
-                Some("notes"),
-                "list_files_by_prefix"
-                    | "read_file"
-                    | "search_contents"
-                    | "append_to_file"
-                    | "write_file"
-            ) | (
-                Some("history"),
-                "list_windows" | "list_items" | "read_item" | "search_contents"
-            )
-        )
     }
 
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
@@ -631,7 +612,6 @@ mod tests {
             failure: None,
             saved_path: None,
             input_images: Vec::new(),
-            imagegen_request_id: None,
             generation_id: None,
         });
         let expected_completed_item = ExtensionItem::ImageGeneration(ImageGenerationItem {
@@ -645,7 +625,6 @@ mod tests {
             failure: None,
             saved_path: Some(expected_path.clone()),
             input_images: Vec::new(),
-            imagegen_request_id: None,
             generation_id: None,
         });
         codex_tools::TurnItemEmitter::emit_started(

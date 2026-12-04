@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+
 use std::path::Path;
 
 use anyhow::Context;
@@ -33,6 +38,20 @@ pub async fn mount_workspace_routing(server: &wiremock::MockServer) {
         })
         .mount(server)
         .await;
+}
+
+/// Signs the test home in with a ChatGPT account whose workspace routing `server` answers.
+pub async fn mount_chatgpt_account(server: &wiremock::MockServer, codex_home: &Path) -> Result<()> {
+    write_chatgpt_auth(
+        codex_home,
+        ChatGptAuthFixture::new("chatgpt-token")
+            .account_id("account-123")
+            .chatgpt_user_id("user-123")
+            .chatgpt_account_id("account-123"),
+        AuthCredentialsStoreMode::File,
+    )?;
+    mount_workspace_routing(server).await;
+    Ok(())
 }
 
 /// Builder for writing a fake ChatGPT auth.json in tests.

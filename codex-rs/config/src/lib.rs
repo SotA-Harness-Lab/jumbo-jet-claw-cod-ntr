@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: app tool requirements hold the approval mode only
+
 mod application_requirements;
 mod application_storage_requirements;
 mod auth_policy;
@@ -115,8 +120,6 @@ pub use config_layer_source::ConfigLayerSource;
 pub use config_layer_source::format_config_layer_source;
 pub use config_requirements::AppRequirementToml;
 pub use config_requirements::AppToolRequirementToml;
-pub use config_requirements::AppToolResultSourceFormat;
-pub use config_requirements::AppToolResultSourceRequirementToml;
 pub use config_requirements::AppToolsRequirementsToml;
 pub use config_requirements::AppsRequirementsToml;
 pub use config_requirements::AutoReviewRequirementsToml;

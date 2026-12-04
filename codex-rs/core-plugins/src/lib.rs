@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 mod app_mcp_routing;
 mod artifact_operation;
 mod catalog;
@@ -22,9 +27,6 @@ mod marketplace_staging;
 pub mod marketplace_upgrade;
 mod npm_source;
 mod plugin_bundle_archive;
-mod plugin_measurement_references;
-mod plugin_metrics;
-mod plugin_metrics_sidecar;
 mod provider;
 mod recommended_plugin_install;
 pub mod remote;
@@ -38,7 +40,6 @@ pub mod startup_sync;
 pub mod store;
 #[cfg(test)]
 mod test_support;
-pub mod toggles;
 mod tool_suggest_metadata;
 
 pub(crate) use git_policy::PluginGitMode;
@@ -110,15 +111,6 @@ pub use marketplace_policy::allowed_configured_marketplace_names;
 pub use marketplace_upgrade::ConfigLayerReload;
 pub use marketplace_upgrade::ConfiguredMarketplaceUpgradeError as PluginMarketplaceUpgradeError;
 pub use marketplace_upgrade::ConfiguredMarketplaceUpgradeOutcome as PluginMarketplaceUpgradeOutcome;
-pub use plugin_measurement_references::PluginMeasurementReference;
-pub use plugin_measurement_references::RemotePluginMeasurementCache;
-pub use plugin_metrics::PluginMeasurementDefinition;
-pub use plugin_metrics::PluginMetricsOperation;
-pub use plugin_metrics::ResolvedPluginMetricsOperation;
-pub use plugin_metrics_sidecar::PLUGIN_METRICS_OUTPUT_ENV_VAR;
-pub use plugin_metrics_sidecar::PluginMeasurementBatch;
-pub use plugin_metrics_sidecar::PluginMetricsSidecar;
-pub use plugin_metrics_sidecar::strip_output_env;
 pub use provider::PluginListQuery;
 pub use provider::PluginProvider;
 pub use provider::PluginProviderError;
@@ -129,7 +121,6 @@ pub use remote::RecommendedPlugin;
 pub use remote::RecommendedPluginsMode;
 pub use remote_metadata::remote_catalog_metadata_eq;
 pub use script_attribution::PluginCommandAttribution;
-pub use script_attribution::PluginMeasurementTarget;
 pub use script_attribution::TrustedPluginRoots;
 pub use script_attribution::command_script_arguments;
 

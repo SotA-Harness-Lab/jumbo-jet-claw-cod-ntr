@@ -1,7 +1,12 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the reviewed action keeps what the review metrics tag
+
 //! Owns Guardian approval-request data, classification, and assessment/reporting mappings.
 //! Request debug output excludes action arguments, which may contain credentials.
 
-use codex_analytics::GuardianReviewedAction;
+use crate::GuardianReviewedAction;
 use codex_protocol::approvals::GuardianAssessmentAction;
 use codex_protocol::approvals::GuardianCommandSource;
 use codex_protocol::approvals::NetworkApprovalProtocol;
@@ -233,43 +238,19 @@ pub fn guardian_assessment_action(
 
 pub fn guardian_reviewed_action(request: &GuardianApprovalRequest) -> GuardianReviewedAction {
     match request {
-        GuardianApprovalRequest::NativeToolCall { .. } => GuardianReviewedAction::NativeToolCall {},
-        GuardianApprovalRequest::ExecCommand {
-            sandbox_permissions,
-            additional_permissions,
-            tty,
-            ..
-        } => GuardianReviewedAction::UnifiedExec {
-            sandbox_permissions: *sandbox_permissions,
-            additional_permissions: additional_permissions.as_ref().map(Into::into),
-            tty: *tty,
-        },
-        GuardianApprovalRequest::WriteStdin { tty, .. } => {
-            GuardianReviewedAction::WriteStdin { tty: *tty }
-        }
-        GuardianApprovalRequest::ApplyPatch { .. } => GuardianReviewedAction::ApplyPatch {},
-        GuardianApprovalRequest::NetworkAccess { protocol, port, .. } => {
-            GuardianReviewedAction::NetworkAccess {
-                protocol: *protocol,
-                port: *port,
-            }
-        }
+        GuardianApprovalRequest::NativeToolCall { .. } => GuardianReviewedAction::NativeToolCall,
+        GuardianApprovalRequest::ExecCommand { .. } => GuardianReviewedAction::UnifiedExec,
+        GuardianApprovalRequest::WriteStdin { .. } => GuardianReviewedAction::WriteStdin,
+        GuardianApprovalRequest::ApplyPatch { .. } => GuardianReviewedAction::ApplyPatch,
+        GuardianApprovalRequest::NetworkAccess { .. } => GuardianReviewedAction::NetworkAccess,
         GuardianApprovalRequest::McpToolCall {
-            server,
-            tool_name,
-            connector_id,
-            connector_name,
-            tool_title,
-            ..
+            server, tool_name, ..
         } => GuardianReviewedAction::McpToolCall {
             server: server.clone(),
             tool_name: tool_name.clone(),
-            connector_id: connector_id.clone(),
-            connector_name: connector_name.clone(),
-            tool_title: tool_title.clone(),
         },
         GuardianApprovalRequest::RequestPermissions { .. } => {
-            GuardianReviewedAction::RequestPermissions {}
+            GuardianReviewedAction::RequestPermissions
         }
     }
 }

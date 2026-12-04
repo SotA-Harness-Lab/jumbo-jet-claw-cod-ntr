@@ -215,7 +215,7 @@ async fn interrupted_one_shot_launch_failure_completes_and_persists() -> Result<
         .item_payloads()
         .filter(|item| item.id() == CALL_ID)
         .collect::<Vec<_>>();
-    // History reconstructs persisted fields; model_context is only present on live items.
+    // History reconstructs the completion from its persisted fields.
     assert_eq!(
         commands,
         vec![&ThreadItemPayload::from(

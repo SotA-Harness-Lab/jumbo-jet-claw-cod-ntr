@@ -1,4 +1,9 @@
-//! Foreground daemon observations use the CLI's existing consent and identity handling.
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: daemon observations follow the configured metrics exporter
+
+//! Foreground daemon observations use the CLI's existing identity handling.
 //! Detached updater entry points never call this module.
 
 use codex_utils_cli::CliConfigOverrides;
@@ -7,14 +12,13 @@ use tokio::time::timeout;
 
 pub(crate) async fn record_command(
     overrides: &CliConfigOverrides,
-    analytics_default_enabled: bool,
     target: &'static str,
     result: &anyhow::Result<Option<codex_app_server_daemon::UpdateOutput>>,
 ) {
     if std::env::var_os(codex_app_server_daemon::telemetry::HANDOFF_ENV).is_some() {
         return;
     }
-    // Skip telemetry if consent-aware configuration cannot be loaded promptly.
+    // Skip telemetry if the configuration cannot be loaded promptly.
     let Ok(Ok(config)) = timeout(
         Duration::from_secs(/*secs*/ 2),
         crate::cloud_config::load_config(overrides, codex_config::LoaderOverrides::default()),
@@ -38,7 +42,6 @@ pub(crate) async fn record_command(
             &config,
             env!("CARGO_PKG_VERSION"),
             /*service_name_override*/ None,
-            analytics_default_enabled,
         )
     })) else {
         return;

@@ -2908,33 +2908,24 @@ impl App {
                 category,
                 include_logs,
             } => {
-                self.chat_widget.open_feedback_note(
-                    category,
-                    include_logs,
-                    self.feedback_audience,
-                    !app_server.uses_remote_workspace(),
-                );
+                self.chat_widget.open_feedback_note(category, include_logs);
             }
             AppEvent::OpenFeedbackConsent { category } => {
-                self.chat_widget.open_feedback_consent(category, !app_server.uses_remote_workspace());
+                self.chat_widget.open_feedback_consent(category);
             }
             AppEvent::SubmitFeedback {
                 category,
                 reason,
                 turn_id,
                 include_logs,
-                destination,
             } => {
-                self.submit_feedback(app_server, category, reason, turn_id, include_logs, destination);
+                self.submit_feedback(app_server, category, reason, turn_id, include_logs);
             }
             AppEvent::FeedbackSubmitted {
                 origin_thread_id,
-                category,
-                include_logs,
                 result,
             } => {
-                self.handle_feedback_submitted(origin_thread_id, category, include_logs, result)
-                    .await;
+                self.handle_feedback_submitted(origin_thread_id, result).await;
             }
             AppEvent::LaunchExternalEditor => {
                 if self.chat_widget.external_editor_state() == ExternalEditorState::Active {

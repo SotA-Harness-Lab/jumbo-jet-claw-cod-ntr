@@ -127,11 +127,6 @@ impl ToolExecutor<ToolInvocation> for TodoWriteHandler {
 }
 
 impl CoreToolRuntime for TodoWriteHandler {
-    /// A control tool, as `update_plan` is: its calls get the structured tool-call event.
-    fn is_builtin_control_tool(&self) -> bool {
-        true
-    }
-
     /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
     /// cannot take stops the call before the tool is said to have started.
     fn with_updated_hook_input(

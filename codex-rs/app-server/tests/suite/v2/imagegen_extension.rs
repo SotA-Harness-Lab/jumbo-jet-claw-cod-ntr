@@ -11,6 +11,7 @@ use anyhow::Result;
 use app_test_support::ChatGptAuthFixture;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
+use app_test_support::mount_chatgpt_account;
 use app_test_support::write_chatgpt_auth;
 use base64::Engine;
 use codex_app_server_protocol::GeneratedImageRef;
@@ -47,9 +48,6 @@ use wiremock::MockServer;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
-
-use super::analytics::mount_analytics_capture;
-use super::analytics::wait_for_analytics_event;
 
 const RESULT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 // Two one-pixel frames, red then blue, with a 200 ms frame duration.
@@ -95,18 +93,14 @@ async fn standalone_image_generation_returns_saved_path_hint_to_model(
     let server = responses::start_mock_server().await;
     Mock::given(method("POST"))
         .and(path("/api/codex/images/generations"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("x-codex-imagegen-request-id", "req-imagegen-123")
-                .set_body_json(json!({
-                    "created": 1,
-                    "background": "opaque",
-                    "data": [
-                        {"b64_json": result, "generation_id": "gen-image-123"},
-                        {"b64_json": "ignored", "generation_id": "gen-other"},
-                    ],
-                })),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "created": 1,
+            "background": "opaque",
+            "data": [
+                {"b64_json": result, "generation_id": "gen-image-123"},
+                {"b64_json": "ignored", "generation_id": "gen-other"},
+            ],
+        })))
         .expect(1)
         .mount(&server)
         .await;
@@ -139,7 +133,7 @@ async fn standalone_image_generation_returns_saved_path_hint_to_model(
 
     let codex_home = TempDir::new()?;
     create_config_toml(codex_home.path(), &server.uri(), ImagegenTestMode::Direct)?;
-    mount_analytics_capture(&server, codex_home.path()).await?;
+    mount_chatgpt_account(&server, codex_home.path()).await?;
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(codex_home.path())
@@ -291,21 +285,6 @@ async fn standalone_image_generation_returns_saved_path_hint_to_model(
             .iter()
             .any(|text| text.contains("Generated images are saved to")),
         "standalone image generation should not emit the legacy developer-message hint"
-    );
-
-    let event = wait_for_analytics_event(
-        &server,
-        DEFAULT_READ_TIMEOUT,
-        "codex_image_generation_event",
-    )
-    .await?;
-    assert_eq!(
-        event["event_params"]["imagegen_request_id"],
-        json!("req-imagegen-123")
-    );
-    assert_eq!(
-        event["event_params"]["generation_id"],
-        json!("gen-image-123")
     );
 
     Ok(())
@@ -633,11 +612,7 @@ async fn standalone_image_generation_failure_emits_terminal_item(
     };
     Mock::given(method("POST"))
         .and(path(image_endpoint))
-        .respond_with(
-            ResponseTemplate::new(500)
-                .insert_header("x-codex-imagegen-request-id", "req-imagegen-failed-123")
-                .set_body_string("image backend failed"),
-        )
+        .respond_with(ResponseTemplate::new(500).set_body_string("image backend failed"))
         .expect(1)
         .mount(&server)
         .await;
@@ -693,7 +668,6 @@ async fn standalone_image_generation_failure_emits_terminal_item(
             failure: None,
             saved_path: None,
             input_images: Vec::new(),
-            imagegen_request_id: None,
             generation_id: None,
         })
     );
@@ -713,17 +687,6 @@ async fn standalone_image_generation_failure_emits_terminal_item(
         Some(
             "image generation failed: http 500 Internal Server Error: Some(\"image backend failed\")"
         )
-    );
-
-    let event = wait_for_analytics_event(
-        &server,
-        DEFAULT_READ_TIMEOUT,
-        "codex_image_generation_event",
-    )
-    .await?;
-    assert_eq!(
-        event["event_params"]["imagegen_request_id"],
-        json!("req-imagegen-failed-123")
     );
 
     Ok(())
@@ -1224,7 +1187,6 @@ generatedImage(result);
             failure: None,
             saved_path: Some(saved_path.clone()),
             input_images: Vec::new(),
-            imagegen_request_id: None,
             generation_id: None,
         }
     );
@@ -1475,15 +1437,11 @@ async fn wait_for_image_generation_completed(
 async fn mount_image_response_with_background(server: &MockServer, background: &str) {
     Mock::given(method("POST"))
         .and(path("/api/codex/images/generations"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("x-codex-imagegen-request-id", "req-imagegen-123")
-                .set_body_json(json!({
-                    "created": 1,
-                    "background": background,
-                    "data": [{"b64_json": RESULT, "generation_id": "gen-transparent"}],
-                })),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "created": 1,
+            "background": background,
+            "data": [{"b64_json": RESULT, "generation_id": "gen-transparent"}],
+        })))
         .expect(1)
         .mount(server)
         .await;

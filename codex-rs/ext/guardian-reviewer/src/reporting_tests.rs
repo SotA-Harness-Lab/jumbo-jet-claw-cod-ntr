@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the report emits review metrics only
+
 //! Review accounting with and without client events, including wall-clock skew.
 
 use super::*;
@@ -26,10 +31,10 @@ use std::time::Duration;
         protocol: NetworkApprovalProtocol::Https,
         port: 443,
     }),
-    GuardianReviewedAction::NetworkAccess { protocol: NetworkApprovalProtocol::Https, port: 443 };
+    GuardianReviewedAction::NetworkAccess;
     "with client event"
 )]
-#[test_case::test_case(None, GuardianReviewedAction::NativeToolCall {}; "without client event")]
+#[test_case::test_case(None, GuardianReviewedAction::NativeToolCall; "without client event")]
 fn review_completion_uses_one_monotonic_duration(
     action: Option<GuardianAssessmentAction>,
     reviewed_action: GuardianReviewedAction,
@@ -55,7 +60,6 @@ fn review_completion_uses_one_monotonic_duration(
     )
     .with_metrics_without_metadata_tags(metrics);
     let mut report = ReviewReport::new(ReviewMetadata {
-        thread_id: "thread".to_string(),
         turn_id: "turn".to_string(),
         review_id: "review".to_string(),
         target_item_id: None,
@@ -65,16 +69,9 @@ fn review_completion_uses_one_monotonic_duration(
         reviewed_action,
         action,
         review_reason: GuardianReviewReason::Policy,
-        timeout: Some(crate::REVIEW_TIMEOUT),
-        model_context: ModelInvocationContext {
-            model_slug: "test-model".to_string(),
-            reasoning_effort: None,
-        },
     });
-    report.tracking.started_at_ms = 1_654_073_807_000;
     if let Some(event) = &mut report.started {
-        event.started_at_ms =
-            i64::try_from(report.tracking.started_at_ms).expect("start timestamp");
+        event.started_at_ms = 1_654_073_807_000;
     }
     assert_eq!(report.started_event().is_some(), has_client_event);
     report.started_instant = Instant::now() - Duration::from_millis(456);
@@ -97,14 +94,14 @@ fn review_completion_uses_one_monotonic_duration(
         GuardianReviewOutcome::Error(crate::GuardianReviewError::Timeout),
         &model,
         /*require_guardian*/ true,
-        GuardianReviewAnalyticsResult {
+        GuardianReviewSummary {
             attempt_count: 2,
             token_usage: Some(TokenUsage {
                 input_tokens: 10,
                 total_tokens: 10,
                 ..Default::default()
             }),
-            ..GuardianReviewAnalyticsResult::without_session()
+            ..GuardianReviewSummary::without_session()
         },
         /*completed_at_ms*/ 1_792_141_011_000,
     );
@@ -119,15 +116,9 @@ fn review_completion_uses_one_monotonic_duration(
         has_client_event.then_some((1_654_073_807_000, Some(1_792_141_011_000)))
     );
 
-    // Simulate tracking later: the captured interval must not be measured again.
+    // Simulate emitting later: the captured interval must not be measured again.
     report.started_instant -= Duration::from_secs(1);
-    report.track(
-        &telemetry,
-        &AnalyticsEventsClient::disabled(),
-        completed.analytics,
-        /*completed_at_ms*/ 1_792_141_011_000,
-        elapsed,
-    );
+    report.emit_metrics(&telemetry, &completed.summary, elapsed);
 
     let snapshot = telemetry.snapshot_metrics().expect("metrics snapshot");
     let names = snapshot

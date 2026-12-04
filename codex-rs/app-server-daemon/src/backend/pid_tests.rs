@@ -734,13 +734,7 @@ fn app_server_remote_control_uses_runtime_flag() {
 
     assert_eq!(
         backend.command_args(),
-        vec![
-            "app-server",
-            "--remote-control",
-            "--listen",
-            "unix://",
-            "--analytics-default-enabled"
-        ]
+        vec!["app-server", "--remote-control", "--listen", "unix://",]
     );
 }
 
@@ -754,12 +748,7 @@ fn app_server_disabled_remote_control_uses_compatible_args_and_runtime_env() {
 
     assert_eq!(
         backend.command_args(),
-        vec![
-            "app-server",
-            "--listen",
-            "unix://",
-            "--analytics-default-enabled"
-        ]
+        vec!["app-server", "--listen", "unix://",]
     );
     assert_eq!(
         backend.command_env(),

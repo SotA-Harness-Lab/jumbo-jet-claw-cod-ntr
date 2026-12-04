@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+
 //! Session- and turn-scoped helpers for talking to model provider APIs.
 //!
 //! `ModelClient` is intended to live for the lifetime of a Codex session and holds the stable
@@ -429,7 +434,7 @@ impl NonIncrementalReason {
 }
 
 // This is intentionally not a `PartialEq` implementation: request equality includes `input` and
-// `client_metadata`, while websocket reuse compares input and late tool-result metadata separately.
+// `client_metadata`, while websocket reuse compares input separately.
 // Access programs are authorized per response, including continuations, without replaying input.
 // Request country is also per response and travels on every continuation.
 // Keep the destructuring exhaustive so new request fields require an explicit reuse decision.
@@ -514,11 +519,6 @@ fn response_items_equal_ignoring_internal_metadata(
 ) -> bool {
     if previous == current {
         return true;
-    }
-
-    // Late results update an already-sent output. A delta cannot carry that update.
-    if !previous.has_same_tool_result_metadata(current) {
-        return false;
     }
 
     let mut previous = previous.clone();
@@ -1312,11 +1312,6 @@ impl ModelClient {
                         .iter()
                         .any(|supported| supported.id == *tier)
             });
-        if !include_internal {
-            for item in &mut input {
-                item.clear_tool_result_metadata();
-            }
-        }
         let client_metadata = responses_metadata.client_metadata(include_internal);
         let request = ResponsesApiRequest {
             model: model_info.slug.clone(),

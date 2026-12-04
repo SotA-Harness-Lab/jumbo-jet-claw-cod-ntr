@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::*;
 use crate::config::Constrained;
 use crate::session::step_settings::StepSettingsUpdate;
@@ -1142,7 +1147,7 @@ async fn steer_preserves_request_origin(
 }
 
 #[test]
-fn dictation_metadata_is_captured_per_input_and_removed_from_responses() {
+fn dictation_metadata_is_removed_from_responses() {
     use std::collections::HashMap;
 
     let mut request = TurnInputRequest::user_input(Vec::new())
@@ -1154,10 +1159,7 @@ fn dictation_metadata_is_captured_per_input_and_removed_from_responses() {
             "codex_app_used_dictation".to_owned(),
             "false".to_owned(),
         )])));
-    assert_eq!(
-        user_input_metadata(&mut request).used_dictation,
-        Some(false)
-    );
+    user_input_metadata(&mut request);
     assert_eq!(
         request.responsesapi_client_metadata.replacement,
         Some(HashMap::from([("source".to_owned(), "codex".to_owned())]))

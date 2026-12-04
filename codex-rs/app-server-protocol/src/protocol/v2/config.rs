@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: import requests carry no product source
+
 use super::ApplicationRequirements;
 use super::ApprovalsReviewer;
 use super::AskForApproval;
@@ -163,15 +168,6 @@ pub struct ToolsV2 {
     pub web_search: Option<WebSearchToolConfig>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export_to = "v2/")]
-pub struct AnalyticsConfig {
-    pub enabled: Option<bool>,
-    #[serde(default, flatten)]
-    pub additional: HashMap<String, JsonValue>,
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = "v2/")]
@@ -307,7 +303,6 @@ pub struct Config {
     pub model_reasoning_summary: Option<ReasoningSummary>,
     pub model_verbosity: Option<Verbosity>,
     pub service_tier: Option<String>,
-    pub analytics: Option<AnalyticsConfig>,
     #[experimental("config/read.apps")]
     #[serde(default)]
     pub apps: Option<AppsConfig>,
@@ -532,7 +527,6 @@ pub struct OtelToolResultLogConfig {
 #[ts(export_to = "v2/", rename_all = "kebab-case")]
 pub enum OtelExporter {
     None,
-    Statsig,
     OtlpHttp {
         endpoint: String,
         /// Header names are retained; values are redacted by the server.
@@ -1010,11 +1004,8 @@ pub struct ExternalAgentConfigDetectParams {
 #[ts(export_to = "v2/")]
 pub struct ExternalAgentConfigImportParams {
     pub migration_items: Vec<ExternalAgentConfigMigrationItem>,
-    /// Optional identifier for the product that initiated the import.
-    #[ts(optional = nullable)]
-    pub source: Option<String>,
-    /// Opaque provider identifier supplied by the caller for analytics attribution and import
-    /// history display. This does not select the migration source.
+    /// Opaque provider identifier supplied by the caller for import history display. This does
+    /// not select the migration source.
     #[ts(optional = nullable)]
     pub provider_id: Option<String>,
     /// Migration-source selector used to produce the migration items. Pass the same value to

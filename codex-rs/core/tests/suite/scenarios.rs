@@ -27,7 +27,6 @@ use std::time::Duration;
 use anyhow::Result;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use codex_analytics::CompactionTrigger;
 use codex_config::ConfigLayerEntry;
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
@@ -4529,6 +4528,12 @@ enum PendingCompactionOutcome {
     Failure,
     ReadyFailure,
     Interrupted,
+}
+
+#[derive(Clone, Copy)]
+enum CompactionTrigger {
+    Manual,
+    Auto,
 }
 
 #[test_case::test_case(PendingCompactionOutcome::Success, CompactionTrigger::Auto; "auto uses pending result")]

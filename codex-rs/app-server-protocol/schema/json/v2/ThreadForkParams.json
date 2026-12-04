@@ -178,7 +178,7 @@
           "type": "null"
         }
       ],
-      "description": "Optional client-supplied analytics source classification for this forked thread."
+      "description": "Optional client-supplied source classification for this forked thread."
     }
   },
   "required": [

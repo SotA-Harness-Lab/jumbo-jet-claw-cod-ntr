@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+
 //! Exercises the best-effort SiWC cost happy path through real app-server startup and OTLP.
 //! The public in-process transport permits advancing the production timer without test-only hooks.
 
@@ -94,8 +99,6 @@ approval_policy = "never"
 responses_websockets = false
 responses_websockets_v2 = false
 runtime_metrics = true
-[analytics]
-enabled = true
 [otel]
 exporter = "none"
 metrics_exporter = {{ otlp-http = {{ endpoint = "{}/metrics", protocol = "json" }} }}
@@ -122,14 +125,9 @@ metrics_exporter = {{ otlp-http = {{ endpoint = "{}/metrics", protocol = "json" 
             .build()
             .await?,
     );
-    let provider = codex_core::otel_init::build_provider(
-        &config,
-        "test",
-        Some("codex-app-server"),
-        /*default_analytics_enabled*/ false,
-    )
-    .map_err(|error| anyhow::anyhow!(error.to_string()))?
-    .expect("OTLP enabled");
+    let provider = codex_core::otel_init::build_provider(&config, "test", Some("codex-app-server"))
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?
+        .expect("OTLP enabled");
     let metrics = provider.metrics.clone().expect("metrics exporter");
     let env = test_env().await?;
     let environment_manager = if let Some(url) = env.exec_server_url() {

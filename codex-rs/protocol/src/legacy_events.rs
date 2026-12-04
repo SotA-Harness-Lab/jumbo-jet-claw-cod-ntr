@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 use crate::ThreadId;
 use crate::dynamic_tools::DynamicToolCallRequest;
 use crate::items::AgentMessageContent;
@@ -287,7 +292,7 @@ impl CollabAgentToolCallItem {
     pub(crate) fn as_legacy_begin_event(&self, started_at_ms: i64) -> Option<EventMsg> {
         let receiver_thread_id = self.receiver_thread_ids.first().copied();
         match self.tool {
-            // V2 records these tool items privately for analytics, not legacy UI events.
+            // These tools are thread items for v2 clients and have no legacy UI event.
             CollabAgentTool::SendMessage
             | CollabAgentTool::FollowupTask
             | CollabAgentTool::InterruptAgent

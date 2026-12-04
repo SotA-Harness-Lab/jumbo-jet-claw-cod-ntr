@@ -616,7 +616,6 @@ impl ThreadRequestProcessor {
         request_id: ConnectionRequestId,
         params: ThreadStartParams,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
         request_context: RequestContext,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
@@ -624,7 +623,6 @@ impl ThreadRequestProcessor {
             request_id,
             params,
             app_server_client_name,
-            app_server_client_version,
             client_mcp_extensions,
             request_context,
         )
@@ -647,7 +645,6 @@ impl ThreadRequestProcessor {
         target: ThreadResumeTarget,
         params: ThreadResumeParams,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let mut retry = ResumeRetryState::default();
@@ -656,7 +653,6 @@ impl ThreadRequestProcessor {
             &target,
             &params,
             app_server_client_name.clone(),
-            app_server_client_version.clone(),
             client_mcp_extensions.clone(),
             &mut retry,
         ))
@@ -671,7 +667,6 @@ impl ThreadRequestProcessor {
         request_id: ConnectionRequestId,
         params: ThreadForkParams,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         // Keep the large fork future out of the shared request dispatcher's stack frame.
@@ -679,7 +674,6 @@ impl ThreadRequestProcessor {
             request_id,
             params,
             app_server_client_name,
-            app_server_client_version,
             client_mcp_extensions,
         ))
         .await
@@ -724,15 +718,9 @@ impl ThreadRequestProcessor {
         request_id: ConnectionRequestId,
         params: ThreadRevertParams,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let (response, thread_id) = self
-            .thread_revert_response(
-                &request_id,
-                params,
-                app_server_client_name,
-                app_server_client_version,
-            )
+            .thread_revert_response(&request_id, params, app_server_client_name)
             .await?;
         self.outgoing.send_response(request_id, response).await;
         self.outgoing
@@ -1147,10 +1135,9 @@ impl ThreadRequestProcessor {
     async fn set_app_server_client_info(
         thread: &CodexThread,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
     ) -> Result<(), JSONRPCErrorError> {
         thread
-            .set_app_server_client_info(app_server_client_name, app_server_client_version)
+            .set_app_server_client_info(app_server_client_name)
             .await
             .map_err(|err| internal_error(format!("failed to set app server client info: {err}")))
     }
@@ -1284,7 +1271,6 @@ impl ThreadRequestProcessor {
         request_id: ConnectionRequestId,
         params: ThreadStartParams,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
         request_context: RequestContext,
     ) -> Result<(), JSONRPCErrorError> {
@@ -1390,7 +1376,6 @@ impl ThreadRequestProcessor {
                 config_manager,
                 request_id,
                 app_server_client_name,
-                app_server_client_version,
                 client_mcp_extensions,
                 config,
                 typesafe_overrides,
@@ -1472,7 +1457,6 @@ impl ThreadRequestProcessor {
         config_manager: ConfigManager,
         request_id: ConnectionRequestId,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
         config_overrides: Option<HashMap<String, serde_json::Value>>,
         typesafe_overrides: ConfigOverrides,
@@ -1702,12 +1686,7 @@ impl ThreadRequestProcessor {
             Some("ready"),
         );
 
-        Self::set_app_server_client_info(
-            thread.as_ref(),
-            app_server_client_name,
-            app_server_client_version,
-        )
-        .await?;
+        Self::set_app_server_client_info(thread.as_ref(), app_server_client_name).await?;
 
         let instruction_sources = thread.legacy_instruction_sources().await;
         let config_snapshot = thread
@@ -1771,7 +1750,6 @@ impl ThreadRequestProcessor {
         let cwd = config_snapshot.cwd().clone();
         let active_permission_profile =
             thread_response_active_permission_profile(config_snapshot.active_permission_profile);
-        let thread_originator = config_snapshot.originator.clone();
 
         let response = ThreadStartResponse {
             thread: thread.clone(),
@@ -1792,7 +1770,7 @@ impl ThreadRequestProcessor {
         let notif = thread_started_notification(thread);
         listener_task_context
             .outgoing
-            .send_response_with_thread_originator(request_id, response, thread_originator)
+            .send_response(request_id, response)
             .instrument(tracing::info_span!(
                 "app_server.thread_start.send_response",
                 otel.name = "app_server.thread_start.send_response",
@@ -2283,7 +2261,6 @@ impl ThreadRequestProcessor {
         request_id: &ConnectionRequestId,
         params: ThreadRevertParams,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
     ) -> Result<(ThreadRevertResponse, String), JSONRPCErrorError> {
         let _thread_list_state_permit = self.acquire_thread_list_state_permit().await?;
         let ThreadRevertParams {
@@ -2479,7 +2456,6 @@ impl ThreadRequestProcessor {
                 thread_id,
                 runtime_snapshot,
                 app_server_client_name,
-                app_server_client_version,
             )
             .await?;
         revert_result?;
@@ -2492,7 +2468,6 @@ impl ThreadRequestProcessor {
         thread_id: ThreadId,
         runtime_snapshot: ThreadRevertRuntimeSnapshot,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
     ) -> Result<ThreadRevertResponse, JSONRPCErrorError> {
         let ThreadRevertRuntimeSnapshot {
             mut config,
@@ -2559,12 +2534,7 @@ impl ThreadRequestProcessor {
                     "failed to persist restored thread settings after revert: {err}"
                 ))
             })?;
-        Self::set_app_server_client_info(
-            codex_thread.as_ref(),
-            app_server_client_name,
-            app_server_client_version,
-        )
-        .await?;
+        Self::set_app_server_client_info(codex_thread.as_ref(), app_server_client_name).await?;
         let SessionConfiguredEvent { rollout_path, .. } = session_configured;
         let rollout_path = rollout_path.ok_or_else(|| {
             internal_error(format!(
@@ -3932,7 +3902,6 @@ impl ThreadRequestProcessor {
         target: &ThreadResumeTarget,
         params: &ThreadResumeParams,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
         retry: &mut ResumeRetryState<'a>,
     ) -> Result<ControlFlow<()>, JSONRPCErrorError> {
@@ -3967,7 +3936,6 @@ impl ThreadRequestProcessor {
                     params,
                     &mut permit,
                     app_server_client_name.clone(),
-                    app_server_client_version.clone(),
                     /*cold_resume_history*/ None,
                 )
                 .await?
@@ -4164,7 +4132,6 @@ impl ThreadRequestProcessor {
                     &attach_params,
                     &mut permit,
                     app_server_client_name,
-                    app_server_client_version,
                     cold_resume_history,
                 )
                 .await?
@@ -4416,12 +4383,9 @@ impl ThreadRequestProcessor {
                     return Ok(ControlFlow::Break(()));
                 };
                 let request_id = request_id.clone();
-                if let Err(err) = Self::set_app_server_client_info(
-                    codex_thread.as_ref(),
-                    app_server_client_name,
-                    app_server_client_version,
-                )
-                .await
+                if let Err(err) =
+                    Self::set_app_server_client_info(codex_thread.as_ref(), app_server_client_name)
+                        .await
                 {
                     self.outgoing.send_error(request_id, err).await;
                     return Ok(ControlFlow::Break(()));
@@ -4576,7 +4540,6 @@ impl ThreadRequestProcessor {
                     }
                 }
 
-                let thread_originator = config_snapshot.originator.clone();
                 let response = ThreadResumeResponse {
                     thread,
                     disabled_plugin_ids: config_snapshot.disabled_plugin_ids,
@@ -4599,9 +4562,7 @@ impl ThreadRequestProcessor {
                 };
 
                 let connection_id = request_id.connection_id;
-                self.outgoing
-                    .send_response_with_thread_originator(request_id, response, thread_originator)
-                    .await;
+                self.outgoing.send_response(request_id, response).await;
                 // `excludeTurns` is explicitly the cheap resume path, so avoid
                 // rebuilding history only to attribute a replayed usage update.
                 if let Some(token_usage_turn_id) = token_usage_turn_id {
@@ -4683,7 +4644,6 @@ impl ThreadRequestProcessor {
         params: &ThreadResumeParams,
         permit: &mut ResumePermit<'_>,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
         cold_resume_history: Option<&[RolloutItem]>,
     ) -> Result<RunningThreadResumeResult, JSONRPCErrorError> {
         let running_thread = if params.history.is_some() {
@@ -4884,12 +4844,8 @@ impl ThreadRequestProcessor {
                 thread_state.clone(),
             )
             .await?;
-            Self::set_app_server_client_info(
-                existing_thread.as_ref(),
-                app_server_client_name,
-                app_server_client_version,
-            )
-            .await?;
+            Self::set_app_server_client_info(existing_thread.as_ref(), app_server_client_name)
+                .await?;
 
             let mut thread_summary = self.stored_thread_to_api_thread(
                 source_thread,
@@ -5321,7 +5277,6 @@ impl ThreadRequestProcessor {
         request_id: ConnectionRequestId,
         params: ThreadForkParams,
         app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
         client_mcp_extensions: ClientMcpExtensions,
     ) -> Result<(), JSONRPCErrorError> {
         if params.experimental_disable_prediction_mcp && !params.experimental_prediction_mode {
@@ -5819,12 +5774,7 @@ impl ThreadRequestProcessor {
                 .map_err(|err| invalid_request(err.to_string()))?;
         }
 
-        Self::set_app_server_client_info(
-            forked_thread.as_ref(),
-            app_server_client_name,
-            app_server_client_version,
-        )
-        .await?;
+        Self::set_app_server_client_info(forked_thread.as_ref(), app_server_client_name).await?;
         if session_configured.rollout_path.is_some()
             && let Some(name) = source_thread_name.clone()
         {
@@ -5965,7 +5915,6 @@ impl ThreadRequestProcessor {
         let sandbox = config_snapshot.sandbox_policy().into();
         let active_permission_profile =
             thread_response_active_permission_profile(config_snapshot.active_permission_profile);
-        let thread_originator = config_snapshot.originator.clone();
         let response = ThreadForkResponse {
             thread: thread.clone(),
             disabled_plugin_ids: config_snapshot.disabled_plugin_ids,
@@ -5985,9 +5934,7 @@ impl ThreadRequestProcessor {
 
         let notif = thread_started_notification(thread);
         let connection_id = request_id.connection_id;
-        self.outgoing
-            .send_response_with_thread_originator(request_id, response, thread_originator)
-            .await;
+        self.outgoing.send_response(request_id, response).await;
         // `excludeTurns` is the cheap fork path, so skip restored usage replay
         // instead of rebuilding history only to attribute a historical update.
         if let Some(token_usage_turn_id) = token_usage_turn_id {

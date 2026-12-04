@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: describe the thread source classification
+
 use super::ActivePermissionProfile;
 use super::ApprovalsReviewer;
 use super::AskForApproval;
@@ -121,7 +126,7 @@ pub struct ThreadStartParams {
     pub history_mode: Option<ThreadHistoryMode>,
     #[ts(optional = nullable)]
     pub session_start_source: Option<ThreadStartSource>,
-    /// Optional client-supplied analytics source classification for this thread.
+    /// Optional client-supplied source classification for this thread.
     #[ts(optional = nullable)]
     pub thread_source: Option<ThreadSource>,
     /// Optional project identity for this new thread. Durable threads persist
@@ -642,7 +647,7 @@ pub struct ThreadForkParams {
     #[experimental("thread/fork.attachToSource")]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attach_to_source: bool,
-    /// Optional client-supplied analytics source classification for this forked thread.
+    /// Optional client-supplied source classification for this forked thread.
     #[ts(optional = nullable)]
     pub thread_source: Option<ThreadSource>,
     /// When true, return only thread metadata and live fork state without

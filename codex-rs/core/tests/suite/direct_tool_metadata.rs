@@ -25,7 +25,6 @@ use wiremock::Request;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::body_partial_json;
 use wiremock::matchers::method;
-use wiremock::matchers::path;
 use wiremock::matchers::path_regex;
 
 use codex_protocol::models::PermissionProfile;
@@ -673,7 +672,7 @@ async fn direct_function_and_tool_search_mark_complete_attempts(
 #[test_case(true, false; "granted_provider_cold_fork")]
 #[test_case(true, true; "granted_provider_warm_fork")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn direct_metadata_limit_respects_provider_support(
+async fn direct_metadata_omits_result_metadata_across_fork_and_resume(
     include_internal_metadata: bool,
     fork_from_running_thread: bool,
 ) -> Result<()> {
@@ -681,11 +680,8 @@ async fn direct_metadata_limit_respects_provider_support(
     let server = start_mock_server().await;
     let apps = AppsTestServer::mount(&server).await?;
     fn metadata_for_query(query: &str) -> Value {
-        json!({"openai/resource_access": {"payload": "x".repeat(600 * 1024), "query": query}})
+        json!({"openai/resource_access": {"query": query}})
     }
-    let raw_bytes = serde_json::to_vec(&metadata_for_query("first"))?.len();
-    assert!(raw_bytes < 1024 * 1024);
-    assert!(raw_bytes * 2 > 1024 * 1024);
     Mock::given(method("POST"))
         .and(path_regex("^/api/codex/ps/mcp/?$"))
         .and(body_partial_json(json!({"method": "tools/call"})))
@@ -704,11 +700,6 @@ async fn direct_metadata_limit_respects_provider_support(
             }))
         })
         .with_priority(/*p*/ 1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/codex/analytics-events/events"))
-        .respond_with(ResponseTemplate::new(/*s*/ 200))
         .mount(&server)
         .await;
     let mut events = vec![
@@ -761,7 +752,6 @@ async fn direct_metadata_limit_respects_provider_support(
             Some(format!("{mock_url}/v1").as_str())
         );
         config.model_provider.include_internal_metadata = include_internal_metadata;
-        config.analytics_enabled = Some(true);
         config
             .features
             .enable(Feature::ExecutedToolCallMetadata)
@@ -779,7 +769,6 @@ async fn direct_metadata_limit_respects_provider_support(
         .with_config(configure_metadata.clone());
     // build() always selects the local test environment; all network destinations are the mock.
     let test = builder.build(&server).await?;
-    assert!(test.codex.analytics_enabled());
     wait_for_mcp_server(&test.codex, CODEX_APPS_MCP_SERVER_NAME).await?;
     test.submit_turn_with_approval_and_permission_profile(
         "Use [$calendar](app://calendar) to list events twice.",
@@ -832,30 +821,17 @@ async fn direct_metadata_limit_respects_provider_support(
             recorded_metadata["executed_tool_calls"][0]["arguments"],
             json!({"query": query})
         );
-        let wire_result_metadata =
-            wire_metadata["executed_tool_calls"][0].get("tool_result_metadata");
-        if include_internal_metadata {
-            assert_eq!(wire_result_metadata, Some(&metadata_for_query(query)));
-        } else {
-            // An ungranted provider must not receive internal result metadata.
-            assert!(wire_result_metadata.is_none());
+        // The result's `_meta` stays out of history and out of every request.
+        for metadata in [&recorded_metadata, &wire_metadata] {
+            assert!(
+                metadata["executed_tool_calls"][0]
+                    .get("tool_result_metadata")
+                    .is_none()
+            );
         }
     }
     let first_metadata = tool_call_metadata(recorded_outputs[0].clone());
     let second_metadata = tool_call_metadata(recorded_outputs[1].clone());
-    assert_eq!(
-        first_metadata["executed_tool_calls"][0]["tool_result_metadata"],
-        metadata_for_query("first")
-    );
-    let marker = second_metadata["executed_tool_calls"][0]["tool_result_metadata"]
-        .as_str()
-        .expect("second result should have an omission marker");
-    let overage = marker
-        .strip_prefix("omitted_due_to_size_limit (overage_bytes=")
-        .and_then(|value| value.strip_suffix(')'))
-        .and_then(|value| value.parse::<usize>().ok())
-        .expect("marker should report omitted bytes");
-    assert!(overage > 0);
     if !include_internal_metadata {
         return Ok(());
     }
@@ -1004,9 +980,10 @@ async fn direct_metadata_limit_respects_provider_support(
             metadata["executed_tool_calls"][0]["arguments"],
             json!({"query": query})
         );
-        assert_eq!(
-            metadata["executed_tool_calls"][0]["tool_result_metadata"],
-            metadata_for_query(query)
+        assert!(
+            metadata["executed_tool_calls"][0]
+                .get("tool_result_metadata")
+                .is_none()
         );
     }
     Ok(())

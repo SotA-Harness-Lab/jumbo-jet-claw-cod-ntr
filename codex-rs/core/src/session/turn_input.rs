@@ -387,18 +387,15 @@ pub(super) async fn handle_recovery(
 
 fn user_input_metadata(request: &mut TurnInputRequest) -> UserInputMetadata {
     const DICTATION_KEY: &str = "codex_app_used_dictation";
-    // Capture provenance on this input before applying mutable turn metadata.
+    // The host's dictation marker stays out of Responses metadata.
     let metadata = &mut request.responsesapi_client_metadata;
-    let replacement = metadata
-        .replacement
-        .as_mut()
-        .and_then(|map| map.remove(DICTATION_KEY));
-    let patch = metadata
-        .patch
-        .as_mut()
-        .and_then(|map| map.remove(DICTATION_KEY));
+    if let Some(map) = metadata.replacement.as_mut() {
+        map.remove(DICTATION_KEY);
+    }
+    if let Some(map) = metadata.patch.as_mut() {
+        map.remove(DICTATION_KEY);
+    }
     UserInputMetadata {
-        used_dictation: patch.or(replacement).and_then(|value| value.parse().ok()),
         origin: UserInputOrigin::from_turn_trigger(request.start.turn_trigger.as_deref()),
         response_item_uuid: request.user_item_uuid,
         extension_data: request.user_input_extension_data.clone(),

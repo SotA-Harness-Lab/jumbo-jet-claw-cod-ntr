@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 //! Bounded, chronological review evidence independent of the parent's compaction.
 //!
 //! User messages and other entries have separate limits and keep their original order.
@@ -160,7 +165,7 @@ impl TranscriptHistory {
             }
             return;
         }
-        // Analytics must not change which evidence fits Guardian's retention budget.
+        // Executed tool call metadata does not count toward Guardian's retention budget.
         size.bytes = size.bytes.saturating_sub(metadata_bytes);
         let is_user = item.is_user_message();
         let (mut count, mut bytes) = self

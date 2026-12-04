@@ -8,9 +8,6 @@ use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::sandboxing::ToolError;
-use codex_analytics::ArtifactOperation;
-use codex_analytics::ArtifactOperationLifecycle;
-use codex_analytics::build_track_events_context;
 use codex_apply_patch::AppliedPatchDelta;
 use codex_apply_patch::AppliedPatchFileChange;
 use codex_core_plugins::PluginCommandAttribution;
@@ -23,7 +20,6 @@ use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::items::CommandExecutionItem;
 use codex_protocol::items::CommandExecutionStatus;
 use codex_protocol::items::FileChangeItem;
-use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::items::TurnItem;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::parse_command::ParsedCommand;
@@ -48,8 +44,6 @@ pub(super) fn truncate_rejection_message(message: &str) -> String {
 
 #[derive(Clone, Copy)]
 pub(crate) struct ToolEventCtx<'a> {
-    pub sandbox_type: Option<codex_protocol::sandbox::SandboxType>,
-    pub model_context: Option<&'a ModelInvocationContext>,
     pub session: &'a Session,
     pub turn: &'a TurnContext,
     /// Model captured by the step that issued this call, including delayed completion events.
@@ -67,8 +61,6 @@ impl<'a> ToolEventCtx<'a> {
         turn_diff_tracker: Option<&'a SharedTurnDiffTracker>,
     ) -> Self {
         Self {
-            model_context: None,
-            sandbox_type: None,
             session,
             turn,
             model_info,
@@ -146,31 +138,6 @@ async fn emit_exec_command_begin(ctx: ToolEventCtx<'_>, exec_input: &ExecCommand
             i64::from(operation.expected_output_count),
             &metric_tags,
         );
-        ctx.session
-            .services
-            .analytics_events_client
-            .track_artifact_operation(
-                build_track_events_context(
-                    ctx.model_info.slug.clone(),
-                    ctx.session.thread_id.to_string(),
-                    ctx.turn.sub_id.clone(),
-                    ctx.turn.originator.clone(),
-                    /*turn_metadata*/ None,
-                ),
-                ArtifactOperation {
-                    item_id: ctx.call_id.to_string(),
-                    lifecycle: ArtifactOperationLifecycle::Started,
-                    occurred_at_ms: codex_analytics::now_unix_millis(),
-                    plugin_id: attribution.plugin_id.as_key(),
-                    script_path: operation.script_path.to_string(),
-                    skill: operation.plugin_name.to_string(),
-                    artifact_type: operation.artifact_type.to_string(),
-                    operation_kind: operation.operation_kind.to_string(),
-                    expected_output_count: operation.expected_output_count,
-                    output_format: operation.output_format.to_string(),
-                    execution_backend: "unified_exec".to_string(),
-                },
-            );
     }
     let (plugin_id, script_path) = plugin_attribution_fields(exec_input.plugin_attribution);
     ctx.session
@@ -178,8 +145,6 @@ async fn emit_exec_command_begin(ctx: ToolEventCtx<'_>, exec_input: &ExecCommand
             ctx.turn,
             &TurnItem::CommandExecution(CommandExecutionItem {
                 id: ctx.call_id.to_string(),
-                model_context: ctx.model_context.cloned(),
-                sandbox_type: ctx.sandbox_type,
                 plugin_id,
                 script_path,
                 process_id: exec_input.process_id.map(str::to_owned),
@@ -575,8 +540,6 @@ async fn emit_exec_end(
             ctx.turn,
             TurnItem::CommandExecution(CommandExecutionItem {
                 id: ctx.call_id.to_string(),
-                model_context: ctx.model_context.cloned(),
-                sandbox_type: ctx.sandbox_type,
                 plugin_id,
                 script_path,
                 process_id: exec_input.process_id.map(str::to_owned),
@@ -638,12 +601,11 @@ async fn record_file_history(ctx: &ToolEventCtx<'_>, update: &TurnDiffTrackerUpd
     let mut before = Vec::new();
     let mut incomplete = delta.is_none_or(|delta| !delta.is_exact());
     for change in delta.map(AppliedPatchDelta::changes).unwrap_or_default() {
-        let mut keep = |path: &codex_utils_path_uri::PathUri, text: Option<String>| match path
-            .to_abs_path()
-        {
-            Ok(path) => before.push((path.to_path_buf(), text)),
-            Err(_) => incomplete = true,
-        };
+        let mut keep =
+            |path: &codex_utils_path_uri::PathUri, text: Option<String>| match path.to_abs_path() {
+                Ok(path) => before.push((path.to_path_buf(), text)),
+                Err(_) => incomplete = true,
+            };
         match &change.change {
             AppliedPatchFileChange::Add {
                 overwritten_content,

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: analytics settings are ignored and no built-in metrics exporter exists
+
 //! Maps OTEL requirements and masks exporter credentials in app-server responses.
 
 use codex_app_server_protocol::OtelExporter;
@@ -40,7 +45,6 @@ fn map_otel_exporter_to_api(exporter: OtelExporterKind) -> OtelExporter {
     };
     match exporter {
         OtelExporterKind::None => OtelExporter::None,
-        OtelExporterKind::Statsig => OtelExporter::Statsig,
         OtelExporterKind::OtlpHttp {
             endpoint,
             headers,

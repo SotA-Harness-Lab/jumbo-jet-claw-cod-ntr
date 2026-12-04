@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no analytics default flag
+
 #![recursion_limit = "256"]
 
 use clap::Parser;
@@ -132,7 +137,6 @@ fn main() -> anyhow::Result<()> {
             config_overrides,
             loader_overrides,
             strict_config,
-            /*default_analytics_enabled*/ false,
             transport,
             session_source,
             auth,

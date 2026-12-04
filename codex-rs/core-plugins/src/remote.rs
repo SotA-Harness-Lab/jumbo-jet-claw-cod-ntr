@@ -1,6 +1,7 @@
-#[path = "plugin_measurement_catalog.rs"]
-mod measurement_catalog;
-pub(crate) use measurement_catalog::fetch_measurement_reference_bundle;
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command attribution only, no plugin metrics manifest
 
 use crate::app_mcp_routing::apply_app_mcp_routing_policy;
 use crate::error_subtype::http_status_sub_error_type;
@@ -29,10 +30,8 @@ use codex_login::CodexAuth;
 use codex_login::default_client::default_headers;
 use codex_plugin::AppConnectorId;
 use codex_plugin::AppDeclaration;
-use codex_plugin::PluginCapabilitySummary;
 use codex_plugin::PluginId;
 use codex_plugin::app_connector_ids_from_declarations;
-use codex_plugin::prompt_safe_plugin_description;
 use codex_runtime_agent_instance::RuntimeAuthSlot;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use http::HeaderMap;
@@ -312,7 +311,6 @@ impl Eq for RemotePluginServiceConfig {}
 pub struct RemotePluginUninstallTarget {
     pub plugin_id: PluginId,
     pub remote_plugin_id: String,
-    pub fallback_capability_summary: PluginCapabilitySummary,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1813,33 +1811,9 @@ pub async fn resolve_remote_plugin_uninstall_target(
             plugin.id
         ))
     })?;
-    let app_declarations = plugin
-        .release
-        .app_manifest
-        .as_ref()
-        .map(plugin_app_declarations_from_value)
-        .unwrap_or_else(|| app_declarations_from_remote_app_ids(&plugin.release.app_ids));
-    let mut mcp_server_names = plugin
-        .release
-        .mcp_servers
-        .iter()
-        .map(|server| server.key.clone())
-        .collect::<Vec<_>>();
-    mcp_server_names.sort_unstable();
-    mcp_server_names.dedup();
-    let fallback_capability_summary = PluginCapabilitySummary {
-        config_name: plugin_id.as_key(),
-        display_name: plugin.release.display_name,
-        plugin_namespace: Some(plugin_id.plugin_name.clone()),
-        description: prompt_safe_plugin_description(Some(&plugin.release.description)),
-        has_skills: !plugin.release.skills.is_empty(),
-        mcp_server_names,
-        app_connector_ids: app_connector_ids_from_declarations(&app_declarations),
-    };
     Ok(RemotePluginUninstallTarget {
         plugin_id,
         remote_plugin_id: plugin.id,
-        fallback_capability_summary,
     })
 }
 
@@ -1853,7 +1827,6 @@ pub async fn uninstall_remote_plugin(
     let RemotePluginUninstallTarget {
         plugin_id,
         remote_plugin_id,
-        fallback_capability_summary: _,
     } = target;
     let marketplace_name = plugin_id.marketplace_name.clone();
     let plugin_name = plugin_id.plugin_name.clone();

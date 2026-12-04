@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback is saved as a local ZIP only
+
 //! Thread event buffering and replay state for the TUI app.
 //!
 //! This module owns the per-thread event store used when the TUI switches between the main
@@ -81,10 +86,8 @@ fn hide_private_items_after_voice_handoff(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FeedbackThreadEvent {
-    pub(super) category: FeedbackCategory,
-    pub(super) include_logs: bool,
-    pub(super) feedback_audience: FeedbackAudience,
-    pub(super) result: Result<crate::app_event::FeedbackReceipt, String>,
+    /// The saved ZIP's path, or the error that prevented the save.
+    pub(super) result: Result<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

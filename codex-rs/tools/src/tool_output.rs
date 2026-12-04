@@ -92,11 +92,6 @@ pub trait ToolOutput: Send {
         response_input_to_code_mode_result(self.to_response_item("", payload))
     }
 
-    /// Borrows original host-only metadata for recording, not for model output or logging.
-    fn tool_result_metadata(&self) -> Option<&JsonValue> {
-        None
-    }
-
     /// The modification time (milliseconds since the epoch) and size of the file this output
     /// shows only some lines of, kept with it in the history so that a resumed session knows
     /// the file was read. Never model-visible.
@@ -163,10 +158,6 @@ where
 
     fn code_mode_result(&self, payload: &ToolPayload) -> JsonValue {
         (**self).code_mode_result(payload)
-    }
-
-    fn tool_result_metadata(&self) -> Option<&JsonValue> {
-        (**self).tool_result_metadata()
     }
 
     fn partial_read_stamp(&self) -> Option<(i64, u64)> {

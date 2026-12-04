@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the scope reported with a skill invocation is named invocation_scope
+
 //! Skill catalog data and reconciliation, retaining source-local policy and read routes.
 
 use codex_extension_api::SelectedPluginSnapshot;
@@ -187,9 +192,8 @@ pub struct SkillCatalogEntry {
     pub short_description: Option<String>,
     pub main_prompt: SkillResourceId,
     pub display_path: Option<String>,
-    pub canonical_skill_id: Option<String>,
     pub plugin_id: Option<String>,
-    pub analytics_scope: Option<SkillScope>,
+    pub invocation_scope: Option<SkillScope>,
     /// Plugin-service identity for cross-source matching.
     pub remote_plugin_id: Option<String>,
     /// Alternate read routes that retain their original authority.
@@ -218,9 +222,8 @@ impl SkillCatalogEntry {
             short_description: None,
             main_prompt,
             display_path: None,
-            canonical_skill_id: None,
             plugin_id: None,
-            analytics_scope: None,
+            invocation_scope: None,
             remote_plugin_id: None,
             sources: Vec::new(),
             alias_root: None,

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: a reviewer session starts without a usage-data event
+
 //! Captures action-time parent context and starts or recovers its Guardian reviewer.
 //! Checkpoint recovery allows one fresh attempt under the original review deadline.
 //! Both attempts share captured context and use separate recovery flags.
@@ -184,16 +189,6 @@ impl PreparedGuardianContext {
             thread_instructions: inherited.thread,
             ..context
         };
-        crate::session::emit_subagent_session_started(
-            &self.parent.services.analytics_events_client,
-            self.parent.app_server_client_metadata().await,
-            session.session_id(),
-            session.thread_id(),
-            Some(self.parent.thread_id()),
-            session.thread_config_snapshot().await,
-            SubAgentSource::Other(GUARDIAN_REVIEWER_NAME.to_owned()),
-            /*resumed_created_at*/ None,
-        );
         GuardianReviewSession {
             session,
             io,
@@ -291,7 +286,7 @@ impl ReviewerRequest for PreparedReview {
                 .await
         {
             let outcome = invalidation.outcome;
-            result.analytics.context_changed |= invalidation.context_changed;
+            result.summary.context_changed |= invalidation.context_changed;
             result.disposition =
                 if matches!(outcome, GuardianReviewSessionOutcome::StaleAuthorization)
                     && result.disposition == SessionDisposition::Reusable
@@ -327,14 +322,14 @@ impl ReviewerRequest for PreparedReview {
 pub(crate) async fn run_guardian_review_session(
     pool: Arc<ReviewerPool<GuardianReviewSession>>,
     params: GuardianReviewSessionParams,
-) -> (GuardianReviewSessionOutcome, GuardianReviewAnalyticsResult) {
+) -> (GuardianReviewSessionOutcome, GuardianReviewSummary) {
     let context_mode = GuardianContextMode::from_history(
         params
             .parent_history
             .conversation_history_snapshot()
             .as_ref(),
     );
-    let (outcome, mut analytics) = match prepare_review(params).await {
+    let (outcome, mut summary) = match prepare_review(params).await {
         Ok(mut prepared) => {
             let result = pool.review(prepared.clone()).await;
             if prepared.recovery_requested.load(Ordering::Acquire) {
@@ -343,21 +338,21 @@ pub(crate) async fn run_guardian_review_session(
                 Arc::make_mut(&mut prepared.context).reviewer_selection =
                     ReviewerSelection::FreshParentCheckpoint;
                 prepared.recovery_requested = Arc::default();
-                let (outcome, mut analytics) = pool.review(prepared).await;
-                analytics.context_changed |= result.1.context_changed;
-                (outcome, analytics)
+                let (outcome, mut summary) = pool.review(prepared).await;
+                summary.context_changed |= result.1.context_changed;
+                (outcome, summary)
             } else {
                 result
             }
         }
         Err(error) => (
             GuardianReviewSessionOutcome::PromptBuildFailed(error),
-            GuardianReviewAnalyticsResult::without_session(),
+            GuardianReviewSummary::without_session(),
         ),
     };
     // Keep the captured mode even when preparation or reviewer startup fails.
-    analytics.guardian_context_mode = Some(context_mode.as_str());
-    (outcome, analytics)
+    summary.guardian_context_mode = Some(context_mode.as_str());
+    (outcome, summary)
 }
 
 pub(in crate::guardian) async fn prepare_review(

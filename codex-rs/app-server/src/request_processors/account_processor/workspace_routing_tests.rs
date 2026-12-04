@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+
 //! Origin resolution, strict discovery validation, and background read eligibility.
 
 use super::*;
@@ -94,10 +99,7 @@ async fn background_routing_skips_config_until_chatgpt_sign_in(
         ),
     );
     let (sender, _receiver) = tokio::sync::mpsc::channel(16);
-    let outgoing = Arc::new(OutgoingMessageSender::new(
-        sender,
-        codex_analytics::AnalyticsEventsClient::disabled(),
-    ));
+    let outgoing = Arc::new(OutgoingMessageSender::new(sender));
     let model_catalog = Arc::new(crate::model_catalog::ModelCatalog::new(
         manager.clone(),
         Some(config.cwd.to_path_buf()),

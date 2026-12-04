@@ -1,13 +1,18 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback reports are saved locally only
+
 use super::*;
 use crate::CodexFeedback;
-use crate::FeedbackUploadOptions;
+use crate::FeedbackSaveOptions;
 use pretty_assertions::assert_eq;
 use std::fs::File;
 use std::io::Read;
 use zip::ZipArchive;
 
-fn options() -> FeedbackUploadOptions<'static> {
-    FeedbackUploadOptions {
+fn options() -> FeedbackSaveOptions<'static> {
+    FeedbackSaveOptions {
         classification: "bug",
         reason: Some("synthetic feedback"),
         tags: None,
@@ -126,7 +131,7 @@ fn save_preserves_report_and_log_consent() -> Result<()> {
         CodexFeedback::new()
             .snapshot(/*session_id*/ None)
             .save_feedback(
-                FeedbackUploadOptions {
+                FeedbackSaveOptions {
                     include_logs,
                     ..options()
                 },
@@ -162,7 +167,7 @@ fn save_rejects_oversized_events_without_publishing() -> Result<()> {
     let error = CodexFeedback::new()
         .snapshot(/*session_id*/ None)
         .save_feedback(
-            FeedbackUploadOptions {
+            FeedbackSaveOptions {
                 reason: Some(&reason),
                 ..options()
             },

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback reports are saved locally only
+
 use crate::JsonSchema;
 use crate::TS;
 use codex_utils_path_uri::LegacyAppPathString;
@@ -9,7 +14,7 @@ use std::path::PathBuf;
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub struct FeedbackUploadParams {
+pub struct FeedbackReportParams {
     pub classification: String,
     #[ts(optional = nullable)]
     pub reason: Option<String>,
@@ -26,21 +31,9 @@ pub struct FeedbackUploadParams {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub struct FeedbackUploadResponse {
-    pub thread_id: String,
-    /// Whitespace-normalized SHA-256 of the session base instructions, matching the
-    /// uploaded `prompt_hash` tag. Does not include later developer messages.
-    /// Null when the reported rollout has no prompt metadata.
-    #[serde(default)]
-    pub prompt_hash: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
 pub struct FeedbackSaveParams {
     #[serde(flatten)]
-    pub feedback: FeedbackUploadParams,
+    pub feedback: FeedbackReportParams,
     /// Absolute, previously unused ZIP path on the app-server host.
     /// The caller owns this file, including after a disconnected RPC.
     pub save_path: LegacyAppPathString,
@@ -52,6 +45,8 @@ pub struct FeedbackSaveParams {
 pub struct FeedbackSaveResponse {
     pub saved_path: LegacyAppPathString,
     pub thread_id: String,
-    /// Same prompt hash as feedback/upload; null when prompt metadata is absent.
+    /// Whitespace-normalized SHA-256 of the session base instructions, matching the
+    /// report's `prompt_hash` tag. Does not include later developer messages.
+    /// Null when the reported rollout has no prompt metadata.
     pub prompt_hash: Option<String>,
 }

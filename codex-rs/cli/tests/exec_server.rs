@@ -501,9 +501,6 @@ async fn remote_exec_server_gracefully_stops_when_parent_stdin_closes() -> Resul
             r#"
 cli_auth_credentials_store = "file"
 
-[analytics]
-enabled = true
-
 [otel]
 environment = "test"
 metrics_exporter = {{ otlp-http = {{ endpoint = "{collector_url}/v1/metrics", protocol = "json" }} }}
@@ -811,8 +808,6 @@ async fn remote_exec_server_scoped_credentials_authenticate_only_register_and_va
         home.path().join("config.toml"),
         format!(
             r#"
-[analytics]
-enabled = true
 [otel]
 metrics_exporter = {{ otlp-http = {{ endpoint = "{}/v1/metrics", protocol = "json", headers = {{ Authorization = "general-telemetry-token" }} }} }}
 "#,
@@ -1108,9 +1103,6 @@ async fn local_exec_server_flushes_telemetry_on_stdio_disconnect() -> Result<()>
         codex_home.path().join("config.toml"),
         format!(
             r#"
-[analytics]
-enabled = true
-
 [otel]
 environment = "test"
 metrics_exporter = {{ otlp-http = {{ endpoint = "{base_url}/v1/metrics", protocol = "json" }} }}

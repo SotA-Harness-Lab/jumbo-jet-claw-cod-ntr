@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+
 #![cfg(test)]
 
 //! Checks runtime release and notification delivery across listener shutdown and reconnect.
@@ -15,7 +20,6 @@ use crate::thread_state::PendingNetworkApproval;
 use crate::thread_state::resolve_server_request_on_thread_listener;
 use anyhow::Context;
 use anyhow::Result;
-use codex_analytics::AnalyticsEventsClient;
 use codex_app_server_protocol::ClientResponsePayload;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadResumeParams;
@@ -49,10 +53,7 @@ async fn test_processor(
     let config_manager =
         ConfigManager::without_managed_config_for_tests(config.codex_home.to_path_buf());
     let (outgoing_tx, outgoing_rx) = mpsc::channel(/*buffer*/ 16);
-    let outgoing = Arc::new(OutgoingMessageSender::new(
-        outgoing_tx,
-        AnalyticsEventsClient::disabled(),
-    ));
+    let outgoing = Arc::new(OutgoingMessageSender::new(outgoing_tx));
     let thread_state_manager = ThreadStateManager::new();
     let thread_watch_manager = ThreadWatchManager::new_with_outgoing(outgoing.clone());
     let skills_watcher = SkillsWatcher::new(
@@ -200,7 +201,6 @@ async fn only_canonical_id_resumes_share_list_state() -> Result<()> {
                 ..Default::default()
             },
             /*app_server_client_name*/ None,
-            /*app_server_client_version*/ None,
             /*client_mcp_extensions*/ Default::default(),
         ),
     )
@@ -229,7 +229,6 @@ async fn only_canonical_id_resumes_share_list_state() -> Result<()> {
             ..Default::default()
         },
         /*app_server_client_name*/ None,
-        /*app_server_client_version*/ None,
         /*client_mcp_extensions*/ Default::default(),
     );
     tokio::pin!(alias_resume);
@@ -271,7 +270,6 @@ async fn only_canonical_id_resumes_share_list_state() -> Result<()> {
             ..Default::default()
         },
         /*app_server_client_name*/ None,
-        /*app_server_client_version*/ None,
         /*client_mcp_extensions*/ Default::default(),
     );
     tokio::pin!(path_resume);
@@ -349,7 +347,6 @@ async fn listener_shutdown_releases_runtime_and_preserves_other_subscribers(
                     ..Default::default()
                 },
                 /*app_server_client_name*/ None,
-                /*app_server_client_version*/ None,
                 /*client_mcp_extensions*/ Default::default(),
             )
             .await;
@@ -561,7 +558,6 @@ async fn resume_preserves_recovery_turn_before_status_publication() -> Result<()
             ..Default::default()
         },
         Some("codex-tui".into()),
-        /*app_server_client_version*/ None,
         Default::default(),
     );
     let (resumed, attached) = tokio::time::timeout(TIMEOUT, async {

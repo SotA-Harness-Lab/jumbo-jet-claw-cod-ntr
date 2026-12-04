@@ -1,13 +1,18 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no usage-data flag in request metadata
+
 use codex_protocol::RequestCountry;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::io::ErrorKind;
 
-use codex_analytics::CompactionImplementation;
-use codex_analytics::CompactionPhase;
-use codex_analytics::CompactionReason;
-use codex_analytics::CompactionStrategy;
-use codex_analytics::CompactionTrigger;
+use crate::compact::CompactionImplementation;
+use crate::compact::CompactionPhase;
+use crate::compact::CompactionReason;
+use crate::compact::CompactionStrategy;
+use crate::compact::CompactionTrigger;
 use codex_git_utils::SanitizedGitUrl;
 use codex_protocol::ContextWindowId;
 use codex_protocol::ThreadId;
@@ -44,7 +49,6 @@ pub(crate) const LEGACY_CODE_MODE_TOOL_NAMES_KEY: &str = "code_mode_tool_names";
 pub(crate) const TOOL_NAMESPACES_INFO_KEY: &str = "tool_namespaces_info";
 pub(crate) const TURN_STARTED_AT_UNIX_MS_KEY: &str = "turn_started_at_unix_ms";
 pub(crate) const HISTORY_INGEST_REQUESTED_KEY: &str = "history_ingest_requested";
-pub(crate) const ANALYTICS_ENABLED_KEY: &str = "analytics_enabled";
 pub(crate) const HISTORY_INITIALIZATION_KEY: &str = "history_initialization";
 pub(crate) const MCP_ATTRIBUTION_CLIENT_METADATA_KEY: &str = "mcp_attribution";
 pub(crate) const MAX_MCP_ATTRIBUTION_BYTES: usize = 16 * 1024;
@@ -92,7 +96,6 @@ const RESERVED_METADATA_KEYS: &[&str] = &[
     TOOL_NAMESPACES_INFO_KEY,
     TURN_STARTED_AT_UNIX_MS_KEY,
     HISTORY_INGEST_REQUESTED_KEY,
-    ANALYTICS_ENABLED_KEY,
     HISTORY_INITIALIZATION_KEY,
     FORKED_FROM_THREAD_ID_KEY,
     FORKED_FROM_ORDINAL_EXCLUSIVE_KEY,
@@ -116,7 +119,6 @@ const BACKWARD_COMPATIBLE_RESERVED_METADATA_KEYS: &[&str] = &[
     "guardian_recorded_items",
     WINDOW_NUMBER_KEY,
     FORKED_FROM_ORDINAL_EXCLUSIVE_KEY,
-    ANALYTICS_ENABLED_KEY,
 ];
 const MAX_EXTRA_METADATA_ENTRIES: usize = 16;
 const MAX_EXTRA_METADATA_KEY_BYTES: usize = 64;
@@ -125,8 +127,7 @@ pub(crate) const MAX_EXTRA_METADATA_VALUE_BYTES: usize = 128;
 /// Metadata attached to model requests whose purpose is conversation compaction.
 ///
 /// This covers both local and remote compaction requests sent through the `/responses` path. These
-/// fields describe the operation at dispatch time. Post-response outcomes such as status, error,
-/// duration, and token deltas remain in compaction analytics events.
+/// fields describe the operation at dispatch time.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub(crate) struct CompactionTurnMetadata {
     trigger: CompactionTrigger,
@@ -275,9 +276,6 @@ pub struct CodexResponsesMetadata {
     pub(crate) tool_namespaces_info: Option<TurnToolNamespacesInfo>,
     pub(crate) turn_started_at_unix_ms: Option<i64>,
     pub(crate) history_ingest_requested: Option<bool>,
-    /// Selected session analytics client's collection state, independent of event eligibility or delivery.
-    /// Absent when the request has no initialized session analytics context.
-    pub(crate) analytics_enabled: Option<bool>,
     /// Cumulative MCP attribution for this logical request; body-only and model-invisible.
     pub(crate) mcp_attribution: Option<McpAttribution>,
     pub(crate) extra: BTreeMap<String, String>,
@@ -349,7 +347,6 @@ impl CodexResponsesMetadata {
             tool_namespaces_info: None,
             turn_started_at_unix_ms: None,
             history_ingest_requested: None,
-            analytics_enabled: None,
             mcp_attribution: None,
             extra: BTreeMap::new(),
         }
@@ -494,7 +491,6 @@ impl CodexResponsesMetadata {
             tool_namespaces_info: self.tool_namespaces_info.as_ref(),
             turn_started_at_unix_ms: self.turn_started_at_unix_ms,
             history_ingest_requested: self.history_ingest_requested,
-            analytics_enabled: self.analytics_enabled,
             compaction,
             // Extra metadata enriches the Codex turn metadata blob, not literal top-level
             // Responses client_metadata. Product metadata is validated while loading config;
@@ -716,8 +712,6 @@ struct CodexTurnMetadataPayload<'a> {
     turn_started_at_unix_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     history_ingest_requested: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    analytics_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compaction: Option<CompactionTurnMetadata>,
     #[serde(flatten)]

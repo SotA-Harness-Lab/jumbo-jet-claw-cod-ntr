@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use ts_rs::TS;
@@ -23,7 +28,6 @@ fn completed_image_generation_item() -> ExtensionItem {
         failure: None,
         saved_path: None,
         input_images: Vec::new(),
-        imagegen_request_id: None,
         generation_id: None,
     })
 }
@@ -89,7 +93,6 @@ fn image_generation_item_reads_transitional_file_wire_shape() {
         failure: None,
         saved_path: None,
         input_images: Vec::new(),
-        imagegen_request_id: None,
         generation_id: None,
     });
 
@@ -198,32 +201,6 @@ fn image_generation_typescript_fields_preserve_wire_contracts() {
 }
 
 #[test]
-fn image_generation_request_id_stays_internal() {
-    let ExtensionItem::ImageGeneration(mut image) = completed_image_generation_item() else {
-        panic!("expected image-generation item");
-    };
-    image.imagegen_request_id = Some("req-imagegen-123".to_string());
-    image.generation_id = Some("gen-image-123".to_string());
-    let item = ExtensionItem::ImageGeneration(image);
-    let value = serde_json::to_value(&item).expect("serialize extension item");
-
-    assert!(value.get("imagegenRequestId").is_none());
-    assert_eq!(value["generationId"], json!("gen-image-123"));
-    let ExtensionItem::ImageGeneration(round_tripped) =
-        serde_json::from_value::<ExtensionItem>(value).expect("deserialize extension item")
-    else {
-        panic!("expected image-generation item");
-    };
-    assert_eq!(round_tripped.imagegen_request_id, None);
-    assert_eq!(
-        round_tripped.generation_id.as_deref(),
-        Some("gen-image-123")
-    );
-    assert!(!ImageGenerationItem::inline().contains("imagegenRequestId"));
-    assert!(ImageGenerationItem::inline().contains("generationId: string | null"));
-}
-
-#[test]
 fn web_search_item_preserves_stable_wire_shape() {
     let item = ExtensionItem::WebSearch(WebSearchItem {
         id: "search-1".to_string(),
@@ -311,4 +288,26 @@ fn malformed_known_extension_payload_is_rejected() {
     });
 
     assert!(serde_json::from_value::<ExtensionItem>(value).is_err());
+}
+
+#[test]
+fn image_generation_id_round_trips() {
+    let ExtensionItem::ImageGeneration(mut image) = completed_image_generation_item() else {
+        panic!("expected image-generation item");
+    };
+    image.generation_id = Some("gen-image-123".to_string());
+    let item = ExtensionItem::ImageGeneration(image);
+    let value = serde_json::to_value(&item).expect("serialize extension item");
+
+    assert_eq!(value["generationId"], json!("gen-image-123"));
+    let ExtensionItem::ImageGeneration(round_tripped) =
+        serde_json::from_value::<ExtensionItem>(value).expect("deserialize extension item")
+    else {
+        panic!("expected image-generation item");
+    };
+    assert_eq!(
+        round_tripped.generation_id.as_deref(),
+        Some("gen-image-123")
+    );
+    assert!(ImageGenerationItem::inline().contains("generationId: string | null"));
 }

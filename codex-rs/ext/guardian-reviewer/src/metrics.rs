@@ -1,15 +1,20 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types defined in this crate
+
 //! Calculates per-review token usage and emits Guardian metrics with bounded tags
 //! and the existing telemetry schema.
 
 use std::time::Duration;
 
-use codex_analytics::GuardianApprovalRequestSource;
-use codex_analytics::GuardianReviewAnalyticsResult;
-use codex_analytics::GuardianReviewDecision;
-use codex_analytics::GuardianReviewFailureReason;
-use codex_analytics::GuardianReviewSessionKind;
-use codex_analytics::GuardianReviewTerminalStatus;
-use codex_analytics::GuardianReviewedAction;
+use crate::GuardianApprovalRequestSource;
+use crate::GuardianReviewDecision;
+use crate::GuardianReviewFailureReason;
+use crate::GuardianReviewSessionKind;
+use crate::GuardianReviewSummary;
+use crate::GuardianReviewTerminalStatus;
+use crate::GuardianReviewedAction;
 use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_otel::GUARDIAN_REVIEW_COUNT_METRIC;
 use codex_otel::GUARDIAN_REVIEW_DURATION_METRIC;
@@ -38,7 +43,7 @@ pub fn token_usage_delta(start: &TokenUsage, end: &TokenUsage) -> TokenUsage {
 
 pub(crate) fn emit_guardian_review_metrics(
     session_telemetry: &SessionTelemetry,
-    result: &GuardianReviewAnalyticsResult,
+    result: &GuardianReviewSummary,
     approval_request_source: GuardianApprovalRequestSource,
     reviewed_action: &GuardianReviewedAction,
     elapsed: Duration,
@@ -129,7 +134,7 @@ fn emit_guardian_token_usage_histograms(
 }
 
 fn guardian_review_metric_tags(
-    result: &GuardianReviewAnalyticsResult,
+    result: &GuardianReviewSummary,
     approval_request_source: GuardianApprovalRequestSource,
     reviewed_action: &GuardianReviewedAction,
 ) -> Vec<(&'static str, String)> {
@@ -231,15 +236,13 @@ fn approval_request_source_tag(source: GuardianApprovalRequestSource) -> &'stati
 
 fn reviewed_action_tag(action: &GuardianReviewedAction) -> &'static str {
     match action {
-        GuardianReviewedAction::NativeToolCall {} => "native_tool_call",
-        GuardianReviewedAction::Shell { .. } => "shell",
-        GuardianReviewedAction::UnifiedExec { .. } => "unified_exec",
-        GuardianReviewedAction::WriteStdin { .. } => "write_stdin",
-        GuardianReviewedAction::Execve { .. } => "execve",
-        GuardianReviewedAction::ApplyPatch {} => "apply_patch",
-        GuardianReviewedAction::NetworkAccess { .. } => "network_access",
+        GuardianReviewedAction::NativeToolCall => "native_tool_call",
+        GuardianReviewedAction::UnifiedExec => "unified_exec",
+        GuardianReviewedAction::WriteStdin => "write_stdin",
+        GuardianReviewedAction::ApplyPatch => "apply_patch",
+        GuardianReviewedAction::NetworkAccess => "network_access",
         GuardianReviewedAction::McpToolCall { .. } => "mcp_tool_call",
-        GuardianReviewedAction::RequestPermissions {} => "request_permissions",
+        GuardianReviewedAction::RequestPermissions => "request_permissions",
     }
 }
 
@@ -431,10 +434,7 @@ mod tests {
     }
 
     #[test_case(
-        GuardianReviewedAction::NetworkAccess {
-            protocol: codex_protocol::approvals::NetworkApprovalProtocol::Https,
-            port: 443,
-        },
+        GuardianReviewedAction::NetworkAccess,
         "network_access",
         BTreeMap::new();
         "network access"
@@ -443,9 +443,6 @@ mod tests {
         GuardianReviewedAction::McpToolCall {
             server: CODEX_APPS_MCP_SERVER_NAME.to_string(),
             tool_name: "search docs".to_string(),
-            connector_id: None,
-            connector_name: None,
-            tool_title: None,
         },
         "mcp_tool_call",
         BTreeMap::from([("tool".to_string(), "search_docs".to_string())]);
@@ -455,9 +452,6 @@ mod tests {
         GuardianReviewedAction::McpToolCall {
             server: "codex_apps_custom".to_string(),
             tool_name: "search_private_docs".to_string(),
-            connector_id: None,
-            connector_name: None,
-            tool_title: None,
         },
         "mcp_tool_call",
         BTreeMap::new();
@@ -469,7 +463,7 @@ mod tests {
         expected_mcp_tags: BTreeMap<String, String>,
     ) {
         let session_telemetry = test_session_telemetry();
-        let result = GuardianReviewAnalyticsResult {
+        let result = GuardianReviewSummary {
             attempt_count: 2,
             decision: GuardianReviewDecision::Approved,
             terminal_status: GuardianReviewTerminalStatus::Approved,
@@ -491,7 +485,7 @@ mod tests {
                 codex_rollout_budget_units: None,
             }),
             time_to_first_token_ms: Some(123),
-            ..GuardianReviewAnalyticsResult::without_session()
+            ..GuardianReviewSummary::without_session()
         };
 
         emit_guardian_review_metrics(
@@ -620,7 +614,7 @@ mod tests {
                         ),
                         retry_at: Some(start + Duration::from_secs(2)),
                     }),
-                    GuardianReviewAnalyticsResult::without_session(),
+                    GuardianReviewSummary::without_session(),
                     None::<()>,
                 )
             },

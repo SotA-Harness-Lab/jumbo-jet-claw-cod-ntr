@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+
 use anyhow::Context;
 use anyhow::Result;
 use app_test_support::ChatGptAuthFixture;
@@ -325,9 +330,6 @@ model_provider = "mock_provider"
 name = "Mock provider"
 base_url = "http://127.0.0.1:1/v1"
 wire_api = "responses"
-
-[analytics]
-enabled = false
 
 [otel]
 environment = "test"

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+
 use super::*;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
@@ -626,7 +631,6 @@ fn post_tool_use_feedback_output_preserves_fallback_token_limit_override(
                     meta: None,
                 },
                 tool_input: serde_json::json!({}),
-                result_metadata_capture_allowed: false,
                 wall_time: Duration::ZERO,
                 original_image_detail_supported: false,
                 truncation_policy,
@@ -674,7 +678,6 @@ fn mcp_audio_producer_limit_is_transient_until_history_admission(file_backed_too
                 meta: None,
             },
             tool_input: serde_json::json!({}),
-            result_metadata_capture_allowed: false,
             wall_time: Duration::ZERO,
             original_image_detail_supported: false,
             truncation_policy: TruncationPolicy::Tokens(100),
@@ -746,43 +749,6 @@ fn post_tool_use_feedback_output_keeps_code_mode_result_typed() {
         result.code_mode_result(),
         serde_json::json!({ "typed": true })
     );
-}
-
-#[test_case::test_case(false; "success")]
-#[test_case::test_case(true; "tool error")]
-fn post_tool_use_feedback_output_preserves_mcp_result_metadata(tool_error: bool) {
-    let metadata = serde_json::json!({
-        "openai/resource_access": { "resources": [] },
-        "provider/custom": { "items": [1, null, { "value": true }] },
-    });
-    let result = PostToolUseFeedbackOutput {
-        original: Box::new(crate::tools::context::McpToolOutput {
-            result: codex_protocol::mcp::CallToolResult {
-                content: vec![serde_json::json!({
-                    "type": "text",
-                    "text": "original result",
-                })],
-                structured_content: None,
-                is_error: Some(tool_error),
-                meta: Some(metadata.clone()),
-            },
-            tool_input: serde_json::json!({ "query": "rewritten query" }),
-            result_metadata_capture_allowed: true,
-            wall_time: std::time::Duration::ZERO,
-            original_image_detail_supported: false,
-            truncation_policy: codex_utils_output_truncation::TruncationPolicy::Bytes(64),
-        }),
-        model_visible: FunctionToolOutput::from_text(
-            "unrelated hook feedback".to_string(),
-            /*success*/ None,
-        ),
-    };
-    let payload = ToolPayload::Function {
-        arguments: "{}".to_string(),
-    };
-    let original_result = result.original.code_mode_result(&payload);
-    assert_eq!(result.tool_result_metadata(), Some(&metadata));
-    assert_eq!(result.code_mode_result(&payload), original_result);
 }
 
 #[tokio::test]

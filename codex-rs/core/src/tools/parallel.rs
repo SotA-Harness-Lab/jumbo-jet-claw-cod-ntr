@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -32,7 +37,6 @@ use codex_extension_api::ToolCallOutcome;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::error::CodexErr;
 use codex_protocol::models::ResponseInputItem;
-use codex_protocol::models::ToolResultMetadata;
 
 struct ToolCallTimingGuard {
     started_at: Option<Instant>,
@@ -148,17 +152,9 @@ impl ToolCallRuntime {
         );
         async move {
             let result = future.await;
-            let mut recorded_call =
-                recorded_call.filter(|(_, recording)| recording.strong_count() > 0);
+            let recorded_call = recorded_call.filter(|(_, recording)| recording.strong_count() > 0);
             let mut response = match result {
-                Ok(result) => {
-                    if let Some((call, _)) = recorded_call.as_mut()
-                        && let Some(metadata) = result.result.tool_result_metadata()
-                    {
-                        call.set_tool_result_metadata(ToolResultMetadata::new(metadata));
-                    }
-                    result.into_response(file_backed_tool_audio)
-                }
+                Ok(result) => result.into_response(file_backed_tool_audio),
                 Err(FunctionCallError::Fatal(message)) => return Err(CodexErr::Fatal(message)),
                 Err(other) => {
                     ResponseItemEnvelope::new(Self::failure_response(error_call, other).into())

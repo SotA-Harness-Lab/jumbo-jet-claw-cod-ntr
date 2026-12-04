@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 //! Verifies connector-scoped exposure, server restrictions, and MCP dispatch.
 
 use codex_core::config::Config;
@@ -192,7 +197,6 @@ pub(super) async fn connector_exposure_requests(
             if case.direct_only {
                 config.code_mode.direct_only_tool_namespaces = vec![namespace.to_string()];
             }
-            config.analytics_enabled = Some(false);
             config
                 .features
                 .enable(Feature::CodeModeHost)

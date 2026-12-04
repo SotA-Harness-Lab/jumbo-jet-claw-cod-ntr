@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: reworded an assertion message
+
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 use codex_otel::EXEC_SERVER_CLIENT_REQUEST_COUNT_METRIC;
@@ -314,7 +319,7 @@ fn otlp_http_exporter_honors_cumulative_temporality_env() -> Result<()> {
     );
     assert!(
         body.contains(EXEC_SERVER_CLIENT_REQUEST_COUNT_METRIC),
-        "custom OTLP must retain the exec-server client counter excluded from built-in Statsig"
+        "expected exec-server client counter not found"
     );
     assert!(
         body.contains("\"codex.api_request.duration_ms\""),

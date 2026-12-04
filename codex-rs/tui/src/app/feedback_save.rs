@@ -1,22 +1,19 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; feedback is saved as a local ZIP only
 
-//! Stage consented TUI diagnostics for feedback uploads and local ZIP saves.
+//! Stage consented TUI diagnostics and save the feedback report as a local ZIP.
 
-use crate::app_event::FeedbackDestination;
-use crate::app_event::FeedbackReceipt;
 use crate::app_server_session::fs::AppServerFileSystem;
 use crate::app_server_session::is_method_unsupported;
 use codex_app_server_client::AppServerPath;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_client::TypedRequestError;
 use codex_app_server_protocol::ClientRequest;
+use codex_app_server_protocol::FeedbackReportParams;
 use codex_app_server_protocol::FeedbackSaveParams;
 use codex_app_server_protocol::FeedbackSaveResponse;
-use codex_app_server_protocol::FeedbackUploadParams;
-use codex_app_server_protocol::FeedbackUploadResponse;
 use codex_app_server_protocol::RequestId;
 use codex_feedback::CodexFeedback;
 use codex_utils_path_uri::LegacyAppPathString;
@@ -30,13 +27,13 @@ use uuid::Uuid;
 const MAX_CLIENT_LOG_SIZE: usize = 1024 * 1024;
 const FEEDBACK_DIR: &str = "feedback";
 
-pub(super) async fn deliver_feedback(
+/// Saves the report and returns the ZIP's path on the app-server host.
+pub(super) async fn save_feedback(
     request_handle: AppServerRequestHandle,
     codex_home: Option<AppServerPath>,
-    mut params: FeedbackUploadParams,
+    mut params: FeedbackReportParams,
     feedback: CodexFeedback,
-    destination: FeedbackDestination,
-) -> Result<FeedbackReceipt> {
+) -> Result<String> {
     let fs = AppServerFileSystem { request_handle };
     let staging_dir = codex_home
         .as_ref()
@@ -50,8 +47,8 @@ pub(super) async fn deliver_feedback(
             let directory = staging_dir.as_ref().ok_or_else(|| {
                 eyre!("App server did not report $CODEX_HOME; cannot stage feedback logs")
             })?;
-            // These RPCs use the app-server's local filesystem, where both feedback methods
-            // read extraLogFiles, independently of the thread's executor environment.
+            // These RPCs use the app-server's local filesystem, where `feedback/save`
+            // reads extraLogFiles, independently of the thread's executor environment.
             fs.fs_create_directory_all_path(directory).await?;
             let path = directory.join("client-logs.txt");
             let mut logs = feedback
@@ -76,22 +73,9 @@ pub(super) async fn deliver_feedback(
             }
         }
     }
-    let result = match destination {
-        FeedbackDestination::OpenAi => fs
-            .request_handle
-            .request_typed::<FeedbackUploadResponse>(ClientRequest::FeedbackUpload {
-                request_id: RequestId::String(format!("feedback-upload-{}", Uuid::new_v4())),
-                params,
-            })
-            .await
-            .map(|response| FeedbackReceipt::Uploaded {
-                thread_id: response.thread_id,
-            })
-            .wrap_err(tr!("Failed to upload feedback")),
-        FeedbackDestination::LocalZip => save_feedback_zip(&fs, codex_home.as_ref(), params)
-            .await
-            .wrap_err(tr!("Failed to save feedback ZIP")),
-    };
+    let result = save_feedback_zip(&fs, codex_home.as_ref(), params)
+        .await
+        .wrap_err(tr!("Failed to save feedback ZIP"));
 
     if let Some(directory) = staging_dir
         && let Err(err) = fs.fs_remove_path(&directory).await
@@ -104,8 +88,8 @@ pub(super) async fn deliver_feedback(
 async fn save_feedback_zip(
     fs: &AppServerFileSystem,
     codex_home: Option<&AppServerPath>,
-    params: FeedbackUploadParams,
-) -> Result<FeedbackReceipt> {
+    params: FeedbackReportParams,
+) -> Result<String> {
     let home = codex_home.ok_or_else(|| {
         eyre!(tr!(
             "The app server did not report its Codex home directory"
@@ -142,7 +126,5 @@ async fn save_feedback_zip(
             }
             _ => color_eyre::Report::from(err),
         })?;
-    Ok(FeedbackReceipt::Saved {
-        path: response.saved_path.to_string(),
-    })
+    Ok(response.saved_path.to_string())
 }

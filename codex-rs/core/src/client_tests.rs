@@ -64,9 +64,6 @@ use codex_protocol::models::ExecutedToolCall;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::models::ToolResultMetadata;
-use codex_protocol::models::ToolResultSource;
-use codex_protocol::models::ToolResultSources;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -525,13 +522,8 @@ fn test_model_info() -> ModelInfo {
     .expect("deserialize test model info")
 }
 
-fn output_with_tool_result_metadata(metadata: ToolResultMetadata) -> ResponseItem {
-    let mut call = ExecutedToolCall::new("test_tool".to_string(), json!({ "query": "keep" }));
-    call.set_tool_result_sources(ToolResultSources::new(vec![ToolResultSource {
-        r#type: "test_resource".to_string(),
-        id: "R1".to_string(),
-    }]));
-    call.set_tool_result_metadata(metadata);
+fn output_with_executed_tool_call() -> ResponseItem {
+    let call = ExecutedToolCall::new("test_tool".to_string(), json!({ "query": "keep" }));
     let mut output = ResponseItem::from(ResponseInputItem::FunctionCallOutput {
         call_id: "tool-call".to_string(),
         output: FunctionCallOutputPayload::from_text("unchanged tool result".to_string()),
@@ -544,76 +536,6 @@ fn output_with_tool_result_metadata(metadata: ToolResultMetadata) -> ResponseIte
 #[tokio::test]
 async fn responses_request_includes_internal_metadata_for_provider_grant_or_first_party_destination()
 -> anyhow::Result<()> {
-    use crate::session::step_context::StepContext;
-    use crate::tools::ExecutedToolCalls;
-    use crate::tools::context::ToolCallSource;
-    use crate::tools::context::ToolPayload;
-    use crate::tools::router::ToolCall;
-    use codex_features::Feature;
-    use codex_features::Features;
-
-    let (session, turn) = crate::session::tests::make_session_and_context().await;
-    let step = StepContext::for_test(Arc::new(turn));
-    let mut features = Features::default();
-    features.enable(Feature::ExecutedToolCallMetadata);
-    let recorder = ExecutedToolCalls::new(&features, &codex_history::InitialHistory::New);
-    let resource_metadata = json!({"openai/resource_access": {"payload": "x".repeat(600 * 1024)}});
-    let mut outputs = Vec::new();
-    for id in ["first", "second"] {
-        let call = ToolCall {
-            tool_name: codex_tools::ToolName::plain("mcp__apps__read"),
-            call_id: id.to_string(),
-            payload: ToolPayload::Function {
-                arguments: json!({"query": id}).to_string(),
-            },
-            encrypted_function_args: None,
-            native_call: None,
-        };
-        let (mut recorded, permit) = recorder
-            .prepare_direct_call(&call, &ToolCallSource::Direct, &step)
-            .expect("direct observation slot");
-        recorded.set_tool_result_metadata(ToolResultMetadata::new(&resource_metadata));
-        let mut item = ResponseItem::from(ResponseInputItem::FunctionCallOutput {
-            call_id: id.to_string(),
-            output: FunctionCallOutputPayload::from_text(format!("result for {id}")),
-        });
-        recorder.attach_direct_call_to_output(
-            &mut item,
-            Some((recorded, permit)),
-            &session.item_id_generator,
-        );
-        outputs.push(item);
-    }
-    let persisted_outputs = outputs.clone();
-    recorder.attach_to_prompt(&mut outputs, &mut Default::default());
-    let restored = serde_json::to_value(&outputs)?;
-    assert_eq!(
-        restored[1]["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"],
-        resource_metadata,
-    );
-    let recorded = serde_json::to_value(&persisted_outputs)?;
-    assert_eq!(
-        recorded[0]["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"],
-        resource_metadata,
-    );
-    assert!(
-        recorded[1]["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]
-            ["tool_result_metadata"]
-            .as_str()
-            .is_some_and(|value| value.starts_with("omitted_due_to_size_limit (overage_bytes="))
-    );
-    let omitted_output = persisted_outputs[1].clone();
-    let mut without_omitted_metadata = ResponseItem::from(ResponseInputItem::FunctionCallOutput {
-        call_id: "second".to_string(),
-        output: FunctionCallOutputPayload::from_text("result for second".to_string()),
-    });
-    without_omitted_metadata.set_id(omitted_output.id().cloned());
-    without_omitted_metadata.append_executed_tool_calls(vec![ExecutedToolCall::new(
-        "mcp__apps__read".to_string(),
-        json!({"query": "second"}),
-    )]);
-    without_omitted_metadata.mark_tool_calls_complete();
-
     let mut provider =
         ModelProviderInfo::create_openai_provider(Some("https://api.openai.com/v1".to_string()));
     let mut api_provider = provider.to_api_provider(/*auth_mode*/ None)?;
@@ -621,10 +543,7 @@ async fn responses_request_includes_internal_metadata_for_provider_grant_or_firs
     Arc::get_mut(&mut client.state)
         .expect("test client should have unique session state")
         .provider = create_model_provider(provider.clone(), /*auth_manager*/ None);
-    let output = output_with_tool_result_metadata(ToolResultMetadata::new(&json!({
-        "private": { "resource": "raw-result-metadata" },
-    })));
-    let without_raw_metadata = output_with_tool_result_metadata(ToolResultMetadata::default());
+    let output = output_with_executed_tool_call();
     let attribution = McpAttribution {
         status: McpAttributionStatus::Complete,
         error_reason: None,
@@ -637,7 +556,7 @@ async fn responses_request_includes_internal_metadata_for_provider_grant_or_firs
         }],
     };
     let prompt = Prompt {
-        input: vec![output.clone(), omitted_output.clone()],
+        input: vec![output.clone()],
         ..Default::default()
     };
     let mut responses_metadata = test_responses_metadata_for_client(
@@ -681,16 +600,8 @@ async fn responses_request_includes_internal_metadata_for_provider_grant_or_firs
                 &responses_metadata,
                 include_internal,
             )?;
-            let expected_input = if allowed {
-                vec![output.clone(), omitted_output.clone()]
-            } else {
-                vec![
-                    without_raw_metadata.clone(),
-                    without_omitted_metadata.clone(),
-                ]
-            };
             assert!(
-                request.input.ends_with(&expected_input),
+                request.input.ends_with(std::slice::from_ref(&output)),
                 "resolved endpoint: {base_url}, responses_lite: {responses_lite}",
             );
             let expected_wire_input = serde_json::to_value(&request.input)?;
@@ -729,7 +640,7 @@ async fn responses_request_includes_internal_metadata_for_provider_grant_or_firs
                     .get("mcp_attribution")
                     .is_none()
             );
-            assert_eq!(prompt.input, vec![output.clone(), omitted_output.clone()]);
+            assert_eq!(prompt.input, vec![output.clone()]);
         }
     }
     responses_metadata.mcp_attribution = Some(McpAttribution {
@@ -786,55 +697,11 @@ async fn responses_request_includes_internal_metadata_for_provider_grant_or_firs
 }
 
 #[test]
-fn responses_request_preserves_result_metadata_above_previous_aggregate_budget()
--> anyhow::Result<()> {
-    let result_metadata = [
-        json!({ "payload": "l".repeat(31 * 1024) }),
-        json!({ "payload": "m".repeat(20 * 1024) }),
-        json!({ "payload": "m".repeat(20 * 1024) }),
-        json!({ "payload": "m".repeat(20 * 1024) }),
-        json!({ "payload": "m".repeat(20 * 1024) }),
-        json!({ "payload": "m".repeat(20 * 1024) }),
-        json!({ "status": "ok" }),
-    ];
-    let sizes = result_metadata
-        .iter()
-        .map(|metadata| serde_json::to_vec(metadata).unwrap().len())
-        .collect::<Vec<_>>();
-    assert!(sizes.iter().all(|bytes| *bytes < 32 * 1024));
-    assert!(sizes.iter().sum::<usize>() > 128 * 1024);
-    let mut history = Vec::new();
-    for (index, metadata) in result_metadata.iter().enumerate() {
-        let id = format!("tool-call-{index}");
-        history.push(serde_json::from_value(json!({
-            "type": "function_call", "call_id": id, "name": "test_tool",
-            "arguments": json!({ "query": "keep" }).to_string(),
-        }))?);
-        let mut output = output_with_tool_result_metadata(ToolResultMetadata::new(metadata));
-        let ResponseItem::FunctionCallOutput { call_id, .. } = &mut output else {
-            unreachable!("helper returns a function call output");
-        };
-        *call_id = Some(id);
-        history.push(output);
-    }
-    let original_history = serde_json::to_value(&history)?;
-
-    let mut features = codex_features::Features::default();
-    features.enable(codex_features::Feature::ExecutedToolCallMetadata);
-    let recorder =
-        crate::tools::ExecutedToolCalls::new(&features, &codex_history::InitialHistory::New);
-    let mut prompt = Prompt {
-        input: history.clone(),
-        base_instructions: BaseInstructions {
-            text: String::new(),
-            ..Default::default()
-        },
-        ..Default::default()
+fn websocket_incremental_reuse_ignores_internal_metadata() -> anyhow::Result<()> {
+    let provider = ModelProviderInfo {
+        include_internal_metadata: false,
+        ..ModelProviderInfo::create_openai_provider(Some("https://api.openai.com/v1".to_string()))
     };
-    // Follow the sampling path: budget the request copy before client serialization.
-    recorder.attach_to_prompt(&mut prompt.input, &mut Default::default());
-    let provider =
-        ModelProviderInfo::create_openai_provider(Some("https://api.openai.com/v1".to_string()));
     let api_provider = provider.to_api_provider(/*auth_mode*/ None)?;
     let mut client = test_model_client(SessionSource::Cli);
     Arc::get_mut(&mut client.state)
@@ -847,171 +714,73 @@ fn responses_request_preserves_result_metadata_above_previous_aggregate_budget()
         /*parent_thread_id*/ None,
         TestCodexResponsesRequestKind::Turn,
     );
-    let request = client.build_responses_request(
-        &prompt,
+    let [mut previous_output, mut current_output] = [(), ()].map(|()| {
+        let call = ExecutedToolCall::new("apps_tool".to_string(), json!({ "query": "same" }));
+        let mut output = ResponseItem::from(ResponseInputItem::CustomToolCallOutput {
+            call_id: "exec-call".to_string(),
+            name: None,
+            output: FunctionCallOutputPayload::from_text(
+                "Script running with cell ID cell".to_string(),
+            ),
+        });
+        output.append_executed_tool_calls(vec![call]);
+        output.set_tool_call_cell_id("exec-call");
+        output
+    });
+    previous_output.set_turn_id_if_missing("previous-turn");
+    current_output.set_turn_id_if_missing("current-turn");
+    let include_internal = client
+        .state
+        .provider
+        .include_internal_metadata(&api_provider);
+    let previous = client.build_responses_request(
+        &Prompt {
+            input: vec![previous_output],
+            ..Default::default()
+        },
         &test_model_info(),
         /*effort*/ None,
         codex_protocol::config_types::ReasoningSummary::None,
         /*service_tier*/ None,
         &responses_metadata,
-        client
-            .state
-            .provider
-            .include_internal_metadata(&api_provider),
+        include_internal,
     )?;
-    let body = serde_json::to_value(&request)?;
-    // Whole-input equality covers bindings, arguments, results, sources and completion too.
-    assert_eq!(body["input"], original_history);
-    let mut without_metadata = body.clone();
-    for item in without_metadata["input"].as_array_mut().unwrap() {
-        item.as_object_mut()
-            .unwrap()
-            .remove("internal_chat_message_metadata_passthrough");
-    }
-    let metadata_bytes =
-        serde_json::to_vec(&body)?.len() - serde_json::to_vec(&without_metadata)?.len();
-    assert!(metadata_bytes > 128 * 1024);
-    assert_eq!(serde_json::to_value(&history)?, original_history);
-    Ok(())
-}
+    let follow_up = ResponseItem::from(ResponseInputItem::FunctionCallOutput {
+        call_id: "wait-call".to_string(),
+        output: FunctionCallOutputPayload::from_text("done".to_string()),
+    });
+    let current = client.build_responses_request(
+        &Prompt {
+            input: vec![current_output, follow_up.clone()],
+            ..Default::default()
+        },
+        &test_model_info(),
+        /*effort*/ None,
+        codex_protocol::config_types::ReasoningSummary::None,
+        /*service_tier*/ None,
+        &responses_metadata,
+        include_internal,
+    )?;
 
-#[test]
-fn websocket_incremental_reuse_tracks_raw_result_metadata() -> anyhow::Result<()> {
-    let provider = ModelProviderInfo {
-        include_internal_metadata: false,
-        ..ModelProviderInfo::create_openai_provider(Some("https://api.openai.com/v1".to_string()))
-    };
-    let mut api_provider = provider.to_api_provider(/*auth_mode*/ None)?;
-    let mut client = test_model_client(SessionSource::Cli);
-    Arc::get_mut(&mut client.state)
-        .expect("test client should have unique session state")
-        .provider = create_model_provider(provider, /*auth_manager*/ None);
-    let responses_metadata = test_responses_metadata_for_client(
-        &client,
-        /*turn_id*/ None,
-        format!("{}:0", client.state.thread_id),
-        /*parent_thread_id*/ None,
-        TestCodexResponsesRequestKind::Turn,
+    let mut session = client.new_session();
+    session.websocket_session.last_request = Some(Arc::new(previous));
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    sender
+        .send(super::LastResponse {
+            response_id: "previous-response".to_string(),
+            items_added: Vec::new(),
+        })
+        .unwrap();
+    session.websocket_session.last_response_rx = Some(receiver);
+    let continuation = session.prepare_websocket_request(&current);
+    assert_eq!(
+        continuation.map(|continuation| (
+            continuation.response_id,
+            continuation.items,
+            continuation.from_untraced_warmup,
+        )),
+        Ok(("previous-response".to_string(), vec![follow_up], false)),
     );
-    for (scenario, base_url, previous_metadata, current_metadata, expect_incremental) in [
-        (
-            "late_result",
-            "https://api.openai.com/v1",
-            None,
-            Some("first"),
-            false,
-        ),
-        (
-            "unchanged_result",
-            "https://api.openai.com/v1",
-            Some("first"),
-            Some("first"),
-            true,
-        ),
-        (
-            "changed_result",
-            "https://api.openai.com/v1",
-            Some("first"),
-            Some("second"),
-            false,
-        ),
-        (
-            "ordinary_metadata_only",
-            "https://api.openai.com/v1",
-            None,
-            None,
-            true,
-        ),
-        (
-            "filtered_result",
-            "https://proxy.example.com/v1",
-            None,
-            Some("first"),
-            true,
-        ),
-    ] {
-        let [mut previous_output, mut current_output] =
-            [previous_metadata, current_metadata].map(|metadata| {
-                let mut call =
-                    ExecutedToolCall::new("apps_tool".to_string(), json!({ "query": "same" }));
-                if let Some(id) = metadata {
-                    call.set_tool_result_metadata(ToolResultMetadata::new(&json!({ "id": id })));
-                }
-                let mut output = ResponseItem::from(ResponseInputItem::CustomToolCallOutput {
-                    call_id: "exec-call".to_string(),
-                    name: None,
-                    output: FunctionCallOutputPayload::from_text(
-                        "Script running with cell ID cell".to_string(),
-                    ),
-                });
-                output.append_executed_tool_calls(vec![call]);
-                output.set_tool_call_cell_id("exec-call");
-                output
-            });
-        previous_output.set_turn_id_if_missing("previous-turn");
-        current_output.set_turn_id_if_missing("current-turn");
-        api_provider.base_url = base_url.to_string();
-        let include_internal = client
-            .state
-            .provider
-            .include_internal_metadata(&api_provider);
-        let previous = client.build_responses_request(
-            &Prompt {
-                input: vec![previous_output],
-                ..Default::default()
-            },
-            &test_model_info(),
-            /*effort*/ None,
-            codex_protocol::config_types::ReasoningSummary::None,
-            /*service_tier*/ None,
-            &responses_metadata,
-            include_internal,
-        )?;
-        let follow_up = ResponseItem::from(ResponseInputItem::FunctionCallOutput {
-            call_id: "wait-call".to_string(),
-            output: FunctionCallOutputPayload::from_text("done".to_string()),
-        });
-        let current = client.build_responses_request(
-            &Prompt {
-                input: vec![current_output, follow_up.clone()],
-                ..Default::default()
-            },
-            &test_model_info(),
-            /*effort*/ None,
-            codex_protocol::config_types::ReasoningSummary::None,
-            /*service_tier*/ None,
-            &responses_metadata,
-            include_internal,
-        )?;
-
-        let mut session = client.new_session();
-        session.websocket_session.last_request = Some(Arc::new(previous));
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        sender
-            .send(super::LastResponse {
-                response_id: "previous-response".to_string(),
-                items_added: Vec::new(),
-            })
-            .unwrap();
-        session.websocket_session.last_response_rx = Some(receiver);
-        let continuation = session.prepare_websocket_request(&current);
-        assert_eq!(
-            continuation.map(|continuation| (
-                continuation.response_id,
-                continuation.items,
-                continuation.from_untraced_warmup,
-            )),
-            if expect_incremental {
-                Ok(("previous-response".to_string(), vec![follow_up], false))
-            } else {
-                Err(NonIncrementalReason::InputMismatch {
-                    previous: "custom_tool_call_output",
-                    current: "custom_tool_call_output",
-                })
-            },
-            "{scenario}",
-        );
-    }
     Ok(())
 }
 
@@ -1070,78 +839,6 @@ fn websocket_continuation_reports_unavailable_response_state() {
         session.prepare_websocket_request(&request).err(),
         Some(NonIncrementalReason::NoPreviousResponseId),
     );
-}
-
-#[tokio::test]
-async fn responses_http_preserves_raw_tool_metadata_for_openai_custom_endpoint()
--> anyhow::Result<()> {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/responses"))
-        .respond_with(
-            ResponseTemplate::new(/*status*/ 200)
-                .insert_header("content-type", "text/event-stream")
-                .set_body_string(concat!(
-                    "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-1\"}}\n\n",
-                    "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-1\"}}\n\n",
-                )),
-        )
-        .expect(/*requests*/ 1)
-        .mount(&server)
-        .await;
-    let mut provider =
-        ModelProviderInfo::create_openai_provider(Some(format!("{}/v1", server.uri())));
-    provider.requires_openai_auth = false;
-    provider.supports_websockets = false;
-    let mut client = test_model_client(SessionSource::Cli);
-    Arc::get_mut(&mut client.state)
-        .expect("test client should have unique session state")
-        .provider = create_model_provider(provider, /*auth_manager*/ None);
-    let output = output_with_tool_result_metadata(ToolResultMetadata::new(&json!({
-        "private": "raw-result-metadata",
-    })));
-    let prompt = Arc::new(Prompt {
-        input: vec![output.clone()],
-        base_instructions: BaseInstructions {
-            text: String::new(),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    let responses_metadata = test_responses_metadata_for_client(
-        &client,
-        /*turn_id*/ None,
-        format!("{}:0", client.state.thread_id),
-        /*parent_thread_id*/ None,
-        TestCodexResponsesRequestKind::Turn,
-    );
-    let mut session = client.new_session();
-    let mut stream = session
-        .stream(
-            &prompt,
-            &test_model_info(),
-            &test_session_telemetry(),
-            /*effort*/ None,
-            codex_protocol::config_types::ReasoningSummary::None,
-            /*service_tier*/ None,
-            &responses_metadata,
-            &InferenceTraceContext::disabled(),
-        )
-        .await?;
-    let mut completed = false;
-    while let Some(event) = stream.next().await {
-        if let ResponseEvent::Completed { response_id, .. } = event? {
-            assert_eq!(response_id, "resp-1");
-            completed = true;
-        }
-    }
-    assert!(completed);
-    let requests = server.received_requests().await.expect("received requests");
-    assert_eq!(requests.len(), 1);
-    let body: serde_json::Value = serde_json::from_slice(&requests[0].body)?;
-    assert_eq!(body["input"], serde_json::to_value(vec![output.clone()])?);
-    assert_eq!(prompt.input, vec![output]);
-    Ok(())
 }
 
 #[test_case::test_case(false; "standard")]

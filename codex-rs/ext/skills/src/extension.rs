@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use crate::HostSkillsSnapshot;
 use crate::InjectedHostSkillPrompts;
-use codex_analytics::InvocationType;
 use codex_exec_server::LOCAL_ENVIRONMENT_ID;
 use codex_extension_api::ConfigContributor;
 use codex_extension_api::ContextContributor;
@@ -34,6 +33,7 @@ use codex_extension_api::WorldStateContributionInput;
 use codex_extension_api::WorldStateSectionContribution;
 use codex_mcp::McpResourceClient;
 use codex_otel::MetricsClient;
+use codex_otel::SkillInvocationType;
 use codex_protocol::openai_models::ModelInfo;
 
 use crate::SkillsExtensionConfig;
@@ -70,7 +70,7 @@ use crate::state::SkillsSessionState;
 use crate::state::SkillsThreadState;
 use crate::step_state::SkillsStepState;
 use crate::telemetry::SkillTelemetry;
-use crate::tools::SkillAnalytics;
+use crate::tools::SkillInvocationRecorder;
 use crate::tools::SkillToolAuthority;
 use crate::tools::skill_tools;
 use crate::warnings::bounded_warnings;
@@ -436,7 +436,7 @@ where
             }
 
             let mut injected_host_skill_prompts = InjectedHostSkillPrompts::default();
-            let analytics = SkillAnalytics::from_stores(session_store, thread_store);
+            let invocations = SkillInvocationRecorder::from_stores(session_store, thread_store);
             let variables = input
                 .step_store
                 .get::<codex_claude_compat::SkillExecutionVariables>();
@@ -510,15 +510,13 @@ where
                         fragments.push(Box::new(fragment));
                         if entry.authority.kind == SkillSourceKind::Host {
                             injected_host_skill_prompts.insert_path(entry.main_prompt.as_str());
-                        } else if let Some(analytics) = analytics.as_ref()
-                            && let Some(model_info) = thread_store.get::<ModelInfo>()
-                        {
-                            analytics.track_skill_invocation(
+                        } else if let Some(model_info) = thread_store.get::<ModelInfo>() {
+                            invocations.record_skill_invocation(
                                 entry,
                                 &entry.primary_source(),
-                                model_info.slug.clone(),
-                                input.turn_id.clone(),
-                                InvocationType::Explicit,
+                                &model_info.slug,
+                                &input.turn_id,
+                                SkillInvocationType::Explicit,
                             );
                         }
                     }

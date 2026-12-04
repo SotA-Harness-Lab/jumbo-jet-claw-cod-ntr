@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the review request carries no usage-data client
+
 //! Calls the decision extension for each approval and enforces host constraints.
 //! The synchronous service captures one action; no outcome is stored by tool-call ID.
 
@@ -177,7 +182,6 @@ pub(crate) fn decide_approval(
             model: turn.model_info(),
             telemetry: &turn.session_telemetry,
             log_assessments: turn.config.otel.guardian_assessment_logging_enabled(),
-            analytics: &session.services.analytics_events_client,
             metrics: Some(crate::session::extension_metrics::from_session_telemetry(
                 turn.session_telemetry.clone(),
             )),

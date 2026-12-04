@@ -1,7 +1,12 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types come from codex-guardian-reviewer
+
 //! Typed Guardian operations through the existing isolated-turn executor.
 
-use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_guardian_reviewer::GuardianReviewSessionOutcome;
+use codex_guardian_reviewer::GuardianReviewSummary;
 use codex_guardian_reviewer::ReviewDeadline;
 use codex_guardian_reviewer::ReviewerRuntime;
 use codex_guardian_reviewer::SessionDisposition;
@@ -81,7 +86,7 @@ pub(crate) async fn sample<T: DeserializeOwned>(
         &turn_id,
         deadline,
         Some(cancellation),
-        &mut GuardianReviewAnalyticsResult::without_session(),
+        &mut GuardianReviewSummary::without_session(),
     )
     .await;
     let mut disposition = turn.disposition;

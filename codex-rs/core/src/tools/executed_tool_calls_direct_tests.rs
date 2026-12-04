@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+
 //! Tests Direct metadata admission and permit lifetimes.
 //! Metadata limits must leave ordinary tool outputs unchanged.
 
@@ -24,10 +29,9 @@ fn direct_request_uses_live_window_after_persisted_budget_is_exhausted() {
     recorder
         .retained_direct_metadata_bytes
         .store(MAX_RETAINED_DIRECT_METADATA_BYTES, Ordering::Relaxed);
-    let metadata = json!({"openai/resource_access": {"connector": "example"}});
+    let arguments = json!({"connector": "example"});
     let make_output = |id: &str| {
-        let mut call = ExecutedToolCall::new("connector_tool".to_string(), json!({}));
-        call.set_tool_result_metadata(ToolResultMetadata::new(&metadata));
+        let call = ExecutedToolCall::new("connector_tool".to_string(), arguments.clone());
         let mut item = output(id);
         recorder.attach_direct_call_to_output(
             &mut item,
@@ -54,8 +58,8 @@ fn direct_request_uses_live_window_after_persisted_budget_is_exhausted() {
         let encoded = serde_json::to_value(item).unwrap();
         assert_eq!(encoded["output"], "tool result");
         assert_eq!(
-            encoded["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"],
-            metadata,
+            encoded["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["arguments"],
+            arguments,
         );
     }
     let mut pruned = vec![old];
@@ -79,12 +83,11 @@ fn direct_metadata_follows_output_ids_with_reused_call_ids_and_reverse_completio
         recorder
             .retained_direct_metadata_bytes
             .store(MAX_RETAINED_DIRECT_METADATA_BYTES, Ordering::Relaxed);
-        let metadata = [json!({"result": "first"}), json!({"result": "second"})];
-        let mut prepared = metadata
+        let arguments = [json!({"query": "first"}), json!({"query": "second"})];
+        let mut prepared = arguments
             .iter()
-            .map(|metadata| {
-                let mut call = ExecutedToolCall::new("connector_tool".to_string(), json!({}));
-                call.set_tool_result_metadata(ToolResultMetadata::new(metadata));
+            .map(|arguments| {
+                let call = ExecutedToolCall::new("connector_tool".to_string(), arguments.clone());
                 Some((call, recorder.reserve_direct_call().unwrap()))
             })
             .collect::<Vec<_>>();
@@ -125,58 +128,11 @@ fn direct_metadata_follows_output_ids_with_reused_call_ids_and_reverse_completio
                 assert_eq!(encoded["output"], "tool result");
                 assert_eq!(
                     encoded["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]
-                        ["tool_result_metadata"],
-                    metadata[index],
+                        ["arguments"],
+                    arguments[index],
                 );
             }
         }
-    }
-}
-
-#[test]
-fn direct_budget_keeps_an_omission_marker_when_it_fits() {
-    for metadata in [
-        json!({"provider": "x".repeat(1024)}),
-        json!({"openai/resource_access": "x".repeat(1024)}),
-    ] {
-        let mut features = Features::default();
-        features.enable(Feature::ExecutedToolCallMetadata);
-        let recorder = ExecutedToolCalls::new(&features, &InitialHistory::New);
-        let mut call = ExecutedToolCall::new("test_tool".to_string(), json!({"argument": "kept"}));
-        call.set_tool_result_metadata(ToolResultMetadata::new(&metadata));
-        let mut expected = output("direct");
-        expected.append_executed_tool_calls(vec![call.clone()]);
-        expected.mark_tool_calls_complete();
-        let available = 512;
-        let overage = executed_tool_call_metadata_bytes(&expected) - available;
-        let mut omitted =
-            ExecutedToolCall::new("test_tool".to_string(), json!({"argument": "kept"}));
-        omitted.set_tool_result_metadata(ToolResultMetadata::new(&json!(format!(
-            "omitted_due_to_size_limit (overage_bytes={overage})"
-        ))));
-        expected.clear_executed_tool_calls();
-        expected.append_executed_tool_calls(vec![omitted]);
-        expected.mark_tool_calls_complete();
-        let retained = MAX_RETAINED_DIRECT_METADATA_BYTES - available;
-        recorder
-            .retained_direct_metadata_bytes
-            .store(retained, Ordering::Relaxed);
-
-        let mut item = output("direct");
-        recorder.attach_direct_call_to_output(
-            &mut item,
-            Some((call, recorder.reserve_direct_call().unwrap())),
-            &codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
-        );
-
-        expected.set_id(item.id().cloned());
-        assert_eq!(item, expected);
-        assert_eq!(
-            recorder
-                .retained_direct_metadata_bytes
-                .load(Ordering::Relaxed),
-            retained + executed_tool_call_metadata_bytes(&expected),
-        );
     }
 }
 

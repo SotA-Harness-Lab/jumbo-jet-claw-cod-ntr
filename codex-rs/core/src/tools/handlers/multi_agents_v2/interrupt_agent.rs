@@ -1,4 +1,8 @@
-use super::analytics::ToolCallAnalytics;
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::*;
 use crate::agent::api::AgentTarget;
 use crate::tools::handlers::multi_agents_spec::create_interrupt_agent_tool_v2;
@@ -21,18 +25,15 @@ impl ToolExecutor<ToolInvocation> for Handler {
         ToolInvocation: 'a,
     {
         Box::pin(async move {
-            let mut analytics =
-                ToolCallAnalytics::new(&invocation, CollabAgentTool::InterruptAgent);
-            let result = handle_interrupt_agent(invocation, &mut analytics).await;
-            analytics.finish(&result);
-            result.map(boxed_tool_output)
+            handle_interrupt_agent(invocation)
+                .await
+                .map(boxed_tool_output)
         })
     }
 }
 
 async fn handle_interrupt_agent(
     invocation: ToolInvocation,
-    analytics: &mut ToolCallAnalytics,
 ) -> Result<InterruptAgentResult, FunctionCallError> {
     let ToolInvocation {
         session,
@@ -44,7 +45,6 @@ async fn handle_interrupt_agent(
     let arguments = function_arguments(payload)?;
     let args: InterruptAgentArgs = parse_arguments(&arguments)?;
     let agent_id = resolve_agent_target(&session, &turn, &args.target).await?;
-    analytics.set_receiver(agent_id);
     let snapshot = session
         .services
         .agent_control

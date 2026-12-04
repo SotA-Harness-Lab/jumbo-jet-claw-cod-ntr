@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 use super::*;
 use crate::protocol::thread_history::build_turns_from_rollout_items;
 use crate::protocol::v2::ThreadItem;
@@ -137,7 +142,6 @@ fn guardian_stdin_reviews_preserve_parent_command_history() {
 
     let assessment = GuardianAssessmentEvent {
         review_reason: None,
-        model_context: None,
         id: "review-stdin".into(),
         target_item_id: Some("terminal-command".into()),
         plugin_id: None,

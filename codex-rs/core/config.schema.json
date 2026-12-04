@@ -114,10 +114,10 @@
     },
     "AnalyticsConfigToml": {
       "additionalProperties": false,
-      "description": "Analytics settings loaded from config.toml. Fields are optional so we can apply defaults.",
+      "description": "Compatibility-only `[analytics]` table: it loads and has no effect.",
       "properties": {
         "enabled": {
-          "description": "When `true`, sends usage data to OpenAI (analytics events and the built-in metrics exporter); off when unset or `false`. Custom OTLP metrics exporters are independent of it; set `otel.metrics_exporter = \"none\"` to disable them.",
+          "description": "No-op setting retained for compatibility.",
           "type": "boolean"
         }
       },
@@ -799,7 +799,13 @@
       "description": "Collection of common configuration options that a user can define as a unit in `config.toml`.",
       "properties": {
         "analytics": {
-          "$ref": "#/definitions/AnalyticsConfigToml"
+          "allOf": [
+            {
+              "$ref": "#/definitions/AnalyticsConfigToml"
+            }
+          ],
+          "default": null,
+          "description": "Compatibility-only settings retained so a profile's `analytics` table still loads. They have no effect."
         },
         "approval_policy": {
           "$ref": "#/definitions/AskForApproval"
@@ -2001,7 +2007,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {
-          "description": "When `false`, disables feedback uploads and background Guardian review retention. Explicit local exports remain available.",
+          "description": "When `false`, failed Guardian reviews are not retained for diagnostics reports, and the warning about unsaved diagnostic logs does not suggest `/feedback`. Saving a diagnostics ZIP with `/feedback` stays available.",
           "type": "boolean"
         }
       },
@@ -4042,7 +4048,7 @@
               "$ref": "#/definitions/OtelExporterKind"
             }
           ],
-          "description": "Metrics exporter. Defaults to `statsig`, which follows `analytics.enabled`. Custom OTLP exporters are independent of `analytics.enabled`; `none` disables metrics export."
+          "description": "Metrics exporter. Defaults to `none`, which exports no metrics."
         },
         "span_attributes": {
           "additionalProperties": {
@@ -4084,9 +4090,9 @@
       "description": "Which OTEL exporter to use.",
       "oneOf": [
         {
+          "description": "Exports nothing. The value `statsig` is read as `none`.",
           "enum": [
-            "none",
-            "statsig"
+            "none"
           ],
           "type": "string"
         },
@@ -7949,7 +7955,8 @@
           "$ref": "#/definitions/AnalyticsConfigToml"
         }
       ],
-      "description": "When `enabled` is `true`, sends usage data to OpenAI (analytics events and the built-in metrics exporter). Custom OTLP metrics exporters are controlled by `otel.metrics_exporter`. When unset, no usage data is sent."
+      "default": null,
+      "description": "Compatibility-only settings retained so `[analytics]` config still loads. They have no effect."
     },
     "approval_policy": {
       "allOf": [
@@ -8837,7 +8844,7 @@
           "$ref": "#/definitions/FeedbackConfigToml"
         }
       ],
-      "description": "When `false`, disables feedback collection across Codex product surfaces. Defaults to `true`."
+      "description": "Settings for the local diagnostics report that `/feedback` saves. `enabled` defaults to `true`."
     },
     "file_opener": {
       "allOf": [

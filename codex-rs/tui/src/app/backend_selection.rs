@@ -571,7 +571,6 @@ impl App {
                 .for_backend(destination.backend_id(), &mut self.provider_writes)
                 .with_collaboration_modes(bootstrap.collaboration_modes),
         );
-        self.feedback_audience = bootstrap.feedback_audience;
         self.chat_widget.requires_openai_auth = bootstrap.requires_openai_auth;
         self.chat_widget.invalidate_security_setup();
         self.chat_widget.forget_inherited_quota_provider();

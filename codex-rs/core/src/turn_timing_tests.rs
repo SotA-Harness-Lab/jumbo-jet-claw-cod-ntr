@@ -1,5 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::ToolBatchTiming;
-use codex_analytics::TurnProfile;
+use super::profile::TurnProfile;
 use codex_protocol::items::AgentMessageItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ContentItem;
@@ -247,7 +252,7 @@ fn turn_profile_breaks_down_sampling_blocking_and_retry_overhead() {
     assert_eq!(
         state.complete(started_at + Duration::from_millis(1_300)),
         TurnProfile {
-            critical_path: codex_analytics::TurnCriticalPath::Disabled,
+            critical_path: super::profile::TurnCriticalPath::Disabled,
             before_first_sampling_ms: 100,
             sampling_ms: 700,
             compaction_ms: 0,
@@ -286,8 +291,8 @@ fn turn_profile_counts_compaction_as_an_exclusive_phase() {
     assert_eq!(
         state.complete(started_at + Duration::from_millis(1_100)),
         TurnProfile {
-            critical_path: codex_analytics::TurnCriticalPath::Complete(
-                codex_analytics::TurnCriticalPathDurations {
+            critical_path: super::profile::TurnCriticalPath::Complete(
+                super::profile::TurnCriticalPathDurations {
                     duration_ms: 1100,
                     inference_ms: 800,
                     sampling_ms: 300,
@@ -335,7 +340,7 @@ async fn turn_profile_and_duration_share_a_completion_instant() {
     let (_, duration_ms, profile) = result;
     assert_eq!(
         profile.critical_path,
-        codex_analytics::TurnCriticalPath::Complete(codex_analytics::TurnCriticalPathDurations {
+        super::profile::TurnCriticalPath::Complete(super::profile::TurnCriticalPathDurations {
             duration_ms: duration_ms.unwrap() as u64,
             inference_ms: 0,
             sampling_ms: 0,
@@ -391,7 +396,7 @@ fn capture_preserves_phases_and_freezes_missing_dependencies() {
     );
     assert_eq!(
         profile.critical_path,
-        codex_analytics::TurnCriticalPath::Complete(codex_analytics::TurnCriticalPathDurations {
+        super::profile::TurnCriticalPath::Complete(super::profile::TurnCriticalPathDurations {
             duration_ms: 60,
             inference_ms: 10,
             sampling_ms: 10,
@@ -420,7 +425,7 @@ async fn invalidation_and_late_guard_drop_cannot_restore_a_frozen_path() {
     let (_, _, profile) = timing.complete_profile_and_duration_ms().await;
     assert_eq!(
         profile.critical_path,
-        codex_analytics::TurnCriticalPath::Incomplete
+        super::profile::TurnCriticalPath::Incomplete
     );
     timing.enable_critical_path();
     drop(guard);
@@ -489,7 +494,7 @@ fn critical_path_report_retains_fractional_millisecond_rounding_and_compaction()
     let profile = state.complete(end);
     assert_eq!(
         profile.critical_path,
-        codex_analytics::TurnCriticalPath::Complete(codex_analytics::TurnCriticalPathDurations {
+        super::profile::TurnCriticalPath::Complete(super::profile::TurnCriticalPathDurations {
             duration_ms: 1,
             inference_ms: 1,
             sampling_ms: 0,

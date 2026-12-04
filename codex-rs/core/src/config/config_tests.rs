@@ -10666,7 +10666,7 @@ async fn legacy_profile_selection_is_rejected() -> std::io::Result<()> {
 }
 
 #[tokio::test]
-async fn metrics_exporter_defaults_to_statsig_when_missing() -> std::io::Result<()> {
+async fn metrics_exporter_defaults_to_none_when_missing() -> std::io::Result<()> {
     let fixture = create_test_fixture()?;
 
     let config = Config::load_from_base_config_with_overrides(
@@ -10679,7 +10679,7 @@ async fn metrics_exporter_defaults_to_statsig_when_missing() -> std::io::Result<
     )
     .await?;
 
-    assert_eq!(config.otel.metrics_exporter, OtelExporterKind::Statsig);
+    assert_eq!(config.otel.metrics_exporter, OtelExporterKind::None);
     assert!(config.otel.log_sse_deltas);
     assert!(!config.otel.agent_response_logging_enabled());
     assert!(!config.otel.guardian_assessment_logging_enabled());
@@ -14313,7 +14313,7 @@ log_user_prompt = true
 environment = "user"
 exporter = { otlp-http = { endpoint = "https://user.example/logs", protocol = "json", headers = { Authorization = "user-secret" } } }
 trace_exporter = { otlp-grpc = { endpoint = "https://user.example:4317" } }
-metrics_exporter = "statsig"
+metrics_exporter = "none"
 span_attributes = { "deployment.environment" = "user", machine = "laptop" }
 tracestate = { vendor = { tenant = "user", region = "us" }, other = { keep = "yes" } }
 "#,
@@ -14401,7 +14401,7 @@ async fn otel_requirements_resolve_config(
 }
 
 #[tokio::test]
-async fn analytics_disabled_preserves_managed_metrics_exporter() -> std::io::Result<()> {
+async fn analytics_table_leaves_managed_metrics_exporter_in_place() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
     std::fs::write(
         codex_home.path().join(CONFIG_TOML_FILE),
@@ -14429,11 +14429,10 @@ metrics_exporter = { otlp-http = { endpoint = "http://127.0.0.1:1/v1/metrics", p
             &config,
             env!("CARGO_PKG_VERSION"),
             /*service_name_override*/ None,
-            /*default_analytics_enabled*/ true,
         )
         .expect("managed metrics configuration should remain valid")
         .is_some(),
-        "analytics.enabled=false should preserve the custom managed metrics exporter"
+        "the managed metrics exporter should build a provider"
     );
     Ok(())
 }
@@ -14666,22 +14665,37 @@ async fn other_markdown_files_beside_claude_code_subagents_raise_no_warning() ->
 }
 
 #[tokio::test]
-async fn usage_data_is_sent_only_when_the_configuration_turns_it_on() -> std::io::Result<()> {
-    for (toml, expected) in [
-        ("", false),
-        ("[analytics]\n", false),
-        ("[analytics]\nenabled = false\n", false),
-        ("[analytics]\nenabled = true\n", true),
-    ] {
-        let codex_home = tempdir()?;
-        let cfg: ConfigToml = toml::from_str(toml).expect("config should parse");
-        let config = Config::load_from_base_config_with_overrides(
-            cfg,
-            ConfigOverrides::default(),
-            codex_home.abs(),
-        )
-        .await?;
-        assert_eq!(config.analytics_enabled, Some(expected), "config: {toml:?}");
-    }
+async fn analytics_table_and_statsig_exporter_load_and_export_nothing() -> std::io::Result<()> {
+    let codex_home = tempdir()?;
+    let cfg: ConfigToml = toml::from_str(
+        r#"
+[analytics]
+enabled = true
+
+[otel]
+metrics_exporter = "statsig"
+"#,
+    )
+    .expect("config should parse");
+    let config = Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await?;
+
+    assert_eq!(config.otel.metrics_exporter, OtelExporterKind::None);
+    assert!(
+        config
+            .startup_warnings
+            .iter()
+            .all(|warning| !warning.contains("analytics") && !warning.contains("statsig")),
+        "unexpected warnings: {:?}",
+        config.startup_warnings
+    );
+    assert_eq!(
+        serde_json::to_value(&config.otel.metrics_exporter).expect("serialize exporter"),
+        serde_json::json!("none")
+    );
     Ok(())
 }

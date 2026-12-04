@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types come from codex-guardian-reviewer
+
 //! Host adapter for synchronous Guardian sessions and the existing context builder.
 //! The extension owns review policy and pooling; this module binds runtime operations
 //! to the captured parent action, environments, authorization and context snapshots.
@@ -23,14 +28,14 @@ use std::sync::atomic::Ordering;
 #[cfg(test)]
 use std::time::Duration;
 
-use codex_analytics::GuardianReviewAnalyticsResult;
-use codex_analytics::GuardianReviewSessionAnalyticsParams;
-use codex_analytics::GuardianReviewSessionKind;
 use codex_extension_api::Instructions;
 #[cfg(test)]
 use codex_guardian_reviewer::ConversationState;
 use codex_guardian_reviewer::GuardianReviewForkSnapshot;
+use codex_guardian_reviewer::GuardianReviewSessionKind;
+use codex_guardian_reviewer::GuardianReviewSessionSummary;
 pub use codex_guardian_reviewer::GuardianReviewState;
+use codex_guardian_reviewer::GuardianReviewSummary;
 use codex_guardian_reviewer::GuardianTranscriptSource;
 use codex_guardian_reviewer::PendingNodeReplEvidenceAdmission;
 use codex_guardian_reviewer::ReviewModel;
@@ -52,7 +57,6 @@ use codex_protocol::protocol::Event;
 #[cfg(test)]
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
-use codex_protocol::protocol::SubAgentSource;
 use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -83,7 +87,6 @@ use codex_thread_store::PersistContext;
 use codex_utils_path_uri::PathUri;
 
 use super::ApprovalRequestReasons;
-use super::GUARDIAN_REVIEWER_NAME;
 use super::GuardianApprovalRequest;
 use super::GuardianReviewContext;
 use super::feedback::record_failed_review;
@@ -258,19 +261,18 @@ async fn run_review_on_session(
             state.conversation.cursor().is_some(),
         )
     };
-    let mut analytics_result =
-        GuardianReviewAnalyticsResult::from_session(GuardianReviewSessionAnalyticsParams {
-            guardian_thread_id: review_session.session.thread_id().to_string(),
-            guardian_session_kind,
-            guardian_model: review_model.model.clone(),
-            guardian_reasoning_effort: guardian_reasoning_effort.map(|effort| effort.to_string()),
-            guardian_default_review_model_id: review_model.default_review_model_id.clone(),
-            guardian_catalog_contains_auto_review: review_model.catalog_contains_auto_review,
-            guardian_review_model_overridden: review_model.model_overridden,
-            guardian_review_model_override: review_model.model_override.clone(),
-            guardian_model_provider_id: params.spawn_config.model_provider_id.clone(),
-            had_prior_review_context: had_prior_context,
-        });
+    let mut review_summary = GuardianReviewSummary::from_session(GuardianReviewSessionSummary {
+        guardian_thread_id: review_session.session.thread_id().to_string(),
+        guardian_session_kind,
+        guardian_model: review_model.model.clone(),
+        guardian_reasoning_effort: guardian_reasoning_effort.map(|effort| effort.to_string()),
+        guardian_default_review_model_id: review_model.default_review_model_id.clone(),
+        guardian_catalog_contains_auto_review: review_model.catalog_contains_auto_review,
+        guardian_review_model_overridden: review_model.model_overridden,
+        guardian_review_model_override: review_model.model_override.clone(),
+        guardian_model_provider_id: params.spawn_config.model_provider_id.clone(),
+        had_prior_review_context: had_prior_context,
+    });
     if prior_review_count > 0 {
         ensure_guardian_followup_reminder(review_session).await;
     }
@@ -303,14 +305,14 @@ async fn run_review_on_session(
                     retry_at: None,
                 },
                 disposition: SessionDisposition::Discard,
-                analytics: analytics_result,
+                summary: review_summary,
             };
         }
         Err(outcome) => {
             return ReviewSessionResult {
                 outcome,
                 disposition: SessionDisposition::Discard,
-                analytics: analytics_result,
+                summary: review_summary,
             };
         }
     }
@@ -331,7 +333,7 @@ async fn run_review_on_session(
                 return ReviewSessionResult {
                     outcome: GuardianReviewSessionOutcome::PromptBuildFailed(error.into()),
                     disposition: SessionDisposition::Discard,
-                    analytics: analytics_result,
+                    summary: review_summary,
                 };
             }
         }
@@ -360,14 +362,14 @@ async fn run_review_on_session(
                         retry_at: None,
                     },
                     disposition: SessionDisposition::Discard,
-                    analytics: analytics_result,
+                    summary: review_summary,
                 };
             }
             Err(outcome) => {
                 return ReviewSessionResult {
                     outcome,
                     disposition: SessionDisposition::Discard,
-                    analytics: analytics_result,
+                    summary: review_summary,
                 };
             }
         };
@@ -376,7 +378,7 @@ async fn run_review_on_session(
             &compact_turn_id,
             deadline,
             params.external_cancel.as_ref(),
-            &mut analytics_result,
+            &mut review_summary,
         )
         .await;
         execution_attempt.finish(result.turn_completed);
@@ -387,7 +389,7 @@ async fn run_review_on_session(
             return ReviewSessionResult {
                 outcome: result.outcome,
                 disposition: result.disposition,
-                analytics: analytics_result,
+                summary: review_summary,
             };
         }
 
@@ -421,7 +423,7 @@ async fn run_review_on_session(
                     "Guardian history changed; restart from the parent checkpoint"
                 )),
                 disposition: SessionDisposition::Discard,
-                analytics: analytics_result,
+                summary: review_summary,
             };
         }
         if !reviewer_has_full_transcript {
@@ -483,8 +485,7 @@ async fn run_review_on_session(
             } else {
                 GuardianPromptMode::Full
             };
-            analytics_result.had_prior_review_context =
-                Some(had_prior_review_context(&prompt_mode));
+            review_summary.had_prior_review_context = Some(had_prior_review_context(&prompt_mode));
             let prompt_items = prompt_builder::build_guardian_prompt_items(
                 params,
                 review_session,
@@ -523,7 +524,7 @@ async fn run_review_on_session(
             return ReviewSessionResult {
                 outcome,
                 disposition: SessionDisposition::Discard,
-                analytics: analytics_result,
+                summary: review_summary,
             };
         }
     };
@@ -533,7 +534,7 @@ async fn run_review_on_session(
             return ReviewSessionResult {
                 outcome: GuardianReviewSessionOutcome::PromptBuildFailed(err),
                 disposition: SessionDisposition::Discard,
-                analytics: analytics_result,
+                summary: review_summary,
             };
         }
     };
@@ -648,7 +649,7 @@ async fn run_review_on_session(
             return ReviewSessionResult {
                 outcome,
                 disposition: SessionDisposition::Discard,
-                analytics: analytics_result,
+                summary: review_summary,
             };
         }
     };
@@ -665,7 +666,7 @@ async fn run_review_on_session(
         child_turn_id.as_str(),
         deadline,
         params.external_cancel.as_ref(),
-        &mut analytics_result,
+        &mut review_summary,
     )
     .await;
     execution_attempt.finish(turn_result.turn_completed);
@@ -688,7 +689,7 @@ async fn run_review_on_session(
     );
     // Failed reviews can still spend tokens on completed inference requests.
     if let Some(total_token_usage) = review_session.session.total_token_usage().await {
-        analytics_result.token_usage = Some(token_usage_delta(
+        review_summary.token_usage = Some(token_usage_delta(
             &token_usage_at_review_start,
             &total_token_usage,
         ));
@@ -734,7 +735,7 @@ async fn run_review_on_session(
         } else {
             turn_result.disposition
         },
-        analytics: analytics_result,
+        summary: review_summary,
     }
 }
 

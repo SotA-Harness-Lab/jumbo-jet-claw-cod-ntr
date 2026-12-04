@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback reports are saved locally only
+
 //! Exercises lazy feedback attachment reads across rollout representations.
 
 use crate::*;
@@ -44,97 +49,6 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.directory);
     }
-}
-
-#[tokio::test]
-async fn feedback_upload_archives_readable_rollouts_and_undecodable_sources() -> Result<()> {
-    use codex_http_client::OutboundProxyPolicy;
-    use flate2::read::GzDecoder;
-    use sentry::protocol::Envelope;
-    use sentry::protocol::EnvelopeItem;
-    use wiremock::Mock;
-    use wiremock::MockServer;
-    use wiremock::ResponseTemplate;
-    use wiremock::matchers::method;
-    use wiremock::matchers::path;
-
-    let fixture = Fixture::new();
-    let damaged = Fixture::new();
-    let damaged_bytes = &COMPRESSED[..10];
-    fs::write(&damaged.compressed, damaged_bytes)?;
-    let second_filename = format!("rollout-2026-09-09T12-00-00-{}.jsonl", ThreadId::new());
-    let second_bytes = b"{\"message\":\"second rollout\"}\n";
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/42/envelope/"))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(/*r*/ 2)
-        .mount(&server)
-        .await;
-    let dsn = format!("http://public@{}/42", server.address());
-    CodexFeedback::new()
-        .snapshot(/*session_id*/ None)
-        .with_feedback_diagnostics(FeedbackDiagnostics::default())
-        .upload_feedback_with_dsn(
-            FeedbackUploadOptions {
-                classification: "bug",
-                reason: None,
-                tags: None,
-                include_logs: false,
-                extra_attachments: vec![FeedbackAttachment {
-                    filename: second_filename.clone(),
-                    content_type: Some("text/plain".to_string()),
-                    buffer: second_bytes.to_vec(),
-                }],
-                extra_attachment_paths: &[fixture.attachment(), damaged.attachment()],
-                session_source: None,
-                logs_override: None,
-            },
-            &HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-            &dsn,
-            Instant::now() + UPLOAD_TIMEOUT,
-        )
-        .await?;
-
-    let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 2);
-    let mut body = requests[1].body.clone();
-    if body.starts_with(&[0x1f, 0x8b]) {
-        let mut decoded = Vec::new();
-        GzDecoder::new(body.as_slice()).read_to_end(&mut decoded)?;
-        body = decoded;
-    }
-    let envelope = Envelope::from_slice(&body)?;
-    let mut items = envelope.items();
-    let Some(EnvelopeItem::Attachment(attachment)) = items.next() else {
-        anyhow::bail!("expected a rollout archive attachment");
-    };
-    assert_eq!(attachment.filename, "rollouts.tar.gz");
-    assert!(items.next().is_none());
-
-    let extracted = tempfile::tempdir()?;
-    tar::Archive::new(GzDecoder::new(attachment.buffer.as_slice())).unpack(extracted.path())?;
-    let files = fs::read_dir(extracted.path())?
-        .map(|entry| {
-            let entry = entry?;
-            Ok((entry.file_name(), fs::read(entry.path())?))
-        })
-        .collect::<io::Result<BTreeMap<_, _>>>()?;
-    assert_eq!(
-        files,
-        BTreeMap::from([
-            (
-                fixture.plain.file_name().unwrap().to_owned(),
-                JSONL.to_vec()
-            ),
-            (second_filename.into(), second_bytes.to_vec()),
-            (
-                damaged.compressed.file_name().unwrap().to_owned(),
-                damaged_bytes.to_vec(),
-            ),
-        ])
-    );
-    Ok(())
 }
 
 #[test]
@@ -257,12 +171,12 @@ fn undecodable_attachment_preserves_raw_bytes_with_bounds_and_filename_override(
                 .unwrap()
                 .is_none()
         );
-        let uploaded = attachment
+        let raw = attachment
             .read_attachment(damaged_bytes.len())
             .unwrap()
             .unwrap();
         assert_eq!(
-            (uploaded.filename, uploaded.buffer),
+            (raw.filename, raw.buffer),
             ("diagnostic.jsonl.zst".to_string(), damaged_bytes.to_vec())
         );
     }

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback reports are saved locally only
+
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::Path;
@@ -92,7 +97,7 @@ pub(super) async fn history_base_attachments(
     {
         tracing::error!("feedback history lookup timed out");
     }
-    // Freeze exactly the inherited bytes before upload. Unreadable or oversized
+    // Freeze exactly the inherited bytes before the report is saved. Unreadable or oversized
     // ancestors are best effort and cannot turn an accepted report into an error.
     tokio::task::spawn_blocking(move || {
         let mut remaining = MAX_ATTACHMENTS_BYTES;
@@ -128,7 +133,7 @@ pub(super) async fn history_base_attachments(
         result
     })
     .await
-    .unwrap_or_default() // Keep uploading the selected rollouts if this task fails.
+    .unwrap_or_default() // Keep saving the selected rollouts if this task fails.
 }
 
 #[cfg(test)]

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 //! Coordination of one agent tree, independent of where its threads run.
 //!
 //! The trait and its requests use shared agent types and captured settings. Live threads
@@ -49,7 +54,7 @@ pub trait AgentControl: Send + Sync {
 
     /// Resolve an ID or a name relative to the caller's captured source, without loading.
     /// The local backend lazily registers callers with no parent before resolving, including
-    /// for direct IDs. Keeping resolution separate preserves tool error and analytics ordering.
+    /// for direct IDs. Keeping resolution separate preserves tool error ordering.
     fn resolve<'a>(
         &'a self,
         caller: ThreadId,

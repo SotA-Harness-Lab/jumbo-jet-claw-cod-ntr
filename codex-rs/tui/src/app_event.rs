@@ -1882,21 +1882,18 @@ pub(crate) enum AppEvent {
         category: FeedbackCategory,
     },
 
-    /// Submit feedback for the current thread via the app-server feedback RPC.
+    /// Save feedback for the current thread as a ZIP via the app-server `feedback/save` RPC.
     SubmitFeedback {
         category: FeedbackCategory,
         reason: Option<String>,
         turn_id: Option<String>,
         include_logs: bool,
-        destination: FeedbackDestination,
     },
 
-    /// Delivery result for the thread that requested feedback.
+    /// Save result for the thread that requested feedback: the ZIP's path, or the error.
     FeedbackSubmitted {
         origin_thread_id: Option<ThreadId>,
-        category: FeedbackCategory,
-        include_logs: bool,
-        result: Result<FeedbackReceipt, String>,
+        result: Result<String, String>,
     },
 
     /// Launch the external editor after a normal draw has completed.
@@ -2091,18 +2088,6 @@ pub(crate) enum FeedbackCategory {
     Bug,
     SafetyCheck,
     Other,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FeedbackDestination {
-    OpenAi,
-    LocalZip,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum FeedbackReceipt {
-    Uploaded { thread_id: String },
-    Saved { path: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

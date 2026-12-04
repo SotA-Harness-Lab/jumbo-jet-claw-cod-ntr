@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: ThreadManager::new takes no usage-data client
+
 #![cfg(test)]
 
 //! Exercises spawn cleanup against real SQLite graph writes with controlled acknowledgements.
@@ -124,7 +129,6 @@ async fn publication_harness(
         harness.manager.environment_manager(),
         empty_extension_registry(),
         Arc::new(crate::test_support::EmptyUserInstructionsProvider),
-        /*analytics_events_client*/ None,
         harness.manager.image_store(),
         crate::ThreadStoreBuilder::from_config(&harness.config, harness.state_db.clone()).build(),
         Some(graph.clone()),

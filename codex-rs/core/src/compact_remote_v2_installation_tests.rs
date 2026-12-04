@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 //! Stale prefixes are skipped or replaced with a fresh request according to caller intent.
 
 use super::*;
@@ -140,17 +145,10 @@ async fn prepared_prefix_rejection_respects_caller_intent(
                 internal_chat_message_metadata_passthrough: None,
             },
             compaction_response_id: "prepared".to_string(),
-            token_usage: Some(TokenUsage {
-                output_tokens: 777,
-                cached_input_tokens: 9,
-                cache_write_input_tokens: 5,
-                ..Default::default()
-            }),
             owned_client_session: None,
         },
     };
     let world_state = WorldState::default();
-    let mut analytics = CompactionAnalyticsDetails::default();
     let mut compaction = Box::pin(run_compaction(
         &sess,
         &step,
@@ -163,7 +161,6 @@ async fn prepared_prefix_rejection_respects_caller_intent(
             CompactionImplementation::ResponsesCompactionV2,
             CompactionPhase::PreTurn,
         ),
-        &mut analytics,
         /*started_item*/ None,
         Some(candidate),
         fallback,
@@ -190,20 +187,10 @@ async fn prepared_prefix_rejection_respects_caller_intent(
     let installed = compaction
         .await
         .expect("reject stale result without failing compaction");
-    // The foreground response has no usage; stale candidate statistics must not leak.
-    assert_eq!(
-        (
-            analytics.compaction_summary_tokens,
-            analytics.cached_input_tokens,
-            analytics.cache_write_input_tokens
-        ),
-        (None, None, None),
-    );
     let after = sess.clone_history().await;
     match fallback {
         CompactionFallback::Skip => {
             assert!(!installed);
-            assert_eq!(analytics.retained_image_count, None);
             assert_eq!(requests.requests().len(), 0);
             assert_eq!(after.annotated_items(), before.annotated_items());
             assert_eq!(sess.current_window().await, window_before);

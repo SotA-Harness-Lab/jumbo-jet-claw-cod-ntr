@@ -196,7 +196,7 @@ async fn failed_helper_prevents_http_export_even_with_static_credentials() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn grpc_and_builtin_metrics_do_not_start_the_helper() {
+async fn grpc_and_disabled_metrics_do_not_start_the_helper() {
     use crate::config::OtelExporter;
     let helper = OtelHeadersHelper {
         command: String::new(),
@@ -207,7 +207,6 @@ async fn grpc_and_builtin_metrics_do_not_start_the_helper() {
     };
     for exporter in [
         OtelExporter::None,
-        OtelExporter::Statsig,
         OtelExporter::OtlpGrpc {
             endpoint: "http://127.0.0.1:4317".to_string(),
             headers: Default::default(),

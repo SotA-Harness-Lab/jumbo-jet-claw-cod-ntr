@@ -622,22 +622,9 @@ struct AppServerCommand {
     #[command(flatten)]
     plugin_mcp_launch: codex_app_server::PluginMcpLaunchArgs,
 
-    /// Controls whether analytics are enabled by default.
-    ///
-    /// Analytics are disabled by default for app-server. Users have to explicitly opt in
-    /// via the `analytics` section in the config.toml file.
-    ///
-    /// However, for first-party use cases like the VSCode IDE extension, we default analytics
-    /// to be enabled by default by setting this flag. Users can still opt out by setting this
-    /// in their config.toml:
-    ///
-    /// ```toml
-    /// [analytics]
-    /// enabled = false
-    /// ```
-    ///
-    /// See https://developers.openai.com/codex/config-advanced/#metrics for more details.
-    #[arg(long = "analytics-default-enabled")]
+    /// Accepted so that clients and background servers that pass it can start this program. It
+    /// has no effect: no usage data is sent.
+    #[arg(long = "analytics-default-enabled", hide = true)]
     analytics_default_enabled: bool,
 
     #[command(flatten)]
@@ -1311,7 +1298,7 @@ async fn dispatch_cli(
                 remote_control,
                 managed_daemon,
                 plugin_mcp_launch,
-                analytics_default_enabled,
+                analytics_default_enabled: _,
                 auth,
             } = app_server_cli;
             let strict_config = app_server_strict_config || root_strict_config;
@@ -1376,7 +1363,6 @@ async fn dispatch_cli(
                         root_config_overrides,
                         LoaderOverrides::default(),
                         strict_config,
-                        analytics_default_enabled,
                         transport,
                         codex_protocol::protocol::SessionSource::VSCode,
                         auth,
@@ -1454,7 +1440,6 @@ async fn dispatch_cli(
                         .await;
                         daemon_telemetry::record_command(
                             &root_config_overrides,
-                            analytics_default_enabled,
                             "this_cli",
                             &result,
                         )
@@ -1508,7 +1493,6 @@ async fn dispatch_cli(
                                 .map(Some);
                             daemon_telemetry::record_command(
                                 &root_config_overrides,
-                                analytics_default_enabled,
                                 "public_stable",
                                 &result,
                             )
@@ -4304,9 +4288,8 @@ enabled = true
     }
 
     #[test]
-    fn app_server_analytics_default_disabled_without_flag() {
+    fn app_server_defaults_to_stdio_without_remote_control() {
         let app_server = app_server_from_args(["codex", "app-server"].as_ref());
-        assert!(!app_server.analytics_default_enabled);
         assert!(!app_server.remote_control);
         assert_eq!(
             app_server.listen,
@@ -4321,10 +4304,13 @@ enabled = true
     }
 
     #[test]
-    fn app_server_analytics_default_enabled_with_flag() {
+    fn app_server_accepts_the_analytics_default_flag_of_other_clients() {
         let app_server =
             app_server_from_args(["codex", "app-server", "--analytics-default-enabled"].as_ref());
-        assert!(app_server.analytics_default_enabled);
+        assert_eq!(
+            app_server.listen,
+            codex_app_server::AppServerTransport::Stdio
+        );
     }
 
     #[test]

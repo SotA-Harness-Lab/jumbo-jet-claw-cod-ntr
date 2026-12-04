@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: ThreadManager::new takes no usage-data client
+
 use std::sync::Arc;
 
 use codex_exec_server::EnvironmentManager;
@@ -69,7 +74,6 @@ pub async fn build_prompt_input(
         ),
         extensions,
         user_instructions_provider,
-        /*analytics_events_client*/ None,
         crate::thread_manager::passthrough_image_store(),
         thread_store,
         crate::local_agent_graph_store_from_state_db(state_db.as_ref()),

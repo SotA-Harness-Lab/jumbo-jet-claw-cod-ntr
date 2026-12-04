@@ -245,7 +245,6 @@ async fn explicit_remote_control_startup_fails_when_disabled_by_requirements() -
             CliConfigOverrides::default(),
             LoaderOverrides::with_managed_config_path_for_tests(managed_config_path),
             /*strict_config*/ false,
-            /*default_analytics_enabled*/ false,
             transport,
             SessionSource::VSCode,
             WebsocketAuthSettings::default(),
@@ -518,13 +517,7 @@ async fn stdio_eof_releases_thread_writer_with_pending_remote_control_enable() -
         .context("fixture features should be a table")?;
     features.insert("apps".to_string(), toml::Value::Boolean(false));
     features.insert("remote_plugin".to_string(), toml::Value::Boolean(false));
-    std::fs::write(
-        config_path,
-        format!(
-            "{}\n[analytics]\nenabled = false\n",
-            toml::to_string(&config)?
-        ),
-    )?;
+    std::fs::write(config_path, toml::to_string(&config)?)?;
     let thread_id = create_fake_paginated_rollout(
         codex_home.path(),
         "2025-01-01T00-00-00",

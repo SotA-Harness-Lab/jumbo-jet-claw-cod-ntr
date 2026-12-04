@@ -2122,7 +2122,6 @@ impl App {
         {
             crate::terminal_size_telemetry::record(
                 &self.terminal_size_tags,
-                &self.config,
                 "turn_start",
                 crate::terminal_size_telemetry::read_size(),
             );

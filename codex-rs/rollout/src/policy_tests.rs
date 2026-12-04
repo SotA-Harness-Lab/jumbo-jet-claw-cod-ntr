@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
 use codex_extension_items::ExtensionItem;
 use codex_extension_items::image_generation::GeneratedImageRef;
 use codex_extension_items::image_generation::ImageGenerationItem;
@@ -20,7 +25,6 @@ fn image_item(image: GeneratedImageRef) -> ImageGenerationItem {
         failure: None,
         saved_path: None,
         input_images: Vec::new(),
-        imagegen_request_id: None,
         generation_id: None,
     }
 }

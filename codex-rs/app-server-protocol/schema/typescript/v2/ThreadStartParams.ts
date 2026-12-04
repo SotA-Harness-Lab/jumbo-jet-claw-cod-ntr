@@ -17,6 +17,6 @@ approvalsReviewer?: ApprovalsReviewer | null, sandbox?: SandboxMode | null, conf
  * @deprecated `friendly` and `pragmatic` no longer select a style.
  */
 personality?: Personality | null, ephemeral?: boolean | null, sessionStartSource?: ThreadStartSource | null, /**
- * Optional client-supplied analytics source classification for this thread.
+ * Optional client-supplied source classification for this thread.
  */
 threadSource?: ThreadSource | null};

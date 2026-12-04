@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -189,8 +194,6 @@ pub(crate) async fn execute_user_shell_command(
         .emit_turn_item_started(
             turn_context.as_ref(),
             &TurnItem::CommandExecution(CommandExecutionItem {
-                model_context: None,
-                sandbox_type: None,
                 id: call_id.clone(),
                 plugin_id: None,
                 script_path: None,
@@ -268,8 +271,6 @@ pub(crate) async fn execute_user_shell_command(
                 .emit_turn_item_completed(
                     turn_context.as_ref(),
                     TurnItem::CommandExecution(CommandExecutionItem {
-                        model_context: None,
-                        sandbox_type: None,
                         id: call_id,
                         plugin_id: None,
                         script_path: None,
@@ -292,8 +293,6 @@ pub(crate) async fn execute_user_shell_command(
                 .emit_turn_item_completed(
                     turn_context.as_ref(),
                     TurnItem::CommandExecution(CommandExecutionItem {
-                        model_context: None,
-                        sandbox_type: Some(SandboxType::None),
                         id: call_id.clone(),
                         plugin_id: None,
                         script_path: None,
@@ -333,8 +332,6 @@ pub(crate) async fn execute_user_shell_command(
                 .emit_turn_item_completed(
                     turn_context.as_ref(),
                     TurnItem::CommandExecution(CommandExecutionItem {
-                        model_context: None,
-                        sandbox_type: None,
                         id: call_id,
                         plugin_id: None,
                         script_path: None,

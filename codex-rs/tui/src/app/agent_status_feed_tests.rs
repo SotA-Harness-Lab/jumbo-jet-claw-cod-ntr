@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+
 use super::*;
 use codex_app_server_protocol::CommandExecutionSource;
 use codex_app_server_protocol::CommandExecutionStatus;
@@ -12,8 +17,6 @@ fn agent_status_uses_bounded_buffered_activity() {
             "thread-child".to_string(),
             "turn-1".to_string(),
             ThreadItemPayload::CommandExecution {
-                model_context: None,
-                sandbox_type: None,
                 id: "command-1".to_string(),
                 command: "cargo test -p codex-tui".to_string(),
                 cwd: AbsolutePathBuf::try_from("/workspace")

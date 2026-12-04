@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback reports are saved locally only
+
 use super::*;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -28,7 +33,6 @@ fn old_failed_child_precedes_new_children_and_index_explains_selection() -> anyh
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&attachment.buffer)?,
         json!({
-            "rollout_archive_filename": "rollouts.tar.gz",
             "threads": selected.into_iter().map(|i| json!({
                 "thread_id": ids[i],
                 "rollout_filename": match i {

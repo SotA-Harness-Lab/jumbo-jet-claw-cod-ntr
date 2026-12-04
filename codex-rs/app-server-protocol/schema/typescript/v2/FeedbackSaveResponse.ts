@@ -5,6 +5,8 @@ import type { LegacyAppPathString } from "../LegacyAppPathString";
 
 export type FeedbackSaveResponse = { savedPath: LegacyAppPathString, threadId: string,
 /**
- * Same prompt hash as feedback/upload; null when prompt metadata is absent.
+ * Whitespace-normalized SHA-256 of the session base instructions, matching the
+ * report's `prompt_hash` tag. Does not include later developer messages.
+ * Null when the reported rollout has no prompt metadata.
  */
 promptHash: string | null, };

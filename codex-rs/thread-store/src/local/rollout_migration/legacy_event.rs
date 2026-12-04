@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+
 //! Converts legacy persisted events into modern paginated turn items.
 //!
 //! Legacy rollouts persisted events like `ExecCommandEnd`, `PatchApplyEnd`, and
@@ -249,7 +254,6 @@ pub(super) fn completed_item(
                 failure: event.failure.clone(),
                 saved_path: event.saved_path.clone(),
                 input_images: event.input_images.clone(),
-                imagegen_request_id: None,
                 generation_id: event.generation_id.clone(),
             })),
             None,
@@ -297,8 +301,6 @@ pub(super) fn completed_item(
         )),
         EventMsg::ExecCommandEnd(event) => Some((
             TurnItem::CommandExecution(CommandExecutionItem {
-                model_context: None,
-                sandbox_type: None,
                 id: event.call_id.clone(),
                 plugin_id: event.plugin_id.clone(),
                 script_path: event.script_path.clone(),

@@ -110,7 +110,14 @@ async fn reads_report_outcomes_for_each_discovery_version() -> TestResult {
                 "{outcome}: {result:?}"
             );
             expected.push(read_result(outcome, discovery_version));
-            assert_eq!(harness.catalog_metrics.counters(), expected);
+            // A successful read also counts the skill as injected, which other tests cover.
+            let read_results = harness
+                .catalog_metrics
+                .counters()
+                .into_iter()
+                .filter(|counter| counter.name == "codex.skills.read.result")
+                .collect::<Vec<_>>();
+            assert_eq!(read_results, expected);
         }
     }
     Ok(())

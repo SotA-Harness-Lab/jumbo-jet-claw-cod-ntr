@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: review summary types defined in this crate
+
 //! Owns reviewer transcript progress, fork history, and checkpoint recovery bookkeeping.
 //! The host captures history and validates authorization before publishing a checkpoint.
 //! Evidence advances only after the matching review turn records its transcript input.
@@ -5,7 +10,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use codex_analytics::GuardianReviewSessionKind;
+use crate::GuardianReviewSessionKind;
 use codex_history::InitialHistory;
 use codex_history::RolloutItem;
 use codex_protocol::models::ContentItem;

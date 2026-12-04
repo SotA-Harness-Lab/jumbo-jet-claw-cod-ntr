@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::session::Session;
 use super::turn_context::TurnContext;
 use crate::agent::host::AgentRuntimeServices;
@@ -87,9 +92,9 @@ impl Session {
     pub(crate) fn defer_compaction_start(
         &self,
         turn: &TurnContext,
-        phase: codex_analytics::CompactionPhase,
+        phase: crate::compact::CompactionPhase,
     ) -> bool {
-        !matches!(phase, codex_analytics::CompactionPhase::StandaloneTurn)
+        !matches!(phase, crate::compact::CompactionPhase::StandaloneTurn)
             && !turn.session_source.is_non_root_agent()
             && self.work_budget().can_force_root_final()
     }
@@ -97,10 +102,10 @@ impl Session {
     pub(crate) fn finish_compaction(
         &self,
         turn: &TurnContext,
-        phase: codex_analytics::CompactionPhase,
+        phase: crate::compact::CompactionPhase,
         result: CodexResult<bool>,
     ) -> CodexResult<bool> {
-        let standalone = matches!(phase, codex_analytics::CompactionPhase::StandaloneTurn);
+        let standalone = matches!(phase, crate::compact::CompactionPhase::StandaloneTurn);
         match result {
             Ok(installed) => {
                 if standalone {

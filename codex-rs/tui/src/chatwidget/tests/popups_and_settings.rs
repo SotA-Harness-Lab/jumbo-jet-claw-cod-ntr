@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: feedback is saved as a local ZIP only
+
 use super::*;
 use crate::app_event::ConnectorsSnapshot;
 use crate::bottom_pane::ExperimentalFeatureItem;
@@ -4321,12 +4326,11 @@ async fn feedback_selection_popup_snapshot() {
 }
 
 #[tokio::test]
-async fn feedback_stops_before_collecting_a_note_when_no_destination_is_available() {
+async fn feedback_stops_before_collecting_a_note_without_a_local_app_server() {
     use crate::ThreadParamsMode;
 
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.open_feedback(ThreadParamsMode::Cloud);
-    chat.config.feedback_enabled = false;
     chat.open_feedback(ThreadParamsMode::Remote);
 
     assert!(chat.bottom_pane.no_modal_or_popup_active());
@@ -4334,12 +4338,12 @@ async fn feedback_stops_before_collecting_a_note_when_no_destination_is_availabl
     insta::assert_snapshot!(messages.trim(), @"
     • Feedback is unavailable in Cloud threads.
 
-    • Feedback uploads are disabled, and saving a ZIP requires a local app server.
+    • Saving a feedback ZIP requires a local app server.
     ");
 }
 
 #[tokio::test]
-async fn feedback_upload_consent_popup_snapshot() {
+async fn feedback_consent_popup_snapshot() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
     chat.show_selection_view(crate::bottom_pane::feedback_consent_params(
@@ -4348,7 +4352,6 @@ async fn feedback_upload_consent_popup_snapshot() {
         chat.current_rollout_path.clone(),
         Some("auto-review-rollout-thread-1.jsonl".to_string()),
         /*include_windows_sandbox_log*/ true,
-        /*can_save*/ true,
         &codex_feedback::FeedbackDiagnostics::new(vec![codex_feedback::FeedbackDiagnostic {
             headline: "Proxy environment variables are set and may affect connectivity."
                 .to_string(),
@@ -4357,7 +4360,7 @@ async fn feedback_upload_consent_popup_snapshot() {
     ));
 
     let popup = render_bottom_popup(&chat, /*width*/ 80);
-    assert_chatwidget_snapshot!("feedback_upload_consent_popup", popup);
+    assert_chatwidget_snapshot!("feedback_consent_popup", popup);
 }
 
 #[tokio::test]
@@ -4370,7 +4373,6 @@ async fn feedback_good_result_consent_popup_includes_connectivity_diagnostics_fi
         chat.current_rollout_path.clone(),
         Some("auto-review-rollout-thread-1.jsonl".to_string()),
         /*include_windows_sandbox_log*/ false,
-        /*can_save*/ true,
         &codex_feedback::FeedbackDiagnostics::new(vec![codex_feedback::FeedbackDiagnostic {
             headline: "Proxy environment variables are set and may affect connectivity."
                 .to_string(),

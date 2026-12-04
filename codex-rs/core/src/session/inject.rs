@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+
 use super::TurnInput as PendingTurnInput;
 use super::session::Session;
 use super::turn_context::TurnContext;
@@ -54,7 +59,7 @@ impl Session {
         }
         let turn = self.history_injection_context().await?;
         // The parent already prepared the images and their dimension notices.
-        self.record_prepared_conversation_items(&turn, turn.model_info(), items, Vec::new())
+        self.record_prepared_conversation_items(&turn, turn.model_info(), items)
             .await;
         self.flush_rollout().await?;
         Ok(())
@@ -182,16 +187,11 @@ impl Session {
         model_info: &ModelInfo,
         items: Vec<ResponseItemEnvelope>,
     ) {
-        let (annotated_items, image_preparations) = self
+        let annotated_items = self
             .prepare_conversation_items_for_history(turn_context, model_info, items)
             .await;
-        self.record_prepared_conversation_items(
-            turn_context,
-            model_info,
-            annotated_items,
-            image_preparations,
-        )
-        .await;
+        self.record_prepared_conversation_items(turn_context, model_info, annotated_items)
+            .await;
     }
 
     /// Injects items into active work, or records them without starting a turn.

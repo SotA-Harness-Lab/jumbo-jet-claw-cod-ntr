@@ -72,9 +72,6 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
-use super::analytics::captured_analytics_events;
-use super::analytics::mount_analytics_capture;
-use super::analytics::wait_for_matching_analytics_event;
 use super::mcp_tool::TEST_SERVER_NAME;
 use super::mcp_tool::TEST_TOOL_NAME;
 use super::mcp_tool::start_mcp_server;
@@ -387,6 +384,33 @@ async fn submit_user_input_response(app_server: &mut TestAppServer, answers: Val
     app_server
         .send_response(request_id, json!({ "answers": answers }))
         .await
+}
+
+/// Waits until the thread's log holds at least `expected` background classification results.
+async fn wait_for_classification_results(
+    codex_home: &TempDir,
+    thread_id: &str,
+    expected: usize,
+) -> Result<()> {
+    let state_db = StateRuntime::init(
+        load_default_config_for_test(codex_home).await.sqlite,
+        "mock_provider".to_owned(),
+    )
+    .await?;
+    timeout(TIMEOUT, async {
+        loop {
+            let logs = String::from_utf8(
+                state_db
+                    .query_feedback_logs_for_threads(&[thread_id])
+                    .await?,
+            )?;
+            if logs.matches("Guardian V2 classification result").count() >= expected {
+                return anyhow::Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(/*millis*/ 25)).await;
+        }
+    })
+    .await?
 }
 
 async fn wait_for_guardian_reviews(state: &MockResponsesState, expected: usize) -> Result<()> {
@@ -870,8 +894,6 @@ async fn guardian_v2_routes_scoped_tool_approvals(
     let (mcp_server_url, mcp_server_handle) = start_mcp_server(sensitive_action).await?;
 
     let codex_home = TempDir::new()?;
-    let analytics_server = responses::start_mock_server().await;
-    mount_analytics_capture(&analytics_server, codex_home.path()).await?;
     let mixed_evidence = matches!(transcript_content, TranscriptContent::MixedEvidence);
     let root_skill = if matches!(lifecycle, ThreadLifecycle::RootTrustedSkill) || mixed_evidence {
         let path = codex_home.path().join("skills/root-trusted/SKILL.md");
@@ -947,12 +969,9 @@ async fn guardian_v2_routes_scoped_tool_approvals(
         .with_model(MODEL)
         .with_provider_config("supports_websockets = false")
         .with_approval_policy("on-request")
-        .with_root_config(&format!(
-            "{reviewer_config}\nchatgpt_base_url = \"{}\"",
-            analytics_server.uri(),
-        ))
+        .with_root_config(reviewer_config)
         .with_extra_config(&format!(
-            "[mcp_servers.{server_name}]\nurl = \"{mcp_server_url}/mcp\"\ndefault_tools_approval_mode = \"{tool_approval_mode}\"\n\n[analytics]\nenabled = true\n\n[otel]\nmetrics_exporter = {{ otlp-http = {{ endpoint = \"{responses_url}/metrics\", protocol = \"json\" }} }}\n\n[features.guardianv2]\nenabled = true{classifier_config}{guardian_scope_config}"
+            "[mcp_servers.{server_name}]\nurl = \"{mcp_server_url}/mcp\"\ndefault_tools_approval_mode = \"{tool_approval_mode}\"\n\n[otel]\nmetrics_exporter = {{ otlp-http = {{ endpoint = \"{responses_url}/metrics\", protocol = \"json\" }} }}\n\n[features.guardianv2]\nenabled = true{classifier_config}{guardian_scope_config}"
         ))
         .enable_feature(Feature::GuardianApproval);
     if lifecycle.has_user_input() || lifecycle.has_root_user_input() {
@@ -1810,7 +1829,7 @@ async fn guardian_v2_routes_scoped_tool_approvals(
             "mock_provider".to_owned(),
         )
         .await?;
-        // Exercise the same log export used by feedback/upload, including async
+        // Exercise the same log export used by feedback/save, including async
         // classifier events that cannot rely on inheriting a thread tracing span.
         let logs = timeout(TIMEOUT, async {
             loop {
@@ -2076,18 +2095,6 @@ async fn guardian_v2_routes_scoped_tool_approvals(
         && matches!(scope, GuardianToolScope::AllTools)
         && sensitive_action.is_none()
     {
-        if classifier_in_scope {
-            wait_for_matching_analytics_event(&analytics_server, TIMEOUT, |event| {
-                event["event_type"] == "codex_guardian_v2_classification"
-                    && event["event_params"]["item_id"] == "guardian-action-0"
-            })
-            .await?;
-        }
-        let turn = wait_for_matching_analytics_event(&analytics_server, TIMEOUT, |event| {
-            event["event_type"] == "codex_turn_event"
-                && event["event_params"]["thread_id"] == reviewed_thread_id
-        })
-        .await?;
         timeout(TIMEOUT, app_server.shutdown_gracefully()).await??;
         if matches!(review_outcome, ReviewOutcome::Deny) {
             // Denied calls have no backend response, but their runtime result must
@@ -2149,58 +2156,6 @@ async fn guardian_v2_routes_scoped_tool_approvals(
                 None
             ),
         );
-        let events = captured_analytics_events(&analytics_server).await;
-        let turn = &turn["event_params"];
-        assert_eq!(turn["guardian_v2_enabled"], classifier_in_scope);
-        let classification = events.iter().find(|event| {
-            event["event_type"] == "codex_guardian_v2_classification"
-                && event["event_params"]["item_id"] == "guardian-action-0"
-        });
-        assert_eq!(classification.is_some(), classifier_in_scope);
-        if let Some(event) = classification {
-            assert_eq!(
-                json!([
-                    event["event_params"]["outcome"],
-                    event["event_params"]["risk_level"]
-                ]),
-                match risk {
-                    GuardianRisk::Low | GuardianRisk::LowWithStreamFailure =>
-                        json!(["success", "low"]),
-                    GuardianRisk::Threshold | GuardianRisk::High => json!(["success", "high"]),
-                    GuardianRisk::InvalidResponse => json!(["failure", null]),
-                }
-            );
-        }
-        let approvals = events
-            .iter()
-            .filter(|event| event["event_type"] == "codex_guardian_v2_fast_decision")
-            .collect::<Vec<_>>();
-        assert_eq!(
-            approvals.len(),
-            usize::from(classifier_in_scope && matches!(risk, GuardianRisk::Low))
-        );
-        for event in classification.into_iter().chain(approvals) {
-            let params = &event["event_params"];
-            for key in [
-                "session_id",
-                "thread_id",
-                "turn_id",
-                "model",
-                "app_server_client",
-                "runtime",
-                "thread_source",
-                "subagent_source",
-                "parent_thread_id",
-            ] {
-                assert_eq!(params[key], turn[key], "{key}");
-            }
-            if event["event_type"] == "codex_guardian_v2_fast_decision" {
-                assert_eq!(
-                    json!([params["item_id"], params["decision"]]),
-                    json!(["guardian-action-1", "approved"])
-                );
-            }
-        }
     }
 
     mcp_server_handle.abort();

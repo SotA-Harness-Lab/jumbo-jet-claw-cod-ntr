@@ -27,7 +27,6 @@ use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
-use crate::tools::control_tool_analytics::ControlToolCallGuard;
 use crate::tools::flat_tool_name;
 use crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE;
 use crate::tools::hook_names::HookToolName;
@@ -36,7 +35,6 @@ use crate::tools::lifecycle::notify_tool_start;
 use crate::tools::router::tool_log_payload;
 use crate::tools::tool_dispatch_trace::ToolDispatchTrace;
 use crate::util::error_or_panic;
-use codex_analytics::ControlToolCallStatus;
 use codex_extension_api::ToolCallOutcome;
 use codex_extension_api::ToolPolicy;
 use codex_history::CodexHarnessMetadata;
@@ -74,11 +72,6 @@ pub use codex_tools::ToolExposure;
 pub(crate) trait CoreToolRuntime: ToolExecutor<ToolInvocation> {
     /// The handler observes its cancellation token and must finish before dispatch is aborted.
     fn finishes_on_cancellation(&self) -> bool {
-        false
-    }
-
-    /// Whether this built-in control tool needs a structured tool-call event.
-    fn is_builtin_control_tool(&self) -> bool {
         false
     }
 
@@ -384,10 +377,6 @@ impl ToolOutput for PostToolUseFeedbackOutput {
 
     fn code_mode_result(&self, payload: &ToolPayload) -> Value {
         self.original.code_mode_result(payload)
-    }
-
-    fn tool_result_metadata(&self) -> Option<&Value> {
-        self.original.tool_result_metadata()
     }
 
     fn partial_read_stamp(&self) -> Option<(i64, u64)> {
@@ -878,10 +867,6 @@ impl ToolRegistry {
                     &tool_result_tags,
                     &extra_trace_fields,
                 );
-                if tool.is_builtin_control_tool() {
-                    let mut analytics = ControlToolCallGuard::new(invocation);
-                    analytics.finish(ControlToolCallStatus::Failed);
-                }
                 dispatch_trace.record_failed(&err);
                 notify_tool_finish_if_unclaimed(
                     invocation,
@@ -905,10 +890,6 @@ impl ToolRegistry {
         let _hook_permission = match apply_pre_tool_use(tool.as_ref(), &mut invocation).await {
             Ok(permission) => permission,
             Err(PreToolUseError::Blocked(message)) => {
-                if tool.is_builtin_control_tool() {
-                    let mut analytics = ControlToolCallGuard::new(&invocation);
-                    analytics.finish(ControlToolCallStatus::Rejected);
-                }
                 let err = FunctionCallError::RespondToModel(message);
                 dispatch_trace.record_failed(&err);
                 notify_tool_finish_if_unclaimed(
@@ -981,10 +962,6 @@ impl ToolRegistry {
             return Ok(result);
         }
 
-        let mut control_tool_analytics = tool
-            .is_builtin_control_tool()
-            .then(|| ControlToolCallGuard::new(&invocation));
-
         if let Some(command) = shell_script_for_invocation(&invocation) {
             let parsed = parse_shell_script(&command);
             let mut categories = parsed.iter().map(|command| match command {
@@ -1028,13 +1005,6 @@ impl ToolRegistry {
             Ok(result) => result.result.success_for_logging(),
             Err(_) => false,
         };
-        if let Some(analytics) = control_tool_analytics.as_mut() {
-            analytics.finish(if success {
-                ControlToolCallStatus::Completed
-            } else {
-                ControlToolCallStatus::Failed
-            });
-        }
         emit_metric_for_tool_read(&invocation, success);
         if success {
             crate::claude_rules::record_for_tool(&invocation)

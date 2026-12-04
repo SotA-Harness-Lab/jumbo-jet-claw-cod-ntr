@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: describe the thread source classification
+
 use super::CodexErrorInfo;
 use super::ThreadEnvironment;
 use super::ThreadItem;
@@ -277,7 +282,7 @@ pub struct Thread {
     /// `None` means the capability is unavailable, such as for an unloaded stored thread.
     #[experimental("thread.canAcceptDirectInput")]
     pub can_accept_direct_input: Option<bool>,
-    /// Optional analytics source classification for this thread.
+    /// Optional source classification for this thread.
     pub thread_source: Option<ThreadSource>,
     /// Optional random unique nickname assigned to an AgentControl-spawned sub-agent.
     pub agent_nickname: Option<String>,
