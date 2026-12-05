@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: feedback is saved as a local ZIP only
+// Modified by Tianyu (Sky) Lu in 2026: /feedback writes an issue report
 
 //! Shared App fixtures for app submodule unit tests.
 //!
@@ -129,6 +129,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
         background_voice: None,
         background_voice_error: None,
         temporary_structured_requests: HashMap::new(),
+        issue_report: None,
         cloud_title_shutdown: Default::default(),
         pending_thread_titles: HashMap::new(),
         thread_event_listener_tasks: HashMap::new(),

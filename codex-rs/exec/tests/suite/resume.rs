@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; the turn trigger stays local
 
 #![allow(clippy::unwrap_used)]
 use anyhow::Context;
@@ -250,10 +250,8 @@ async fn exec_resume_last_appends_to_existing_file() -> anyhow::Result<()> {
                 .as_str()
                 .context("canonical turn metadata")?,
         )?;
-        assert_eq!(
-            (&metadata["thread_id"], &metadata["turn_trigger"]),
-            (&meta["payload"]["id"], &serde_json::json!("exec"))
-        );
+        assert_eq!(&metadata["thread_id"], &meta["payload"]["id"]);
+        assert!(metadata.get("turn_trigger").is_none());
     }
     let resumed_request = requests[1].body_json().to_string();
     assert!(resumed_request.contains(&marker));

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured; requests carry no installation
+// id, attribution or transport timing
 
 //! Session- and turn-scoped helpers for talking to model provider APIs.
 //!
@@ -169,7 +170,6 @@ use codex_response_debug_context::telemetry_api_error_message;
 use codex_response_debug_context::telemetry_transport_error_message;
 
 pub const OPENAI_BETA_HEADER: &str = "OpenAI-Beta";
-pub const X_CODEX_INSTALLATION_ID_HEADER: &str = "x-codex-installation-id";
 pub const X_CODEX_ROUTING_HINT_HEADER: &str = "x-codex-routing-hint";
 pub const X_CODEX_TURN_STATE_HEADER: &str = "x-codex-turn-state";
 pub const X_CODEX_TURN_METADATA_HEADER: &str = "x-codex-turn-metadata";
@@ -179,8 +179,6 @@ pub const X_OPENAI_MEMGEN_REQUEST_HEADER: &str = "x-openai-memgen-request";
 pub const X_OPENAI_SUBAGENT_HEADER: &str = "x-openai-subagent";
 pub const X_RESPONSESAPI_INCLUDE_TIMING_METRICS_HEADER: &str =
     "x-responsesapi-include-timing-metrics";
-const X_CODEX_WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY: &str =
-    "x-codex-ws-stream-request-start-ms";
 const WS_REQUEST_HEADER_RESPONSES_LITE_CLIENT_METADATA_KEY: &str =
     "ws_request_header_x_openai_internal_codex_responses_lite";
 const RESPONSES_WEBSOCKETS_V2_BETA_HEADER_VALUE: &str = "responses_websockets=2026-02-06";
@@ -1118,10 +1116,9 @@ impl ModelClient {
     fn build_ws_client_metadata(
         &self,
         responses_metadata: &CodexResponsesMetadata,
-        include_internal: bool,
         use_responses_lite: bool,
     ) -> HashMap<String, String> {
-        let mut client_metadata = responses_metadata.client_metadata(include_internal);
+        let mut client_metadata = responses_metadata.client_metadata();
         if use_responses_lite {
             client_metadata.insert(
                 WS_REQUEST_HEADER_RESPONSES_LITE_CLIENT_METADATA_KEY.to_string(),
@@ -1193,7 +1190,6 @@ impl ModelClient {
         summary: ReasoningSummaryConfig,
         service_tier: Option<String>,
         responses_metadata: &CodexResponsesMetadata,
-        include_internal: bool,
     ) -> Result<ResponsesApiRequest> {
         let mut input = prompt.get_formatted_input_for_request(model_info);
         if !self.reasoning_effort_override_enabled(model_info) {
@@ -1312,7 +1308,7 @@ impl ModelClient {
                         .iter()
                         .any(|supported| supported.id == *tier)
             });
-        let client_metadata = responses_metadata.client_metadata(include_internal);
+        let client_metadata = responses_metadata.client_metadata();
         let request = ResponsesApiRequest {
             model: model_info.slug.clone(),
             input,
@@ -2024,11 +2020,6 @@ impl ResponsesHttpExecutor<'_> {
             }) {
                 return Err(CodexErr::TurnAborted);
             }
-            let include_internal = self
-                .client
-                .state
-                .provider
-                .include_internal_metadata(&client_setup.api_provider);
             let responses_headers = self
                 .client
                 .responses_headers(client_setup.auth.as_ref(), &model_info.slug);
@@ -2064,7 +2055,6 @@ impl ResponsesHttpExecutor<'_> {
                 sampling.reasoning_summary,
                 sampling.service_tier.clone(),
                 responses_metadata,
-                include_internal,
             )?;
             if self.client.uses_codex_backend(client_setup.auth.as_ref()) {
                 request.request_country = responses_metadata.request_country.clone();
@@ -2250,11 +2240,6 @@ impl ModelClientSession {
                 .client
                 .current_client_setup(ClientRouting::Workspace)
                 .await?;
-            let include_internal = self
-                .client
-                .state
-                .provider
-                .include_internal_metadata(&client_setup.api_provider);
             let responses_headers = self
                 .client
                 .responses_headers(client_setup.auth.as_ref(), &model_info.slug);
@@ -2273,7 +2258,6 @@ impl ModelClientSession {
                 sampling.reasoning_summary,
                 sampling.service_tier.clone(),
                 responses_metadata,
-                include_internal,
             )?;
             if self.client.uses_codex_backend(client_setup.auth.as_ref()) {
                 request.request_country = responses_metadata.request_country.clone();
@@ -2362,11 +2346,9 @@ impl ModelClientSession {
                 }
             }
 
-            let mut client_metadata = self.client.build_ws_client_metadata(
-                responses_metadata,
-                include_internal,
-                model_info.use_responses_lite,
-            );
+            let mut client_metadata = self
+                .client
+                .build_ws_client_metadata(responses_metadata, model_info.use_responses_lite);
             if let Some(turn_state) = self.turn_state.get() {
                 client_metadata.insert(X_CODEX_TURN_STATE_HEADER.to_string(), turn_state.clone());
             }
@@ -2462,7 +2444,6 @@ impl ModelClientSession {
                 &mut ws_payload.client_metadata,
             );
             let mut ws_request = ResponsesWsRequest::ResponseCreate(ws_payload);
-            stamp_ws_stream_request_start_ms(&mut ws_request);
             let ResponsesWsRequest::ResponseCreate(payload) = &ws_request;
             let bounded_input = tool_metadata::bounded_input(&ws_request, payload.input);
             if let Some(input) = bounded_input.as_deref() {
@@ -2779,21 +2760,6 @@ impl ModelClientSession {
     }
 }
 
-/// Stamp a ResponsesWsRequest with the current time.
-///
-/// Meant to be called just before sending the request over the socket, to capture realistic
-/// transport timing.
-fn stamp_ws_stream_request_start_ms(request: &mut ResponsesWsRequest<'_>) {
-    let ResponsesWsRequest::ResponseCreate(payload) = request;
-    payload
-        .client_metadata
-        .get_or_insert_with(HashMap::new)
-        .insert(
-            X_CODEX_WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY.to_string(),
-            crate::turn_timing::now_unix_timestamp_ms().to_string(),
-        );
-}
-
 fn is_guardian_reviewer(responses_headers: &ApiHeaderMap) -> bool {
     responses_headers
         .get("x-codex-guardian")
@@ -2804,7 +2770,7 @@ fn is_guardian_reviewer(responses_headers: &ApiHeaderMap) -> bool {
 ///
 /// These headers implement Codex-specific conventions:
 ///
-/// - `x-codex-beta-features`: comma-separated beta feature keys enabled for the session.
+/// - `x-codex-beta-features`: comma-separated beta feature keys the service acts on.
 /// - `x-codex-turn-state`: sticky routing token captured earlier in the turn.
 fn build_responses_headers(
     beta_features_header: Option<&str>,

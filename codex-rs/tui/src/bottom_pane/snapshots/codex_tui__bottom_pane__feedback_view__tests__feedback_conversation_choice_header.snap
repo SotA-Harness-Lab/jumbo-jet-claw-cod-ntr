@@ -1,0 +1,9 @@
+---
+source: tui/src/bottom_pane/feedback_view.rs
+expression: rendered
+---
+Attach the conversation to the report?
+
+The model drafts the issue from your note, the recent
+conversation, and the program's recent warnings and errors.
+Yes also copies the whole conversation into the report.

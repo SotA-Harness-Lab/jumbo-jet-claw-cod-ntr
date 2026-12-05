@@ -1225,6 +1225,17 @@ fn models_mock() -> (MockBuilder, ModelsMock) {
     (mock, models_mock)
 }
 
+/// Matches a request that asks for structured output, such as a thread title.
+pub fn structured_output_request(request: &wiremock::Request) -> bool {
+    serde_json::from_slice::<Value>(&request.body)
+        .is_ok_and(|body| body["text"]["format"]["type"] == "json_schema")
+}
+
+/// Matches a turn of the conversation itself: a request without a structured output format.
+pub fn conversation_turn_request(request: &wiremock::Request) -> bool {
+    !structured_output_request(request)
+}
+
 pub async fn mount_sse_once_match<M>(server: &MockServer, matcher: M, body: String) -> ResponseMock
 where
     M: wiremock::Match + Send + Sync + 'static,

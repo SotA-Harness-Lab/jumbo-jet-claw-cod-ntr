@@ -4942,8 +4942,9 @@ async fn async_compaction_reuses_pending_work(
                 .as_str()
                 .expect("manual foreground metadata"),
         )?;
-        assert_eq!(metadata["compaction"]["trigger"], "manual");
-        assert_eq!(metadata["compaction"]["reason"], "user_requested");
+        // The trigger and reason stay local.
+        assert_eq!(metadata["compaction"].get("trigger"), None);
+        assert_eq!(metadata["compaction"].get("reason"), None);
         assert_eq!(metadata["compaction"]["phase"], "standalone_turn");
     }
     let summaries: Vec<_> = requests.last().expect("continuation")["input"]

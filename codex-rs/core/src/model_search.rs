@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: send no installation id or descriptive metadata
+
 //! Resolve one search provider for the sampling step, preserving the host's search policy.
 
 use std::sync::Arc;
@@ -327,8 +332,7 @@ pub(crate) async fn resolve(
     };
     let mut turn_meta = turn
         .turn_metadata_state
-        .current_meta_value_for_mcp_request(ExecutionMetadata::from_settings(settings))
-        .unwrap_or_else(|| json!({}));
+        .current_meta_value_for_mcp_server(ExecutionMetadata::from_settings(settings));
     let Some(mut request) = object(turn_meta.get("mcp_request_meta")) else {
         return observe(ModelSearch::Disabled, "invalid_request_metadata");
     };

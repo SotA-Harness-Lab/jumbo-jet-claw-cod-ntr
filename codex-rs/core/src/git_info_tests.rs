@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no worktree change probe
 
 use codex_exec_server::CopyOptions;
 use codex_exec_server::CreateDirectoryOptions;
@@ -24,7 +24,6 @@ use codex_git_utils::GitSha;
 use codex_git_utils::SanitizedGitUrl;
 use codex_git_utils::collect_git_info;
 use codex_git_utils::get_git_repo_root;
-use codex_git_utils::get_has_changes_in_repo;
 use codex_git_utils::git_diff_to_remote;
 use codex_git_utils::recent_commits;
 use codex_git_utils::resolve_root_git_project_uri_for_trust;
@@ -537,91 +536,6 @@ async fn test_collect_git_info_with_branch() {
 
     // Should have the new branch name
     assert_eq!(git_info.branch, Some("feature-branch".to_string()));
-}
-
-#[tokio::test]
-async fn test_get_has_changes_non_git_directory_returns_none() {
-    let temp_dir = TempDir::new().expect("Failed to create temp dir");
-    assert_eq!(
-        get_has_changes_in_repo(temp_dir.path(), temp_dir.path()).await,
-        None
-    );
-}
-
-#[tokio::test]
-async fn test_get_has_changes_clean_repo_returns_false() {
-    let temp_dir = TempDir::new().expect("Failed to create temp dir");
-    let repo_path = create_test_git_repo(&temp_dir).await;
-    assert_eq!(
-        get_has_changes_in_repo(&repo_path, &repo_path).await,
-        Some(false)
-    );
-}
-
-#[tokio::test]
-async fn test_get_has_changes_with_tracked_change_returns_true() {
-    let temp_dir = TempDir::new().expect("Failed to create temp dir");
-    let repo_path = create_test_git_repo(&temp_dir).await;
-
-    fs::write(repo_path.join("test.txt"), "updated tracked file").expect("write tracked file");
-    assert_eq!(
-        get_has_changes_in_repo(&repo_path, &repo_path).await,
-        Some(true)
-    );
-}
-
-#[tokio::test]
-async fn test_get_has_changes_with_untracked_change_returns_true() {
-    let temp_dir = TempDir::new().expect("Failed to create temp dir");
-    let repo_path = create_test_git_repo(&temp_dir).await;
-
-    fs::write(repo_path.join("new_file.txt"), "untracked").expect("write untracked file");
-    assert_eq!(
-        get_has_changes_in_repo(&repo_path, &repo_path).await,
-        Some(true)
-    );
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn test_get_has_changes_ignores_configured_hooks_path() {
-    let temp_dir = TempDir::new().expect("Failed to create temp dir");
-    let repo_path = create_test_git_repo(&temp_dir).await;
-    let hooks_dir = repo_path.join(".git/hooks-path-test");
-    let hook_path = hooks_dir.join("post-index-change");
-    let marker_path = repo_path.join("hook-ran");
-
-    fs::create_dir_all(&hooks_dir).expect("create hook dir");
-    codex_utils_cargo_bin::write_executable(
-        &hook_path,
-        &format!(
-            "#!/bin/sh\nprintf ran > \"{}\"\n",
-            marker_path.to_string_lossy()
-        ),
-    )
-    .expect("write post-index-change hook");
-
-    Command::new("git")
-        .args([
-            "config",
-            "core.hooksPath",
-            hooks_dir.to_string_lossy().as_ref(),
-        ])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("configure hooks path");
-
-    fs::write(repo_path.join("test.txt"), "test content").expect("refresh tracked file");
-
-    assert_eq!(
-        get_has_changes_in_repo(&repo_path, &repo_path).await,
-        Some(false)
-    );
-    assert!(
-        !marker_path.exists(),
-        "metadata collection should not invoke configured hook directories"
-    );
 }
 
 #[tokio::test]

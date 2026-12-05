@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the issue report reuses the recent exchanges
+
 //! Selects recent visible exchanges without reading tools, reasoning, or another thread's history.
 //! A newer unanswered request is retained once; excerpts preserve both ends within a byte limit.
 
@@ -14,7 +19,7 @@ pub(super) const RECAP_HISTORY_MAX_TURNS: usize = 8;
 const OMITTED_HISTORY: &str = "[Earlier exchanges omitted]\n\n";
 const EXCERPT_MARKER: &str = "\n[... excerpted ...]\n";
 
-pub(super) fn recap_history(cells: &[Arc<dyn HistoryCell>]) -> String {
+pub(in crate::app) fn recap_history(cells: &[Arc<dyn HistoryCell>]) -> String {
     let exchanges = recent_exchanges(cells);
     let Some(latest) = exchanges.last() else {
         return String::new();

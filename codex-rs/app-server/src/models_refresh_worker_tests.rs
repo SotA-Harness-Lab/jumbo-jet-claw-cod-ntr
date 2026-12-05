@@ -307,12 +307,7 @@ async fn background_refresh_blocks_invalid_requirements_then_recovers() -> anyho
     })
     .await?;
     drop(worker);
-    let logs = String::from_utf8(
-        feedback
-            .snapshot(/*session_id*/ None)
-            .log_attachment(/*logs_override*/ None)
-            .buffer,
-    )?;
+    let logs = String::from_utf8(feedback.snapshot().log_bytes().to_vec())?;
     assert!(logs.contains("model catalog refresh blocked by provider requirements"));
     assert!(logs.contains("error_kind=InvalidData"));
     assert!(!logs.contains("private-provider-token-marker"));

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no internal-metadata opt-in
+
 use codex_core::TurnInputRequest;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::WireApi;
@@ -88,7 +93,6 @@ async fn continue_after_stream_error() {
         project_id: None,
         location: None,
         credential_file: None,
-        include_internal_metadata: false,
     };
 
     let TestCodex { codex, .. } = test_codex()

@@ -548,7 +548,13 @@ async fn agent_metadata_is_only_sent_to_the_selected_plugin(
     )
     .await?;
     assert_eq!(meta["callId"], json!(call_id));
-    assert_eq!(meta["x-codex-turn-metadata"]["turn_trigger"], "composer");
+    // The trigger stays local: the server receives only the review flags.
+    assert_eq!(meta["x-codex-turn-metadata"].get("turn_trigger"), None);
+    assert!(
+        meta["x-codex-turn-metadata"]
+            .get("auto_review_enabled")
+            .is_some()
+    );
     let expect_private_metadata = matches!(case, AgentMetadataCase::ApprovedPlugin);
     assert_eq!(
         meta.get("x-codex-root-turn-id").cloned(),
@@ -812,13 +818,11 @@ async fn text_only_mcp_content_uses_content_items() -> anyhow::Result<()> {
         ))?,
         expected_attribution,
     );
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(
-            request_body["client_metadata"]["mcp_attribution"]
-                .as_str()
-                .context("MCP attribution should be included for the OpenAI provider")?,
-        )?,
-        expected_attribution,
+    // The attribution stays local and never reaches the model provider.
+    assert!(
+        request_body["client_metadata"]
+            .get("mcp_attribution")
+            .is_none()
     );
 
     server.verify().await;

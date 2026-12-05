@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no HEAD observation for
+// request metadata
 
 mod remotes;
 
 pub use remotes::get_git_remote_urls;
 pub use remotes::get_git_remote_urls_assume_git_repo;
-pub use remotes::observe_git_remote_urls;
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -132,40 +132,6 @@ pub async fn collect_git_info(cwd: &Path) -> Option<GitInfo> {
     }
 
     Some(git_info)
-}
-
-/// Return the current HEAD commit hash without checking whether `cwd` is in a git repo.
-pub async fn get_head_commit_hash(cwd: &Path) -> Option<GitSha> {
-    match get_head_state(cwd).await {
-        GitHeadState::Commit(hash) => Some(hash),
-        GitHeadState::Missing | GitHeadState::Unavailable => None,
-    }
-}
-
-/// Distinguishes a missing HEAD reference from an unavailable Git lookup.
-#[derive(Clone, Debug, PartialEq)]
-pub enum GitHeadState {
-    Commit(GitSha),
-    Missing,
-    Unavailable,
-}
-
-pub async fn get_head_state(cwd: &Path) -> GitHeadState {
-    let Some(output) =
-        run_git_command_with_timeout(&["rev-parse", "--verify", "--quiet", "HEAD"], cwd).await
-    else {
-        return GitHeadState::Unavailable;
-    };
-    if output.status.code() == Some(1) {
-        return GitHeadState::Missing;
-    }
-    if output.status.success()
-        && let Ok(stdout) = str::from_utf8(&output.stdout)
-        && !stdout.trim().is_empty()
-    {
-        return GitHeadState::Commit(GitSha::new(stdout.trim()));
-    }
-    GitHeadState::Unavailable
 }
 
 pub fn canonicalize_git_remote_url(url: &str) -> Option<String> {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added Claude Code's tool set; load Claude Code plugins
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added Claude Code's tool set; load Claude Code plugins; no Decisions comparison
 
 //! Centralized feature flags and metadata.
 //!
@@ -476,7 +476,7 @@ pub enum Feature {
     GuardianDenialReconsideration,
     /// Enable Guardian V2 automatic approval reviews.
     GuardianV2,
-    /// Run Decisions alongside Guardian V2 for measurement without changing approvals.
+    /// Removed compatibility flag for the deleted Guardian V2 Decisions comparison.
     GuardianV2DecisionsComparison,
     /// Enable Guardian V3 integrations.
     GuardianV3,
@@ -2273,7 +2273,7 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::GuardianV2DecisionsComparison,
         key: "guardianv2_decisions_comparison",
-        stage: Stage::UnderDevelopment,
+        stage: Stage::Removed,
         default_enabled: false,
     },
     FeatureSpec {

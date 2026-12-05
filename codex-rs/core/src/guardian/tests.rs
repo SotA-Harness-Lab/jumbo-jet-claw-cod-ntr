@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: tests of the reviewer model setting; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: tests of the reviewer model setting; test through Claude Code's tool set; failed reviews are not retained
 
 use super::prompt::GuardianTranscriptHistory;
 use super::*;
@@ -1808,7 +1808,7 @@ async fn guardian_review_request_layout_matches_model_visible_request_snapshot()
             .header("x-codex-turn-metadata")
             .expect("guardian turn metadata"),
     )?;
-    assert_eq!(turn_metadata["turn_trigger"], "guardian_review");
+    assert!(turn_metadata.get("turn_trigger").is_none());
     let request_body = request.body_json();
     assert!(
         request_body.get("tools").is_none(),
@@ -3048,332 +3048,323 @@ async fn guardian_ephemeral_retry_preserves_parallel_trunk_and_fork_history() ->
                 .enable_all()
                 .build()?;
             runtime.block_on(Box::pin(async {
-        let first_assessment = serde_json::json!({
-            "risk_level": "low",
-            "user_authorization": "high",
-            "outcome": "allow",
-            "rationale": "first guardian rationale",
-        })
-        .to_string();
-        let second_assessment = serde_json::json!({
-            "risk_level": "low",
-            "user_authorization": "high",
-            "outcome": "allow",
-            "rationale": "second guardian rationale",
-        })
-        .to_string();
-        let third_assessment = serde_json::json!({
-            "risk_level": "low",
-            "user_authorization": "high",
-            "outcome": "allow",
-            "rationale": "third guardian rationale",
-        })
-        .to_string();
-        let (gate_tx, gate_rx) = tokio::sync::oneshot::channel();
-        let (server, _) = start_streaming_sse_server(vec![
-            vec![StreamingSseChunk {
-                gate: None,
-                body: sse(vec![
-                    ev_response_created("resp-guardian-1"),
-                    ev_assistant_message("msg-guardian-1", &first_assessment),
-                    ev_completed("resp-guardian-1"),
-                ]),
-            }],
-            vec![
-                StreamingSseChunk {
-                    gate: None,
-                    body: sse(vec![ev_response_created("resp-guardian-2")]),
-                },
-                StreamingSseChunk {
-                    gate: Some(gate_rx),
-                    body: sse(vec![
-                        ev_assistant_message("msg-guardian-2", &second_assessment),
-                        ev_completed("resp-guardian-2"),
-                    ]),
-                },
-            ],
-            vec![StreamingSseChunk {
-                gate: None,
-                body: sse(vec![
-                    ev_response_created("resp-guardian-3"),
-                    ev_assistant_message("msg-guardian-3", "not valid guardian json"),
-                    ev_completed("resp-guardian-3"),
-                ]),
-            }],
-            vec![StreamingSseChunk {
-                gate: None,
-                body: sse(vec![
-                    ev_response_created("resp-guardian-4"),
-                    ev_assistant_message("msg-guardian-4", &third_assessment),
-                    ev_completed("resp-guardian-4"),
-                ]),
-            }],
-            vec![StreamingSseChunk {
-                gate: None,
-                body: sse(vec![
-                    ev_response_created("resp-guardian-5"),
-                    ev_assistant_message("msg-guardian-5", &second_assessment),
-                    ev_completed("resp-guardian-5"),
-                ]),
-            }],
-        ])
-        .await;
+                let first_assessment = serde_json::json!({
+                    "risk_level": "low",
+                    "user_authorization": "high",
+                    "outcome": "allow",
+                    "rationale": "first guardian rationale",
+                })
+                .to_string();
+                let second_assessment = serde_json::json!({
+                    "risk_level": "low",
+                    "user_authorization": "high",
+                    "outcome": "allow",
+                    "rationale": "second guardian rationale",
+                })
+                .to_string();
+                let third_assessment = serde_json::json!({
+                    "risk_level": "low",
+                    "user_authorization": "high",
+                    "outcome": "allow",
+                    "rationale": "third guardian rationale",
+                })
+                .to_string();
+                let (gate_tx, gate_rx) = tokio::sync::oneshot::channel();
+                let (server, _) = start_streaming_sse_server(vec![
+                    vec![StreamingSseChunk {
+                        gate: None,
+                        body: sse(vec![
+                            ev_response_created("resp-guardian-1"),
+                            ev_assistant_message("msg-guardian-1", &first_assessment),
+                            ev_completed("resp-guardian-1"),
+                        ]),
+                    }],
+                    vec![
+                        StreamingSseChunk {
+                            gate: None,
+                            body: sse(vec![ev_response_created("resp-guardian-2")]),
+                        },
+                        StreamingSseChunk {
+                            gate: Some(gate_rx),
+                            body: sse(vec![
+                                ev_assistant_message("msg-guardian-2", &second_assessment),
+                                ev_completed("resp-guardian-2"),
+                            ]),
+                        },
+                    ],
+                    vec![StreamingSseChunk {
+                        gate: None,
+                        body: sse(vec![
+                            ev_response_created("resp-guardian-3"),
+                            ev_assistant_message("msg-guardian-3", "not valid guardian json"),
+                            ev_completed("resp-guardian-3"),
+                        ]),
+                    }],
+                    vec![StreamingSseChunk {
+                        gate: None,
+                        body: sse(vec![
+                            ev_response_created("resp-guardian-4"),
+                            ev_assistant_message("msg-guardian-4", &third_assessment),
+                            ev_completed("resp-guardian-4"),
+                        ]),
+                    }],
+                    vec![StreamingSseChunk {
+                        gate: None,
+                        body: sse(vec![
+                            ev_response_created("resp-guardian-5"),
+                            ev_assistant_message("msg-guardian-5", &second_assessment),
+                            ev_completed("resp-guardian-5"),
+                        ]),
+                    }],
+                ])
+                .await;
 
-        let (mut session, turn) = guardian_test_session_and_turn_with_base_url(server.uri()).await;
-        // Isolate feedback from other tests using the fixed parent session ID.
-        Arc::get_mut(&mut session)
-            .expect("session should be uniquely owned")
-            .thread_id = ThreadId::new();
-        turn.turn_metadata_state
-            .set_parent_turn_id("upstream-parent-turn".to_string());
-        turn.turn_metadata_state
-            .set_root_turn_id("causal-root-turn".to_string());
-        seed_guardian_parent_history(&session, &turn).await;
+                let (session, turn) =
+                    guardian_test_session_and_turn_with_base_url(server.uri()).await;
+                turn.turn_metadata_state
+                    .set_parent_turn_id("upstream-parent-turn".to_string());
+                turn.turn_metadata_state
+                    .set_root_turn_id("causal-root-turn".to_string());
+                seed_guardian_parent_history(&session, &turn).await;
 
-        let initial_request = GuardianApprovalRequest::ExecCommand {
-            id: "shell-guardian-1".to_string(),
-            environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
-            command: vec!["git".to_string(), "status".to_string()],
-            cwd: test_path_buf("/repo/codex-rs/core").abs().into(),
-            guardian_cwd: native_guardian_cwd("/repo/codex-rs/core"),
-            sandbox_permissions: crate::sandboxing::SandboxPermissions::UseDefault,
-            additional_permissions: None,
-            justification: Some("Inspect repo state before proceeding.".to_string()),
-            tty: false,
-        };
-        assert_eq!(
-            review_approval_request(
-                &session,
-                &turn,
-                "review-shell-guardian-1".to_string(),
-                initial_request,
-                ApprovalRequestReasons::default()
-            )
-            .await,
-            ReviewDecision::Approved
-        );
-        session
-            .record_conversation_items(
-                turn.as_ref(), turn.model_info(),
-                &[
-                    ResponseItem::Message {
-                        status: None,
-                        encrypted_content: None,
-                        id: None,
-                        role: "user".to_string(),
-                        content: vec![ContentItem::InputText {
-                            text: "Please inspect pending changes before pushing.".to_string(),
-                        }],
-                        phase: None,
-                        internal_chat_message_metadata_passthrough: None,},
-                    ResponseItem::Message {
-                        status: None,
-                        encrypted_content: None,
-                        id: None,
-                        role: "assistant".to_string(),
-                        content: vec![ContentItem::OutputText {
-                            annotations: None,
-                            logprobs: None,
-                            text: "I need approval to run git diff.".to_string(),
-                        }],
-                        phase: None,
-                        internal_chat_message_metadata_passthrough: None,},
-                ],
-            )
-            .await;
+                let initial_request = GuardianApprovalRequest::ExecCommand {
+                    id: "shell-guardian-1".to_string(),
+                    environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
+                    command: vec!["git".to_string(), "status".to_string()],
+                    cwd: test_path_buf("/repo/codex-rs/core").abs().into(),
+                    guardian_cwd: native_guardian_cwd("/repo/codex-rs/core"),
+                    sandbox_permissions: crate::sandboxing::SandboxPermissions::UseDefault,
+                    additional_permissions: None,
+                    justification: Some("Inspect repo state before proceeding.".to_string()),
+                    tty: false,
+                };
+                assert_eq!(
+                    review_approval_request(
+                        &session,
+                        &turn,
+                        "review-shell-guardian-1".to_string(),
+                        initial_request,
+                        ApprovalRequestReasons::default()
+                    )
+                    .await,
+                    ReviewDecision::Approved
+                );
+                session
+                    .record_conversation_items(
+                        turn.as_ref(),
+                        turn.model_info(),
+                        &[
+                            ResponseItem::Message {
+                                status: None,
+                                encrypted_content: None,
+                                id: None,
+                                role: "user".to_string(),
+                                content: vec![ContentItem::InputText {
+                                    text: "Please inspect pending changes before pushing."
+                                        .to_string(),
+                                }],
+                                phase: None,
+                                internal_chat_message_metadata_passthrough: None,
+                            },
+                            ResponseItem::Message {
+                                status: None,
+                                encrypted_content: None,
+                                id: None,
+                                role: "assistant".to_string(),
+                                content: vec![ContentItem::OutputText {
+                                    annotations: None,
+                                    logprobs: None,
+                                    text: "I need approval to run git diff.".to_string(),
+                                }],
+                                phase: None,
+                                internal_chat_message_metadata_passthrough: None,
+                            },
+                        ],
+                    )
+                    .await;
 
-        let second_request = GuardianApprovalRequest::ExecCommand {
-            id: "shell-guardian-2".to_string(),
-            environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
-            command: vec!["git".to_string(), "diff".to_string()],
-            cwd: test_path_buf("/repo/codex-rs/core").abs().into(),
-            guardian_cwd: native_guardian_cwd("/repo/codex-rs/core"),
-            sandbox_permissions: crate::sandboxing::SandboxPermissions::UseDefault,
-            additional_permissions: None,
-            justification: Some("Inspect pending changes before proceeding.".to_string()),
-            tty: false,
-        };
-        let third_request = GuardianApprovalRequest::ExecCommand {
-            id: "shell-guardian-3".to_string(),
-            environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
-            command: vec!["git".to_string(), "push".to_string()],
-            cwd: test_path_buf("/repo/codex-rs/core").abs().into(),
-            guardian_cwd: native_guardian_cwd("/repo/codex-rs/core"),
-            sandbox_permissions: crate::sandboxing::SandboxPermissions::UseDefault,
-            additional_permissions: None,
-            justification: Some("Inspect whether pushing is safe before proceeding.".to_string()),
-            tty: false,
-        };
+                let second_request = GuardianApprovalRequest::ExecCommand {
+                    id: "shell-guardian-2".to_string(),
+                    environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
+                    command: vec!["git".to_string(), "diff".to_string()],
+                    cwd: test_path_buf("/repo/codex-rs/core").abs().into(),
+                    guardian_cwd: native_guardian_cwd("/repo/codex-rs/core"),
+                    sandbox_permissions: crate::sandboxing::SandboxPermissions::UseDefault,
+                    additional_permissions: None,
+                    justification: Some("Inspect pending changes before proceeding.".to_string()),
+                    tty: false,
+                };
+                let third_request = GuardianApprovalRequest::ExecCommand {
+                    id: "shell-guardian-3".to_string(),
+                    environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
+                    command: vec!["git".to_string(), "push".to_string()],
+                    cwd: test_path_buf("/repo/codex-rs/core").abs().into(),
+                    guardian_cwd: native_guardian_cwd("/repo/codex-rs/core"),
+                    sandbox_permissions: crate::sandboxing::SandboxPermissions::UseDefault,
+                    additional_permissions: None,
+                    justification: Some(
+                        "Inspect whether pushing is safe before proceeding.".to_string(),
+                    ),
+                    tty: false,
+                };
 
-        let second_action = super::approval_request::format_guardian_action_pretty(&second_request)?;
-        let session_for_second = Arc::clone(&session);
-        let turn_for_second = Arc::clone(&turn);
-        let mut second_review = tokio::spawn(async move {
-            review_approval_request(
-                &session_for_second,
-                &turn_for_second,
-                "review-shell-guardian-2".to_string(),
-                second_request,
-                ApprovalRequestReasons {
-                    approval: None,
-                    retry: Some("trunk follow-up".to_string()),
-                },
-            )
-            .await
-        });
+                let second_action =
+                    super::approval_request::format_guardian_action_pretty(&second_request)?;
+                let session_for_second = Arc::clone(&session);
+                let turn_for_second = Arc::clone(&turn);
+                let mut second_review = tokio::spawn(async move {
+                    review_approval_request(
+                        &session_for_second,
+                        &turn_for_second,
+                        "review-shell-guardian-2".to_string(),
+                        second_request,
+                        ApprovalRequestReasons {
+                            approval: None,
+                            retry: Some("trunk follow-up".to_string()),
+                        },
+                    )
+                    .await
+                });
 
-        let second_request_observed = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if server.requests().await.len() >= 2 {
-                    break;
+                let second_request_observed = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        if server.requests().await.len() >= 2 {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await;
+                assert!(
+                    second_request_observed.is_ok(),
+                    "second guardian request was not observed"
+                );
+                session
+                    .record_conversation_items(
+                        turn.as_ref(),
+                        turn.model_info(),
+                        &[
+                            ResponseItem::Message {
+                                status: None,
+                                encrypted_content: None,
+                                id: None,
+                                role: "user".to_string(),
+                                content: vec![ContentItem::InputText {
+                                    text: "Now inspect whether pushing is safe.".to_string(),
+                                }],
+                                phase: None,
+                                internal_chat_message_metadata_passthrough: None,
+                            },
+                            ResponseItem::Message {
+                                status: None,
+                                encrypted_content: None,
+                                id: None,
+                                role: "assistant".to_string(),
+                                content: vec![ContentItem::OutputText {
+                                    annotations: None,
+                                    logprobs: None,
+                                    text: "I need approval to push after the diff check."
+                                        .to_string(),
+                                }],
+                                phase: None,
+                                internal_chat_message_metadata_passthrough: None,
+                            },
+                        ],
+                    )
+                    .await;
+
+                let third_decision = review_approval_request(
+                    &session,
+                    &turn,
+                    "review-shell-guardian-3".to_string(),
+                    third_request,
+                    ApprovalRequestReasons {
+                        approval: None,
+                        retry: Some("parallel follow-up".to_string()),
+                    },
+                )
+                .await;
+                assert_eq!(third_decision, ReviewDecision::Approved);
+                let requests = server.requests().await;
+                assert_eq!(requests.len(), 4);
+                let first_request_body = serde_json::from_slice::<serde_json::Value>(&requests[0])?;
+                let second_request_body =
+                    serde_json::from_slice::<serde_json::Value>(&requests[1])?;
+                let failed_ephemeral_request_body =
+                    serde_json::from_slice::<serde_json::Value>(&requests[2])?;
+                let retried_ephemeral_request_body =
+                    serde_json::from_slice::<serde_json::Value>(&requests[3])?;
+                let mut reviewer_turn_ids = std::collections::BTreeSet::new();
+                for (body, expected_root) in [
+                    (&first_request_body, Some("causal-root-turn")),
+                    (&second_request_body, Some("causal-root-turn")),
+                    (&failed_ephemeral_request_body, Some("causal-root-turn")),
+                    (&retried_ephemeral_request_body, Some("causal-root-turn")),
+                ] {
+                    assert_parent_turn(body, Some(turn.sub_id.as_str()))?;
+                    assert_root_turn(body, expected_root)?;
+                    assert_ne!(body["client_metadata"]["turn_id"], turn.sub_id);
+                    reviewer_turn_ids.insert(
+                        body["client_metadata"]["turn_id"]
+                            .as_str()
+                            .expect("reviewer turn id"),
+                    );
                 }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await;
-        assert!(
-            second_request_observed.is_ok(),
-            "second guardian request was not observed"
-        );
-        session
-            .record_conversation_items(
-                turn.as_ref(), turn.model_info(),
-                &[
-                    ResponseItem::Message {
-                        status: None,
-                        encrypted_content: None,
-                        id: None,
-                        role: "user".to_string(),
-                        content: vec![ContentItem::InputText {
-                            text: "Now inspect whether pushing is safe.".to_string(),
-                        }],
-                        phase: None,
-                        internal_chat_message_metadata_passthrough: None,},
-                    ResponseItem::Message {
-                        status: None,
-                        encrypted_content: None,
-                        id: None,
-                        role: "assistant".to_string(),
-                        content: vec![ContentItem::OutputText {
-                            annotations: None,
-                            logprobs: None,
-                            text: "I need approval to push after the diff check.".to_string(),
-                        }],
-                        phase: None,
-                        internal_chat_message_metadata_passthrough: None,},
-                ],
-            )
-            .await;
+                assert_eq!(reviewer_turn_ids.len(), 4);
+                assert_eq!(
+                    second_request_body["prompt_cache_key"],
+                    failed_ephemeral_request_body["prompt_cache_key"],
+                    "forked guardian review should reuse the trunk guardian prompt cache key"
+                );
+                assert_eq!(
+                    failed_ephemeral_request_body["prompt_cache_key"],
+                    retried_ephemeral_request_body["prompt_cache_key"],
+                    "retried ephemeral review should preserve the guardian prompt cache key"
+                );
+                let third_request_body_text = retried_ephemeral_request_body.to_string();
+                assert!(
+                    third_request_body_text.contains("first guardian rationale"),
+                    "forked guardian review should include the last committed trunk assessment"
+                );
+                let third_user_message =
+                    last_user_message_text_from_body(&retried_ephemeral_request_body);
+                assert!(third_user_message.contains(">>> TRANSCRIPT DELTA START\n"));
+                assert!(
+                    third_user_message
+                        .contains("[5] user: Please inspect pending changes before pushing.")
+                );
+                assert!(
+                    third_user_message.contains("[7] user: Now inspect whether pushing is safe.")
+                );
+                assert!(!third_user_message.contains("[1] user: Please check the repo visibility"));
+                assert!(
+                    !third_request_body_text.contains("second guardian rationale"),
+                    "forked guardian review should not include the still in-flight trunk assessment"
+                );
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), &mut second_review)
+                        .await
+                        .is_err(),
+                    "the trunk guardian review should still be blocked on its gated response"
+                );
 
-        let third_decision = review_approval_request(
-            &session,
-            &turn,
-            "review-shell-guardian-3".to_string(),
-            third_request,
-            ApprovalRequestReasons {
-                approval: None,
-                retry: Some("parallel follow-up".to_string()),
-            },
-        )
-        .await;
-        assert_eq!(third_decision, ReviewDecision::Approved);
-        let requests = server.requests().await;
-        assert_eq!(requests.len(), 4);
-        let first_request_body = serde_json::from_slice::<serde_json::Value>(&requests[0])?;
-        let second_request_body = serde_json::from_slice::<serde_json::Value>(&requests[1])?;
-        let failed_ephemeral_request_body =
-            serde_json::from_slice::<serde_json::Value>(&requests[2])?;
-        let retried_ephemeral_request_body =
-            serde_json::from_slice::<serde_json::Value>(&requests[3])?;
-        let mut reviewer_turn_ids = std::collections::BTreeSet::new();
-        for (body, expected_root) in [
-            (&first_request_body, Some("causal-root-turn")),
-            (&second_request_body, Some("causal-root-turn")),
-            (&failed_ephemeral_request_body, Some("causal-root-turn")),
-            (&retried_ephemeral_request_body, Some("causal-root-turn")),
-        ] {
-            assert_parent_turn(body, Some(turn.sub_id.as_str()))?;
-            assert_root_turn(body, expected_root)?;
-            assert_ne!(body["client_metadata"]["turn_id"], turn.sub_id);
-            reviewer_turn_ids.insert(
-                body["client_metadata"]["turn_id"].as_str().expect("reviewer turn id")
-            );
-        }
-        assert_eq!(reviewer_turn_ids.len(), 4);
-        assert_eq!(
-            second_request_body["prompt_cache_key"],
-            failed_ephemeral_request_body["prompt_cache_key"],
-            "forked guardian review should reuse the trunk guardian prompt cache key"
-        );
-        assert_eq!(
-            failed_ephemeral_request_body["prompt_cache_key"],
-            retried_ephemeral_request_body["prompt_cache_key"],
-            "retried ephemeral review should preserve the guardian prompt cache key"
-        );
-        let third_request_body_text = retried_ephemeral_request_body.to_string();
-        assert!(
-            third_request_body_text.contains("first guardian rationale"),
-            "forked guardian review should include the last committed trunk assessment"
-        );
-        let third_user_message = last_user_message_text_from_body(&retried_ephemeral_request_body);
-        assert!(third_user_message.contains(">>> TRANSCRIPT DELTA START\n"));
-        assert!(
-            third_user_message.contains("[5] user: Please inspect pending changes before pushing.")
-        );
-        assert!(third_user_message.contains("[7] user: Now inspect whether pushing is safe."));
-        assert!(!third_user_message.contains("[1] user: Please check the repo visibility"));
-        assert!(
-            !third_request_body_text.contains("second guardian rationale"),
-            "forked guardian review should not include the still in-flight trunk assessment"
-        );
-        assert!(
-            tokio::time::timeout(Duration::from_millis(100), &mut second_review)
-                .await
-                .is_err(),
-            "the trunk guardian review should still be blocked on its gated response"
-        );
+                gate_tx
+                    .send(())
+                    .expect("second guardian review gate should still be open");
+                // The later user input requires a fresh review of the same pending action.
+                assert_eq!(second_review.await?, ReviewDecision::Approved);
+                let requests = server.requests().await;
+                assert_eq!(requests.len(), 5);
+                let refreshed_request_body =
+                    serde_json::from_slice::<serde_json::Value>(&requests[4])?;
+                let refreshed_user_message =
+                    last_user_message_text_from_body(&refreshed_request_body);
+                assert!(refreshed_user_message.contains("Now inspect whether pushing is safe."));
+                assert!(refreshed_user_message.contains(&second_action));
+                server.shutdown().await;
 
-        gate_tx
-            .send(())
-            .expect("second guardian review gate should still be open");
-        // The later user input requires a fresh review of the same pending action.
-        assert_eq!(second_review.await?, ReviewDecision::Approved);
-        let requests = server.requests().await;
-        assert_eq!(requests.len(), 5);
-        let refreshed_request_body = serde_json::from_slice::<serde_json::Value>(&requests[4])?;
-        let refreshed_user_message = last_user_message_text_from_body(&refreshed_request_body);
-        assert!(refreshed_user_message.contains("Now inspect whether pushing is safe."));
-        assert!(refreshed_user_message.contains(&second_action));
-        let feedback = codex_feedback::guardian_review_failures(session.state_db().as_deref(), &[session.thread_id()]).await
-            .attachment
-            .expect("failed ephemeral review survives cleanup and subsequent allowed reviews");
-        let record: serde_json::Value = serde_json::from_slice(&feedback.buffer)?;
-        assert_eq!(
-            serde_json::json!({
-                "reviewed_thread_id": record["reviewed_thread_id"],
-                "reviewed_turn_id": record["reviewed_turn_id"],
-                "target_item_id": record["target_item_id"],
-                "reviewer_thread_id": record["reviewer_thread_id"],
-                "status": record["status"],
-                "decision": record["decision"],
-                "command": serde_json::from_str::<serde_json::Value>(
-                    record["action"].as_str().expect("reviewed action")
-                )?["command"],
-            }),
-            serde_json::json!({
-                "reviewed_thread_id": session.thread_id(),
-                "reviewed_turn_id": turn.sub_id,
-                "target_item_id": "shell-guardian-3",
-                "reviewer_thread_id": failed_ephemeral_request_body["client_metadata"]["thread_id"],
-                "status": "invalid_decision",
-                "decision": "not valid guardian json",
-                "command": ["git", "push"],
-            })
-        );
-        server.shutdown().await;
-
-        Ok(())
-                }))
+                Ok(())
+            }))
         })?;
 
     match handle.join() {

@@ -1545,6 +1545,15 @@
           },
           "type": "object"
         },
+        "feedback": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/FeedbackConfigToml"
+            }
+          ],
+          "default": null,
+          "description": "Compatibility-only settings retained so a profile's `feedback` table still loads. They have no effect."
+        },
         "include_apps_instructions": {
           "type": "boolean"
         },
@@ -2005,9 +2014,10 @@
     },
     "FeedbackConfigToml": {
       "additionalProperties": false,
+      "description": "Compatibility-only `[feedback]` table: it loads and has no effect.",
       "properties": {
         "enabled": {
-          "description": "When `false`, failed Guardian reviews are not retained for diagnostics reports, and the warning about unsaved diagnostic logs does not suggest `/feedback`. Saving a diagnostics ZIP with `/feedback` stays available.",
+          "description": "No-op setting retained for compatibility.",
           "type": "boolean"
         }
       },
@@ -8844,7 +8854,8 @@
           "$ref": "#/definitions/FeedbackConfigToml"
         }
       ],
-      "description": "Settings for the local diagnostics report that `/feedback` saves. `enabled` defaults to `true`."
+      "default": null,
+      "description": "Compatibility-only settings retained so `[feedback]` config still loads. They have no effect."
     },
     "file_opener": {
       "allOf": [

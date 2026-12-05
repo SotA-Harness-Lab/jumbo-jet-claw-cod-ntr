@@ -17,7 +17,6 @@ use core_test_support::responses;
 use core_test_support::skip_if_no_network;
 use tempfile::tempdir;
 use wiremock::MockServer;
-use wiremock::matchers::body_string_contains;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires tmux and a locally built codex binary; run with --ignored for manual resize smoke"]
@@ -626,7 +625,7 @@ fn write_auth(codex_home: &Path) -> Result<()> {
 async fn mount_resize_response(server: &MockServer) -> responses::ResponseMock {
     let _title = responses::mount_sse_once_match(
         server,
-        body_string_contains(r#"\"thread_source\":\"system\""#),
+        responses::structured_output_request,
         responses::sse(vec![
             responses::ev_assistant_message(
                 "resize-title",
@@ -638,7 +637,7 @@ async fn mount_resize_response(server: &MockServer) -> responses::ResponseMock {
     .await;
     responses::mount_sse_once_match(
         server,
-        body_string_contains(r#"\"thread_source\":\"user\""#),
+        responses::conversation_turn_request,
         resize_reflow_sse(),
     )
     .await

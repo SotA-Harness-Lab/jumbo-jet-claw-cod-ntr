@@ -175,7 +175,7 @@ impl TurnTimingState {
         self.state.lock().await.review_execution = Some(execution);
     }
 
-    pub(crate) async fn mark_turn_started(&self, started_at: Instant) -> i64 {
+    pub(crate) async fn mark_turn_started(&self, started_at: Instant) {
         let started_at_unix_ms = now_unix_timestamp_ms();
         let mut state = self.state.lock().await;
         if let Some(execution) = &state.review_execution {
@@ -188,7 +188,6 @@ impl TurnTimingState {
         state.first_token_at = None;
         state.first_message_at = None;
         self.profile_state().start(started_at);
-        started_at_unix_ms
     }
 
     pub(crate) async fn started_at_unix_secs(&self) -> Option<i64> {

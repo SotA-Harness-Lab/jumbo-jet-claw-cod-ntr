@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: structured turns take their kind for time and size limits
+
 //! Structured-output schema and normalization for generated TUI thread titles.
 //!
 //! Automatic titles use the first message until generation completes and as a fallback;
@@ -228,6 +233,7 @@ impl App {
         tokio::spawn(async move {
             let result = run_temporary_structured_turn(
                 request_handle,
+                TemporaryThreadKind::Title,
                 TemporaryThreadKind::Title.turn_params(
                     temporary_thread_id.to_string(),
                     prompt,

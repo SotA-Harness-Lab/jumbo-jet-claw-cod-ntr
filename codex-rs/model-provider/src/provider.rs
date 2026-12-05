@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no internal-metadata opt-in
+
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
@@ -125,17 +130,6 @@ pub const DEFAULT_MEMORY_CONSOLIDATION_PREFERRED_MODEL: &str = "gpt-6.1-terra";
 pub trait ModelProvider: fmt::Debug + Send + Sync {
     /// Returns the configured provider metadata.
     fn info(&self) -> &ModelProviderInfo;
-
-    /// Returns whether the resolved Responses provider may receive internal tool metadata.
-    fn include_internal_metadata(&self, provider: &Provider) -> bool {
-        self.info().include_internal_metadata
-            || url::Url::parse(&provider.base_url).ok().is_some_and(|url| {
-                url.scheme() == "https"
-                    && url.host_str().is_some_and(|host| {
-                        host == "api.openai.com" || codex_http_client::is_allowed_chatgpt_host(host)
-                    })
-            })
-    }
 
     /// Returns the provider-owned capability upper bounds.
     fn capabilities(&self) -> ProviderCapabilities {

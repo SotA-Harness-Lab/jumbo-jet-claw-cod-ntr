@@ -224,7 +224,6 @@ async fn installed_extension_warms_connections_without_blocking_thread_start() -
     ];
     connections[0].accept_delay = Some(Duration::from_secs(1));
     let server = responses::start_websocket_server_with_headers(connections).await;
-    let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("test-api-key"));
     let mut config = test.config.clone();
     config.model_provider = ModelProviderInfo::create_openai_provider(Some(format!(
         "http://{}/v1",
@@ -232,11 +231,7 @@ async fn installed_extension_warms_connections_without_blocking_thread_start() -
     )));
     config.features.enable(Feature::GuardianV2)?;
     let mut builder = ExtensionRegistryBuilder::new();
-    super::install(
-        &mut builder,
-        auth_manager,
-        Arc::downgrade(&test.thread_manager),
-    );
+    super::install(&mut builder, Arc::downgrade(&test.thread_manager));
     let registry = builder.build();
     let session_store = ExtensionData::new("session-1");
     let thread_store = test.codex.thread_extension_data();
@@ -314,11 +309,7 @@ async fn installed_extension_keeps_parent_program_out_of_websocket_and_http_revi
     ));
     config.features.enable(Feature::GuardianV2)?;
     let mut builder = ExtensionRegistryBuilder::new();
-    super::install(
-        &mut builder,
-        auth_manager.clone(),
-        Arc::downgrade(&test.thread_manager),
-    );
+    super::install(&mut builder, Arc::downgrade(&test.thread_manager));
     let registry = builder.build();
     let session_store = ExtensionData::new("session-1");
     let thread_store = test.codex.thread_extension_data();
@@ -1096,7 +1087,6 @@ async fn sample_configured_conversation_history_with_delivery(
         "http://{}/v1",
         server.uri().trim_start_matches("ws://")
     )));
-    let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("test-api-key"));
     // Capture policy independently of the newer live thread configuration.
     let mut config = test.config.clone();
     config.guardian_policy_config = guardian_policy;
@@ -1105,11 +1095,7 @@ async fn sample_configured_conversation_history_with_delivery(
     config.model_provider = provider_info;
     config.features.enable(Feature::GuardianV2)?;
     let mut builder = ExtensionRegistryBuilder::new();
-    super::install(
-        &mut builder,
-        auth_manager,
-        Arc::downgrade(&test.thread_manager),
-    );
+    super::install(&mut builder, Arc::downgrade(&test.thread_manager));
     let registry = builder.build();
     let session_store = ExtensionData::new("session-1");
     let thread_store = test.codex.thread_extension_data();
@@ -2294,8 +2280,6 @@ async fn contributor_samples_tool_calls_with_the_existing_luna_pool() -> Result<
             "turn_id": classifier_turn_id,
             "parent_turn_id": "turn-1",
             "root_turn_id": "root-turn",
-            "thread_source": "guardian_classifier",
-            "turn_trigger": "guardian_classifier",
         })
     );
     assert_eq!(request["client_metadata"]["x-openai-subagent"], "guardian");
@@ -2582,15 +2566,10 @@ async fn contributor_skips_required_models_in_standard_scope() -> Result<()> {
         "http://{}/v1",
         server.uri().trim_start_matches("ws://")
     )));
-    let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("test-api-key"));
     let mut config = test.config.clone();
     config.model_provider = provider_info;
     let mut builder = ExtensionRegistryBuilder::new();
-    super::install(
-        &mut builder,
-        auth_manager,
-        Arc::downgrade(&test.thread_manager),
-    );
+    super::install(&mut builder, Arc::downgrade(&test.thread_manager));
     let registry = builder.build();
     let session_store = ExtensionData::new("session-1");
     let thread_store = test.codex.thread_extension_data();
@@ -3473,7 +3452,6 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
         "http://{}/v1",
         server.uri().trim_start_matches("ws://")
     )));
-    let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("test-api-key"));
     let mut config = test.config.clone();
     config.model_provider = provider_info;
     config.features.enable(Feature::GuardianV2)?;
@@ -3483,11 +3461,7 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
         .get_model_info(MODEL, &config.to_models_manager_config())
         .await;
     let mut builder = ExtensionRegistryBuilder::new();
-    super::install(
-        &mut builder,
-        auth_manager,
-        Arc::downgrade(&test.thread_manager),
-    );
+    super::install(&mut builder, Arc::downgrade(&test.thread_manager));
     let registry = builder.build();
     let session_store = ExtensionData::new("session-1");
     let thread_store = test.codex.thread_extension_data();
@@ -4041,6 +4015,3 @@ async fn cached_score_publication_rejects_delayed_results_without_changing_cover
     assert!(!progress.inspect(Some("active-overflow")).oversized);
     Ok(())
 }
-
-#[path = "decisions_lifecycle_tests.rs"]
-mod decisions_lifecycle_tests;

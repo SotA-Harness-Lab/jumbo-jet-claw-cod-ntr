@@ -223,10 +223,6 @@ show_tooltips = true
 # max_concurrent_threads_per_session = 4
 # default_subagent_model = "<MODEL>"
 
-# Failed Guardian reviews kept for the diagnostics that /feedback saves.
-# [feedback]
-# enabled = false
-
 # OpenTelemetry export.
 # [otel]
 # environment = "<ENVIRONMENT_NAME>"

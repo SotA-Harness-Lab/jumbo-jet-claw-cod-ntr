@@ -79,7 +79,6 @@ async fn request_histogram_counts_admitted_steps_without_counting_retry_preparat
                 codex_protocol::config_types::ReasoningSummary::None,
                 /*service_tier*/ None,
                 &metadata,
-                /*include_internal*/ true,
             )
             .unwrap();
         sum += estimate_request_tokens(&request);

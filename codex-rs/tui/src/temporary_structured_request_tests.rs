@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: responses are bounded by the kind of request
+
+use super::ISSUE_REPORT_RESPONSE_MAX_BYTES;
 use super::STRUCTURED_RESPONSE_MAX_BYTES;
 use super::TemporaryStructuredThreadOptions;
 use super::TemporaryThreadKind;
@@ -266,7 +272,7 @@ async fn returns_latest_matching_assistant_message() {
         .send(turn_completed_notification("turn-1", TurnStatus::Completed))
         .expect("send matching completion");
 
-    let response = collect_structured_response(receiver, "turn-1")
+    let response = collect_structured_response(receiver, "turn-1", TemporaryThreadKind::Recap)
         .await
         .expect("collect structured response");
 
@@ -280,7 +286,7 @@ async fn rejects_failed_turn() {
         .send(turn_completed_notification("turn-1", TurnStatus::Failed))
         .expect("send failed completion");
 
-    let error = collect_structured_response(receiver, "turn-1")
+    let error = collect_structured_response(receiver, "turn-1", TemporaryThreadKind::Recap)
         .await
         .expect_err("failed turn should not produce a response");
 
@@ -297,7 +303,7 @@ async fn rejects_completion_without_assistant_message() {
         .send(turn_completed_notification("turn-1", TurnStatus::Completed))
         .expect("send completion");
 
-    let error = collect_structured_response(receiver, "turn-1")
+    let error = collect_structured_response(receiver, "turn-1", TemporaryThreadKind::Recap)
         .await
         .expect_err("completion without assistant message should fail");
 
@@ -312,7 +318,7 @@ async fn rejects_closed_notification_channel() {
     let (sender, receiver) = unbounded_channel();
     drop(sender);
 
-    let error = collect_structured_response(receiver, "turn-1")
+    let error = collect_structured_response(receiver, "turn-1", TemporaryThreadKind::Recap)
         .await
         .expect_err("closed notification channel should fail");
 
@@ -324,21 +330,50 @@ async fn rejects_closed_notification_channel() {
 
 #[tokio::test]
 async fn rejects_oversized_assistant_message() {
+    for (kind, limit, expected) in [
+        (
+            TemporaryThreadKind::Recap,
+            STRUCTURED_RESPONSE_MAX_BYTES,
+            "temporary structured response exceeds 8192 bytes",
+        ),
+        (
+            TemporaryThreadKind::IssueReport,
+            ISSUE_REPORT_RESPONSE_MAX_BYTES,
+            "temporary structured response exceeds 65536 bytes",
+        ),
+    ] {
+        let (sender, receiver) = unbounded_channel();
+        let oversized = "x".repeat(limit + 1);
+        sender
+            .send(agent_message_notification("turn-1", &oversized))
+            .expect("send oversized assistant message");
+        sender
+            .send(turn_completed_notification("turn-1", TurnStatus::Completed))
+            .expect("send matching completion");
+
+        let error = collect_structured_response(receiver, "turn-1", kind)
+            .await
+            .expect_err("oversized assistant message should be rejected");
+
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
+#[tokio::test]
+async fn issue_reports_accept_responses_larger_than_the_other_kinds() {
     let (sender, receiver) = unbounded_channel();
-    let oversized = "x".repeat(STRUCTURED_RESPONSE_MAX_BYTES + 1);
+    let draft = "x".repeat(STRUCTURED_RESPONSE_MAX_BYTES + 1);
     sender
-        .send(agent_message_notification("turn-1", &oversized))
-        .expect("send oversized assistant message");
+        .send(agent_message_notification("turn-1", &draft))
+        .expect("send long assistant message");
     sender
         .send(turn_completed_notification("turn-1", TurnStatus::Completed))
         .expect("send matching completion");
 
-    let error = collect_structured_response(receiver, "turn-1")
-        .await
-        .expect_err("oversized assistant message should be rejected");
+    let response =
+        collect_structured_response(receiver, "turn-1", TemporaryThreadKind::IssueReport)
+            .await
+            .expect("collect long issue report draft");
 
-    assert_eq!(
-        error.to_string(),
-        "temporary structured response exceeds 8192 bytes"
-    );
+    assert_eq!(response, draft);
 }

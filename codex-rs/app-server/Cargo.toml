@@ -110,7 +110,6 @@ clap = { workspace = true, features = ["derive"] }
 futures = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-sha2 = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
@@ -136,8 +135,8 @@ tikv-jemallocator = { workspace = true }
 libc = { workspace = true }
 
 [dev-dependencies]
+sha2 = { workspace = true }
 codex-message-board = { workspace = true }
-zip = { workspace = true }
 codex-uds = { workspace = true }
 app_test_support = { workspace = true }
 axum = { workspace = true, default-features = false, features = [

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; a refusal can be reported as an issue
 
 use super::helpers::drain_insert_history_transcript;
 use super::*;
@@ -239,6 +239,21 @@ async fn daybreak_refusal_offers_enable_for_the_next_turn() {
         "daybreak_recourse_picker",
         render_bottom_popup(&chat, /*width*/ 80)
     );
+    chat.handle_key_event(KeyCode::Char('5').into());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::OpenFeedbackNote {
+                category: crate::app_event::FeedbackCategory::SafetyCheck
+            }
+        ))
+    );
+    chat.open_feedback_note(crate::app_event::FeedbackCategory::SafetyCheck);
+    assert!(
+        render_bottom_popup(&chat, /*width*/ 80).contains("Describe the problem (safety check)")
+    );
+    chat.handle_key_event(KeyCode::Esc.into());
+    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("1. Overview"));
     chat.handle_key_event(KeyCode::Char('4').into());
     assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
         event, AppEvent::PersistDaybreakSelection { thread_id: id, enabled: true } if id == thread_id
@@ -767,7 +782,6 @@ async fn configured_pet_load_is_deferred_until_after_construction() {
         has_chatgpt_account: false,
         has_codex_backend_auth: false,
         model_catalog: test_model_catalog(&cfg),
-        feedback: codex_feedback::CodexFeedback::new(),
         is_first_run: true,
         status_account_display: None,
         initial_plan_type: None,

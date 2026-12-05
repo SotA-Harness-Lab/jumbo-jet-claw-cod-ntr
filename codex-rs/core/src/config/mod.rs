@@ -1270,11 +1270,6 @@ pub struct Config {
     /// or placeholder replacement will occur for fast keypress bursts.
     pub disable_paste_burst: bool,
 
-    /// When `false`, failed Guardian reviews are not retained for diagnostics reports, and the
-    /// warning about unsaved diagnostic logs does not suggest `/feedback`. Saving a diagnostics
-    /// ZIP with `/feedback` stays available. Defaults to `true`.
-    pub feedback_enabled: bool,
-
     /// Configured discoverable tools for tool suggestions.
     pub tool_suggest: ToolSuggestConfig,
 
@@ -3605,7 +3600,6 @@ impl Config {
             model_providers: _,
             check_for_update_on_startup: _,
             allow_login_shell: _,
-            feedback: _,
             otel: _,
             approval_policy: mut constrained_approval_policy,
             approvals_reviewer: mut constrained_approvals_reviewer,
@@ -5157,11 +5151,6 @@ impl Config {
                 .and_then(|tui| tui.disable_paste_burst)
                 .or(cfg.disable_paste_burst)
                 .unwrap_or(false),
-            feedback_enabled: cfg
-                .feedback
-                .as_ref()
-                .and_then(|feedback| feedback.enabled)
-                .unwrap_or(true),
             tool_suggest,
             tui_notifications: cfg
                 .tui

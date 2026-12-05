@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: without the Decisions comparison
+
 //! Contributor integration tests use the normal catalog-backed lifecycle setup.
 
 use super::*;
@@ -35,11 +40,7 @@ async fn catalog_budget_fixture(base_url: String, window: i64) -> Result<Guardia
         })
         .build_with_auto_env(&server).await?;
     let mut builder = ExtensionRegistryBuilder::new();
-    super::super::install(
-        &mut builder,
-        test.thread_manager.auth_manager(),
-        Arc::downgrade(&test.thread_manager),
-    );
+    super::super::install(&mut builder, Arc::downgrade(&test.thread_manager));
     let registry = builder.build();
     let session_store = ExtensionData::new("session-1");
     test.codex

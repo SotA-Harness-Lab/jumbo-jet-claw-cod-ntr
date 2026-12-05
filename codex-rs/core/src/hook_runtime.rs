@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks;
+// Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks; MCP hook servers get only routing
+// metadata and ids;
 // follow more of Claude Code's behaviour; read Claude Code's hooks again when its settings change
 
 mod executor;
@@ -684,16 +685,13 @@ fn build_request_metadata(
     let settings = step_context
         .map(|step_context| step_context.settings.as_ref())
         .unwrap_or(turn_context.initial_settings.as_ref());
-    turn_context
+    let turn_metadata = turn_context
         .turn_metadata_state
-        .current_meta_value_for_mcp_request(ExecutionMetadata::from_settings(settings))
-        .map(|turn_metadata| {
-            Map::from_iter([(
-                crate::X_CODEX_TURN_METADATA_HEADER.to_string(),
-                turn_metadata,
-            )])
-        })
-        .unwrap_or_default()
+        .current_meta_value_for_mcp_hook(ExecutionMetadata::from_settings(settings));
+    Map::from_iter([(
+        crate::X_CODEX_TURN_METADATA_HEADER.to_string(),
+        turn_metadata,
+    )])
 }
 
 #[instrument(level = "trace", skip_all)]

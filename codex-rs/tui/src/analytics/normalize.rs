@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: label the issue report's hidden thread
+
 //! Converts backend reports into display data while preserving missing values and full denominators.
 
 use super::models::AccountAnalyticsGrouping as Grouping;
@@ -320,6 +325,7 @@ pub(super) fn label(key: &str) -> &str {
         "guardian_review" => "Auto review",
         "guardian_classifier" => "Auto review classifier",
         "thread_title" => "Thread title",
+        "issue_report" => "Issue report",
         "system" => "System",
         "automated_review" => "Auto review",
         "agent_identity" => "Workspace agents",

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: send no descriptive turn metadata
+
 //! Executes one prepared classifier request with the existing retry and streaming rules.
 //! Retained requests publish the same early result but keep ownership through completion.
 //! Sampling outcomes describe score delivery, independently of retained response draining.
@@ -277,8 +282,6 @@ impl SamplingExecution {
                 "guardian_classifier_source_thread_id": self.config.thread_id,
                 "turn_id": self.turn_id,
                 "parent_turn_id": self.parent_turn_id,
-                "thread_source": "guardian_classifier",
-                "turn_trigger": "guardian_classifier",
             });
             let mut client_metadata = HashMap::from([
                 ("session_id".to_owned(), self.config.session_id.clone()),

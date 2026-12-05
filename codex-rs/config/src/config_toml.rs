@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: added the reviewer model setting
+// Modified by Tianyu (Sky) Lu in 2026: added the reviewer model setting; the feedback table is ignored
 
 //! Schema-heavy configuration TOML types used by Codex.
 
@@ -563,8 +563,9 @@ pub struct ConfigToml {
     #[serde(default)]
     pub analytics: Option<AnalyticsConfigToml>,
 
-    /// Settings for the local diagnostics report that `/feedback` saves.
-    /// `enabled` defaults to `true`.
+    /// Compatibility-only settings retained so `[feedback]` config still
+    /// loads. They have no effect.
+    #[serde(default)]
     pub feedback: Option<FeedbackConfigToml>,
 
     /// Settings for app-specific controls.

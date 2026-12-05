@@ -1,25 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no internal-metadata opt-in
+
 use super::*;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_absolute_path::AbsolutePathBufGuard;
 use pretty_assertions::assert_eq;
 use std::num::NonZeroU64;
 use tempfile::tempdir;
-
-#[test]
-fn runtime_internal_metadata_opt_in_is_not_serialized_or_configurable() {
-    let trusted = ModelProviderInfo {
-        include_internal_metadata: true,
-        ..Default::default()
-    };
-    assert_eq!(
-        toml::to_string(&trusted).unwrap(),
-        toml::to_string(&ModelProviderInfo::default()).unwrap(),
-    );
-    assert_eq!(
-        toml::from_str::<ModelProviderInfo>("include_internal_metadata = true").unwrap(),
-        ModelProviderInfo::default(),
-    );
-}
 
 #[test]
 fn test_api_provider_applies_current_managed_residency() {
@@ -100,7 +89,6 @@ base_url = "http://localhost:11434/v1"
         project_id: None,
         location: None,
         credential_file: None,
-        include_internal_metadata: false,
     };
 
     let provider: ModelProviderInfo = toml::from_str(azure_provider_toml).unwrap();
@@ -142,7 +130,6 @@ query_params = { api-version = "2025-04-01-preview" }
         project_id: None,
         location: None,
         credential_file: None,
-        include_internal_metadata: false,
     };
 
     let provider: ModelProviderInfo = toml::from_str(azure_provider_toml).unwrap();
@@ -188,7 +175,6 @@ supports_standalone_web_search = true
         project_id: None,
         location: None,
         credential_file: None,
-        include_internal_metadata: false,
     };
 
     let provider: ModelProviderInfo = toml::from_str(azure_provider_toml).unwrap();
@@ -383,7 +369,6 @@ fn test_create_amazon_bedrock_provider() {
             project_id: None,
             location: None,
             credential_file: None,
-            include_internal_metadata: false,
         }
     );
 }

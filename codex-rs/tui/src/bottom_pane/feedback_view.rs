@@ -1,14 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; /feedback writes an issue report
 
-use codex_feedback::CODEX_APP_DIRECTORY_CACHE_ATTACHMENT_FILENAME;
-use codex_feedback::CODEX_APPS_TOOLS_CACHE_ATTACHMENT_FILENAME;
-use codex_feedback::DOCTOR_REPORT_ATTACHMENT_FILENAME;
-use codex_feedback::FEEDBACK_DIAGNOSTICS_ATTACHMENT_FILENAME;
-use codex_feedback::FeedbackDiagnostics;
-use codex_feedback::WINDOWS_SANDBOX_LOG_ATTACHMENT_FILENAME;
+//! The pickers of `/feedback`: the report's category, then whether to attach the conversation.
+
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
@@ -20,29 +16,12 @@ use crate::app_event_sender::AppEventSender;
 
 use super::popup_consts::standard_popup_hint_line;
 
-pub(crate) fn should_show_feedback_connectivity_details(
-    category: FeedbackCategory,
-    diagnostics: &FeedbackDiagnostics,
-) -> bool {
-    category != FeedbackCategory::GoodResult && !diagnostics.is_empty()
-}
-
-pub(crate) fn feedback_classification(category: FeedbackCategory) -> &'static str {
-    match category {
-        FeedbackCategory::BadResult => "bad_result",
-        FeedbackCategory::GoodResult => "good_result",
-        FeedbackCategory::Bug => "bug",
-        FeedbackCategory::SafetyCheck => "safety_check",
-        FeedbackCategory::Other => "other",
-    }
-}
-
-// Build the selection popup params for feedback categories.
+/// Build the selection popup params for feedback categories.
 pub(crate) fn feedback_selection_params(
     app_event_tx: AppEventSender,
 ) -> super::SelectionViewParams {
     super::SelectionViewParams {
-        title: Some("How was this?".to_string()),
+        title: Some(tr!("What do you want to report?").to_string()),
         items: vec![
             make_feedback_item(
                 app_event_tx.clone(),
@@ -58,20 +37,20 @@ pub(crate) fn feedback_selection_params(
             ),
             make_feedback_item(
                 app_event_tx.clone(),
-                tr!("good result"),
-                tr!("Helpful, correct, high‑quality, or delightful result worth celebrating"),
-                FeedbackCategory::GoodResult,
-            ),
-            make_feedback_item(
-                app_event_tx.clone(),
                 tr!("safety check"),
                 tr!("Benign usage blocked due to safety checks or refusals"),
                 FeedbackCategory::SafetyCheck,
             ),
             make_feedback_item(
+                app_event_tx.clone(),
+                tr!("feature request"),
+                tr!("Something jjcn should be able to do"),
+                FeedbackCategory::FeatureRequest,
+            ),
+            make_feedback_item(
                 app_event_tx,
                 tr!("other"),
-                tr!("Slowness, feature suggestion, UX feedback, or anything else"),
+                tr!("A question, slowness, or anything else"),
                 FeedbackCategory::Other,
             ),
         ],
@@ -86,7 +65,7 @@ fn make_feedback_item(
     category: FeedbackCategory,
 ) -> super::SelectionItem {
     let action: super::SelectionAction = Box::new(move |_sender: &AppEventSender| {
-        app_event_tx.send(AppEvent::OpenFeedbackConsent { category });
+        app_event_tx.send(AppEvent::OpenFeedbackNote { category });
     });
     super::SelectionItem {
         name: name.to_string(),
@@ -97,127 +76,49 @@ fn make_feedback_item(
     }
 }
 
-/// Choose optional attachments before saving the report.
-pub(crate) fn feedback_consent_params(
+/// Ask whether the conversation goes into the report; "No" is preselected.
+pub(crate) fn feedback_conversation_params(
     app_event_tx: AppEventSender,
     category: FeedbackCategory,
-    rollout_path: Option<std::path::PathBuf>,
-    auto_review_rollout_filename: Option<String>,
-    include_windows_sandbox_log: bool,
-    feedback_diagnostics: &FeedbackDiagnostics,
+    note: String,
 ) -> super::SelectionViewParams {
-    let yes_action: super::SelectionAction = Box::new({
+    let submit = |include_conversation: bool| -> super::SelectionAction {
         let tx = app_event_tx.clone();
-        move |sender: &AppEventSender| {
-            let _ = sender;
-            tx.send(AppEvent::OpenFeedbackNote {
+        let note = note.clone();
+        Box::new(move |_sender: &AppEventSender| {
+            tx.send(AppEvent::SubmitFeedback {
                 category,
-                include_logs: true,
+                note: note.clone(),
+                include_conversation,
             });
-        }
-    });
+        })
+    };
 
-    let no_action: super::SelectionAction = Box::new({
-        let tx = app_event_tx;
-        move |sender: &AppEventSender| {
-            let _ = sender;
-            tx.send(AppEvent::OpenFeedbackNote {
-                category,
-                include_logs: false,
-            });
-        }
-    });
-
-    let disclosure = tr!("Files may contain prompts, commands, and tool output:");
-    let mut header_lines: Vec<Box<dyn crate::render::renderable::Renderable>> = vec![
-        Line::from(tr!("Include logs and session history?").bold()).into(),
+    let header_lines: Vec<Box<dyn crate::render::renderable::Renderable>> = vec![
+        Line::from(tr!("Attach the conversation to the report?").bold()).into(),
         Line::from("").into(),
-        Paragraph::new(disclosure)
-            .dim()
-            .wrap(Wrap { trim: false })
-            .into(),
-        Line::from(vec!["  • ".into(), "codex-logs.log".into()]).into(),
-        Line::from(vec![
-            "  • ".into(),
-            tr!("client-logs.txt (if available)").into(),
-        ])
-        .into(),
-        Line::from(vec![
-            "  • ".into(),
-            DOCTOR_REPORT_ATTACHMENT_FILENAME.into(),
-        ])
-        .into(),
-        Line::from(vec![
-            "  • ".into(),
-            tr!(
-                "{filename} (if available)",
-                filename = CODEX_APPS_TOOLS_CACHE_ATTACHMENT_FILENAME
-            )
-            .into(),
-        ])
-        .into(),
-        Line::from(vec![
-            "  • ".into(),
-            tr!(
-                "{filename} (if available)",
-                filename = CODEX_APP_DIRECTORY_CACHE_ATTACHMENT_FILENAME
-            )
-            .into(),
-        ])
+        Paragraph::new(tr!(
+            "The model drafts the issue from your note, the recent conversation, and the program's recent warnings and errors. Yes also copies the whole conversation into the report."
+        ))
+        .dim()
+        .wrap(Wrap { trim: false })
         .into(),
     ];
-    if include_windows_sandbox_log {
-        header_lines.push(
-            Line::from(vec![
-                "  • ".into(),
-                WINDOWS_SANDBOX_LOG_ATTACHMENT_FILENAME.into(),
-            ])
-            .into(),
-        );
-    }
-    if let Some(path) = rollout_path.as_deref()
-        && let Some(name) = path.file_name().map(|s| s.to_string_lossy().to_string())
-    {
-        header_lines.push(Line::from(vec!["  • ".into(), name.into()]).into());
-    }
-    if let Some(filename) = auto_review_rollout_filename {
-        header_lines.push(Line::from(vec!["  • ".into(), filename.into()]).into());
-    }
-    if !feedback_diagnostics.is_empty() {
-        header_lines.push(
-            Line::from(vec![
-                "  • ".into(),
-                FEEDBACK_DIAGNOSTICS_ATTACHMENT_FILENAME.into(),
-            ])
-            .into(),
-        );
-    }
-    if should_show_feedback_connectivity_details(category, feedback_diagnostics) {
-        header_lines.push(Line::from("").into());
-        header_lines.push(Line::from(tr!("Connectivity diagnostics").bold()).into());
-        for diagnostic in feedback_diagnostics.diagnostics() {
-            header_lines
-                .push(Line::from(vec!["  - ".into(), diagnostic.headline.clone().into()]).into());
-            for detail in &diagnostic.details {
-                header_lines.push(Line::from(vec!["    - ".dim(), detail.clone().into()]).into());
-            }
-        }
-    }
 
     super::SelectionViewParams {
         footer_hint: Some(standard_popup_hint_line()),
         items: vec![
             super::SelectionItem {
-                name: "Yes".to_string(),
-                description: Some("Include session logs and diagnostics in the report".to_string()),
-                actions: vec![yes_action],
+                name: tr!("Yes").to_string(),
+                description: Some(tr!("Include the whole conversation").to_string()),
+                actions: vec![submit(true)],
                 dismiss_on_select: true,
                 ..Default::default()
             },
             super::SelectionItem {
-                name: "No".to_string(),
-                description: Some("Keep only your note and report metadata".to_string()),
-                actions: vec![no_action],
+                name: tr!("No").to_string(),
+                description: Some(tr!("Only the draft and its sources").to_string()),
+                actions: vec![submit(false)],
                 dismiss_on_select: true,
                 ..Default::default()
             },
@@ -225,6 +126,7 @@ pub(crate) fn feedback_consent_params(
         header: Box::new(crate::render::renderable::ColumnRenderable::with(
             header_lines,
         )),
+        initial_selected_idx: Some(1),
         ..super::SelectionViewParams::confirmation()
     }
 }
@@ -235,7 +137,6 @@ mod tests {
     use crate::app_event::AppEvent;
     use crate::app_event_sender::AppEventSender;
     use crate::render::renderable::Renderable;
-    use codex_feedback::FeedbackDiagnostic;
     use pretty_assertions::assert_eq;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
@@ -245,10 +146,6 @@ mod tests {
         let area = Rect::new(0, 0, width, height);
         let mut buf = Buffer::empty(area);
         renderable.render(area, &mut buf);
-        render_buffer(area, &buf)
-    }
-
-    fn render_buffer(area: Rect, buf: &Buffer) -> String {
         let mut lines: Vec<String> = (0..area.height)
             .map(|row| {
                 let mut line = String::new();
@@ -263,10 +160,6 @@ mod tests {
                 line.trim_end().to_string()
             })
             .collect();
-
-        while lines.first().is_some_and(|l| l.trim().is_empty()) {
-            lines.remove(0);
-        }
         while lines.last().is_some_and(|l| l.trim().is_empty()) {
             lines.pop();
         }
@@ -274,66 +167,76 @@ mod tests {
     }
 
     #[test]
-    fn feedback_consent_lists_doctor_report() {
+    fn feedback_conversation_choice_header() {
         let (tx_raw, _rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx_raw);
-        let params = feedback_consent_params(
-            tx,
+        let params = feedback_conversation_params(
+            AppEventSender::new(tx_raw),
             FeedbackCategory::Bug,
-            Some(std::path::PathBuf::from("rollout.jsonl")),
-            Some("auto-review-rollout.jsonl".to_string()),
-            /*include_windows_sandbox_log*/ false,
-            &FeedbackDiagnostics::default(),
+            "It hangs.".to_string(),
         );
 
         let rendered = render_renderable(params.header.as_ref(), /*width*/ 60);
 
-        insta::assert_snapshot!("feedback_consent_lists_doctor_report", rendered);
+        insta::assert_snapshot!("feedback_conversation_choice_header", rendered);
     }
 
     #[test]
-    fn feedback_consent_lists_windows_sandbox_log_when_included() {
-        let (tx_raw, _rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
+    fn feedback_conversation_choice_defaults_to_no_and_submits_the_note() {
+        for (index, include_conversation) in [(0, true), (1, false)] {
+            let (tx_raw, mut rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
+            let tx = AppEventSender::new(tx_raw);
+            let params = feedback_conversation_params(
+                tx.clone(),
+                FeedbackCategory::FeatureRequest,
+                "Allow exporting to HTML".to_string(),
+            );
+            assert_eq!(params.initial_selected_idx, Some(1));
+            assert_eq!(params.items[1].name, "No");
+
+            for action in &params.items[index].actions {
+                action(&tx);
+            }
+
+            let Ok(AppEvent::SubmitFeedback {
+                category,
+                note,
+                include_conversation: submitted,
+            }) = rx.try_recv()
+            else {
+                panic!("expected a feedback submission");
+            };
+            assert_eq!(
+                (category, note.as_str(), submitted),
+                (
+                    FeedbackCategory::FeatureRequest,
+                    "Allow exporting to HTML",
+                    include_conversation
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn categories_open_the_note_view() {
+        let (tx_raw, mut rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
-        let params = feedback_consent_params(
-            tx,
+        let params = feedback_selection_params(tx.clone());
+        let expected = [
             FeedbackCategory::Bug,
-            Some(std::path::PathBuf::from("rollout.jsonl")),
-            Some("auto-review-rollout.jsonl".to_string()),
-            /*include_windows_sandbox_log*/ true,
-            &FeedbackDiagnostics::default(),
-        );
-
-        let rendered = render_renderable(params.header.as_ref(), /*width*/ 60);
-
-        insta::assert_snapshot!(
-            "feedback_consent_lists_windows_sandbox_log_when_included",
-            rendered
-        );
-    }
-
-    #[test]
-    fn should_show_feedback_connectivity_details_only_for_non_good_result_with_diagnostics() {
-        let diagnostics = FeedbackDiagnostics::new(vec![FeedbackDiagnostic {
-            headline: "Proxy environment variables are set and may affect connectivity."
-                .to_string(),
-            details: vec!["HTTP_PROXY = http://proxy.example.com:8080".to_string()],
-        }]);
-
-        assert_eq!(
-            should_show_feedback_connectivity_details(FeedbackCategory::Bug, &diagnostics),
-            true
-        );
-        assert_eq!(
-            should_show_feedback_connectivity_details(FeedbackCategory::GoodResult, &diagnostics),
-            false
-        );
-        assert_eq!(
-            should_show_feedback_connectivity_details(
-                FeedbackCategory::BadResult,
-                &FeedbackDiagnostics::default()
-            ),
-            false
-        );
+            FeedbackCategory::BadResult,
+            FeedbackCategory::SafetyCheck,
+            FeedbackCategory::FeatureRequest,
+            FeedbackCategory::Other,
+        ];
+        assert_eq!(params.items.len(), expected.len());
+        for (item, expected) in params.items.iter().zip(expected) {
+            for action in &item.actions {
+                action(&tx);
+            }
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(AppEvent::OpenFeedbackNote { category }) if category == expected
+            ));
+        }
     }
 }

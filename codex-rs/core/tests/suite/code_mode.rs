@@ -1972,8 +1972,6 @@ fn host_owned_apps_builder(base_url: String, account_email: &str) -> TestCodexBu
     search_capable_apps_builder(base_url)
         .with_auth(auth)
         .with_config(|config| {
-            // Keep this mock provider ungranted to cover custom-provider filtering.
-            config.model_provider.include_internal_metadata = false;
             for feature in [
                 Feature::CodeMode,
                 Feature::CodeModeOnly,
@@ -2563,7 +2561,7 @@ async fn code_mode_complete_calls_preserve_large_arguments() -> Result<()> {
             ev_custom_tool_call(
                 "call-2",
                 "exec",
-                r#"await tools.test_sync_tool({ wait_for_git_enrichment: false }); text("done");"#,
+                r#"await tools.test_sync_tool({ sleep_after_ms: 0 }); text("done");"#,
             ),
             ev_completed("resp-3"),
         ]),
@@ -2595,7 +2593,7 @@ async fn code_mode_complete_calls_preserve_large_arguments() -> Result<()> {
         &request.custom_tool_call_output("call-2")["internal_chat_message_metadata_passthrough"];
     assert_eq!(
         complete["executed_tool_calls"],
-        serde_json::json!([{ "name": "test_sync_tool", "arguments": { "wait_for_git_enrichment": false } }]),
+        serde_json::json!([{ "name": "test_sync_tool", "arguments": { "sleep_after_ms": 0 } }]),
     );
     assert_eq!(complete["cell_id"], "call-2");
     assert_eq!(complete["tool_calls_complete"], true);

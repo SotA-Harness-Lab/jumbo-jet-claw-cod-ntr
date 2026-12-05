@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: requests carry no attribution
+
 //! Finalizes a pending reviewer input after tools and turn context are resolved.
 //! The thread attachment is a single in-flight request, consumed before history
 //! recording. Budget failures preserve it for a compaction retry; successful
@@ -222,7 +227,6 @@ pub(crate) async fn finalize(
         &session
             .responses_metadata(step, CodexResponsesRequestKind::Turn)
             .await,
-        /*include_internal*/ true,
     )?;
     let mut existing = super::request_budget::estimate_request_tokens(&request)
         .max(usize::try_from(session.get_total_token_usage().await).unwrap_or(usize::MAX));

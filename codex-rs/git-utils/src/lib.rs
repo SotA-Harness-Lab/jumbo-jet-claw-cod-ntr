@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no HEAD, worktree or remote observation for request metadata
+
 mod apply;
 mod baseline;
 mod branch;
@@ -7,7 +12,6 @@ mod git_process;
 mod info;
 mod operations;
 mod platform;
-mod status;
 mod trust;
 mod worktree;
 
@@ -36,7 +40,6 @@ pub use fsmonitor::FsmonitorProbeRunner;
 pub use fsmonitor::detect_fsmonitor_override;
 pub use info::CommitLogEntry;
 pub use info::GitDiffToRemote;
-pub use info::GitHeadState;
 pub use info::GitInfo;
 pub use info::canonicalize_git_remote_url;
 pub use info::collect_git_info;
@@ -46,18 +49,11 @@ pub use info::get_git_origin_url;
 pub use info::get_git_remote_urls;
 pub use info::get_git_remote_urls_assume_git_repo;
 pub use info::get_git_repo_root;
-pub use info::get_head_commit_hash;
-pub use info::get_head_state;
 pub use info::git_diff_to_remote;
 pub use info::local_git_branches;
-pub use info::observe_git_remote_urls;
 pub use info::recent_commits;
 pub use operations::git_config_override_env;
 pub use platform::create_symlink;
-pub use status::GitWorktreeStatus;
-pub use status::get_has_changes_in_repo;
-pub use status::get_worktree_status_in_repo;
-pub use status::probe_worktree_changes;
 pub use trust::resolve_root_git_project_for_trust;
 pub use trust::resolve_root_git_project_uri_for_trust;
 pub use worktree::RepositoryIdentity;

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; the feedback table is ignored
 
 //! Types used to define loaded and effective Codex configuration values.
 
@@ -259,12 +259,11 @@ pub struct AnalyticsConfigToml {
     pub enabled: Option<bool>,
 }
 
+/// Compatibility-only `[feedback]` table: it loads and has no effect.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct FeedbackConfigToml {
-    /// When `false`, failed Guardian reviews are not retained for diagnostics reports, and the
-    /// warning about unsaved diagnostic logs does not suggest `/feedback`. Saving a diagnostics
-    /// ZIP with `/feedback` stays available.
+    /// No-op setting retained for compatibility.
     pub enabled: Option<bool>,
 }
 

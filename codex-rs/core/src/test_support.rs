@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: wake an idle session when background work ends
+// Modified by Tianyu (Sky) Lu in 2026: wake an idle session when background work ends; no installation id
+// in request metadata
 
 //! Test-only helpers exposed for cross-crate integration tests.
 //!
@@ -292,7 +293,6 @@ pub enum TestCodexResponsesRequestKind {
 
 #[allow(clippy::too_many_arguments)]
 pub fn responses_metadata(
-    installation_id: &str,
     session_id: &str,
     thread_id: &str,
     turn_id: Option<&str>,
@@ -312,12 +312,7 @@ pub fn responses_metadata(
         parent_thread_id,
         subagent_header: subagent_header_value(session_source),
         subagent_kind: request_kind.and_then(|_| subagent_metadata_kind(session_source)),
-        ..CodexResponsesMetadata::new(
-            installation_id.to_string(),
-            session_id.to_string(),
-            thread_id.to_string(),
-            window_id,
-        )
+        ..CodexResponsesMetadata::new(session_id.to_string(), thread_id.to_string(), window_id)
     }
 }
 

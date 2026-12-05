@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: analytics settings are ignored and no built-in metrics exporter exists
+// Modified by Tianyu (Sky) Lu in 2026: analytics settings are ignored and no built-in metrics exporter exists; no managed feedback requirement
 
 use super::*;
 use anyhow::Result;
@@ -1956,9 +1956,6 @@ async fn read_omits_origins_for_exact_managed_values() {
                 r#"model = "user-model"
 sqlite_home = "{}"
 allow_login_shell = true
-
-[feedback]
-enabled = true
 "#,
                 toml_path(tmp.path(), "user-sqlite"),
             )
@@ -1970,9 +1967,6 @@ enabled = true
         let requirements = format!(
             r#"sqlite_home = "{}"
 allow_login_shell = false
-
-[feedback]
-enabled = false
 "#,
             toml_path(tmp.path(), "managed-sqlite"),
         );
@@ -1999,11 +1993,7 @@ enabled = false
             response.config.additional.get("allow_login_shell"),
             Some(&serde_json::json!(false))
         );
-        assert_eq!(
-            response.config.additional.get("feedback"),
-            Some(&serde_json::json!({"enabled": false}))
-        );
-        for path in ["sqlite_home", "allow_login_shell", "feedback.enabled"] {
+        for path in ["sqlite_home", "allow_login_shell"] {
             assert!(!response.origins.contains_key(path), "origin for {path}");
         }
         assert!(response.origins.contains_key("model"));

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no HEAD, worktree or remote observation for request metadata
+
 //! Collects sanitized fetch URLs from NUL-delimited Git configuration without contacting remotes.
 //! Git resolves rewritten or reset URLs within the same collection deadline.
 
@@ -30,28 +35,10 @@ pub async fn get_git_remote_urls(cwd: &Path) -> Option<BTreeMap<String, Sanitize
     get_git_remote_urls_assume_git_repo(cwd).await
 }
 
-/// Collect fetch remotes without checking whether `cwd` is in a git repo.
+/// Collect fetch remotes without checking whether `cwd` is in a git repo: unambiguous configured
+/// URLs first, then each successful native resolution.
 pub async fn get_git_remote_urls_assume_git_repo(
     cwd: &Path,
-) -> Option<BTreeMap<String, SanitizedGitUrl>> {
-    get_git_remote_urls_with_progress(cwd, |_| {}).await
-}
-
-/// Publishes verified fetch URLs as they become available, keeping previously resolved names.
-pub async fn observe_git_remote_urls(
-    cwd: &Path,
-    updates: &tokio::sync::watch::Sender<BTreeMap<String, SanitizedGitUrl>>,
-) {
-    get_git_remote_urls_with_progress(cwd, |urls| {
-        updates.send_modify(|known| known.extend(urls.clone()));
-    })
-    .await;
-}
-
-/// Publishes unambiguous configured URLs, then each successful native resolution.
-async fn get_git_remote_urls_with_progress(
-    cwd: &Path,
-    mut publish_verified: impl FnMut(&BTreeMap<String, SanitizedGitUrl>),
 ) -> Option<BTreeMap<String, SanitizedGitUrl>> {
     let deadline = tokio::time::Instant::now() + GIT_COMMAND_TIMEOUT;
     // `git remote` ignores GIT_CONFIG, but `git config` treats it as an explicit
@@ -120,9 +107,6 @@ async fn get_git_remote_urls_with_progress(
             remotes.insert(name.to_owned(), url);
         }
     }
-    if !remotes.is_empty() {
-        publish_verified(&remotes);
-    }
     // Let Git implement insteadOf precedence and version-dependent URL resets.
     let origin = pending.remove_entry("origin");
     let (known, ambiguous): (Vec<_>, Vec<_>) = pending.into_iter().partition(|(_, empty)| !empty);
@@ -157,10 +141,8 @@ async fn get_git_remote_urls_with_progress(
         .take_until(tokio::time::sleep_until(deadline))
         .filter_map(std::future::ready);
     let mut resolved = std::pin::pin!(resolved);
-    while let Some(remote) = resolved.next().await {
-        let update = BTreeMap::from([remote]);
-        publish_verified(&update);
-        remotes.extend(update);
+    while let Some((name, url)) = resolved.next().await {
+        remotes.insert(name, url);
     }
     (!remotes.is_empty()).then_some(remotes)
 }

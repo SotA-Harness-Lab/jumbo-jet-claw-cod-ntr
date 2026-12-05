@@ -749,11 +749,8 @@ pub async fn run_main_with_transport_options(
             .boxed(),
     };
 
-    let log_write_warning = log_write_warning::LogWriteWarningReporter::new(
-        feedback.clone(),
-        &outgoing_message_sender,
-        &config,
-    );
+    let log_write_warning =
+        log_write_warning::LogWriteWarningReporter::new(feedback.clone(), &outgoing_message_sender);
     let feedback_layer = feedback.logger_layer();
     let feedback_metadata_layer = feedback.metadata_layer();
     let log_db = state_db
@@ -1031,7 +1028,6 @@ pub async fn run_main_with_transport_options(
             startup_cwd,
             config_manager,
             environment_manager,
-            feedback: feedback.clone(),
             log_db,
             state_db: state_db.clone(),
             config_warnings,

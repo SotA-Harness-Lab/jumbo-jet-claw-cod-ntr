@@ -1085,12 +1085,13 @@ async fn spawned_child_receives_forked_parent_context(
             .as_str()
             .expect("child turn metadata"),
     )?;
+    // The source and trigger stay local.
     assert_eq!(
         (
-            &child_metadata["thread_source"],
-            &child_metadata["turn_trigger"]
+            child_metadata.get("thread_source"),
+            child_metadata.get("turn_trigger")
         ),
-        (&json!("subagent"), &json!("composer")),
+        (None, None),
     );
     let original_parent_turn_id = parent_body["client_metadata"]["turn_id"]
         .as_str()
@@ -1209,7 +1210,7 @@ async fn spawned_child_receives_forked_parent_context(
             .as_str()
             .expect("reused child turn metadata"),
     )?;
-    assert_eq!(reused_metadata["turn_trigger"], "automation_cron_scheduled");
+    assert_eq!(reused_metadata.get("turn_trigger"), None);
     Ok(())
 }
 
@@ -1439,9 +1440,10 @@ async fn grandchild_full_fork_preserves_context_baseline(
                 .as_str()
                 .expect("descendant turn metadata"),
         )?;
+        // The source and trigger stay local.
         assert_eq!(
-            (&metadata["thread_source"], &metadata["turn_trigger"]),
-            (&json!("subagent"), &json!("automation_heartbeat_scheduled")),
+            (metadata.get("thread_source"), metadata.get("turn_trigger")),
+            (None, None),
         );
         descendant_requests.push(request);
     }
@@ -3272,7 +3274,7 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
                         .expect("worker turn metadata"),
                 )
                 .expect("worker turn metadata JSON");
-                assert_eq!(metadata["turn_trigger"], "composer");
+                assert_eq!(metadata.get("turn_trigger"), None);
                 body["client_metadata"]["turn_id"]
                     .as_str()
                     .expect("worker follow-up turn ID")

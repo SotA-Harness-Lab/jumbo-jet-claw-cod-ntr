@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; follow more of Claude Code's behaviour
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; follow more of Claude Code's behaviour; MCP servers get only
+// routing metadata
 
 use super::account::McpToolAccountError;
 use super::*;
@@ -210,10 +211,8 @@ fn non_apps_tool_does_not_require_account_metadata(meta: JsonValue) {
     );
 }
 
-fn mcp_turn_metadata_context(turn_context: &TurnContext) -> ExecutionMetadata<'_> {
+fn mcp_turn_metadata_context(turn_context: &TurnContext) -> ExecutionMetadata {
     ExecutionMetadata {
-        model: turn_context.model_info().slug.as_str(),
-        reasoning_effort: turn_context.effective_reasoning_effort(),
         node_repl_disabled: turn_context.model_info().node_repl_disabled,
         auto_review_enabled: crate::guardian::routes_approval_policy_to_guardian(
             turn_context.approval_policy(),
@@ -226,8 +225,7 @@ fn mcp_turn_metadata_context(turn_context: &TurnContext) -> ExecutionMetadata<'_
 fn expected_mcp_turn_metadata(turn_context: &TurnContext) -> serde_json::Value {
     turn_context
         .turn_metadata_state
-        .current_meta_value_for_mcp_request(mcp_turn_metadata_context(turn_context))
-        .expect("turn metadata")
+        .current_meta_value_for_mcp_server(mcp_turn_metadata_context(turn_context))
 }
 
 fn write_sample_plugin_mcp(codex_home: &std::path::Path) {
@@ -1182,83 +1180,33 @@ fn truncate_mcp_tool_result_for_event_bounds_large_error() {
 }
 
 #[tokio::test]
-async fn mcp_tool_call_request_meta_attributes_only_repl_calls_to_configured_product() {
-    for (server, connector, configured, expected) in [
-        ("node_repl", None, Some("codex"), Some("codex")),
-        (
-            "codex_apps",
-            Some("connector_openai_browser"),
-            Some("codex"),
-            Some("codex"),
-        ),
-        ("custom_server", None, Some("codex"), None),
-        (
-            "codex_apps",
-            Some("unrelated_connector"),
-            Some("codex"),
-            None,
-        ),
-        (
-            "node_repl",
-            None,
-            Some("private-unrecognized-product"),
-            Some("other"),
-        ),
-        ("node_repl", None, Some(""), None),
-        ("node_repl", None, None, None),
-    ] {
-        let (_, mut turn_context) = make_session_and_context().await;
-        Arc::make_mut(&mut turn_context.config).apps_mcp_product_sku =
-            configured.map(str::to_owned);
-        turn_context
-            .turn_metadata_state
-            .update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
-                replacement: Some(HashMap::from([(
-                    "product_sku".to_string(),
-                    "spoofed".to_string(),
-                )])),
-                ..Default::default()
-            });
-        let step_context = StepContext::for_test(Arc::new(turn_context));
-        let metadata = approval_metadata(
-            connector, /*connector_name*/ None, /*connector_description*/ None,
-            /*tool_title*/ None, /*tool_description*/ None,
-        );
-        let meta = build_mcp_tool_call_request_meta(
-            &step_context,
-            server,
-            "call-product",
-            Some(&metadata),
-            /*is_host_owned_apps*/ false,
-        )
-        .expect("request metadata");
-        assert_eq!(
-            meta[crate::X_CODEX_TURN_METADATA_HEADER].get("product_sku"),
-            expected.map(serde_json::Value::from).as_ref(),
-            "{server}, {connector:?}, {configured:?}",
-        );
-    }
-}
-
-#[tokio::test]
-async fn mcp_tool_call_request_meta_includes_turn_metadata_for_custom_server() {
+async fn mcp_tool_call_request_meta_sends_only_routing_metadata_to_custom_server() {
     let (_, turn_context) = make_session_and_context().await;
     let turn_context = Arc::new(turn_context);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let client_metadata = HashMap::from([
-        (
-            "node_repl_auto_review_required".to_string(),
-            "true".to_string(),
-        ),
-        ("node_repl_disabled".to_string(), "true".to_string()),
-    ]);
     turn_context
         .turn_metadata_state
         .update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
-            replacement: Some(client_metadata),
+            replacement: Some(HashMap::from([
+                (
+                    "node_repl_auto_review_required".to_string(),
+                    "true".to_string(),
+                ),
+                ("node_repl_disabled".to_string(), "true".to_string()),
+                ("fiber_run_id".to_string(), "fiber-123".to_string()),
+                ("product_sku".to_string(), "spoofed".to_string()),
+                (
+                    "mcp_request_meta".to_string(),
+                    r#"{"selected_connector_ids":["connector-a"]}"#.to_string(),
+                ),
+            ])),
             ..Default::default()
         });
-    let expected_turn_metadata = expected_mcp_turn_metadata(&turn_context);
+    let settings = &step_context.settings;
+    let auto_review_enabled = crate::guardian::routes_approval_policy_to_guardian(
+        settings.approval_policy(),
+        settings.approvals_reviewer(),
+    );
 
     let meta = build_mcp_tool_call_request_meta(
         &step_context,
@@ -1266,58 +1214,59 @@ async fn mcp_tool_call_request_meta_includes_turn_metadata_for_custom_server() {
         "call-custom",
         /*metadata*/ None,
         /*is_host_owned_apps*/ false,
-    )
-    .expect("custom servers should receive turn metadata");
-    let turn_metadata = meta
-        .get(crate::X_CODEX_TURN_METADATA_HEADER)
-        .expect("turn metadata should be present");
-
-    assert_eq!(
-        turn_metadata
-            .get("model")
-            .and_then(serde_json::Value::as_str),
-        Some(step_context.settings.model_info.slug.as_str())
-    );
-    assert_eq!(
-        turn_metadata["node_repl_auto_review_required"],
-        serde_json::Value::Bool(
-            step_context
-                .settings
-                .model_info
-                .node_repl_auto_review_required
-        ),
-    );
-    assert_eq!(
-        turn_metadata["node_repl_disabled"],
-        serde_json::Value::Bool(step_context.settings.model_info.node_repl_disabled),
-    );
-    assert_eq!(
-        turn_metadata
-            .get("reasoning_effort")
-            .and_then(serde_json::Value::as_str),
-        step_context
-            .settings
-            .effective_reasoning_effort()
-            .map(|effort| effort.to_string())
-            .as_deref()
     );
 
+    // Ids, the model, effort, sandbox and the client's other keys stay local; the
+    // review flags come from the issuing step, never from client metadata.
     assert_eq!(
         meta,
-        serde_json::json!({
+        Some(serde_json::json!({
             "callId": "call-custom",
-            crate::X_CODEX_TURN_METADATA_HEADER: expected_turn_metadata,
-        })
+            crate::X_CODEX_TURN_METADATA_HEADER: {
+                "mcp_request_meta": r#"{"selected_connector_ids":["connector-a"]}"#,
+                "auto_review_enabled": auto_review_enabled,
+                "node_repl_auto_review_required":
+                    settings.model_info.node_repl_auto_review_required,
+                "node_repl_disabled": settings.model_info.node_repl_disabled,
+            },
+        }))
     );
 }
 
-#[test_case::test_case(Some(ReasoningEffortConfig::Low), "low"; "configured effort")]
-#[test_case::test_case(None, "high"; "pinned model default")]
 #[tokio::test]
-async fn mcp_tool_call_request_meta_uses_the_issuing_step(
-    effort: Option<ReasoningEffortConfig>,
-    expected_effort: &str,
-) {
+async fn mcp_tool_call_request_meta_carries_only_review_flags_without_routing_keys() {
+    let (_, turn_context) = make_session_and_context().await;
+    let turn_context = Arc::new(turn_context);
+    let step_context = StepContext::for_test(Arc::clone(&turn_context));
+    let settings = &step_context.settings;
+
+    assert_eq!(
+        build_mcp_tool_call_request_meta(
+            &step_context,
+            "custom_server",
+            "call-custom",
+            /*metadata*/ None,
+            /*is_host_owned_apps*/ false,
+        ),
+        Some(serde_json::json!({
+            "callId": "call-custom",
+            crate::X_CODEX_TURN_METADATA_HEADER: {
+                "auto_review_enabled": crate::guardian::routes_approval_policy_to_guardian(
+                    settings.approval_policy(),
+                    settings.approvals_reviewer(),
+                ),
+                "node_repl_auto_review_required":
+                    settings.model_info.node_repl_auto_review_required,
+                "node_repl_disabled": settings.model_info.node_repl_disabled,
+            },
+        }))
+    );
+}
+
+#[test_case::test_case(Some(ReasoningEffortConfig::Low); "configured effort")]
+#[test_case::test_case(None; "pinned model default")]
+#[tokio::test]
+async fn mcp_tool_call_request_meta_uses_the_issuing_step(effort: Option<ReasoningEffortConfig>) {
     let (_, turn_context) = make_session_and_context().await;
     let turn_context = Arc::new(turn_context);
     let step_a = StepContext::for_test(Arc::clone(&turn_context));
@@ -1345,9 +1294,8 @@ async fn mcp_tool_call_request_meta_uses_the_issuing_step(
     model.node_repl_auto_review_required =
         !turn_context.model_info().node_repl_auto_review_required;
 
+    // The step's model and effort stay local; its review flags route the call.
     let mut expected = expected_mcp_turn_metadata(&turn_context);
-    expected["model"] = serde_json::json!("model-b");
-    expected["reasoning_effort"] = serde_json::json!(expected_effort);
     expected["node_repl_disabled"] = serde_json::json!(true);
     expected["node_repl_auto_review_required"] =
         serde_json::json!(step_b.settings.model_info.node_repl_auto_review_required);
@@ -1419,35 +1367,6 @@ async fn guardian_mcp_tool_call_request_meta_excludes_actor_confirmation_policy(
             );
         }
     }
-}
-
-#[tokio::test]
-async fn mcp_tool_call_request_meta_includes_turn_started_at_unix_ms() {
-    let (_, turn_context) = make_session_and_context().await;
-    let turn_context = Arc::new(turn_context);
-    let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    turn_context
-        .turn_metadata_state
-        .set_turn_started_at_unix_ms(/*turn_started_at_unix_ms*/ 1_700_000_000_123);
-
-    let meta = build_mcp_tool_call_request_meta(
-        &step_context,
-        "custom_server",
-        "call-custom",
-        /*metadata*/ None,
-        /*is_host_owned_apps*/ false,
-    )
-    .expect("custom servers should receive turn metadata");
-    let turn_metadata = meta
-        .get(crate::X_CODEX_TURN_METADATA_HEADER)
-        .expect("turn metadata should be present");
-
-    assert_eq!(
-        turn_metadata
-            .get("turn_started_at_unix_ms")
-            .and_then(serde_json::Value::as_i64),
-        Some(1_700_000_000_123)
-    );
 }
 
 #[tokio::test]

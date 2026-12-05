@@ -116,12 +116,12 @@ mod environment_selection;
 pub mod exec;
 pub mod exec_env;
 mod exec_policy;
+mod follow_through;
 #[cfg(test)]
 mod git_info_tests;
 mod guardian;
 pub mod guardian_review;
 mod hook_environment_executor;
-mod follow_through;
 mod hook_judge;
 mod hook_mcp_executor;
 mod hook_runtime;
@@ -158,8 +158,8 @@ pub(crate) mod mentions {
     pub(crate) use crate::plugins::collect_tool_mentions_from_messages;
 }
 mod sandbox_tags;
-mod scheduled_prompts;
 pub mod sandboxing;
+mod scheduled_prompts;
 mod session_prefix;
 mod skills;
 pub(crate) use skills::maybe_emit_implicit_skill_invocation;
@@ -290,7 +290,6 @@ pub use attestation::AttestationProvider;
 pub use attestation::GenerateAttestationFuture;
 pub use client::ModelClient;
 pub use client::ModelClientSession;
-pub use client::X_CODEX_INSTALLATION_ID_HEADER;
 pub use client::X_CODEX_ROUTING_HINT_HEADER;
 pub use client::X_CODEX_TURN_METADATA_HEADER;
 pub use client_common::Prompt;

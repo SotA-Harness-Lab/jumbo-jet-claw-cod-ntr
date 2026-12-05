@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; report a refusal as an issue
 
 //! Turn-scoped safety recourse: match the terminal policy error and offer safer rewrites.
 
@@ -126,6 +126,15 @@ pub(super) fn render_failure(
             history_cell::new_cyber_policy_error_event(notice)
         }
     };
+    items.push(SelectionItem {
+        name: tr!("Report this refusal").into(),
+        actions: vec![Box::new(move |tx| {
+            tx.send(AppEvent::OpenFeedbackNote {
+                category: crate::app_event::FeedbackCategory::SafetyCheck,
+            })
+        })],
+        ..Default::default()
+    });
     cell.explanation = Some(result.explanation);
     chat.input_queue.submit_pending_steers_after_interrupt = false;
     chat.finalize_turn();

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program; /feedback writes an issue report
 
 //! App-level orchestration tests for the TUI.
 
@@ -910,7 +910,6 @@ fn set_test_initial_prompt(app: &mut App, initial_prompt: String) {
         has_chatgpt_account: false,
         has_codex_backend_auth: false,
         model_catalog: app.model_catalog.clone(),
-        feedback: codex_feedback::CodexFeedback::new(),
         is_first_run: false,
         status_account_display: None,
         initial_plan_type: None,
@@ -5256,10 +5255,20 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
         .await?;
     drain_app_events(&mut app, &mut tui, &mut app_server, &mut app_event_rx).await?;
     read_side_history(&mut app, &mut tui, "child")?;
-    // The save finishes before the app event loop can park the now-inactive child.
-    app.app_event_tx.send(AppEvent::FeedbackSubmitted {
-        origin_thread_id: Some(side_thread_id),
-        result: Ok("/tmp/feedback/codex-diagnostics.zip".to_string()),
+    // The report finishes before the app event loop can park the now-inactive child.
+    let request_id = uuid::Uuid::new_v4();
+    app.issue_report = Some(issue_report::IssueReportState::for_test(
+        request_id,
+        Some(side_thread_id),
+    ));
+    app.app_event_tx.send(AppEvent::IssueReportFinished {
+        request_id,
+        temporary_thread_id: None,
+        outcome: crate::app::IssueReportOutcome::Written(issue_report::WrittenIssueReport {
+            path: "/tmp/feedback/2026-12-04-101500-hang.md".to_string(),
+            conversation_path: None,
+            drafted_by_model: true,
+        }),
     });
     app.select_agent_thread(&mut tui, &mut app_server, parent_thread_id)
         .await?;
@@ -5274,7 +5283,7 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     );
     assert!(app.transcript_cells.iter().any(|cell| {
         lines_to_single_string(&cell.display_lines(/*width*/ 120))
-            .contains("Feedback ZIP saved to /tmp/feedback/codex-diagnostics.zip")
+            .contains("Issue report written to /tmp/feedback/2026-12-04-101500-hang.md")
     }));
 
     // A completion restored with the parent draft must not receive the chooser's Enter.
@@ -9254,6 +9263,7 @@ async fn make_test_app() -> Box<App> {
         background_voice: None,
         background_voice_error: None,
         temporary_structured_requests: HashMap::new(),
+        issue_report: None,
         cloud_title_shutdown: Default::default(),
         pending_thread_titles: HashMap::new(),
         thread_event_listener_tasks: HashMap::new(),
@@ -9398,6 +9408,7 @@ pub(super) async fn make_test_app_with_channels() -> (
             background_voice: None,
             background_voice_error: None,
             temporary_structured_requests: HashMap::new(),
+            issue_report: None,
             cloud_title_shutdown: Default::default(),
             pending_thread_titles: HashMap::new(),
             thread_event_listener_tasks: HashMap::new(),
@@ -10517,192 +10528,60 @@ fn request_user_input_request(thread_id: ThreadId, turn_id: &str, item_id: &str)
 }
 
 #[tokio::test]
-async fn feedback_submission_stages_logs_cleans_up_and_emits_error_history_cell() -> Result<()> {
-    use base64::Engine;
-    use base64::engine::general_purpose::STANDARD;
-    use std::io::Write;
-    use tracing_subscriber::fmt::writer::MakeWriter;
-
+async fn issue_report_failure_emits_an_error_history_cell() {
     let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
-    let (server, requests, proxy) =
-        session_lifecycle_requests::start_recording_remote_app_server(&app.config).await?;
-    let diagnostic = "SQLITE LOG WRITE FAILURE: disk full\n";
-    let expected_logs = format!("{}{diagnostic}", "x".repeat(1024 * 1024 - diagnostic.len()));
-    let mut writer = app.feedback.make_writer().make_writer();
-    writer.write_all(&vec![b'x'; 1024 * 1024])?;
-    writer.write_all(diagnostic.as_bytes())?;
-    for (include_logs, staging_fails) in [(true, false), (false, false), (true, true)] {
-        let home = tempdir()?;
-        let tmp = home.path().join("tmp");
-        if staging_fails {
-            std::fs::write(&tmp, "not a directory")?;
-        }
-        let mut params = background_requests::build_feedback_params(
-            /*origin_thread_id*/ None,
-            FeedbackCategory::Bug,
-            /*reason*/ None,
-            /*turn_id*/ None,
-            include_logs,
-        );
-        // Reject before the ZIP is written, after the client has staged its diagnostics.
-        params.thread_id = Some("invalid-thread-id".into());
-        let error = feedback_save::save_feedback(
-            server.request_handle(),
-            Some(AppServerPath::from_app_server(
-                home.path().display().to_string(),
-            )),
-            params,
-            app.feedback.clone(),
-        )
-        .await
-        .unwrap_err();
-        assert!(format!("{error:#}").contains("invalid thread id"));
-        let recorded = std::mem::take(&mut *requests.lock().unwrap());
-        let save = recorded
-            .iter()
-            .find(|r| r.method == "feedback/save")
-            .unwrap();
-        let save: codex_app_server_protocol::FeedbackSaveParams =
-            serde_json::from_value(save.params.clone().unwrap())?;
-        let saved = save.feedback;
-        if include_logs && !staging_fails {
-            let write = recorded
-                .iter()
-                .find(|r| r.method == "fs/writeFile")
-                .unwrap();
-            let write = write.params.as_ref().unwrap();
-            assert_eq!(
-                STANDARD.decode(write["dataBase64"].as_str().unwrap())?,
-                expected_logs.as_bytes()
-            );
-            assert_eq!(
-                saved.extra_log_files,
-                Some(vec![PathBuf::from(write["path"].as_str().unwrap())])
-            );
-            assert_eq!(std::fs::read_dir(&tmp)?.count(), 0);
-        } else if staging_fails {
-            assert_eq!(saved.extra_log_files, None);
-            assert!(
-                saved
-                    .reason
-                    .unwrap()
-                    .contains("TUI client logs were omitted")
-            );
-        } else {
-            assert!(!recorded.iter().any(|r| r.method == "fs/writeFile"));
-            assert_eq!(saved.extra_log_files, None);
-            assert!(!tmp.exists());
-        }
-    }
-    server.shutdown().await?;
-    proxy.await??;
+    let request_id = uuid::Uuid::new_v4();
+    app.issue_report = Some(issue_report::IssueReportState::for_test(
+        request_id, /*origin_thread_id*/ None,
+    ));
 
-    app.handle_feedback_submitted(
-        /*origin_thread_id*/ None,
-        Err("Failed to save feedback ZIP: boom".to_string()),
+    app.handle_issue_report_finished(
+        request_id,
+        /*temporary_thread_id*/ None,
+        crate::app::IssueReportOutcome::Failed("disk full".to_string()),
     )
     .await;
 
+    assert!(app.issue_report.is_none());
     let cell = match app_event_rx.try_recv() {
         Ok(AppEvent::InsertHistoryCell(cell)) => cell,
-        other => panic!("expected feedback error history cell, saw {other:?}"),
+        other => panic!("expected issue report error history cell, saw {other:?}"),
     };
     assert_eq!(
         lines_to_single_string(&cell.display_lines(/*width*/ 120)),
-        "■ Failed to save feedback ZIP: boom"
+        "■ Could not write the issue report: disk full"
     );
-    Ok(())
 }
 
 #[tokio::test]
-async fn local_feedback_saves_a_zip_with_only_consented_logs() -> Result<()> {
-    let (mut app, mut events, _op_rx) = make_test_app_with_channels().await;
-    let (server, requests, proxy) =
-        session_lifecycle_requests::start_recording_remote_app_server(&app.config).await?;
-    // A queued local save must also respect the connection active at dispatch.
-    app.submit_feedback(
-        &server,
-        FeedbackCategory::Bug,
-        /*reason*/ None,
-        /*turn_id*/ None,
-        /*include_logs*/ true,
+async fn issue_report_ignores_a_finished_request_it_no_longer_tracks() {
+    let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
+    let temporary_thread_id = ThreadId::new();
+    let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+    app.temporary_structured_requests.insert(
+        temporary_thread_id,
+        (
+            crate::temporary_structured_request::TemporaryThreadKind::IssueReport,
+            sender,
+        ),
     );
-    assert!(next_history_message(&mut events).contains("requires a local app server"));
 
-    let home = tempdir()?;
-    let save = |directory: &std::path::Path, include_logs| {
-        let params = background_requests::build_feedback_params(
-            /*origin_thread_id*/ None,
-            FeedbackCategory::Bug,
-            Some("Review before sharing".into()),
-            /*turn_id*/ None,
-            include_logs,
-        );
-        feedback_save::save_feedback(
-            server.request_handle(),
-            Some(AppServerPath::from_app_server(
-                directory.display().to_string(),
-            )),
-            params,
-            app.feedback.clone(),
-        )
-    };
-    for include_logs in [true, false] {
-        let path = PathBuf::from(save(home.path(), include_logs).await?);
-        assert_eq!(path.parent(), Some(home.path().join("feedback").as_path()));
-        assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("zip"));
-        let name = path.file_stem().unwrap().to_str().unwrap();
-        let (timestamp, suffix) = name
-            .strip_prefix("codex-diagnostics-")
-            .unwrap()
-            .rsplit_once('-')
-            .unwrap();
-        chrono::NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%dT%H-%M-%SZ")?;
-        assert_eq!(suffix.len(), 8);
-        u32::from_str_radix(suffix, 16)?;
-        assert!(std::fs::read(&path)?.starts_with(b"PK"));
-        let recorded = std::mem::take(&mut *requests.lock().unwrap());
-        let save = recorded
-            .iter()
-            .find(|r| r.method == "feedback/save")
-            .unwrap();
-        let save: codex_app_server_protocol::FeedbackSaveParams =
-            serde_json::from_value(save.params.clone().unwrap())?;
-        assert_eq!(save.feedback.include_logs, include_logs);
-        assert_eq!(
-            recorded.iter().any(|r| r.method == "fs/writeFile"),
-            include_logs
-        );
-    }
-    // A destination this server cannot write reports the directory it could not create.
-    let invalid_home = home.path().join("plain-file");
-    std::fs::write(&invalid_home, "not a directory")?;
-    let error = save(&invalid_home, /*include_logs*/ false)
-        .await
-        .unwrap_err();
-    let message = format!("{error:#}");
-    assert!(
-        message.starts_with("Failed to save feedback ZIP: Could not create the feedback directory")
-    );
-    assert!(message.contains("fs/createDirectory"));
-    server.shutdown().await?;
-    proxy.await??;
-    Ok(())
-}
-
-#[tokio::test]
-async fn feedback_saved_receipt_shows_the_full_archive_path() {
-    let (mut app, mut events, _op_rx) = make_test_app_with_channels().await;
-    app.handle_feedback_submitted(
-        /*origin_thread_id*/ None,
-        Ok("/home/dev/.codex/feedback/codex-diagnostics-2026-11-09T23-53-00Z-a1b2c3d4.zip".into()),
+    app.handle_issue_report_finished(
+        uuid::Uuid::new_v4(),
+        Some(temporary_thread_id),
+        crate::app::IssueReportOutcome::Cancelled,
     )
     .await;
-    insta::assert_snapshot!("feedback_saved_receipt", next_history_message(&mut events));
+
+    assert!(app.temporary_structured_requests.is_empty());
+    assert_matches!(
+        app_event_rx.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    );
 }
 
 #[tokio::test]
-async fn feedback_submission_for_inactive_thread_replays_into_origin_thread() {
+async fn issue_report_for_inactive_thread_replays_into_origin_thread() {
     let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
     let origin_thread_id = ThreadId::new();
     let active_thread_id = ThreadId::new();
@@ -10728,9 +10607,19 @@ async fn feedback_submission_for_inactive_thread_replays_into_origin_thread() {
     app.chat_widget.handle_thread_session(active_session);
     while app_event_rx.try_recv().is_ok() {}
 
-    app.handle_feedback_submitted(
+    let request_id = uuid::Uuid::new_v4();
+    app.issue_report = Some(issue_report::IssueReportState::for_test(
+        request_id,
         Some(origin_thread_id),
-        Ok("/tmp/feedback/codex-diagnostics.zip".to_string()),
+    ));
+    app.handle_issue_report_finished(
+        request_id,
+        /*temporary_thread_id*/ None,
+        crate::app::IssueReportOutcome::Written(issue_report::WrittenIssueReport {
+            path: "/tmp/feedback/2026-12-04-101500-hang.md".to_string(),
+            conversation_path: None,
+            drafted_by_model: true,
+        }),
     )
     .await;
 
@@ -10757,14 +10646,12 @@ async fn feedback_submission_for_inactive_thread_replays_into_origin_thread() {
     let mut rendered_cells = Vec::new();
     while let Ok(event) = app_event_rx.try_recv() {
         if let AppEvent::InsertHistoryCell(cell) = event {
-            rendered_cells.push(lines_to_single_string(&cell.display_lines(/*width*/ 120)));
+            rendered_cells.push(lines_to_single_string(&cell.display_lines(/*width*/ 200)));
         }
     }
-    assert!(
-        rendered_cells.iter().any(
-            |cell| cell.contains("• Feedback ZIP saved to /tmp/feedback/codex-diagnostics.zip")
-        )
-    );
+    assert!(rendered_cells.iter().any(|cell| {
+        cell.contains("• Issue report written to /tmp/feedback/2026-12-04-101500-hang.md")
+    }));
 }
 
 fn next_history_message(events: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) -> String {
@@ -12258,7 +12145,6 @@ async fn replace_chat_widget_reseeds_collab_agent_metadata_for_replay() {
         has_chatgpt_account: app.chat_widget.has_chatgpt_account(),
         has_codex_backend_auth: app.chat_widget.has_codex_backend_auth(),
         model_catalog: app.model_catalog.clone(),
-        feedback: app.feedback.clone(),
         is_first_run: false,
         status_account_display: app.chat_widget.status_account_display().cloned(),
         initial_plan_type: app.chat_widget.current_plan_type(),

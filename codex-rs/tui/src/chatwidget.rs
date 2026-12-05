@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; /feedback writes an issue report
 
 //! The main Codex TUI chat surface.
 //!
@@ -368,6 +368,7 @@ use self::rate_limits::RateLimitWarningState;
 use self::rate_limits::app_server_rate_limit_error_kind;
 pub(crate) use self::rate_limits::fallback_limit_label;
 use self::rate_limits::is_app_server_cyber_policy_error;
+mod issue_report;
 mod recap;
 mod reset_credits;
 pub(crate) use self::rate_limits::limit_label_for_window;
@@ -525,7 +526,6 @@ pub(crate) struct ChatWidgetInit {
     pub(crate) requires_openai_auth: bool,
     pub(crate) has_codex_backend_auth: bool,
     pub(crate) model_catalog: Arc<ModelCatalog>,
-    pub(crate) feedback: codex_feedback::CodexFeedback,
     pub(crate) is_first_run: bool,
     pub(crate) status_account_display: Option<StatusAccountDisplay>,
     pub(crate) initial_plan_type: Option<PlanType>,
@@ -775,8 +775,6 @@ pub(crate) struct ChatWidget {
     // Runtime metrics accumulated across delta snapshots for the active turn.
     turn_runtime_metrics: RuntimeMetricsSummary,
     last_rendered_width: std::cell::Cell<Option<u16>>,
-    // Feedback sink for /feedback
-    feedback: codex_feedback::CodexFeedback,
     // Current session rollout path (if known)
     current_rollout_path: Option<PathBuf>,
     // Current working directory (if known)
@@ -1030,36 +1028,29 @@ impl ChatWidget {
         }
     }
 
-    pub(crate) fn open_feedback(&mut self, mode: crate::ThreadParamsMode) {
-        use crate::ThreadParamsMode;
-        let unavailable = match mode {
-            ThreadParamsMode::Cloud => {
-                tr!("Feedback is unavailable in Cloud threads.")
-            }
-            ThreadParamsMode::Remote => {
-                tr!("Saving a feedback ZIP requires a local app server.")
-            }
-            ThreadParamsMode::Embedded => {
-                return self.show_selection_view(crate::bottom_pane::feedback_selection_params(
-                    self.app_event_tx.clone(),
-                ));
-            }
-        };
-        self.add_info_message(unavailable.to_string(), /*hint*/ None);
+    pub(crate) fn open_feedback(&mut self) {
+        self.show_selection_view(crate::bottom_pane::feedback_selection_params(
+            self.app_event_tx.clone(),
+        ));
     }
 
-    pub(crate) fn open_feedback_note(
+    pub(crate) fn open_feedback_note(&mut self, category: crate::app_event::FeedbackCategory) {
+        let view = crate::bottom_pane::FeedbackNoteView::new(category, self.app_event_tx.clone());
+        self.bottom_pane.show_view(Box::new(view));
+        self.request_redraw();
+    }
+
+    pub(crate) fn open_feedback_conversation_choice(
         &mut self,
         category: crate::app_event::FeedbackCategory,
-        include_logs: bool,
+        note: String,
     ) {
-        let view = crate::bottom_pane::FeedbackNoteView::new(
-            category,
-            self.turn_lifecycle.last_turn_id.clone(),
-            self.app_event_tx.clone(),
-            include_logs,
-        );
-        self.bottom_pane.show_view(Box::new(view));
+        self.bottom_pane
+            .show_selection_view(crate::bottom_pane::feedback_conversation_params(
+                self.app_event_tx.clone(),
+                category,
+                note,
+            ));
         self.request_redraw();
     }
 
@@ -1097,31 +1088,6 @@ impl ChatWidget {
         if removed_deferred || removed_visible {
             self.request_redraw();
         }
-    }
-
-    pub(crate) fn open_feedback_consent(&mut self, category: crate::app_event::FeedbackCategory) {
-        let snapshot = self.feedback.snapshot(self.thread_id);
-        // WINDOWS-REMNANT
-        #[cfg(target_os = "windows")]
-        let include_windows_sandbox_log =
-            codex_windows_sandbox::current_log_file_path_for_codex_home(
-                &self.local_settings.codex_home,
-            )
-            .is_file();
-        // WINDOWS-REMNANT
-        #[cfg(not(target_os = "windows"))]
-        let include_windows_sandbox_log = false;
-        let params = crate::bottom_pane::feedback_consent_params(
-            self.app_event_tx.clone(),
-            category,
-            self.current_rollout_path.clone(),
-            self.thread_id
-                .map(|thread_id| format!("auto-review-rollout-{thread_id}.jsonl")),
-            include_windows_sandbox_log,
-            snapshot.feedback_diagnostics(),
-        );
-        self.bottom_pane.show_selection_view(params);
-        self.request_redraw();
     }
 
     pub(crate) fn open_feature_enable_prompt(&mut self, feature: Feature) {

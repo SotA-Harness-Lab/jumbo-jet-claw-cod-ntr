@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: requests carry no workspace or usage data
+
 //! Exercises streamed remote compaction, including the retained checkpoint and continuing history.
 
 use super::audio_duration_store::TestAudioDurationStore;
@@ -1307,8 +1312,6 @@ async fn remote_compact_v2_reuses_compaction_trigger_for_followups() -> Result<(
     assert_eq!(
         compact_metadata["compaction"],
         json!({
-            "trigger": "manual",
-            "reason": "user_requested",
             "implementation": "responses_compaction_v2",
             "phase": "standalone_turn",
             "strategy": "memento",

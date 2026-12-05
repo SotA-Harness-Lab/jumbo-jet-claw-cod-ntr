@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; made the interface translatable; ask before quitting from the prompt while work runs
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; made the interface translatable; ask before quitting from the prompt while work runs; /feedback writes an issue report
 
 //! AppEvent dispatch for the TUI app.
 //!
@@ -2903,30 +2903,34 @@ impl App {
             AppEvent::ApplyPermissionShortcut { thread_id, selection } => {
                 self.apply_permission_shortcut(app_server, thread_id, selection).await;
             }
-            AppEvent::OpenFeedback => self.chat_widget.open_feedback(app_server.thread_params_mode()),
-            AppEvent::OpenFeedbackNote {
-                category,
-                include_logs,
-            } => {
-                self.chat_widget.open_feedback_note(category, include_logs);
+            AppEvent::OpenFeedback => self.chat_widget.open_feedback(),
+            AppEvent::OpenFeedbackNote { category } => {
+                self.chat_widget.open_feedback_note(category);
             }
-            AppEvent::OpenFeedbackConsent { category } => {
-                self.chat_widget.open_feedback_consent(category);
+            AppEvent::OpenFeedbackConversationChoice { category, note } => {
+                self.chat_widget
+                    .open_feedback_conversation_choice(category, note);
             }
             AppEvent::SubmitFeedback {
                 category,
-                reason,
-                turn_id,
-                include_logs,
+                note,
+                include_conversation,
             } => {
-                self.submit_feedback(app_server, category, reason, turn_id, include_logs);
+                self.submit_feedback(app_server, category, note, include_conversation)
+                    .await;
             }
-            AppEvent::FeedbackSubmitted {
-                origin_thread_id,
-                result,
+            AppEvent::IssueReportThreadStarted { request_id, result } => {
+                self.handle_issue_report_thread_started(app_server, request_id, result);
+            }
+            AppEvent::IssueReportFinished {
+                request_id,
+                temporary_thread_id,
+                outcome,
             } => {
-                self.handle_feedback_submitted(origin_thread_id, result).await;
+                self.handle_issue_report_finished(request_id, temporary_thread_id, outcome)
+                    .await;
             }
+            AppEvent::CancelIssueReport => self.cancel_issue_report(),
             AppEvent::LaunchExternalEditor => {
                 if self.chat_widget.external_editor_state() == ExternalEditorState::Active {
                     self.launch_external_editor(tui).await;

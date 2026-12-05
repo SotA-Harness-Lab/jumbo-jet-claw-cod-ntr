@@ -326,7 +326,8 @@ async fn safety_recourse_handles_a_policy_block() -> Result<()> {
         );
         let header = requests[1].header("x-codex-turn-metadata").unwrap();
         let metadata: Value = serde_json::from_str(&header)?;
-        assert_eq!(metadata["turn_trigger"], "safety_recourse_follow_up");
+        // The turn's trigger stays on this machine.
+        assert!(metadata.get("turn_trigger").is_none());
     }
     server.shutdown().await?;
     Ok(())

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: without the Decisions comparison key
+
 //! Route-aware local HTTP capability implementation.
 //!
 //! This code runs wherever the real network request should originate:
@@ -46,7 +51,6 @@ const HTTP_HEADER_ENV_DENYLIST: &[&str] = &[
     OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR,
     OPENAI_WORKLOAD_IDENTITY_CONTEXT_ENV_VAR,
     "OPENAI_API_KEY",
-    "CODEX_GUARDIAN_DECISIONS_API_KEY",
     "CODEX_API_KEY",
     "CODEX_ACCESS_TOKEN",
     "CODEX_CONNECTORS_TOKEN",

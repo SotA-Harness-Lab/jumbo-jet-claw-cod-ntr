@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; the issue report reuses the recent exchanges
 
 //! Schedules and generates bounded recaps through the existing temporary request path.
 //! The TUI opt-out suppresses automatic scheduling and requests, but not manual `/recap`.
@@ -47,7 +47,7 @@ pub(super) const RECAP_PROMPT_MAX_BYTES: usize = RecapPrompt::MAX_BYTES;
 
 #[path = "recap_history.rs"]
 mod history;
-use history::recap_history;
+pub(super) use history::recap_history;
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -347,6 +347,7 @@ impl App {
         let task = tokio::spawn(async move {
             let result = run_temporary_structured_turn(
                 request_handle,
+                TemporaryThreadKind::Recap,
                 TemporaryThreadKind::Recap.turn_params(
                     temporary_thread_id_text,
                     recap_prompt(&history),

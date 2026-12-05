@@ -180,17 +180,11 @@ async fn websocket_turn_state_persists_within_turn_and_resets_after() -> Result<
     );
     assert_eq!(bodies[0]["generate"], json!(false));
     assert!(bodies[1..].iter().all(|body| body["generate"].is_null()));
-    assert_eq!(
+    // The sandbox mode stays local.
+    assert!(
         turn_metadata
             .iter()
-            .map(|metadata| metadata["sandbox_mode"].clone())
-            .collect::<Vec<_>>(),
-        vec![
-            json!("read-only"),
-            json!("danger-full-access"),
-            json!("danger-full-access"),
-            json!("danger-full-access"),
-        ]
+            .all(|metadata| metadata.get("sandbox_mode").is_none())
     );
     let first_turn_id = turn_metadata[1]["turn_id"]
         .as_str()

@@ -7074,12 +7074,24 @@ fn local_dev_builds_force_file_mcp_oauth_store_modes() {
 }
 
 #[tokio::test]
-async fn feedback_enabled_defaults_to_true() -> std::io::Result<()> {
+async fn feedback_tables_load_and_are_ignored() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
-    let cfg = ConfigToml {
-        feedback: Some(FeedbackConfigToml::default()),
-        ..Default::default()
-    };
+    let cfg: ConfigToml = toml::from_str(
+        r#"
+[feedback]
+enabled = false
+
+[profiles.work.feedback]
+enabled = false
+"#,
+    )
+    .expect("config with feedback tables should parse");
+    assert_eq!(
+        cfg.feedback,
+        Some(FeedbackConfigToml {
+            enabled: Some(false),
+        })
+    );
 
     let config = Config::load_from_base_config_with_overrides(
         cfg,
@@ -7088,7 +7100,14 @@ async fn feedback_enabled_defaults_to_true() -> std::io::Result<()> {
     )
     .await?;
 
-    assert_eq!(config.feedback_enabled, true);
+    assert!(
+        config
+            .startup_warnings
+            .iter()
+            .all(|warning| !warning.contains("feedback")),
+        "unexpected warnings: {:?}",
+        config.startup_warnings
+    );
 
     Ok(())
 }
@@ -11040,7 +11059,6 @@ async fn test_requirements_web_search_mode_allowlist_does_not_warn_when_unset() 
         model_catalog_json: None,
         check_for_update_on_startup: None,
         allow_login_shell: None,
-        feedback: None,
         allowed_approval_policies: None,
         allowed_approvals_reviewers: None,
         allowed_sandbox_modes: None,
@@ -14250,9 +14268,6 @@ log_dir = {unused_diagnostics:?}
 check_for_update_on_startup = true
 allow_login_shell = true
 unsafe_enforce_sqlite_journal_mode = false
-
-[feedback]
-enabled = true
 "#
         ),
     )?;
@@ -14267,9 +14282,6 @@ log_dir = {:?}
 model_catalog_json = {:?}
 check_for_update_on_startup = false
 allow_login_shell = false
-
-[feedback]
-enabled = false
 "#,
         required_sqlite_home.display(),
         required_log_dir.display(),
@@ -14298,7 +14310,6 @@ enabled = false
     assert_eq!(config.model_catalog, Some(catalog));
     assert!(!config.check_for_update_on_startup);
     assert!(!config.permissions.allow_login_shell);
-    assert!(!config.feedback_enabled);
     assert!(config.startup_warnings.iter().any(|warning| {
         warning.contains("Configured value for `check_for_update_on_startup` is overridden")
     }));

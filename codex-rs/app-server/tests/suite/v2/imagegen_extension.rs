@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no descriptive turn metadata
 
 use std::path::Path;
 use std::time::Duration;
@@ -253,7 +253,10 @@ async fn standalone_image_generation_returns_saved_path_hint_to_model(
             .to_str()?,
     )?;
     assert_eq!(metadata["display_name"], "Image test 🚀");
-    assert_eq!(metadata["turn_trigger"], "page_prompt");
+    // The turn trigger and the execution settings stay on this machine.
+    for key in ["turn_trigger", "model", "reasoning_effort", "codex_version"] {
+        assert!(metadata.get(key).is_none(), "{key} must not be sent");
+    }
 
     let requests = response_mock.requests();
     assert_eq!(requests.len(), 2);
@@ -1378,7 +1381,10 @@ async fn run_image_edit_test(
             .to_str()?,
     )?;
     assert_eq!(metadata["display_name"], "Image edit test");
-    assert_eq!(metadata["turn_trigger"], "page_prompt");
+    // The turn trigger and the execution settings stay on this machine.
+    for key in ["turn_trigger", "model", "reasoning_effort", "codex_version"] {
+        assert!(metadata.get(key).is_none(), "{key} must not be sent");
+    }
     Ok((
         image_request.body_json::<serde_json::Value>()?,
         completed_image,

@@ -99,23 +99,26 @@ async fn turn_timing_state_records_ttfm_independently_of_ttft() {
 }
 
 #[tokio::test]
-async fn turn_timing_state_records_turn_started_epoch_millis() {
+async fn turn_timing_state_records_turn_started_epoch_seconds() {
     let state = TurnTimingState::default();
     let before = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system time should be after unix epoch")
         .as_millis();
 
-    let started_at_unix_ms = state.mark_turn_started(Instant::now()).await;
+    state.mark_turn_started(Instant::now()).await;
 
     let after = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system time should be after unix epoch")
         .as_millis();
-    assert!(u128::try_from(started_at_unix_ms).is_ok_and(|ms| before <= ms && ms <= after));
-    assert_eq!(
-        state.started_at_unix_secs().await,
-        Some(started_at_unix_ms / 1000)
+    let started_at_unix_secs = state
+        .started_at_unix_secs()
+        .await
+        .expect("turn start should be recorded");
+    assert!(
+        u128::try_from(started_at_unix_secs)
+            .is_ok_and(|secs| before / 1000 <= secs && secs <= after / 1000)
     );
 }
 

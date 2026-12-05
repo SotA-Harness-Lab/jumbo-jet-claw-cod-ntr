@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; /feedback attaches the export
 
 //! Complete, Markdown-preserving conversation exports.
 
@@ -242,7 +242,7 @@ fn visible_export_items(turns: Vec<Turn>) -> Vec<ThreadItemPayload> {
     visible
 }
 
-fn render_markdown_transcript(cells: &[Arc<dyn HistoryCell>]) -> Result<String, String> {
+pub(super) fn render_markdown_transcript(cells: &[Arc<dyn HistoryCell>]) -> Result<String, String> {
     let mut markdown = String::from("# Codex conversation\n");
     for cell in cells {
         let lines = if let Some(user) = cell.as_any().downcast_ref::<UserHistoryCell>() {

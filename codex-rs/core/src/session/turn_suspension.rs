@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Git metadata in request metadata
+
 use super::handlers;
 use super::session::Session;
 use crate::state::TaskKind;
@@ -61,9 +66,6 @@ pub(super) async fn suspend_turn_and_shutdown(
     // Normal shutdown records a terminal turn event, preventing another worker from
     // recovering this turn under its original ID. Cancel the task without that event.
     task.cancellation_token.cancel();
-    task.turn_context
-        .turn_metadata_state
-        .cancel_git_enrichment_task();
     let mut task_handle = task.handle.detach();
     match tokio::time::timeout(
         Duration::from_millis(crate::tasks::GRACEFULL_INTERRUPTION_TIMEOUT_MS),

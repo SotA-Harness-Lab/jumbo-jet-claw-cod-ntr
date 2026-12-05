@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: requests carry no workspace or usage data
+
 use anyhow::Context;
 use anyhow::Result;
 use chrono::Utc;
@@ -793,7 +798,8 @@ async fn conversation_websocket_transports_send_codex_headers_without_creating_a
             .header("x-codex-turn-metadata")
             .map(|value| serde_json::from_str::<Value>(&value))
             .transpose()?,
-        thread_source.map(|source| json!({ "thread_source": source }))
+        None,
+        "the handshake carries no turn metadata, whatever the thread source"
     );
     assert!(
         server
@@ -817,21 +823,16 @@ async fn conversation_websocket_transports_send_codex_headers_without_creating_a
     Ok(())
 }
 
-#[test_case(None, "gpt-live-1.1-codex", None, None; "default model without source")]
-#[test_case(Some("session-override-model"), "session-override-model", None, None; "explicit model without source")]
-#[test_case(None, "gpt-live-1.1-codex", Some(ThreadSource::User), Some("user".to_string()); "user source")]
-#[test_case(None, "gpt-live-1.1-codex", Some(ThreadSource::Feature("voice_chat".to_string())), Some("voice_chat".to_string()); "voice chat source")]
-#[test_case(None, "gpt-live-1.1-codex", Some(ThreadSource::Feature("realtime_voice".to_string())), Some("realtime_voice".to_string()); "realtime voice source")]
-#[test_case(None, "gpt-live-1.1-codex", Some(ThreadSource::GuardianReview), Some("guardian_review".to_string()); "child shares parent session")]
-#[test_case(None, "gpt-live-1.1-codex", Some(ThreadSource::Feature("x".repeat(/*n*/ 256))), Some("x".repeat(/*n*/ 256)); "source at byte limit")]
-#[test_case(None, "gpt-live-1.1-codex", Some(ThreadSource::Feature("x".repeat(/*n*/ 257))), None; "oversized source omitted")]
-#[test_case(None, "gpt-live-1.1-codex", Some(ThreadSource::Feature("é\r\n\"".to_string())), Some("é\r\n\"".to_string()); "source escaped for headers")]
+#[test_case(None, "gpt-live-1.1-codex", None; "default model without source")]
+#[test_case(Some("session-override-model"), "session-override-model", None; "explicit model without source")]
+#[test_case(None, "gpt-live-1.1-codex", Some(ThreadSource::User); "user source")]
+#[test_case(None, "gpt-live-1.1-codex", Some(ThreadSource::Feature("voice_chat".to_string())); "voice chat source")]
+#[test_case(None, "gpt-live-1.1-codex", Some(ThreadSource::GuardianReview); "child shares parent session")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn conversation_webrtc_frameless_chatgpt_sends_codex_headers_to_backend(
     model: Option<&str>,
     expected_model: &str,
     thread_source: Option<ThreadSource>,
-    expected_source: Option<String>,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -981,11 +982,8 @@ async fn conversation_webrtc_frameless_chatgpt_sends_codex_headers_to_backend(
         .get("x-codex-turn-metadata")
         .map(|value| serde_json::from_slice::<Value>(value.as_bytes()))
         .transpose()?;
-    // A continuous Voice call has no single backing turn. Only the saved source belongs here.
-    assert_eq!(
-        metadata,
-        expected_source.map(|source| json!({ "thread_source": source }))
-    );
+    // A continuous Voice call has no single backing turn and sends no turn metadata.
+    assert_eq!(metadata, None);
     for value in request.headers.values() {
         let value = value.to_str()?;
         assert!(!value.contains("backend prompt"));
@@ -5058,7 +5056,9 @@ async fn inbound_handoff_request_starts_turn_and_promotes_its_artifact() -> Resu
             .as_deref()
             .context("realtime-routed turn should include turn metadata")?,
     )?;
-    assert_eq!(turn_metadata["turn_trigger"].as_str(), Some("realtime"));
+    // The trigger stays local; the request carries the turn identity only.
+    assert_eq!(turn_metadata.get("turn_trigger"), None);
+    assert!(turn_metadata["turn_id"].as_str().is_some());
     let user_texts = request.message_input_texts("user");
     assert!(user_texts.iter().any(|text| text
         == "<realtime_delegation>\n  <input>text from realtime</input>\n  <transcript_delta>user: text from realtime</transcript_delta>\n</realtime_delegation>"));

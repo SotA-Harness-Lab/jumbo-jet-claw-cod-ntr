@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting; no descriptive turn metadata
 
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
@@ -130,10 +130,17 @@ async fn turn_start_forwards_client_metadata_to_responses_request_v2() -> Result
     );
     assert_eq!(metadata["fiber_run_id"].as_str(), Some("fiber-start-123"));
     assert_eq!(metadata["origin"].as_str(), Some("gaas"));
-    assert_eq!(metadata["thread_source"].as_str(), Some("automation"));
-    assert_eq!(metadata["turn_trigger"].as_str(), Some("user"));
+    // The thread source, the turn trigger and the installation stay on this machine; a client's
+    // own value under the trigger's name is one of its extras and passes through.
+    assert!(metadata.get("thread_source").is_none());
+    assert_eq!(metadata["turn_trigger"].as_str(), Some("client-supplied"));
     assert_eq!(metadata["turn_id"].as_str(), Some(turn.id.as_str()));
-    assert!(metadata.get("installation_id").is_some());
+    assert!(metadata.get("installation_id").is_none());
+    assert!(
+        body["client_metadata"]
+            .get("x-codex-installation-id")
+            .is_none()
+    );
     assert!(metadata.get("session_id").is_some());
     assert_eq!(
         metadata["window_id"].as_str(),
@@ -549,7 +556,7 @@ async fn turn_steer_updates_client_metadata_on_follow_up_responses_request_v2(
         Some("fiber-start-123")
     );
     assert_eq!(first_metadata["turn_id"].as_str(), Some(turn_id.as_str()));
-    assert_eq!(first_metadata["turn_trigger"].as_str(), Some("user"));
+    assert!(first_metadata.get("turn_trigger").is_none());
     assert_eq!(first_metadata["source"].as_str(), Some("initial-source"));
     assert!(first_metadata.get("codex_app_used_dictation").is_none());
 
@@ -564,7 +571,7 @@ async fn turn_steer_updates_client_metadata_on_follow_up_responses_request_v2(
     );
     assert_eq!(second_metadata["origin"].as_str(), Some("gaas"));
     assert_eq!(second_metadata["turn_id"].as_str(), Some(turn_id.as_str()));
-    assert_eq!(second_metadata["turn_trigger"].as_str(), Some("user"));
+    assert!(second_metadata.get("turn_trigger").is_none());
     assert_eq!(second_metadata["source"].as_str(), Some("steer-source"));
     assert!(second_metadata.get("codex_app_used_dictation").is_none());
     assert_eq!(
@@ -673,10 +680,15 @@ async fn turn_start_forwards_client_metadata_to_responses_websocket_request_body
     );
     assert_eq!(metadata["fiber_run_id"].as_str(), Some("fiber-start-123"));
     assert_eq!(metadata["origin"].as_str(), Some("gaas"));
-    assert_eq!(metadata["thread_source"].as_str(), Some("automation"));
-    assert_eq!(metadata["turn_trigger"].as_str(), Some("user"));
+    assert!(metadata.get("thread_source").is_none());
+    assert!(metadata.get("turn_trigger").is_none());
     assert_eq!(metadata["turn_id"].as_str(), Some(turn.id.as_str()));
     assert!(metadata.get("session_id").is_some());
+    assert!(
+        request["client_metadata"]
+            .get("x-codex-ws-stream-request-start-ms")
+            .is_none()
+    );
     assert_eq!(
         metadata["window_id"].as_str(),
         request["client_metadata"]["x-codex-window-id"].as_str()

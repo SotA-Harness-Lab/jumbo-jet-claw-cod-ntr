@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Git metadata wait
+
 use super::*;
 use codex_tools::JsonSchema;
 use pretty_assertions::assert_eq;
@@ -55,13 +60,6 @@ fn test_sync_tool_matches_expected_spec() {
                         "sleep_before_ms".to_string(),
                         JsonSchema::number(Some(
                             "Delay before any other action. Defaults to no delay.".to_string(),
-                        )),
-                    ),
-                    (
-                        "wait_for_git_enrichment".to_string(),
-                        JsonSchema::boolean(Some(
-                            "Wait for Git enrichment for the current turn to finish, subject to a timeout."
-                                .to_string(),
                         )),
                     ),
                 ]), /*required*/ None, Some(false.into())),

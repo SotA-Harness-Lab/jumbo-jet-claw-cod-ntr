@@ -424,7 +424,6 @@ async fn new_config(
         notices: Notice::default(),
         check_for_update_on_startup: false,
         disable_paste_burst: false,
-        feedback_enabled: false,
         tool_suggest: ToolSuggestConfig::default(),
         otel: OtelConfig::default(),
     };

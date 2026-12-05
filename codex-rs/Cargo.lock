@@ -2181,7 +2181,6 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
- "zip",
 ]
 
 [[package]]
@@ -3095,7 +3094,6 @@ dependencies = [
  "codex-utils-cache",
  "codex-utils-cargo-bin",
  "codex-utils-critical-path",
- "codex-utils-git-discovery",
  "codex-utils-head-tail-buffer",
  "codex-utils-home-dir",
  "codex-utils-image",
@@ -3592,20 +3590,13 @@ dependencies = [
 name = "codex-feedback"
 version = "0.0.0"
 dependencies = [
- "anyhow",
  "codex-login",
- "codex-protocol",
- "codex-rollout",
  "codex-state",
  "log",
- "mime_guess",
  "pretty_assertions",
  "serde_json",
- "tempfile",
- "tokio",
  "tracing",
  "tracing-subscriber",
- "zip",
 ]
 
 [[package]]
@@ -3742,7 +3733,6 @@ dependencies = [
  "codex-context-fragments",
  "codex-extension-api",
  "codex-features",
- "codex-feedback",
  "codex-file-system",
  "codex-guardian-context",
  "codex-history",
@@ -3777,7 +3767,6 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
- "codex-agent-identity",
  "codex-api",
  "codex-config",
  "codex-context-fragments",
@@ -5279,6 +5268,7 @@ dependencies = [
  "codex-realtime-webrtc",
  "codex-rollout",
  "codex-sandboxing",
+ "codex-secrets",
  "codex-shell-command",
  "codex-state",
  "codex-terminal-detection",
@@ -5321,6 +5311,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "opentelemetry_sdk",
+ "os_info",
  "pathdiff",
  "pretty_assertions",
  "pulldown-cmark",
@@ -5497,19 +5488,6 @@ version = "0.0.0"
 [[package]]
 name = "codex-utils-fuzzy-match"
 version = "0.0.0"
-
-[[package]]
-name = "codex-utils-git-discovery"
-version = "0.0.0"
-dependencies = [
- "codex-git-utils",
- "codex-utils-absolute-path",
- "futures",
- "pretty_assertions",
- "tempfile",
- "tokio",
- "tracing",
-]
 
 [[package]]
 name = "codex-utils-head-tail-buffer"

@@ -2,10 +2,12 @@
 source: tui/src/bottom_pane/feedback_note_view_tests.rs
 expression: rendered
 ---
-▌ Add a note (safety check)
+▌ Describe the problem (safety check)
 ▌
-▌ The report is saved to a ZIP file on this computer.
+▌ The report is written as an issue into
+▌ $CODEX_HOME/feedback/ on this computer. Nothing is sent
+▌ anywhere.
 ▌
-▌ (optional) Describe what was refused and why it should hav
+▌ What was refused, and why it should have been allowed
 
-enter save ZIP · esc cancel
+enter continue · esc cancel

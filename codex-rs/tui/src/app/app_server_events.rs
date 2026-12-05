@@ -276,7 +276,13 @@ impl App {
             && started.thread.ephemeral
             && matches!(
                 started.thread.thread_source.as_ref(),
-                Some(ThreadSource::Feature(feature)) if matches!(feature.as_str(), "system" | "thread_title")
+                Some(ThreadSource::Feature(feature))
+                    if matches!(
+                        feature.as_str(),
+                        "system"
+                            | "thread_title"
+                            | crate::temporary_structured_request::ISSUE_REPORT_THREAD_SOURCE
+                    )
             )
         {
             return;

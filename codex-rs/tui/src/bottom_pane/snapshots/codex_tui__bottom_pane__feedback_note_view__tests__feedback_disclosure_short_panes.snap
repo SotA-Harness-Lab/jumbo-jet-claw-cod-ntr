@@ -3,46 +3,46 @@ source: tui/src/bottom_pane/feedback_note_view_tests.rs
 expression: "rendered.join(\"\\n\\n\")"
 ---
 24x6 initial
-▌ Add a note (bug)
-▌
+▌ Describe the problem
+▌ (bug)
 ▌
 ▌ A visible note.
 pgup/pgdn scroll disclos
-enter save · esc cancel
+enter next · esc cancel
 
 24x6 scrolled
-▌ The report is saved to
-▌ a ZIP file on this
+▌
+▌ The report is written
 ▌
 ▌ A visible note.
 pgup/pgdn scroll disclos
-enter save · esc cancel
+enter next · esc cancel
 
 24x6 restored
-▌ Add a note (bug)
-▌
+▌ Describe the problem
+▌ (bug)
 ▌
 ▌ A visible note.
 pgup/pgdn scroll disclos
-enter save · esc cancel
+enter next · esc cancel
 
 40x5 initial
-▌ Add a note (bug)
+▌ Describe the problem (bug)
 ▌
 ▌ A visible note.
 pgup/pgdn scroll disclosure
-enter save ZIP · esc cancel
+enter continue · esc cancel
 
 40x5 scrolled
 ▌
 ▌
 ▌ A visible note.
 pgup/pgdn scroll disclosure
-enter save ZIP · esc cancel
+enter continue · esc cancel
 
 40x5 restored
-▌ Add a note (bug)
+▌ Describe the problem (bug)
 ▌
 ▌ A visible note.
 pgup/pgdn scroll disclosure
-enter save ZIP · esc cancel
+enter continue · esc cancel

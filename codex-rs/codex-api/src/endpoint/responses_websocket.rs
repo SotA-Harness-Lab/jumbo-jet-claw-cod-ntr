@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no transport timing stamp in request metadata
+
 use crate::RESPONSES_PATH;
 use crate::auth::SharedAuthProvider;
 use crate::common::ResponseEvent;
@@ -221,7 +226,6 @@ const RESPONSES_WEBSOCKET_TIMING_EVENT_TARGET: &str = "codex_api::responses_webs
 const SESSION_ID_CLIENT_METADATA_KEY: &str = "session_id";
 const THREAD_ID_CLIENT_METADATA_KEY: &str = "thread_id";
 const TURN_ID_CLIENT_METADATA_KEY: &str = "turn_id";
-const WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY: &str = "x-codex-ws-stream-request-start-ms";
 
 struct ResponsesWebsocketTimingLogContext {
     model: String,
@@ -230,7 +234,6 @@ struct ResponsesWebsocketTimingLogContext {
     turn_id: Option<String>,
     traceparent: Option<String>,
     previous_response_id: Option<String>,
-    request_start_ms: Option<String>,
     warmup: bool,
     connection_reused: bool,
 }
@@ -335,9 +338,6 @@ impl ResponsesWebsocketConnection {
                 })
                 .cloned(),
             previous_response_id: ws_request.previous_response_id.clone(),
-            request_start_ms: client_metadata
-                .and_then(|metadata| metadata.get(WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY))
-                .cloned(),
             warmup: ws_request.generate == Some(false),
             connection_reused,
         };
@@ -1095,7 +1095,6 @@ fn emit_responses_websocket_timing_event(
         turn_id = context.turn_id.as_deref().unwrap_or_default(),
         traceparent = context.traceparent.as_deref().unwrap_or_default(),
         previous_response_id = context.previous_response_id.as_deref().unwrap_or_default(),
-        request_start_ms = context.request_start_ms.as_deref().unwrap_or_default(),
         warmup = context.warmup,
         connection_reused = context.connection_reused,
         payload,

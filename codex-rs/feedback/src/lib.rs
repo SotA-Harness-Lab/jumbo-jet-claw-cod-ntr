@@ -1,26 +1,16 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: feedback reports are saved locally only
+// Modified by Tianyu (Sky) Lu in 2026: keeps the log ring and tags that /feedback's issue report reads
 
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
-use std::collections::btree_map::Entry;
-use std::fs;
-use std::io::Read;
 use std::io::Write;
 use std::io::{self};
-use std::path::Path;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
-use anyhow::Result;
 use codex_login::AuthEnvTelemetry;
-use codex_protocol::ThreadId;
-use codex_protocol::protocol::SessionSource;
 use codex_state::LogWriteFailureReporter;
 use tracing::Event;
 use tracing::Level;
@@ -31,32 +21,11 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt::writer::MakeWriter;
 use tracing_subscriber::registry::LookupSpan;
 
-mod archive;
-mod daemon_logs;
-pub use daemon_logs::daemon_log_attachments;
 pub(crate) mod feedback_diagnostics;
-mod guardian;
-pub use feedback_diagnostics::FEEDBACK_DIAGNOSTICS_ATTACHMENT_FILENAME;
 pub use feedback_diagnostics::FeedbackDiagnostic;
 pub use feedback_diagnostics::FeedbackDiagnostics;
-pub use guardian::GuardianReviewFailures;
-pub use guardian::GuardianReviewRecord;
-pub use guardian::guardian_review_failures;
-pub use guardian::record_guardian_review_failure;
 
-/// Filename used for the redacted `jjcn doctor --json` feedback attachment.
-pub const DOCTOR_REPORT_ATTACHMENT_FILENAME: &str = "codex-doctor-report.json";
-/// Filename used for the raw Codex Apps MCP tools cache feedback attachment.
-pub const CODEX_APPS_TOOLS_CACHE_ATTACHMENT_FILENAME: &str = "codex-apps-tools-cache.json";
-/// Filename used for the raw connector directory cache feedback attachment.
-pub const CODEX_APP_DIRECTORY_CACHE_ATTACHMENT_FILENAME: &str = "codex-app-directory-cache.json";
-/// Filename used for the Windows sandbox log feedback attachment.
-pub const WINDOWS_SANDBOX_LOG_ATTACHMENT_FILENAME: &str = "windows-sandbox.log";
 const DEFAULT_MAX_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
-// Raw collection budgets for callers that gather attachments.
-pub const MAX_ATTACHMENT_BYTES: usize = 64 * 1024 * 1024;
-pub const MAX_ATTACHMENTS_BYTES: usize = 126 * 1024 * 1024;
-const MAX_EVENT_BYTES: usize = 1024 * 1024;
 const FEEDBACK_TAGS_TARGET: &str = "feedback_tags";
 // Leave room for every feature, usage settings, and request/auth diagnostics.
 const MAX_FEEDBACK_TAGS: usize = 512;
@@ -268,7 +237,8 @@ impl CodexFeedback {
         .with_filter(Targets::new().with_target(FEEDBACK_TAGS_TARGET, Level::TRACE))
     }
 
-    pub fn snapshot(&self, session_id: Option<ThreadId>) -> FeedbackSnapshot {
+    /// Copies the captured log bytes, tags and connectivity diagnostics.
+    pub fn snapshot(&self) -> FeedbackSnapshot {
         let bytes = {
             #[allow(clippy::expect_used)]
             let guard = self.inner.ring.lock().expect("mutex poisoned");
@@ -283,9 +253,6 @@ impl CodexFeedback {
             bytes,
             tags,
             feedback_diagnostics: FeedbackDiagnostics::collect_from_env(),
-            thread_id: session_id
-                .map(|id| id.to_string())
-                .unwrap_or("no-active-thread-".to_string() + &ThreadId::new().to_string()),
         }
     }
 }
@@ -382,393 +349,26 @@ impl RingBuffer {
     }
 }
 
+/// What the log ring held when `/feedback` asked for it.
 pub struct FeedbackSnapshot {
     bytes: Vec<u8>,
     tags: BTreeMap<String, String>,
     feedback_diagnostics: FeedbackDiagnostics,
-    pub thread_id: String,
-}
-
-pub struct FeedbackAttachmentPath {
-    pub path: PathBuf,
-    /// Optional filename to use for the attachment instead of `path`'s basename.
-    pub attachment_filename_override: Option<String>,
-}
-
-impl FeedbackAttachmentPath {
-    /// Read a whole regular file within the caller's size limit.
-    pub fn read_attachment(&self, max_bytes: usize) -> io::Result<Option<FeedbackAttachment>> {
-        let mut attachment_path = self.path.clone();
-        let mut rollout_path = codex_rollout::rollout_id_from_path(&self.path)
-            .map(|_| codex_rollout::plain_rollout_path(&self.path));
-        let mut raw_rollout = false;
-        let decoded = if let Some(plain_path) = &rollout_path {
-            match codex_rollout::read_rollout_prefix(&self.path, max_bytes.saturating_add(1)) {
-                Ok(Some(buffer)) => Some(buffer),
-                Ok(None) => {
-                    tracing::error!(
-                        "feedback attachment skipped: rollout is missing or not a regular file"
-                    );
-                    return Ok(None);
-                }
-                Err(error)
-                    if error.raw_os_error().is_none()
-                        && matches!(
-                            error.kind(),
-                            io::ErrorKind::UnexpectedEof
-                                | io::ErrorKind::InvalidData
-                                | io::ErrorKind::Other
-                        )
-                        && !plain_path.try_exists().unwrap_or(true) =>
-                {
-                    // Preserve a selected, undecodable archive for diagnosis. Never replace
-                    // a preferred plain rollout with its potentially stale compressed sibling.
-                    attachment_path = plain_path.with_extension("jsonl.zst");
-                    rollout_path = None;
-                    raw_rollout = true;
-                    None
-                }
-                Err(error) => return Err(error),
-            }
-        } else {
-            None
-        };
-        let buffer = if let Some(buffer) = decoded {
-            buffer
-        } else {
-            let metadata = fs::metadata(&attachment_path)?;
-            if !metadata.is_file() {
-                tracing::error!("feedback attachment skipped: not a regular file");
-                return Ok(None);
-            }
-            if metadata.len() > max_bytes as u64 {
-                tracing::error!(
-                    bytes = metadata.len(),
-                    max_bytes,
-                    "feedback attachment skipped: size limit exceeded"
-                );
-                return Ok(None);
-            }
-            let mut buffer = Vec::new();
-            // Detect files that grow past the limit after the metadata check.
-            fs::File::open(&attachment_path)?
-                .take(max_bytes as u64 + 1)
-                .read_to_end(&mut buffer)?;
-            buffer
-        };
-        if buffer.len() > max_bytes {
-            tracing::error!(
-                bytes_read = buffer.len(),
-                max_bytes,
-                "feedback attachment skipped: decoded size limit exceeded"
-            );
-            return Ok(None);
-        }
-        let mut filename = self
-            .attachment_filename_override
-            .clone()
-            .unwrap_or_else(|| {
-                rollout_path
-                    .as_ref()
-                    .unwrap_or(&attachment_path)
-                    .file_name()
-                    .map(|name| name.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "extra-log.log".to_string())
-            });
-        if raw_rollout && !filename.ends_with(".zst") {
-            filename.push_str(".zst");
-        }
-        let content_type = match Path::new(&filename)
-            .extension()
-            .and_then(|extension| extension.to_str())
-        {
-            Some(extension) if extension.eq_ignore_ascii_case("jsonl") => "text/plain".to_string(),
-            _ => mime_guess::from_path(&filename)
-                .first_or_octet_stream()
-                .essence_str()
-                .to_string(),
-        };
-        Ok(Some(FeedbackAttachment {
-            filename,
-            content_type: Some(content_type),
-            buffer,
-        }))
-    }
-}
-
-/// In-memory attachment to include in a feedback report.
-///
-/// Use this for generated diagnostics that should not be materialized on disk,
-/// such as the redacted doctor report. File-backed artifacts should use
-/// `FeedbackAttachmentPath` so their contents are read when the report is written.
-pub struct FeedbackAttachment {
-    /// Attachment filename shown in the archive manifest and in the feedback consent UI.
-    pub filename: String,
-    /// Optional MIME type for consumers that render or classify attachments.
-    pub content_type: Option<String>,
-    /// Attachment bytes captured before the report is written.
-    pub buffer: Vec<u8>,
-}
-
-/// Inputs that control one saved feedback report.
-///
-/// The caller is responsible for applying any user-consent gate before setting
-/// `include_logs` or passing diagnostic attachments. This type only describes
-/// what to save once that decision has been made.
-pub struct FeedbackSaveOptions<'a> {
-    pub classification: &'a str,
-    pub reason: Option<&'a str>,
-    pub tags: Option<&'a BTreeMap<String, String>>,
-    pub include_logs: bool,
-    /// Owned diagnostics and frozen rollout prefixes that are safe to save.
-    ///
-    /// They follow `codex-logs.log` in the archive. Callers must apply any user
-    /// consent gate first.
-    pub extra_attachments: Vec<FeedbackAttachment>,
-    pub extra_attachment_paths: &'a [FeedbackAttachmentPath],
-    pub session_source: Option<SessionSource>,
-    pub logs_override: Option<Vec<u8>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FeedbackReportLevel {
-    Error,
-    Info,
-}
-
-/// The description of one feedback report, written as `report.json` in the saved archive.
-#[derive(Clone, Debug, PartialEq)]
-struct FeedbackReport {
-    /// 32 hexadecimal digits that identify this report.
-    event_id: String,
-    timestamp: SystemTime,
-    level: FeedbackReportLevel,
-    title: String,
-    /// The full comment, kept verbatim.
-    comment: Option<String>,
-    /// Keeps reports that share a custom title apart from one another.
-    fingerprint: Option<String>,
-    tags: BTreeMap<String, String>,
-}
-
-impl FeedbackReport {
-    fn to_json(&self) -> serde_json::Value {
-        let timestamp = self
-            .timestamp
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let mut report = serde_json::Map::new();
-        report.insert("event_id".to_string(), self.event_id.clone().into());
-        if self.level == FeedbackReportLevel::Info {
-            report.insert("level".to_string(), "info".into());
-        }
-        if let Some(fingerprint) = &self.fingerprint {
-            report.insert("fingerprint".to_string(), serde_json::json!([fingerprint]));
-        }
-        report.insert("message".to_string(), self.title.clone().into());
-        report.insert(
-            "timestamp".to_string(),
-            if timestamp.subsec_nanos() == 0 {
-                timestamp.as_secs().into()
-            } else {
-                timestamp.as_secs_f64().into()
-            },
-        );
-        if let Some(comment) = &self.comment {
-            report.insert(
-                "exception".to_string(),
-                serde_json::json!({
-                    "values": [{ "type": self.title, "value": comment }],
-                }),
-            );
-        }
-        report.insert("tags".to_string(), serde_json::json!(self.tags));
-        serde_json::Value::Object(report)
-    }
 }
 
 impl FeedbackSnapshot {
-    /// Refreshes log bytes while preserving the captured metadata and thread identity.
-    pub fn refresh_logs(&mut self, feedback: &CodexFeedback) {
-        self.bytes = feedback
-            .inner
-            .ring
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .snapshot_bytes();
+    /// The captured log text, oldest first, one formatted event per line.
+    pub fn log_bytes(&self) -> &[u8] {
+        &self.bytes
     }
 
-    fn feedback_report(
-        &self,
-        classification: &str,
-        reason: Option<&str>,
-        tags: Option<&BTreeMap<String, String>>,
-        session_source: Option<&SessionSource>,
-    ) -> FeedbackReport {
-        let level = match classification {
-            "bug" | "bad_result" | "safety_check" => FeedbackReportLevel::Error,
-            _ => FeedbackReportLevel::Info,
-        };
-        let custom_title = tags
-            .and_then(|tags| tags.get("feedback_title"))
-            .map(|title| title.trim())
-            .filter(|title| !title.is_empty());
-        let title = custom_title.map_or_else(
-            || {
-                format!(
-                    "[{}]: Codex session {}",
-                    display_classification(classification),
-                    self.thread_id
-                )
-            },
-            str::to_owned,
-        );
-        let event_id = ThreadId::new().to_string().replace('-', "");
-        FeedbackReport {
-            // A shared title must not make independent reports look like one.
-            fingerprint: custom_title.is_some().then(|| event_id.clone()),
-            event_id,
-            timestamp: SystemTime::now(),
-            level,
-            title,
-            comment: reason.map(str::to_owned),
-            tags: self.report_tags(classification, reason, tags, session_source),
-        }
-    }
-
-    pub fn log_attachment(&self, logs_override: Option<Vec<u8>>) -> FeedbackAttachment {
-        FeedbackAttachment {
-            filename: "codex-logs.log".to_string(),
-            content_type: Some("text/plain".to_string()),
-            buffer: logs_override.unwrap_or_else(|| self.bytes.clone()),
-        }
+    /// Key/value tags recorded through the `feedback_tags` target.
+    pub fn tags(&self) -> &BTreeMap<String, String> {
+        &self.tags
     }
 
     pub fn feedback_diagnostics(&self) -> &FeedbackDiagnostics {
         &self.feedback_diagnostics
-    }
-
-    pub fn with_feedback_diagnostics(mut self, feedback_diagnostics: FeedbackDiagnostics) -> Self {
-        self.feedback_diagnostics = feedback_diagnostics;
-        self
-    }
-
-    pub fn feedback_diagnostics_attachment_text(&self, include_logs: bool) -> Option<String> {
-        if !include_logs {
-            return None;
-        }
-
-        self.feedback_diagnostics.attachment_text()
-    }
-
-    /// Atomically saves the consent-selected report and attachments to a local archive.
-    /// Existing paths are rejected and failures never publish a partial archive.
-    pub fn save_feedback(&self, options: FeedbackSaveOptions<'_>, path: &Path) -> Result<()> {
-        let report = serde_json::to_vec(
-            &self
-                .feedback_report(
-                    options.classification,
-                    options.reason,
-                    options.tags,
-                    options.session_source.as_ref(),
-                )
-                .to_json(),
-        )?;
-        anyhow::ensure!(
-            report.len() <= MAX_EVENT_BYTES,
-            "feedback event exceeds the size limit"
-        );
-        let logs = options
-            .include_logs
-            .then(|| self.log_attachment(options.logs_override));
-        let diagnostics = self
-            .feedback_diagnostics_attachment_text(options.include_logs)
-            .map(|text| FeedbackAttachment {
-                buffer: text.into_bytes(),
-                filename: FEEDBACK_DIAGNOSTICS_ATTACHMENT_FILENAME.to_string(),
-                content_type: Some("text/plain".to_string()),
-            });
-        archive::save(
-            path,
-            &report,
-            logs.into_iter()
-                .chain(options.extra_attachments)
-                .chain(diagnostics)
-                .map(archive::Input::Owned)
-                .chain(
-                    options
-                        .extra_attachment_paths
-                        .iter()
-                        .map(archive::Input::Path),
-                ),
-            archive::Limits::default(),
-        )
-    }
-
-    fn report_tags(
-        &self,
-        classification: &str,
-        reason: Option<&str>,
-        client_tags: Option<&BTreeMap<String, String>>,
-        session_source: Option<&SessionSource>,
-    ) -> BTreeMap<String, String> {
-        let cli_version = env!("CARGO_PKG_VERSION");
-        let mut tags = BTreeMap::from([
-            (String::from("thread_id"), self.thread_id.to_string()),
-            (String::from("classification"), classification.to_string()),
-            (String::from("cli_version"), cli_version.to_string()),
-        ]);
-        if let Some(source) = session_source {
-            tags.insert(String::from("session_source"), source.to_string());
-        }
-        if let Some(reason) = reason {
-            // Tags stay on one line of at most 200 characters. Keep the full comment
-            // in the report body and a preview for tag consumers.
-            let preview = reason
-                .chars()
-                .take(200)
-                .map(|ch| if matches!(ch, '\r' | '\n') { ' ' } else { ch })
-                .collect();
-            tags.insert(String::from("reason"), preview);
-        }
-
-        let reserved = [
-            "thread_id",
-            "classification",
-            "cli_version",
-            "session_source",
-            "reason",
-        ];
-        if let Some(client_tags) = client_tags {
-            for (key, value) in client_tags {
-                if reserved.contains(&key.as_str()) {
-                    continue;
-                }
-                if let Entry::Vacant(entry) = tags.entry(key.clone()) {
-                    entry.insert(value.clone());
-                }
-            }
-        }
-        for (key, value) in &self.tags {
-            if reserved.contains(&key.as_str()) {
-                continue;
-            }
-            if let Entry::Vacant(entry) = tags.entry(key.clone()) {
-                entry.insert(value.clone());
-            }
-        }
-
-        tags
-    }
-}
-
-fn display_classification(classification: &str) -> String {
-    match classification {
-        "bug" => "Bug".to_string(),
-        "bad_result" => "Bad result".to_string(),
-        "good_result" => "Good result".to_string(),
-        "safety_check" => "Safety check".to_string(),
-        _ => "Other".to_string(),
     }
 }
 

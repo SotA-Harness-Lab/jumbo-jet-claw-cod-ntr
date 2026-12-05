@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the beta-features header carries no user features
+
 use anyhow::Result;
 use codex_features::Feature;
 use codex_models_manager::bundled_models_response;
@@ -20,7 +25,7 @@ const TEST_NAME: &str =
     "suite::responses_system_proxy::regular_responses_turn_honors_respect_system_proxy";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_beta_header_tracks_system_proxy_opt_in() -> Result<()> {
+async fn responses_beta_header_carries_only_remote_compaction() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     for enabled in [false, true] {
@@ -41,12 +46,10 @@ async fn responses_beta_header_tracks_system_proxy_opt_in() -> Result<()> {
         test.submit_turn("hello").await?;
 
         let request = response.single_request();
-        let beta_features = request.header("x-codex-beta-features").unwrap_or_default();
+        // The user's enabled features stay local, whatever they are.
         assert_eq!(
-            beta_features
-                .split(',')
-                .any(|feature| feature == "respect_system_proxy"),
-            enabled,
+            request.header("x-codex-beta-features").as_deref(),
+            Some("remote_compaction_v2"),
         );
     }
 

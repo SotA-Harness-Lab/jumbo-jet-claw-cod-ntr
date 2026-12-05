@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: realtime headers carry no thread source
+
 use crate::client::ModelClient;
 use crate::context::ContextualUserFragment;
 use crate::context::RealtimeDelegation;
@@ -1646,7 +1651,6 @@ async fn prepare_realtime_start(
     extra_headers.extend(build_realtime_thread_headers(
         sess.session_id().to_string(),
         sess.thread_id().to_string(),
-        sess.thread_config_snapshot().await.thread_source,
     ));
     Ok(PreparedRealtimeConversationStart {
         attachment_control: RealtimeAttachmentControl::default(),

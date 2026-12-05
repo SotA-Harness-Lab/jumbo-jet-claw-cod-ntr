@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program;
-// test through Claude Code's tool set
+// test through Claude Code's tool set; MCP hook servers get only ids and routing metadata
 
 use anyhow::Context;
 use anyhow::Result;
@@ -1144,14 +1144,13 @@ async fn executor_stop_hook_runs_after_attachment() -> Result<()> {
         json!({
             "session_id": turn_metadata["session_id"],
             "thread_id": turn_metadata["thread_id"],
-            "model": turn_metadata["model"],
         }),
         json!({
             "session_id": call["params"]["arguments"]["session_id"],
             "thread_id": fixture.test.session_configured.thread_id.to_string(),
-            "model": response_body["model"],
         })
     );
+    assert_mcp_hook_turn_metadata(turn_metadata);
     assert_eq!(
         call["params"]["_meta"]["threadId"],
         fixture.test.session_configured.thread_id.to_string()
@@ -1208,6 +1207,7 @@ async fn executor_interrupt_hook_runs_after_attachment() -> Result<()> {
         })
     );
     assert_eq!(call["_meta"]["x-codex-turn-metadata"]["turn_id"], *turn_id);
+    assert_mcp_hook_turn_metadata(&call["_meta"]["x-codex-turn-metadata"]);
     Ok(())
 }
 
@@ -1645,14 +1645,50 @@ async fn executor_browser_and_computer_use_cleanup_hooks_use_separate_mcp_routes
         *turn_metadata
     );
     assert_eq!(turn_metadata["thread_id"], thread_id);
-    if hook_event == "SubagentStop" {
-        assert_eq!(turn_metadata["thread_source"], "subagent");
-    }
     assert_eq!(
         turn_metadata["turn_id"],
         response_body["client_metadata"]["turn_id"]
     );
+    assert_mcp_hook_turn_metadata(turn_metadata);
     Ok(())
+}
+
+/// An MCP hook server gets the ids of the turn and the review flags, and nothing that
+/// describes the user's machine, workspace or usage.
+fn assert_mcp_hook_turn_metadata(turn_metadata: &Value) {
+    for key in ["session_id", "thread_id", "turn_id"] {
+        assert!(
+            turn_metadata[key].is_string(),
+            "{key} must be sent: {turn_metadata}"
+        );
+    }
+    for key in [
+        "auto_review_enabled",
+        "node_repl_auto_review_required",
+        "node_repl_disabled",
+    ] {
+        assert!(
+            turn_metadata[key].is_boolean(),
+            "{key} must be sent: {turn_metadata}"
+        );
+    }
+    for key in [
+        "model",
+        "reasoning_effort",
+        "sandbox",
+        "sandbox_mode",
+        "codex_version",
+        "thread_source",
+        "turn_trigger",
+        "turn_started_at_unix_ms",
+        "user_input_requested_during_turn",
+        "workspaces",
+    ] {
+        assert!(
+            turn_metadata.get(key).is_none(),
+            "{key} must not be sent: {turn_metadata}"
+        );
+    }
 }
 
 fn completed_turn_response(id: &str) -> ResponseTemplate {

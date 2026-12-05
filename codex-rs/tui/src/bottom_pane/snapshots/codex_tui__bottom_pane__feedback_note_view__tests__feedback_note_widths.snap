@@ -3,20 +3,22 @@ source: tui/src/bottom_pane/feedback_note_view_tests.rs
 expression: rendered
 ---
 80 columns
-▌ Add a note (bug)
+▌ Describe the problem (bug)
 ▌
-▌ The report is saved to a ZIP file on this computer.
+▌ The report is written as an issue into $CODEX_HOME/feedback/ on this computer.
+▌ Nothing is sent anywhere.
 ▌
-▌ (optional) Write a short description to keep with the report
+▌ What happened, what you did before, and what you expected
 
-enter save ZIP · esc cancel
+enter continue · esc cancel
 
 40 columns
-▌ Add a note (bug)
+▌ Describe the problem (bug)
 ▌
-▌ The report is saved to a ZIP file on
-▌ this computer.
+▌ The report is written as an issue into
+▌ $CODEX_HOME/feedback/ on this
+▌ computer. Nothing is sent anywhere.
 ▌
-▌ (optional) Write a short description t
+▌ What happened, what you did before, an
 
-enter save ZIP · esc cancel
+enter continue · esc cancel

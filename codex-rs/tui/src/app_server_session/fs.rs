@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; list a directory's entries
 
 //! Filesystem RPCs on the app-server host, usable by sessions and background requests.
 
@@ -13,6 +13,8 @@ use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::FsCreateDirectoryParams;
 use codex_app_server_protocol::FsCreateDirectoryResponse;
+use codex_app_server_protocol::FsReadDirectoryParams;
+use codex_app_server_protocol::FsReadDirectoryResponse;
 use codex_app_server_protocol::FsReadFileParams;
 use codex_app_server_protocol::FsReadFileResponse;
 use codex_app_server_protocol::FsRemoveParams;
@@ -203,6 +205,29 @@ impl AppServerFileSystem {
         STANDARD
             .decode(response.data_base64)
             .wrap_err("fs/readFile returned invalid base64 data")
+    }
+
+    /// Names of the entries directly inside `path`.
+    pub(crate) async fn fs_read_directory_names(
+        &self,
+        path: &AppServerPath,
+    ) -> Result<Vec<String>> {
+        let response: FsReadDirectoryResponse = self
+            .request_fs_path(
+                "fs/readDirectory",
+                path,
+                |request_id, path| ClientRequest::FsReadDirectory {
+                    request_id,
+                    params: FsReadDirectoryParams { path },
+                },
+                || json!({ "path": path.as_str() }),
+            )
+            .await?;
+        Ok(response
+            .entries
+            .into_iter()
+            .map(|entry| entry.file_name)
+            .collect())
     }
 
     pub(crate) async fn fs_remove_path(&self, path: &AppServerPath) -> Result<()> {

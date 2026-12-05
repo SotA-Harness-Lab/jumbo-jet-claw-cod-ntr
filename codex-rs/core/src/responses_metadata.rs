@@ -1,40 +1,34 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: carry no usage-data flag in request metadata
+// Modified by Tianyu (Sky) Lu in 2026: carry no usage-data flag in request metadata; send no data about
+// the user's machine, workspace or usage
 
 use codex_protocol::RequestCountry;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::io::ErrorKind;
 
 use crate::compact::CompactionImplementation;
 use crate::compact::CompactionPhase;
 use crate::compact::CompactionReason;
 use crate::compact::CompactionStrategy;
 use crate::compact::CompactionTrigger;
-use codex_git_utils::SanitizedGitUrl;
 use codex_protocol::ContextWindowId;
 use codex_protocol::ThreadId;
-use codex_protocol::mcp::McpAttribution;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
-use codex_protocol::protocol::ThreadSource;
 use codex_utils_string::to_ascii_json_string;
-use codex_utils_string::to_json_string_bounded;
 use http::HeaderMap as ApiHeaderMap;
 use http::HeaderValue;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::client::X_CODEX_INSTALLATION_ID_HEADER;
 use crate::client::X_CODEX_PARENT_THREAD_ID_HEADER;
 use crate::client::X_CODEX_TURN_METADATA_HEADER;
 use crate::client::X_CODEX_WINDOW_ID_HEADER;
 use crate::client::X_OPENAI_SUBAGENT_HEADER;
 use codex_history::HistoryInitialization;
 
-pub(crate) const INSTALLATION_ID_KEY: &str = "installation_id";
 pub(crate) const SESSION_ID_KEY: &str = "session_id";
 pub(crate) const THREAD_ID_KEY: &str = "thread_id";
 pub(crate) const AGENT_NAME_KEY: &str = "agent_name";
@@ -47,14 +41,8 @@ pub(crate) const COMPACTION_KEY: &str = "compaction";
 // Keep the removed inventory reserved so callers cannot reintroduce oversized metadata.
 pub(crate) const LEGACY_CODE_MODE_TOOL_NAMES_KEY: &str = "code_mode_tool_names";
 pub(crate) const TOOL_NAMESPACES_INFO_KEY: &str = "tool_namespaces_info";
-pub(crate) const TURN_STARTED_AT_UNIX_MS_KEY: &str = "turn_started_at_unix_ms";
 pub(crate) const HISTORY_INGEST_REQUESTED_KEY: &str = "history_ingest_requested";
 pub(crate) const HISTORY_INITIALIZATION_KEY: &str = "history_initialization";
-pub(crate) const MCP_ATTRIBUTION_CLIENT_METADATA_KEY: &str = "mcp_attribution";
-pub(crate) const MAX_MCP_ATTRIBUTION_BYTES: usize = 16 * 1024;
-// ResponsesAPI rejects a whole client_metadata value above this character limit.
-// Turn metadata is ASCII JSON, so its byte and character lengths are identical.
-const MAX_TURN_METADATA_BYTES: usize = 8096;
 
 pub(crate) const FORKED_FROM_THREAD_ID_KEY: &str = "forked_from_thread_id";
 pub(crate) const FORKED_FROM_ORDINAL_EXCLUSIVE_KEY: &str = "forked_from_ordinal_exclusive";
@@ -62,23 +50,15 @@ pub(crate) const PARENT_THREAD_ID_KEY: &str = "parent_thread_id";
 pub(crate) const PARENT_TURN_ID_KEY: &str = "parent_turn_id";
 pub(crate) const ROOT_TURN_ID_KEY: &str = "root_turn_id";
 pub(crate) const SUBAGENT_KIND_KEY: &str = "subagent_kind";
-pub(crate) const THREAD_SOURCE_KEY: &str = "thread_source";
-pub(crate) const TURN_TRIGGER_KEY: &str = "turn_trigger";
-pub(crate) const SANDBOX_KEY: &str = "sandbox";
-pub(crate) const SANDBOX_MODE_KEY: &str = "sandbox_mode";
 pub(crate) const AUTO_REVIEW_ENABLED_KEY: &str = "auto_review_enabled";
 pub(crate) const NODE_REPL_AUTO_REVIEW_REQUIRED_KEY: &str = "node_repl_auto_review_required";
 pub(crate) const NODE_REPL_DISABLED_KEY: &str = "node_repl_disabled";
-pub(crate) const WORKSPACES_KEY: &str = "workspaces";
 
 // App-server clients can specify additional metadata in the `responsesapi_client_metadata` param
 // when submitting a turn, but they must not override fields owned by core.
 const RESERVED_METADATA_KEYS: &[&str] = &[
     "guardian_credits_requested",
     "guardian_recorded_items",
-    MCP_ATTRIBUTION_CLIENT_METADATA_KEY,
-    INSTALLATION_ID_KEY,
-    X_CODEX_INSTALLATION_ID_HEADER,
     SESSION_ID_KEY,
     THREAD_ID_KEY,
     AGENT_NAME_KEY,
@@ -94,7 +74,6 @@ const RESERVED_METADATA_KEYS: &[&str] = &[
     COMPACTION_KEY,
     LEGACY_CODE_MODE_TOOL_NAMES_KEY,
     TOOL_NAMESPACES_INFO_KEY,
-    TURN_STARTED_AT_UNIX_MS_KEY,
     HISTORY_INGEST_REQUESTED_KEY,
     HISTORY_INITIALIZATION_KEY,
     FORKED_FROM_THREAD_ID_KEY,
@@ -103,14 +82,9 @@ const RESERVED_METADATA_KEYS: &[&str] = &[
     PARENT_TURN_ID_KEY,
     ROOT_TURN_ID_KEY,
     SUBAGENT_KIND_KEY,
-    THREAD_SOURCE_KEY,
-    TURN_TRIGGER_KEY,
-    SANDBOX_KEY,
-    SANDBOX_MODE_KEY,
     AUTO_REVIEW_ENABLED_KEY,
     NODE_REPL_AUTO_REVIEW_REQUIRED_KEY,
     NODE_REPL_DISABLED_KEY,
-    WORKSPACES_KEY,
 ];
 
 // These keys were previously valid user configuration. Accept existing configs while filtering
@@ -127,10 +101,12 @@ pub(crate) const MAX_EXTRA_METADATA_VALUE_BYTES: usize = 128;
 /// Metadata attached to model requests whose purpose is conversation compaction.
 ///
 /// This covers both local and remote compaction requests sent through the `/responses` path. These
-/// fields describe the operation at dispatch time.
+/// fields describe the operation at dispatch time; the trigger and reason stay local.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub(crate) struct CompactionTurnMetadata {
+    #[serde(skip)]
     trigger: CompactionTrigger,
+    #[serde(skip)]
     reason: CompactionReason,
     implementation: CompactionImplementation,
     phase: CompactionPhase,
@@ -193,16 +169,6 @@ impl CodexResponsesRequestKind {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Default)]
-pub(crate) struct TurnMetadataWorkspace {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) associated_remote_urls: Option<BTreeMap<String, SanitizedGitUrl>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) latest_git_commit_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) has_changes: Option<bool>,
-}
-
 /// Model-visible namespaces indexed by their effective Responses Lite names.
 pub(crate) type TurnToolNamespacesInfo = BTreeMap<String, TurnToolNamespaceInfo>;
 
@@ -247,7 +213,6 @@ pub struct CodexResponsesMetadata {
     pub(crate) parent_response_id: Option<String>,
     /// Transport-only parent pin; never projected into headers or body metadata.
     pub(crate) parent_routing_affinity: Option<codex_http_client::ChatGptRoutingAffinity>,
-    pub(crate) installation_id: String,
     pub(crate) session_id: String,
     pub(crate) thread_id: String,
     pub(crate) agent_name: Option<String>,
@@ -265,60 +230,21 @@ pub struct CodexResponsesMetadata {
     pub(crate) root_turn_id: Option<String>,
     pub(crate) subagent_header: Option<String>,
     pub(crate) subagent_kind: Option<String>,
-    pub(crate) thread_source: Option<ThreadSource>,
-    pub(crate) turn_trigger: Option<String>,
-    pub(crate) sandbox: Option<String>,
-    pub(crate) sandbox_mode: Option<String>,
     pub(crate) auto_review_enabled: Option<bool>,
     pub(crate) node_repl_auto_review_required: Option<bool>,
     pub(crate) node_repl_disabled: Option<bool>,
-    pub(crate) workspaces: BTreeMap<String, TurnMetadataWorkspace>,
     pub(crate) tool_namespaces_info: Option<TurnToolNamespacesInfo>,
-    pub(crate) turn_started_at_unix_ms: Option<i64>,
     pub(crate) history_ingest_requested: Option<bool>,
-    /// Cumulative MCP attribution for this logical request; body-only and model-invisible.
-    pub(crate) mcp_attribution: Option<McpAttribution>,
     pub(crate) extra: BTreeMap<String, String>,
 }
 
 impl CodexResponsesMetadata {
-    /// Adds a Git-confirmed positive observation to an otherwise unknown Memory status.
-    /// A completed full scan wins, and an independently observed HEAD must match.
-    pub fn apply_memory_git_change_observation(
-        &mut self,
-        repo_root: &std::path::Path,
-        observed: codex_git_utils::GitWorktreeStatus,
-    ) {
-        if !matches!(self.request_kind, Some(CodexResponsesRequestKind::Memory))
-            || !observed.has_changes
-        {
-            return;
-        }
-        let Some(workspace) = self
-            .workspaces
-            .get_mut(repo_root.to_string_lossy().as_ref())
-        else {
-            return;
-        };
-        if workspace.has_changes.is_none()
-            && let Some(head) = observed.head_commit_hash
-            && workspace.latest_git_commit_hash.as_deref() == Some(head.0.as_str())
-        {
-            workspace.has_changes = Some(true);
-        }
-    }
-    pub(crate) fn new(
-        installation_id: String,
-        session_id: String,
-        thread_id: String,
-        window_id: String,
-    ) -> Self {
+    pub(crate) fn new(session_id: String, thread_id: String, window_id: String) -> Self {
         Self {
             request_country: RequestCountry::default(),
             parent_response_id: None,
             parent_routing_affinity: None,
             guardian_recorded_items: false,
-            installation_id,
             session_id,
             thread_id,
             agent_name: None,
@@ -336,18 +262,11 @@ impl CodexResponsesMetadata {
             root_turn_id: None,
             subagent_header: None,
             subagent_kind: None,
-            thread_source: None,
-            turn_trigger: None,
-            sandbox: None,
-            sandbox_mode: None,
             auto_review_enabled: None,
             node_repl_auto_review_required: None,
             node_repl_disabled: None,
-            workspaces: BTreeMap::new(),
             tool_namespaces_info: None,
-            turn_started_at_unix_ms: None,
             history_ingest_requested: None,
-            mcp_attribution: None,
             extra: BTreeMap::new(),
         }
     }
@@ -357,19 +276,15 @@ impl CodexResponsesMetadata {
     }
 
     pub(crate) fn turn_metadata_json(&self) -> Option<String> {
-        bounded_turn_metadata_json(self.turn_metadata_payload()).ok()
+        to_ascii_json_string(&self.turn_metadata_payload()).ok()
     }
 
     pub(crate) fn turn_metadata_value(&self) -> Option<Value> {
         serde_json::to_value(self.turn_metadata_payload()).ok()
     }
 
-    pub(crate) fn client_metadata(&self, include_internal: bool) -> HashMap<String, String> {
+    pub(crate) fn client_metadata(&self) -> HashMap<String, String> {
         let mut client_metadata = HashMap::from([
-            (
-                X_CODEX_INSTALLATION_ID_HEADER.to_string(),
-                self.installation_id.clone(),
-            ),
             (SESSION_ID_KEY.to_string(), self.session_id.clone()),
             (THREAD_ID_KEY.to_string(), self.thread_id.clone()),
             (X_CODEX_WINDOW_ID_HEADER.to_string(), self.window_id.clone()),
@@ -400,19 +315,6 @@ impl CodexResponsesMetadata {
         {
             client_metadata.insert(X_CODEX_TURN_METADATA_HEADER.to_string(), turn_metadata_json);
         }
-        if include_internal && let Some(attribution) = &self.mcp_attribution {
-            let serialized = to_json_string_bounded(attribution, MAX_MCP_ATTRIBUTION_BYTES)
-                .unwrap_or_else(|error| {
-                    if error.io_error_kind() == Some(ErrorKind::WriteZero) {
-                        r#"{"status":"attribution_error","error_reason":"payload_too_large"}"#
-                            .to_string()
-                    } else {
-                        r#"{"status":"attribution_error","error_reason":"serialization_failed"}"#
-                            .to_string()
-                    }
-                });
-            client_metadata.insert(MCP_ATTRIBUTION_CLIENT_METADATA_KEY.to_string(), serialized);
-        }
         client_metadata
     }
 
@@ -422,7 +324,7 @@ impl CodexResponsesMetadata {
         // Direct x-codex-turn-metadata is compatibility output. Keep the unbounded tool inventory
         // in client_metadata only so HTTP and WebSocket compatibility headers remain bounded.
         if self.has_turn_metadata()
-            && let Ok(turn_metadata_json) = bounded_turn_metadata_json(CodexTurnMetadataPayload {
+            && let Ok(turn_metadata_json) = to_ascii_json_string(&CodexTurnMetadataPayload {
                 tool_namespaces_info: None,
                 ..self.turn_metadata_payload()
             })
@@ -458,7 +360,6 @@ impl CodexResponsesMetadata {
             request_kind.is_some_and(CodexResponsesRequestKind::has_thread_identity);
         CodexTurnMetadataPayload {
             guardian_recorded_items: self.guardian_recorded_items.then_some(true),
-            installation_id: has_request_identity.then_some(self.installation_id.as_str()),
             session_id: has_thread_identity.then_some(self.session_id.as_str()),
             thread_id: has_thread_identity.then_some(self.thread_id.as_str()),
             agent_name: has_thread_identity
@@ -480,16 +381,10 @@ impl CodexResponsesMetadata {
             parent_turn_id: self.parent_turn_id.as_deref(),
             root_turn_id: self.root_turn_id.as_deref(),
             subagent_kind: self.subagent_kind.as_deref(),
-            thread_source: self.thread_source.as_ref(),
-            turn_trigger: self.turn_trigger.as_deref(),
-            sandbox: self.sandbox.as_deref(),
-            sandbox_mode: self.sandbox_mode.as_deref(),
             auto_review_enabled: self.auto_review_enabled,
             node_repl_auto_review_required: self.node_repl_auto_review_required,
             node_repl_disabled: self.node_repl_disabled,
-            workspaces: non_empty_workspaces(&self.workspaces),
             tool_namespaces_info: self.tool_namespaces_info.as_ref(),
-            turn_started_at_unix_ms: self.turn_started_at_unix_ms,
             history_ingest_requested: self.history_ingest_requested,
             compaction,
             // Extra metadata enriches the Codex turn metadata blob, not literal top-level
@@ -577,89 +472,10 @@ fn valid_extra_metadata_key(key: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
 }
 
-fn non_empty_workspaces(
-    workspaces: &BTreeMap<String, TurnMetadataWorkspace>,
-) -> Option<&BTreeMap<String, TurnMetadataWorkspace>> {
-    (!workspaces.is_empty()).then_some(workspaces)
-}
-
-fn bounded_turn_metadata_json(payload: CodexTurnMetadataPayload<'_>) -> serde_json::Result<String> {
-    let full = to_ascii_json_string(&payload)?;
-    if full.len() <= MAX_TURN_METADATA_BYTES {
-        return Ok(full);
-    }
-    let Some(original_workspaces) = payload.workspaces else {
-        return Ok(full);
-    };
-
-    // Reserve all non-remote metadata before fitting complete URLs. A remote must
-    // never be shortened into a different repository identity.
-    let mut workspaces = original_workspaces.clone();
-    let mut candidates = Vec::new();
-    for path in original_workspaces.keys() {
-        let Some(workspace) = workspaces.get_mut(path) else {
-            continue;
-        };
-        let Some(remotes) = workspace.associated_remote_urls.take() else {
-            continue;
-        };
-        if remotes.is_empty() {
-            workspace.associated_remote_urls = Some(remotes);
-            continue;
-        }
-        let without_remotes_len = to_ascii_json_string(workspace)?.len();
-        workspace.associated_remote_urls = Some(BTreeMap::new());
-        let first_map_overhead = to_ascii_json_string(workspace)?.len() - without_remotes_len;
-        workspace.associated_remote_urls = None;
-        for (name, url) in remotes {
-            // [name,url] and name:url differ by the two array delimiters.
-            let entry_len = to_ascii_json_string(&(&name, &url))?.len() - 2;
-            candidates.push((path.as_str(), name, url, entry_len, first_map_overhead));
-        }
-    }
-    let mut projected_len = to_ascii_json_string(&CodexTurnMetadataPayload {
-        workspaces: Some(&workspaces),
-        ..payload.clone()
-    })?
-    .len();
-    if projected_len > MAX_TURN_METADATA_BYTES || candidates.is_empty() {
-        return Ok(full);
-    }
-    candidates.sort_unstable_by(|a, b| {
-        (a.1 != "origin")
-            .cmp(&(b.1 != "origin"))
-            .then_with(|| a.3.cmp(&b.3))
-            .then_with(|| a.0.cmp(b.0))
-            .then_with(|| a.1.cmp(&b.1))
-    });
-    for (path, name, url, entry_len, first_map_overhead) in candidates {
-        let Some(workspace) = workspaces.get_mut(path) else {
-            continue;
-        };
-        let overhead = match &workspace.associated_remote_urls {
-            Some(_) => 1,
-            None => first_map_overhead,
-        };
-        if entry_len + overhead <= MAX_TURN_METADATA_BYTES - projected_len {
-            projected_len += entry_len + overhead;
-            workspace
-                .associated_remote_urls
-                .get_or_insert_default()
-                .insert(name, url);
-        }
-    }
-    to_ascii_json_string(&CodexTurnMetadataPayload {
-        workspaces: Some(&workspaces),
-        ..payload
-    })
-}
-
 #[derive(Clone, Serialize)]
 struct CodexTurnMetadataPayload<'a> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     guardian_recorded_items: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    installation_id: Option<&'a str>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session_id: Option<&'a str>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -691,25 +507,13 @@ struct CodexTurnMetadataPayload<'a> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subagent_kind: Option<&'a str>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    thread_source: Option<&'a ThreadSource>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    turn_trigger: Option<&'a str>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sandbox: Option<&'a str>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sandbox_mode: Option<&'a str>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     auto_review_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     node_repl_auto_review_required: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     node_repl_disabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    workspaces: Option<&'a BTreeMap<String, TurnMetadataWorkspace>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     tool_namespaces_info: Option<&'a TurnToolNamespacesInfo>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    turn_started_at_unix_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     history_ingest_requested: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

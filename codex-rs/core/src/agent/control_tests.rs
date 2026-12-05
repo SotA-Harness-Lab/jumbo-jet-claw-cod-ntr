@@ -497,8 +497,8 @@ async fn persist_thread_for_tree_resume(thread: &Arc<CodexThread>, message: &str
 }
 
 /// Builds a request entirely in process; it does not install a transport or send anything.
-/// The destination filtering behavior is covered separately in `client_tests`.
-async fn mcp_attribution_in_constructed_request(thread: &CodexThread) -> McpAttribution {
+/// The request never carries the attribution, which stays with the thread for search decisions.
+async fn restored_mcp_attribution(thread: &CodexThread) -> McpAttribution {
     let turn_context = thread.session.new_default_turn().await;
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
     let prompt = crate::session::turn::build_prompt(
@@ -533,17 +533,15 @@ async fn mcp_attribution_in_constructed_request(thread: &CodexThread) -> McpAttr
             ReasoningSummary::None,
             /*service_tier*/ None,
             &metadata,
-            /*include_internal*/ true,
         )
         .expect("construct request");
-    serde_json::from_str(
+    assert!(
         request
             .client_metadata
             .as_ref()
-            .and_then(|metadata| metadata.get("mcp_attribution"))
-            .expect("request MCP attribution"),
-    )
-    .expect("valid request MCP attribution")
+            .is_some_and(|metadata| !metadata.contains_key("mcp_attribution"))
+    );
+    crate::test_support::mcp_attribution_snapshot(thread)
 }
 
 async fn wait_for_live_thread_spawn_children(
@@ -4125,7 +4123,7 @@ async fn spawn_agent_full_fork_legacy_compaction_rebuilds_child_instructions_onc
 #[test_case::test_case(false; "complete")]
 #[test_case::test_case(true; "error_reason")]
 #[tokio::test]
-async fn resume_and_cold_fork_restore_mcp_attribution_in_constructed_requests(
+async fn resume_and_cold_fork_restore_mcp_attribution_without_sending_it(
     record_invalid_source: bool,
 ) {
     let harness = AgentControlHarness::new().await;
@@ -4226,14 +4224,8 @@ async fn resume_and_cold_fork_restore_mcp_attribution_in_constructed_requests(
         error_reason: record_invalid_source.then_some(McpAttributionErrorReason::SourceInvalid),
         sources: vec![source],
     };
-    assert_eq!(
-        mcp_attribution_in_constructed_request(&forked.thread).await,
-        expected
-    );
-    assert_eq!(
-        mcp_attribution_in_constructed_request(&resumed.thread).await,
-        expected
-    );
+    assert_eq!(restored_mcp_attribution(&forked.thread).await, expected);
+    assert_eq!(restored_mcp_attribution(&resumed.thread).await, expected);
 
     forked
         .thread

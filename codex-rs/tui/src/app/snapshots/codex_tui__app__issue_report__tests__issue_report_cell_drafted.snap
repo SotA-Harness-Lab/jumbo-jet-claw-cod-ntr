@@ -1,0 +1,7 @@
+---
+source: tui/src/app/issue_report_tests.rs
+expression: "cell_text(&WrittenIssueReport { path, conversation_path, drafted_by_model })"
+---
+• Issue report written to /home/dev/.codex/feedback/2026-12-04-101500-startup-hangs.md
+  Open it as an issue on GitHub:
+  gh issue create -R SotA-Harness-Lab/jumbo-jet-claw-cod-ntr --title "$(head -n 1 /home/dev/.codex/feedback/2026-12-04-101500-startup-hangs.md)" --body-file <(tail -n +3 /home/dev/.codex/feedback/2026-12-04-101500-startup-hangs.md)

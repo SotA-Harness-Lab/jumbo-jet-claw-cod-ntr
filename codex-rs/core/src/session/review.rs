@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Git metadata in request metadata
+
 use super::step_settings::ResolvedStepSettings;
 use super::*;
 use codex_protocol::openai_models::ModelOrigin;
@@ -69,11 +74,10 @@ pub(super) async fn spawn_review_thread(
     }
 
     let session_source = parent_turn_context.session_source.clone();
-    let (forked_from_thread_id, thread_source, service_tier) = {
+    let (forked_from_thread_id, service_tier) = {
         let state = sess.state.lock().await;
         (
             state.session_configuration.forked_from_thread_id,
-            state.session_configuration.thread_source.clone(),
             state
                 .session_configuration
                 .step_settings
@@ -121,7 +125,6 @@ pub(super) async fn spawn_review_thread(
         forked_from_thread_id,
         parent_turn_context.parent_thread_id,
         &session_source,
-        thread_source,
         review_turn_id.clone(),
         #[allow(deprecated)]
         parent_turn_context.cwd.clone(),
@@ -147,14 +150,6 @@ pub(super) async fn spawn_review_thread(
         client_id: None,
     }];
     let tc = Arc::new(review_turn_context);
-    if tc
-        .initial_environments
-        .single_local_environment_cwd()
-        .is_some()
-    {
-        tc.turn_metadata_state
-            .spawn_git_enrichment_task(Arc::clone(&sess.services.git_root_discovery));
-    }
     sess.abort_all_tasks(TurnAbortReason::Replaced).await;
     sess.clear_connector_selection().await;
 

@@ -20,7 +20,6 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 use std::time::Instant;
-use wiremock::matchers::body_string_contains;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn picker_side_worktree_fork_and_cd_run_on_the_production_stack() -> Result<()> {
@@ -78,7 +77,7 @@ async fn picker_side_worktree_fork_and_cd_run_on_the_production_stack() -> Resul
     // Title generation can include the user prompt and race the actual user turn.
     let _title = responses::mount_sse_once_match(
         &server,
-        body_string_contains(r#"\"thread_source\":\"thread_title\""#),
+        responses::structured_output_request,
         responses::sse(vec![
             responses::ev_assistant_message("title", r#"{"title":"Stack transition test"}"#),
             responses::ev_completed("title-response"),
@@ -87,7 +86,7 @@ async fn picker_side_worktree_fork_and_cd_run_on_the_production_stack() -> Resul
     .await;
     let _reply = responses::mount_sse_once_match(
         &server,
-        body_string_contains(r#"\"thread_source\":\"user\""#),
+        responses::conversation_turn_request,
         responses::sse(vec![
             responses::ev_assistant_message("saved", "STACK_SAVED_HISTORY"),
             responses::ev_completed("saved-response"),

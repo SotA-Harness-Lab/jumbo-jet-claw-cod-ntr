@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: feedback reports are saved locally only
+// Modified by Tianyu (Sky) Lu in 2026: tags are read from the snapshot directly
 
-//! Exercise dynamic tag collection, report serialization, and bounded updates.
+//! Exercise dynamic tag collection and bounded updates.
 
 use crate::CodexFeedback;
 use crate::*;
@@ -12,33 +12,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 #[test]
-fn refreshing_logs_preserves_captured_metadata() {
-    let feedback = CodexFeedback::new();
-    let _guard = tracing_subscriber::registry()
-        .with(feedback.metadata_layer())
-        .set_default();
-    let thread_id = ThreadId::new();
-    tracing::info!(target: FEEDBACK_TAGS_TARGET, approval_policy = "on-request");
-    feedback.report_failure("initial log\n");
-    let mut snapshot = feedback.snapshot(Some(thread_id));
-
-    // Another conversation changes the process-wide tags while log collection runs.
-    tracing::info!(target: FEEDBACK_TAGS_TARGET, approval_policy = "never");
-    feedback.report_failure("flush failed\n");
-    snapshot.refresh_logs(&feedback);
-
-    assert_eq!(
-        (snapshot.tags, snapshot.thread_id, snapshot.bytes),
-        (
-            BTreeMap::from([("approval_policy".to_string(), "on-request".to_string())]),
-            thread_id.to_string(),
-            b"initial log\nflush failed\n".to_vec(),
-        )
-    );
-}
-
-#[test]
-fn dynamic_tags_survive_in_reports_alongside_static_fields() {
+fn dynamic_tags_survive_alongside_static_fields() {
     let feedback = CodexFeedback::new();
     let _guard = tracing_subscriber::registry()
         .with(feedback.metadata_layer())
@@ -58,22 +32,7 @@ fn dynamic_tags_survive_in_reports_alongside_static_fields() {
         tags_json = ?tracing::field::display(serde_json::json!(expected)),
     );
     expected.insert("model".to_string(), "test-model".to_string());
-    let snapshot = feedback.snapshot(/*session_id*/ None);
-    assert_eq!(snapshot.tags, expected);
-    let report = snapshot.feedback_report(
-        "bug", /*reason*/ None, /*tags*/ None, /*session_source*/ None,
-    );
-    expected.extend([
-        ("thread_id".to_string(), snapshot.thread_id),
-        ("classification".to_string(), "bug".to_string()),
-        (
-            "cli_version".to_string(),
-            env!("CARGO_PKG_VERSION").to_string(),
-        ),
-    ]);
-    assert_eq!(report.tags, expected);
-    let size = serde_json::to_vec(&report.to_json()).unwrap().len();
-    assert!(size < crate::MAX_EVENT_BYTES);
+    assert_eq!(feedback.snapshot().tags(), &expected);
 }
 
 #[test]
@@ -94,11 +53,11 @@ fn bounded_dynamic_tags_still_update_existing_values() {
         }),
     );
     expected.insert("feature.test_0".to_string(), "true".to_string());
-    assert_eq!(feedback.snapshot(/*session_id*/ None).tags, expected);
+    assert_eq!(feedback.snapshot().tags(), &expected);
     tracing::info!(
         target: FEEDBACK_TAGS_TARGET,
         tags_json = %serde_json::json!({"feature.test_0": "false"}),
     );
     expected.insert("feature.test_0".to_string(), "false".to_string());
-    assert_eq!(feedback.snapshot(/*session_id*/ None).tags, expected);
+    assert_eq!(feedback.snapshot().tags(), &expected);
 }

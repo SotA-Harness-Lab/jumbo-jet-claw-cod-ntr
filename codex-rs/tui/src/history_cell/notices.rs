@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; progress line of the issue report
 
 //! Informational, warning, update, and policy notice history cells.
 
@@ -435,6 +435,55 @@ impl HistoryCell for ThreadRecapLoadingCell {
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
         vec![Line::from(tr!("Generating conversation recap..."))]
+    }
+
+    fn transcript_animation_tick(&self) -> Option<u64> {
+        if !self.animations_enabled {
+            return None;
+        }
+
+        Some((self.start_time.elapsed().as_millis() / 50) as u64)
+    }
+}
+
+/// Progress line while `/feedback` drafts and writes its issue report.
+#[derive(Debug)]
+pub(crate) struct IssueReportLoadingCell {
+    start_time: Instant,
+    animations_enabled: bool,
+}
+
+impl IssueReportLoadingCell {
+    pub(crate) fn new(animations_enabled: bool) -> Self {
+        Self {
+            start_time: Instant::now(),
+            animations_enabled,
+        }
+    }
+}
+
+impl HistoryCell for IssueReportLoadingCell {
+    fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
+        vec![
+            vec![
+                activity_indicator(
+                    Some(self.start_time),
+                    MotionMode::from_animations_enabled(self.animations_enabled),
+                    ReducedMotionIndicator::StaticBullet,
+                )
+                .unwrap_or_else(|| "•".dim()),
+                " ".into(),
+                tr!("Writing the issue report").bold(),
+                "…".dim(),
+                " ".into(),
+                tr!("(esc to cancel)").dim(),
+            ]
+            .into(),
+        ]
+    }
+
+    fn raw_lines(&self) -> Vec<Line<'static>> {
+        vec![Line::from(tr!("Writing the issue report..."))]
     }
 
     fn transcript_animation_tick(&self) -> Option<u64> {

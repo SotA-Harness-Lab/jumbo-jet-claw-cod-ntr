@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: send no descriptive turn metadata
+
 //! Responses transport for one serial housekeeper. Resolve the account and route for
 //! each attempt. The sampler can resend a batch after a transient failure, but only a
 //! completed routing response can reach the board.
@@ -248,7 +253,7 @@ impl Transport {
         let turn = &attempt.turn;
         let turn_metadata = serde_json::json!({
             "session_id": ids.session_id, "thread_id": conversation, "parent_thread_id": ids.thread_id,
-            "turn_id": turn, "root_turn_id": turn, "request_kind":"turn","turn_trigger":"guardian_housekeeper",
+            "turn_id": turn, "root_turn_id": turn, "request_kind":"turn",
         }).to_string();
         let add_guardian_headers = |headers: &mut HeaderMap| -> anyhow::Result<()> {
             headers.insert("x-openai-subagent", HeaderValue::from_static("guardian"));

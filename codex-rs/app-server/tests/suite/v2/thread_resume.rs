@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set; the turn trigger stays local
 
 use anyhow::Result;
 use app_test_support::ChatGptAuthFixture;
@@ -4071,7 +4071,7 @@ async fn thread_goal_lifecycle_continues_with_goal_metadata_and_clear_deletes_go
         .expect("goal continuation should include turn metadata")
         .to_str()?;
     let metadata: serde_json::Value = serde_json::from_str(metadata_header)?;
-    assert_eq!(metadata["turn_trigger"].as_str(), Some("goal"));
+    assert!(metadata.get("turn_trigger").is_none());
 
     let goal_request_body = response_requests[1].body_json::<serde_json::Value>()?;
     let causal_turn_id = goal_request_body["client_metadata"]["turn_id"]

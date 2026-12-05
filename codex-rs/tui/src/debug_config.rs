@@ -205,16 +205,6 @@ fn render_debug_config_lines(
         ));
     }
 
-    if let Some(feedback) = requirements.feedback.as_ref()
-        && let Some(enabled) = feedback.value.enabled
-    {
-        requirement_lines.push(requirement_line(
-            "feedback.enabled",
-            enabled.to_string(),
-            Some(&feedback.source),
-        ));
-    }
-
     if let Some(policies) = requirements_toml.allowed_approval_policies.as_ref() {
         let value = join_or_empty(policies.iter().map(ToString::to_string).collect::<Vec<_>>());
         requirement_lines.push(requirement_line(
@@ -713,7 +703,6 @@ mod tests {
     use codex_config::WindowsRequirementsToml;
     use codex_config::compose_requirements;
     use codex_config::sandbox_mode_requirement_for_permission_profile;
-    use codex_config::types::FeedbackConfigToml;
     use codex_protocol::config_types::ApprovalsReviewer;
     use codex_protocol::config_types::WebSearchMode;
     use codex_protocol::models::PermissionProfile;
@@ -880,12 +869,6 @@ interrupt_message = false
                 /*value*/ false,
                 RequirementSource::LegacyManagedConfigTomlFromMdm,
             )),
-            feedback: Some(Sourced::new(
-                FeedbackConfigToml {
-                    enabled: Some(false),
-                },
-                RequirementSource::LegacyManagedConfigTomlFromMdm,
-            )),
             approval_policy: ConstrainedWithSource::new(
                 Constrained::allow_any(AskForApproval::OnRequest.to_core()),
                 Some(RequirementSource::LegacyManagedConfigTomlFromMdm),
@@ -978,9 +961,6 @@ interrupt_message = false
             model_providers: None,
             check_for_update_on_startup: Some(false),
             allow_login_shell: Some(false),
-            feedback: Some(FeedbackConfigToml {
-                enabled: Some(false),
-            }),
             allowed_approval_policies: Some(vec![AskForApproval::OnRequest.to_core()]),
             allowed_approvals_reviewers: Some(vec![ApprovalsReviewer::AutoReview]),
             allowed_sandbox_modes: Some(vec![SandboxModeRequirement::ReadOnly]),

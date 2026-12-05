@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry; MCP hook servers get only routing
+// metadata and ids
 
 use super::*;
 
@@ -15,49 +16,33 @@ use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CodexResponsesRequestKind;
 use crate::responses_metadata::CompactionTurnMetadata;
 use crate::responses_metadata::FORKED_FROM_ORDINAL_EXCLUSIVE_KEY;
-use crate::responses_metadata::INSTALLATION_ID_KEY;
 use crate::responses_metadata::LEGACY_CODE_MODE_TOOL_NAMES_KEY;
-use crate::responses_metadata::MCP_ATTRIBUTION_CLIENT_METADATA_KEY;
 use crate::responses_metadata::NODE_REPL_AUTO_REVIEW_REQUIRED_KEY;
 use crate::responses_metadata::NODE_REPL_DISABLED_KEY;
-use crate::responses_metadata::PARENT_TURN_ID_KEY;
 use crate::responses_metadata::ROOT_TURN_ID_KEY;
-use crate::responses_metadata::SANDBOX_MODE_KEY;
 use crate::responses_metadata::TOOL_NAMESPACES_INFO_KEY;
-use crate::responses_metadata::TURN_TRIGGER_KEY;
 use crate::responses_metadata::WINDOW_ID_KEY;
 use crate::responses_metadata::WINDOW_NUMBER_KEY;
 use crate::responses_metadata::validate_extra_metadata;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
 use crate::session::tests::update_turn_settings_for_test;
-use codex_git_utils::GitSha;
-use codex_git_utils::get_head_commit_hash;
 use codex_models_manager::model_info::model_info_from_slug;
 use codex_protocol::AgentPath;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
-use codex_protocol::protocol::ThreadSource;
-use codex_sandboxing::SandboxType;
-use codex_sandboxing::get_platform_sandbox;
-use codex_utils_absolute_path::AbsolutePathBuf;
-use core_test_support::PathBufExt;
 use core_test_support::PathExt;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 use tempfile::TempDir;
-use tokio::process::Command;
 
-fn test_mcp_turn_metadata_context() -> ExecutionMetadata<'static> {
+fn test_mcp_turn_metadata_context() -> ExecutionMetadata {
     ExecutionMetadata {
-        model: "gpt-5.4",
-        reasoning_effort: Some(ReasoningEffortConfig::High),
         node_repl_disabled: false,
         auto_review_enabled: true,
         node_repl_auto_review_required: true,
@@ -68,11 +53,7 @@ fn test_turn_responses_metadata(
     state: &TurnMetadataState,
     window_id: &str,
 ) -> CodexResponsesMetadata {
-    state.to_responses_metadata(
-        "installation-a".to_string(),
-        window_id.to_string(),
-        CodexResponsesRequestKind::Turn,
-    )
+    state.to_responses_metadata(window_id.to_string(), CodexResponsesRequestKind::Turn)
 }
 
 fn test_turn_responses_metadata_json(state: &TurnMetadataState, window_id: &str) -> String {
@@ -88,7 +69,6 @@ fn test_compaction_responses_metadata_json(
 ) -> String {
     state
         .to_responses_metadata(
-            "installation-a".to_string(),
             window_id.to_string(),
             CodexResponsesRequestKind::Compaction(compaction),
         )
@@ -103,91 +83,76 @@ fn test_turn_metadata_header(state: &TurnMetadataState) -> String {
         .expect("header")
 }
 
-async fn create_clean_git_repo(repo_name: &str) -> (TempDir, AbsolutePathBuf) {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let repo_path = temp_dir.path().join(repo_name).abs();
-    std::fs::create_dir_all(&repo_path).expect("create repo");
-
-    Command::new("git")
-        .args(["init"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("git init");
-    Command::new("git")
-        .args(["config", "user.name", "Test User"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("git config user.name");
-    Command::new("git")
-        .args(["config", "user.email", "test@example.com"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("git config user.email");
-    std::fs::write(repo_path.join("README.md"), "hello").expect("write file");
-    Command::new("git")
-        .args(["add", "."])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("git add");
-    Command::new("git")
-        .args(["commit", "-m", "initial"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("git commit");
-
-    (temp_dir, repo_path)
+fn test_hook_metadata(state: &TurnMetadataState) -> Value {
+    state.current_meta_value_for_mcp_hook(test_mcp_turn_metadata_context())
 }
 
-async fn wait_for_git_enrichment(state: &TurnMetadataState) -> Value {
-    tokio::time::timeout(Duration::from_secs(2), state.wait_for_git_enrichment())
-        .await
-        .expect("git enrichment should complete");
-    serde_json::from_str(&test_turn_metadata_header(state)).expect("json")
+fn test_mcp_server_metadata(state: &TurnMetadataState) -> Value {
+    state.current_meta_value_for_mcp_server(test_mcp_turn_metadata_context())
 }
 
-#[tokio::test]
-async fn detached_memory_responses_metadata_starts_an_independent_root_turn() {
-    let (_temp_dir, repo_path) = create_clean_git_repo("repo-東京").await;
+/// What an MCP server receives when the client supplied no routing key.
+fn review_flags_only() -> Value {
+    serde_json::json!({
+        AUTO_REVIEW_ENABLED_KEY: true,
+        NODE_REPL_AUTO_REVIEW_REQUIRED_KEY: true,
+        NODE_REPL_DISABLED_KEY: false,
+    })
+}
 
-    let thread_manager = crate::ThreadManager::with_models_provider_for_tests(
-        codex_login::CodexAuth::from_api_key("test"),
-        crate::config::test_config().await.model_provider,
-    );
+/// What the MCP server of an MCP hook handler receives when the client supplied no routing key.
+fn hook_ids_and_review_flags() -> Value {
+    serde_json::json!({
+        "session_id": "session-a",
+        "thread_id": "thread-a",
+        "turn_id": "turn-a",
+        AUTO_REVIEW_ENABLED_KEY: true,
+        NODE_REPL_AUTO_REVIEW_REQUIRED_KEY: true,
+        NODE_REPL_DISABLED_KEY: false,
+    })
+}
 
+/// Keys that describe the user's machine, workspace or usage and never leave the machine.
+const DESCRIPTIVE_KEYS: [&str; 12] = [
+    "installation_id",
+    "x-codex-installation-id",
+    "sandbox",
+    "sandbox_mode",
+    "thread_source",
+    "turn_trigger",
+    "turn_started_at_unix_ms",
+    "workspaces",
+    "model",
+    "reasoning_effort",
+    "codex_version",
+    "user_input_requested_during_turn",
+];
+
+fn assert_no_descriptive_keys(json: &Value) {
+    for key in DESCRIPTIVE_KEYS {
+        assert!(json.get(key).is_none(), "{key} must not be sent: {json}");
+    }
+}
+
+#[test]
+fn detached_memory_responses_metadata_starts_an_independent_root_turn() {
     let metadata = detached_memory_responses_metadata(
-        &thread_manager,
-        String::new(),
         String::new(),
         String::new(),
         String::new(),
         &SessionSource::Unknown,
-        &repo_path,
-        &PermissionProfile::read_only(),
-        Some("none"),
-    )
-    .await;
+    );
     let header = metadata.turn_metadata_json().expect("header");
-    assert!(header.is_ascii());
-    assert!(!header.contains("東京"));
     let parsed: Value = serde_json::from_str(&header).expect("valid json");
     assert_eq!(parsed["request_kind"].as_str(), Some("memory"));
-    assert_eq!(
-        parsed["thread_source"].as_str(),
-        Some("memory_consolidation")
-    );
-    assert_eq!(parsed[SANDBOX_MODE_KEY].as_str(), Some("read-only"));
+    assert_no_descriptive_keys(&parsed);
     assert!(parsed.get("session_id").is_none());
     assert!(parsed.get("thread_id").is_none());
     assert!(parsed.get("forked_from_thread_id").is_none());
     let turn_id = parsed["turn_id"].as_str().expect("memory turn ID");
     uuid::Uuid::parse_str(turn_id).expect("memory turn ID is a UUID");
     assert_eq!(parsed[ROOT_TURN_ID_KEY], parsed["turn_id"]);
-    let client_metadata = metadata.client_metadata(/*include_internal*/ true);
+    let client_metadata = metadata.client_metadata();
     assert_eq!(
         client_metadata.get("turn_id").map(String::as_str),
         Some(turn_id)
@@ -196,49 +161,19 @@ async fn detached_memory_responses_metadata_starts_an_independent_root_turn() {
         client_metadata.get(ROOT_TURN_ID_KEY).map(String::as_str),
         Some(turn_id)
     );
+    assert!(!client_metadata.contains_key("x-codex-installation-id"));
+    assert!(!client_metadata.contains_key("mcp_attribution"));
     assert!(parsed.get(WINDOW_ID_KEY).is_none());
-
-    let expected_repo_path = repo_path.to_string_lossy().into_owned();
-    let actual_repo_path = parsed
-        .get("workspaces")
-        .and_then(Value::as_object)
-        .and_then(|workspaces| workspaces.keys().next())
-        .expect("workspace path");
-    assert_eq!(actual_repo_path, &expected_repo_path);
-    let workspace = parsed
-        .get("workspaces")
-        .and_then(Value::as_object)
-        .and_then(|workspaces| workspaces.values().next())
-        .cloned()
-        .expect("workspace");
-    assert_eq!(
-        workspace.get("has_changes").and_then(Value::as_bool),
-        Some(false)
-    );
 }
 
-#[tokio::test]
-async fn detached_memory_responses_metadata_omits_empty_workspace_metadata() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let cwd = temp_dir.path().abs();
-
-    let thread_manager = crate::ThreadManager::with_models_provider_for_tests(
-        codex_login::CodexAuth::from_api_key("test"),
-        crate::config::test_config().await.model_provider,
-    );
-
+#[test]
+fn detached_memory_responses_metadata_carries_only_request_identity() {
     let header = detached_memory_responses_metadata(
-        &thread_manager,
-        String::new(),
         String::new(),
         String::new(),
         String::new(),
         &SessionSource::Unknown,
-        &cwd,
-        &PermissionProfile::read_only(),
-        /*sandbox*/ None,
     )
-    .await
     .turn_metadata_json()
     .expect("detached memory should emit its request kind");
     let parsed: Value = serde_json::from_str(&header).expect("valid json");
@@ -251,129 +186,12 @@ async fn detached_memory_responses_metadata_omits_empty_workspace_metadata() {
             "turn_id": turn_id,
             "root_turn_id": turn_id,
             "request_kind": "memory",
-            "sandbox_mode": "read-only",
-            "thread_source": "memory_consolidation",
-            "turn_trigger": "memory_consolidation",
         })
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn memory_workspaces_times_out_pending_git_discovery() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let cwd = temp_dir.path().abs();
-
-    let workspaces = tokio::time::timeout(
-        Duration::from_secs(2),
-        memory_workspaces(&cwd, std::future::pending()),
-    )
-    .await
-    .expect("memory metadata should stop waiting for Git discovery");
-
-    assert!(workspaces.is_empty());
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn memory_workspaces_keep_observed_refs_when_status_exceeds_the_deadline() {
-    let (_temp_dir, repo) = create_clean_git_repo("repo").await;
-    let head = get_head_commit_hash(&repo).await.expect("read HEAD");
-    let url = "https://example.invalid/repo.git";
-    assert!(
-        Command::new("git")
-            .args(["remote", "add", "origin", url])
-            .current_dir(&repo)
-            .status()
-            .await
-            .expect("add remote")
-            .success()
-    );
-
-    // Only status reads the index; block it without delaying HEAD or remote discovery.
-    let index = repo.join(".git/index");
-    std::fs::remove_file(&index).expect("remove index");
-    assert!(
-        Command::new("mkfifo")
-            .arg(index.as_path())
-            .status()
-            .await
-            .expect("create index FIFO")
-            .success()
-    );
-
-    let started = tokio::time::Instant::now();
-    let workspaces = memory_workspaces(
-        &repo,
-        std::future::ready(Some(repo.as_path().to_path_buf())),
-    )
-    .await;
-    assert!(started.elapsed() >= MEMORY_GIT_METADATA_TIMEOUT);
-    assert_eq!(
-        serde_json::to_value(workspaces).expect("serialize workspaces"),
-        serde_json::json!({
-            (repo.to_string_lossy().into_owned()): {
-                "associated_remote_urls": {"origin": url},
-                "latest_git_commit_hash": head.0,
-            }
-        }),
-    );
-}
-
-#[test_case::test_case(true, false; "pending remotes")]
-#[test_case::test_case(false, true; "pending HEAD")]
-#[tokio::test(start_paused = true)]
-async fn git_collection_keeps_independently_observed_refs_until_the_deadline(
-    head_ready: bool,
-    remotes_ready: bool,
-) {
-    let head = "0123456789abcdef0123456789abcdef01234567";
-    let url = "https://example.invalid/repo.git";
-    let (send_head, head_probe) = tokio::sync::oneshot::channel();
-    let (send_remotes, remotes_probe) = tokio::sync::oneshot::channel();
-    let (send_status, status_probe) = tokio::sync::oneshot::channel();
-    if head_ready {
-        send_head.send(GitSha::new(head)).expect("send HEAD");
-    }
-    if remotes_ready {
-        let remotes =
-            BTreeMap::from([("origin".to_string(), url.try_into().expect("valid remote"))]);
-        send_remotes.send(remotes).expect("send remotes");
-    }
-
-    let start = tokio::time::Instant::now();
-    let mut latest = None;
-    let collect = collect_workspace_git_metadata(
-        async { GitHeadState::Commit(head_probe.await.expect("HEAD probe")) },
-        |updates| async move {
-            if let Ok(urls) = remotes_probe.await {
-                updates.send_replace(urls);
-            }
-        },
-        async { status_probe.await.ok() },
-        |workspace| latest = Some(workspace),
-    );
-    let _ = tokio::time::timeout(MEMORY_GIT_METADATA_TIMEOUT, collect).await;
-
-    assert_eq!(start.elapsed(), MEMORY_GIT_METADATA_TIMEOUT);
-    assert!(send_status.is_closed());
-    let workspace = latest.expect("workspace before deadline");
-    assert_eq!(
-        workspace.latest_git_commit_hash.as_deref(),
-        head_ready.then_some(head)
-    );
-    assert_eq!(
-        workspace
-            .associated_remote_urls
-            .as_ref()
-            .and_then(|urls| urls.get("origin"))
-            .map(SanitizedGitUrl::as_str),
-        remotes_ready.then_some(url),
-    );
-    assert_eq!(workspace.has_changes, None);
-}
-
 #[test]
-fn turn_metadata_state_includes_sandbox_metadata() {
+fn turn_metadata_state_sends_no_sandbox_metadata() {
     let temp_dir = TempDir::new().expect("temp dir");
     let cwd = temp_dir.path().abs();
     let permission_profile = PermissionProfile::read_only();
@@ -384,7 +202,6 @@ fn turn_metadata_state_includes_sandbox_metadata() {
         /*forked_from_thread_id*/ None,
         /*parent_thread_id*/ None,
         &SessionSource::Exec,
-        /*thread_source*/ None,
         "turn-a".to_string(),
         cwd,
         &permission_profile,
@@ -396,18 +213,15 @@ fn turn_metadata_state_includes_sandbox_metadata() {
 
     let header = test_turn_metadata_header(&state);
     let json: Value = serde_json::from_str(&header).expect("json");
-    let sandbox_name = json.get("sandbox").and_then(Value::as_str);
-    let sandbox_mode = json.get(SANDBOX_MODE_KEY).and_then(Value::as_str);
+    assert_no_descriptive_keys(&json);
+    let hook_json = test_hook_metadata(&state);
+    assert_no_descriptive_keys(&hook_json);
+    assert_eq!(hook_json, hook_ids_and_review_flags());
     let auto_review_enabled = json.get(AUTO_REVIEW_ENABLED_KEY).and_then(Value::as_bool);
     let session_id = json.get("session_id").and_then(Value::as_str);
     let thread_id = json.get("thread_id").and_then(Value::as_str);
 
     assert!(json.get("request_kind").is_none());
-    let expected_sandbox = get_platform_sandbox(/*windows_sandbox_enabled*/ false)
-        .map(SandboxType::as_metric_tag)
-        .unwrap_or("none");
-    assert_eq!(sandbox_name, Some(expected_sandbox));
-    assert_eq!(sandbox_mode, Some("read-only"));
     assert_eq!(auto_review_enabled, Some(true));
     assert_eq!(session_id, Some("session-a"));
     assert_eq!(thread_id, Some("thread-a"));
@@ -432,7 +246,6 @@ fn turn_metadata_state_includes_root_fork_lineage() {
         Some(source_thread_id),
         /*parent_thread_id*/ None,
         &SessionSource::Exec,
-        /*thread_source*/ None,
         "turn-a".to_string(),
         cwd,
         &permission_profile,
@@ -473,7 +286,6 @@ fn turn_metadata_state_includes_thread_spawn_subagent_parent_without_fork() {
             agent_nickname: None,
             agent_role: None,
         }),
-        /*thread_source*/ None,
         "turn-a".to_string(),
         cwd,
         &permission_profile,
@@ -515,7 +327,6 @@ fn turn_metadata_state_omits_fork_lineage_for_context_inheriting_subagent() {
             agent_nickname: None,
             agent_role: None,
         }),
-        /*thread_source*/ None,
         "turn-a".to_string(),
         cwd,
         &permission_profile,
@@ -539,13 +350,11 @@ fn turn_metadata_state_omits_fork_lineage_for_context_inheriting_subagent() {
     // agent-name-addressed history and notes; their metadata falls back to the root agent.
     assert_eq!(json["agent_name"].as_str(), Some("/root"));
 
-    let mcp_metadata = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("MCP request metadata");
-    assert_eq!(
-        mcp_metadata["forked_from_thread_id"].as_str(),
-        Some("33333333-3333-4333-8333-333333333333")
-    );
+    // An MCP hook server gets the ids and review flags, not the lineage.
+    let hook_metadata = test_hook_metadata(&state);
+    assert!(hook_metadata.get("forked_from_thread_id").is_none());
+    assert!(hook_metadata.get("parent_thread_id").is_none());
+    assert_eq!(hook_metadata["thread_id"], "thread-a");
 }
 
 #[test]
@@ -567,7 +376,6 @@ fn turn_metadata_state_includes_known_parent_for_non_thread_spawn_subagents_with
             /*forked_from_thread_id*/ None,
             Some(parent_thread_id),
             &SessionSource::SubAgent(subagent_source),
-            /*thread_source*/ None,
             "turn-a".to_string(),
             cwd.clone(),
             &permission_profile,
@@ -591,7 +399,7 @@ fn turn_metadata_state_includes_known_parent_for_non_thread_spawn_subagents_with
 }
 
 #[test]
-fn turn_metadata_state_includes_turn_started_at_unix_ms_after_start() {
+fn turn_metadata_state_sends_no_model_or_reasoning_effort() {
     let temp_dir = TempDir::new().expect("temp dir");
     let cwd = temp_dir.path().abs();
     let permission_profile = PermissionProfile::read_only();
@@ -602,39 +410,6 @@ fn turn_metadata_state_includes_turn_started_at_unix_ms_after_start() {
         /*forked_from_thread_id*/ None,
         /*parent_thread_id*/ None,
         &SessionSource::Exec,
-        /*thread_source*/ None,
-        "turn-a".to_string(),
-        cwd,
-        &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
-        /*auto_review_enabled*/ false,
-        &model_info_from_slug("gpt-5.4"),
-    );
-    state.set_turn_started_at_unix_ms(/*turn_started_at_unix_ms*/ 1_700_000_000_123);
-
-    let header = test_turn_metadata_header(&state);
-    let json: Value = serde_json::from_str(&header).expect("json");
-
-    assert_eq!(
-        json["turn_started_at_unix_ms"].as_i64(),
-        Some(1_700_000_000_123)
-    );
-}
-
-#[test]
-fn turn_metadata_state_includes_model_and_reasoning_effort_only_in_request_meta() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let cwd = temp_dir.path().abs();
-    let permission_profile = PermissionProfile::read_only();
-
-    let state = TurnMetadataState::new(
-        "session-a".to_string(),
-        "thread-a".to_string(),
-        /*forked_from_thread_id*/ None,
-        /*parent_thread_id*/ None,
-        &SessionSource::Exec,
-        /*thread_source*/ None,
         "turn-a".to_string(),
         cwd,
         &permission_profile,
@@ -650,36 +425,24 @@ fn turn_metadata_state_includes_model_and_reasoning_effort_only_in_request_meta(
     assert!(header_json.get("model").is_none());
     assert!(header_json.get("reasoning_effort").is_none());
 
-    let meta = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("turn metadata should be present");
+    let extension_meta = state
+        .current_meta_value_for_extension_request(test_mcp_turn_metadata_context())
+        .expect("extension metadata should be present");
+    assert_no_descriptive_keys(&extension_meta);
+    assert_eq!(
+        extension_meta[AUTO_REVIEW_ENABLED_KEY].as_bool(),
+        Some(true)
+    );
+    assert_eq!(test_mcp_server_metadata(&state), review_flags_only());
+
+    let meta = test_hook_metadata(&state);
+    assert_no_descriptive_keys(&meta);
     assert!(meta.get("agent_name").is_none());
     assert!(meta.get("request_kind").is_none());
-    assert_eq!(meta["model"].as_str(), Some("gpt-5.4"));
-    assert_eq!(meta["reasoning_effort"].as_str(), Some("high"));
     assert_eq!(meta[AUTO_REVIEW_ENABLED_KEY].as_bool(), Some(true));
     assert_eq!(
         meta[NODE_REPL_AUTO_REVIEW_REQUIRED_KEY].as_bool(),
         Some(true)
-    );
-
-    let meta_without_reasoning_effort = state
-        .current_meta_value_for_mcp_request(ExecutionMetadata {
-            model: "gpt-5.4",
-            reasoning_effort: None,
-            node_repl_disabled: false,
-            auto_review_enabled: false,
-            node_repl_auto_review_required: false,
-        })
-        .expect("turn metadata should be present");
-    assert_eq!(
-        meta_without_reasoning_effort["model"].as_str(),
-        Some("gpt-5.4")
-    );
-    assert!(
-        meta_without_reasoning_effort
-            .get("reasoning_effort")
-            .is_none()
     );
 }
 
@@ -698,15 +461,14 @@ async fn execution_metadata_applies_captured_settings_to_responses_metadata() {
     });
     let step_context = StepContext::for_test(Arc::new(turn));
 
-    let mut metadata = step_context.turn.turn_metadata_state.to_responses_metadata(
-        "installation-a".to_string(),
-        "window-a".to_string(),
-        CodexResponsesRequestKind::Turn,
-    );
+    let mut metadata = step_context
+        .turn
+        .turn_metadata_state
+        .to_responses_metadata("window-a".to_string(), CodexResponsesRequestKind::Turn);
     ExecutionMetadata::from_settings(&step_context.settings).apply_to(&mut metadata);
     let metadata = metadata.turn_metadata_value().expect("turn metadata");
 
-    assert_eq!(metadata["model"], "captured-step-model");
+    assert_no_descriptive_keys(&metadata);
     assert_eq!(metadata[AUTO_REVIEW_ENABLED_KEY], true);
     assert_eq!(metadata[NODE_REPL_AUTO_REVIEW_REQUIRED_KEY], true);
     assert_eq!(metadata[NODE_REPL_DISABLED_KEY], true);
@@ -770,67 +532,12 @@ async fn guardian_affinity_requires_the_captured_parent_and_stays_out_of_metadat
                 .contains("private-parent-pin")
         );
         assert!(
-            !serde_json::to_string(&metadata.client_metadata(/*include_internal*/ true))
+            !serde_json::to_string(&metadata.client_metadata())
                 .unwrap()
                 .contains("private-parent-pin")
         );
         assert!(!format!("{:?}", metadata.compatibility_headers()).contains("private-parent-pin"));
     }
-}
-
-#[test]
-fn turn_metadata_state_marks_user_input_requested_during_turn_only_for_mcp_request_meta() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let cwd = temp_dir.path().abs();
-    let permission_profile = PermissionProfile::read_only();
-
-    let state = TurnMetadataState::new(
-        "session-a".to_string(),
-        "thread-a".to_string(),
-        /*forked_from_thread_id*/ None,
-        /*parent_thread_id*/ None,
-        &SessionSource::Exec,
-        /*thread_source*/ None,
-        "turn-a".to_string(),
-        cwd,
-        &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
-        /*auto_review_enabled*/ false,
-        &model_info_from_slug("gpt-5.4"),
-    );
-
-    let header = test_turn_metadata_header(&state);
-    let header_json: Value = serde_json::from_str(&header).expect("json");
-    assert!(
-        header_json
-            .get(USER_INPUT_REQUESTED_DURING_TURN_KEY)
-            .is_none()
-    );
-
-    let meta = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("turn metadata should be present");
-    assert!(meta.get(USER_INPUT_REQUESTED_DURING_TURN_KEY).is_none());
-
-    state.mark_user_input_requested_during_turn();
-
-    let header = test_turn_metadata_header(&state);
-    let header_json: Value = serde_json::from_str(&header).expect("json");
-    assert!(
-        header_json
-            .get(USER_INPUT_REQUESTED_DURING_TURN_KEY)
-            .is_none()
-    );
-
-    let meta = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("turn metadata should be present");
-    assert_eq!(
-        meta.get(USER_INPUT_REQUESTED_DURING_TURN_KEY)
-            .and_then(Value::as_bool),
-        Some(true)
-    );
 }
 
 #[test]
@@ -845,7 +552,6 @@ fn turn_metadata_state_ignores_client_reserved_metadata_before_start() {
         /*forked_from_thread_id*/ None,
         /*parent_thread_id*/ None,
         &SessionSource::Exec,
-        /*thread_source*/ None,
         "turn-a".to_string(),
         cwd,
         &permission_profile,
@@ -882,10 +588,6 @@ fn turn_metadata_state_ignores_client_reserved_metadata_before_start() {
             "history_initialization".to_string(),
             "client-supplied".to_string(),
         ),
-        (
-            SANDBOX_MODE_KEY.to_string(),
-            "danger-full-access".to_string(),
-        ),
         (AUTO_REVIEW_ENABLED_KEY.to_string(), "true".to_string()),
         (
             NODE_REPL_AUTO_REVIEW_REQUIRED_KEY.to_string(),
@@ -903,14 +605,17 @@ fn turn_metadata_state_ignores_client_reserved_metadata_before_start() {
 
     assert!(json.get(LEGACY_CODE_MODE_TOOL_NAMES_KEY).is_none());
     assert!(json.get(TOOL_NAMESPACES_INFO_KEY).is_none());
-    assert!(json.get("turn_started_at_unix_ms").is_none());
+    // Codex sends no start time of its own, so the client's value is one of its own extras.
+    assert_eq!(
+        json["turn_started_at_unix_ms"].as_str(),
+        Some("client-supplied")
+    );
     assert!(json.get("forked_from_thread_id").is_none());
     assert!(json.get("parent_thread_id").is_none());
     assert!(json.get("parent_turn_id").is_none());
     assert!(json.get(ROOT_TURN_ID_KEY).is_none());
     assert!(json.get("subagent_kind").is_none());
     assert!(json.get("history_initialization").is_none());
-    assert_eq!(json[SANDBOX_MODE_KEY].as_str(), Some("read-only"));
     assert_eq!(json[AUTO_REVIEW_ENABLED_KEY].as_bool(), Some(false));
     assert_eq!(
         json[NODE_REPL_AUTO_REVIEW_REQUIRED_KEY].as_bool(),
@@ -941,7 +646,6 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
             agent_nickname: None,
             agent_role: None,
         }),
-        Some(ThreadSource::Feature("automation".to_string())),
         "turn-a".to_string(),
         cwd,
         &permission_profile,
@@ -983,11 +687,6 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
         ("session_id".to_string(), "client-supplied".to_string()),
         ("thread_id".to_string(), "client-supplied".to_string()),
         ("agent_name".to_string(), "client-supplied".to_string()),
-        ("installation_id".to_string(), "client-supplied".to_string()),
-        (
-            "x-codex-installation-id".to_string(),
-            "client-supplied".to_string(),
-        ),
         (
             "x-codex-parent-thread-id".to_string(),
             "client-supplied".to_string(),
@@ -1026,19 +725,12 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
             FORKED_FROM_ORDINAL_EXCLUSIVE_KEY.to_string(),
             "client-supplied".to_string(),
         ),
-        ("thread_source".to_string(), "client-supplied".to_string()),
-        (TURN_TRIGGER_KEY.to_string(), "client-supplied".to_string()),
         ("request_kind".to_string(), "client-supplied".to_string()),
-        (
-            "turn_started_at_unix_ms".to_string(),
-            "client-supplied".to_string(),
-        ),
     ]);
     state.update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
         replacement: Some(client_metadata),
         ..Default::default()
     });
-    state.set_turn_started_at_unix_ms(/*turn_started_at_unix_ms*/ 1_700_000_000_123);
     let header = test_turn_metadata_header(&state);
     assert!(header.is_ascii());
     assert!(!header.contains("東京"));
@@ -1055,8 +747,6 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
     assert!(json.get(LEGACY_CODE_MODE_TOOL_NAMES_KEY).is_none());
     assert_eq!(json["agent_name"].as_str(), Some("/root"));
     assert!(json.get(TOOL_NAMESPACES_INFO_KEY).is_none());
-    assert!(json.get(INSTALLATION_ID_KEY).is_none());
-    assert!(json.get("x-codex-installation-id").is_none());
     assert!(json.get("x-codex-parent-thread-id").is_none());
     assert!(json.get("x-openai-subagent").is_none());
     assert!(json.get("forked_from_thread_id").is_none());
@@ -1068,17 +758,14 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
     assert_eq!(json["parent_turn_id"].as_str(), Some("parent-turn-a"));
     assert_eq!(json[ROOT_TURN_ID_KEY].as_str(), Some("root-turn-a"));
     assert_eq!(json["subagent_kind"].as_str(), Some("thread_spawn"));
-    assert_eq!(json["thread_source"].as_str(), Some("automation"));
-    assert_eq!(json[TURN_TRIGGER_KEY].as_str(), Some("goal"));
+    assert!(json.get("thread_source").is_none());
+    assert!(json.get("turn_trigger").is_none());
     assert_eq!(json["turn_id"].as_str(), Some("turn-a"));
     assert!(json.get("request_kind").is_none());
     assert!(json.get(WINDOW_ID_KEY).is_none());
     assert!(json.get(WINDOW_NUMBER_KEY).is_none());
     assert!(json.get(CONTEXT_WINDOW_ID_KEY).is_none());
-    assert_eq!(
-        json["turn_started_at_unix_ms"].as_i64(),
-        Some(1_700_000_000_123)
-    );
+    assert!(json.get("turn_started_at_unix_ms").is_none());
 
     let model_request_header = test_turn_responses_metadata_json(&state, "thread-a:1");
     let model_request_json: Value =
@@ -1088,17 +775,13 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
         model_request_json[ROOT_TURN_ID_KEY].as_str(),
         Some("root-turn-a")
     );
-    assert_eq!(
-        model_request_json["thread_source"].as_str(),
-        Some("automation")
-    );
+    assert!(model_request_json.get("thread_source").is_none());
+    assert!(model_request_json.get("turn_trigger").is_none());
+    assert!(model_request_json.get("turn_started_at_unix_ms").is_none());
+    assert!(model_request_json.get("installation_id").is_none());
     assert_eq!(
         model_request_json["codex_security_surface"].as_str(),
         Some("sdk")
-    );
-    assert_eq!(
-        model_request_json[INSTALLATION_ID_KEY].as_str(),
-        Some("installation-a")
     );
     assert_eq!(
         model_request_json[WINDOW_ID_KEY].as_str(),
@@ -1126,54 +809,24 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
             .is_none()
     );
 
-    let meta = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("turn metadata should be present");
-    assert_eq!(meta["model"].as_str(), Some("gpt-5.4"));
-    assert_eq!(meta["codex_version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(meta["reasoning_effort"].as_str(), Some("high"));
-    assert!(meta.get(LEGACY_CODE_MODE_TOOL_NAMES_KEY).is_none());
-    assert!(meta.get(TOOL_NAMESPACES_INFO_KEY).is_none());
-    assert!(meta.get(PARENT_TURN_ID_KEY).is_none());
-    assert!(meta.get(ROOT_TURN_ID_KEY).is_none());
-    assert!(meta.get(WINDOW_ID_KEY).is_none());
-    assert!(meta.get("codex_security_surface").is_none());
+    // Client and configured extras stay out of what an MCP hook server receives.
+    let meta = test_hook_metadata(&state);
+    assert_eq!(meta, hook_ids_and_review_flags());
     let extension_meta = state
         .current_meta_value_for_extension_request(test_mcp_turn_metadata_context())
         .expect("extension metadata should be present");
     assert_eq!(extension_meta["codex_security_surface"], "sdk");
     assert_eq!(extension_meta["source"], " Configured_Source ");
-    assert_eq!(extension_meta[TURN_TRIGGER_KEY], "goal");
-    assert_eq!(extension_meta["model"], "gpt-5.4");
+    assert!(extension_meta.get("turn_trigger").is_none());
+    assert!(extension_meta.get("thread_source").is_none());
+    assert!(extension_meta.get("sandbox_mode").is_none());
+    // The client's own values pass through; the session's model and version are not added.
+    assert_eq!(extension_meta["codex_version"], "client-supplied");
+    assert_eq!(extension_meta["model"], "client-supplied");
+    // No client routing key was supplied, so MCP servers get the review flags alone.
+    assert_eq!(test_mcp_server_metadata(&state), review_flags_only());
     assert!(extension_meta.get(TOOL_NAMESPACES_INFO_KEY).is_none());
     assert_eq!(model_request_json["source"], " Configured_Source ");
-}
-
-#[test]
-fn turn_metadata_state_keeps_long_trigger_in_header() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    for characters in [64, 65] {
-        let state = TurnMetadataState::new(
-            "session-a".to_string(),
-            "thread-a".to_string(),
-            /*forked_from_thread_id*/ None,
-            /*parent_thread_id*/ None,
-            &SessionSource::Exec,
-            /*thread_source*/ None,
-            "turn-a".to_string(),
-            temp_dir.path().abs(),
-            &PermissionProfile::read_only(),
-            WindowsSandboxLevel::Disabled,
-            /*enforce_managed_network*/ false,
-            /*auto_review_enabled*/ false,
-            &model_info_from_slug("gpt-5.4"),
-        );
-        let trigger = "é".repeat(characters);
-        state.set_turn_trigger(trigger.clone());
-        let metadata: Value =
-            serde_json::from_str(&test_turn_metadata_header(&state)).expect("json");
-        assert_eq!(metadata[TURN_TRIGGER_KEY].as_str(), Some(trigger.as_str()));
-    }
 }
 
 #[test_case::test_case(r#"{"review_target":"RB._~:-opaque"}"#, None; "target")]
@@ -1191,7 +844,6 @@ fn turn_metadata_state_overlays_compaction_only_on_compaction_requests(
         /*forked_from_thread_id*/ None,
         /*parent_thread_id*/ None,
         &SessionSource::Exec,
-        /*thread_source*/ None,
         "turn-a".to_string(),
         cwd,
         &permission_profile,
@@ -1223,13 +875,13 @@ fn turn_metadata_state_overlays_compaction_only_on_compaction_requests(
         ..Default::default()
     });
 
-    let mcp_metadata = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("MCP metadata");
-    assert_eq!(
-        mcp_metadata["misalignment_override"].as_str(),
-        compaction_override
+    // Tool and hook servers never see the continuation.
+    assert!(
+        test_hook_metadata(&state)
+            .get("misalignment_override")
+            .is_none()
     );
+    assert_eq!(test_mcp_server_metadata(&state), review_flags_only());
 
     let compact_header = test_compaction_responses_metadata_json(
         &state,
@@ -1253,8 +905,6 @@ fn turn_metadata_state_overlays_compaction_only_on_compaction_requests(
     assert_eq!(
         compact_json["compaction"],
         serde_json::json!({
-            "trigger": "auto",
-            "reason": "context_limit",
             "implementation": "responses_compaction_v2",
             "phase": "mid_turn",
             "strategy": "memento",
@@ -1273,11 +923,11 @@ fn turn_metadata_state_overlays_compaction_only_on_compaction_requests(
 #[test]
 fn responses_api_metadata_rejects_reserved_keys() {
     for reserved_key in [
-        "thread_source",
-        TURN_TRIGGER_KEY,
+        "session_id",
+        "turn_id",
+        ROOT_TURN_ID_KEY,
         WINDOW_ID_KEY,
         CONTEXT_WINDOW_ID_KEY,
-        MCP_ATTRIBUTION_CLIENT_METADATA_KEY,
     ] {
         assert_eq!(
             validate_extra_metadata(
@@ -1300,510 +950,88 @@ fn responses_api_metadata_accepts_previously_valid_reserved_keys() {
     }
 }
 
-#[tokio::test]
-async fn git_enrichment_publishes_refs_before_status_is_available() {
-    let (_temp_dir, repo) = create_clean_git_repo("repo").await;
-    let url = "https://example.invalid/repo.git";
-    assert!(
-        Command::new("git")
-            .args(["remote", "add", "origin", url])
-            .current_dir(&repo)
-            .status()
-            .await
-            .expect("add remote")
-            .success()
-    );
-    let head = get_head_commit_hash(&repo).await.expect("read HEAD");
-    let refs = serde_json::json!({
-        "associated_remote_urls": {"origin": url},
-        "latest_git_commit_hash": head.0,
-    });
-    let mut clean = refs.clone();
-    clean["has_changes"] = Value::Bool(false);
-
-    let updates =
-        collect_with_status_after_refs(&repo, get_worktree_status_in_repo(&repo, &repo)).await;
-    assert!(
-        updates
-            .first()
-            .expect("early refs")
-            .get("has_changes")
-            .is_none()
-    );
-    assert_eq!(updates.last(), Some(&clean));
-    assert_eq!(
-        collect_with_status_after_refs(&repo, std::future::ready(None))
-            .await
-            .last(),
-        Some(&refs),
-    );
-}
-
-#[tokio::test]
-async fn git_enrichment_keeps_verified_remotes_while_ambiguous_lookups_are_pending() {
-    let urls = BTreeMap::from([(
-        "origin".to_string(),
-        SanitizedGitUrl::try_from("https://example.invalid/repo").unwrap(),
-    )]);
-    let initial = urls.clone();
-    let mut all_urls = urls.clone();
-    all_urls.insert(
-        "upstream".to_string(),
-        SanitizedGitUrl::try_from("https://example.invalid/upstream").unwrap(),
-    );
-    let final_update = all_urls.clone();
-    let (resume_lookup, wait_for_publication) = oneshot::channel();
-    let mut resume_lookup = Some(resume_lookup);
-    let mut observed = Vec::new();
-    let collect = collect_workspace_git_metadata(
-        std::future::ready(GitHeadState::Unavailable),
-        |verified| async move {
-            verified.send_replace(initial);
-            wait_for_publication.await.unwrap();
-            verified.send_replace(final_update);
-        },
-        std::future::ready(None),
-        |workspace| {
-            observed.push(workspace.associated_remote_urls);
-            if let Some(ack) = resume_lookup.take() {
-                ack.send(()).unwrap();
-            }
-        },
-    );
-    tokio::time::timeout(Duration::from_secs(5), collect)
-        .await
-        .unwrap();
-    assert_eq!(observed, vec![Some(urls), Some(all_urls)]);
-}
-
-#[tokio::test]
-async fn git_enrichment_publishes_verified_status_while_remotes_are_pending() {
-    let (_temp_dir, repo) = create_clean_git_repo("repo").await;
-    let head = get_head_commit_hash(&repo).await.expect("read HEAD");
-    let (release_remotes, wait_for_status) = tokio::sync::oneshot::channel();
-    let mut release_remotes = Some(release_remotes);
-    let collect = collect_workspace_git_metadata(
-        get_head_state(&repo),
-        |updates| {
-            let repo = &repo;
-            async move {
-                wait_for_status.await.expect("verified worktree status");
-                observe_git_remote_urls(repo, &updates).await;
-            }
-        },
-        get_worktree_status_in_repo(&repo, &repo),
-        |workspace| {
-            if let Some(dirty) = workspace.has_changes
-                && let Some(release) = release_remotes.take()
-            {
-                assert_eq!(workspace.latest_git_commit_hash.as_ref(), Some(&head.0));
-                assert_eq!(workspace.associated_remote_urls, None);
-                assert!(!dirty);
-                release.send(()).expect("release remote lookup");
-            }
-        },
-    );
-    tokio::time::timeout(Duration::from_secs(5), collect)
-        .await
-        .expect("verified status should be published before remotes return");
-}
-
-#[test_case::test_case(true; "confirmed unborn HEAD")]
-#[test_case::test_case(false; "HEAD still pending")]
-#[tokio::test(start_paused = true)]
-async fn git_enrichment_requires_confirmed_head_for_unborn_status(head_ready: bool) {
-    let mut published_dirty = None;
-    let collect = collect_workspace_git_metadata(
-        async {
-            if !head_ready {
-                std::future::pending::<()>().await;
-            }
-            GitHeadState::Missing
-        },
-        |_| std::future::ready(()),
-        std::future::ready(Some(GitWorktreeStatus {
-            head_commit_hash: None,
-            has_changes: true,
-        })),
-        |workspace| published_dirty = workspace.has_changes,
-    );
-    let _ = tokio::time::timeout(MEMORY_GIT_METADATA_TIMEOUT, collect).await;
-    assert_eq!(published_dirty, head_ready.then_some(true));
-}
-
-#[tokio::test]
-async fn git_enrichment_keeps_dirty_status_when_an_unborn_repo_contains_a_head_file() {
+#[test]
+fn mcp_server_metadata_carries_only_client_routing_keys_and_review_flags() {
     let temp_dir = TempDir::new().expect("temp dir");
-    let repo = temp_dir.path().abs();
-    assert!(
-        Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&repo)
-            .status()
-            .await
-            .expect("git init")
-            .success()
-    );
-    std::fs::write(repo.join("HEAD"), "untracked").expect("write HEAD file");
-    let workspaces = git_workspaces(
-        &repo,
-        std::future::ready(Some(repo.as_path().to_path_buf())),
-    )
-    .await;
-    let workspace = workspaces
-        .get(repo.to_string_lossy().as_ref())
-        .expect("workspace");
-    assert_eq!(workspace.latest_git_commit_hash, None);
-    assert_eq!(workspace.has_changes, Some(true));
-}
-
-#[tokio::test]
-async fn git_enrichment_recovers_commit_and_status_when_independent_head_lookup_fails() {
-    let (_temp_dir, repo) = create_clean_git_repo("repo").await;
-    let head = get_head_commit_hash(&repo).await.expect("read HEAD");
-    std::fs::write(repo.join("untracked"), "dirty").expect("write untracked file");
-    let mut latest = None;
-    collect_workspace_git_metadata(
-        std::future::ready(GitHeadState::Unavailable),
-        |_| std::future::ready(()),
-        get_worktree_status_in_repo(&repo, &repo),
-        |workspace| latest = Some(workspace),
-    )
-    .await;
-    let workspace = latest.expect("workspace");
-    assert_eq!(
-        workspace.latest_git_commit_hash.as_deref(),
-        Some(head.0.as_str())
-    );
-    assert_eq!(workspace.has_changes, Some(true));
-}
-
-#[tokio::test]
-async fn git_enrichment_rejects_a_committed_status_when_head_is_missing() {
-    let head = GitSha::new("0123456789abcdef0123456789abcdef01234567");
-    let mut latest = None;
-    collect_workspace_git_metadata(
-        std::future::ready(GitHeadState::Missing),
-        |_| std::future::ready(()),
-        std::future::ready(Some(GitWorktreeStatus {
-            head_commit_hash: Some(head),
-            has_changes: false,
-        })),
-        |workspace| latest = Some(workspace),
-    )
-    .await;
-    assert!(latest.is_none());
-}
-
-#[tokio::test]
-async fn git_enrichment_does_not_mark_an_old_head_clean() {
-    let (_temp_dir, repo) = create_clean_git_repo("repo").await;
-    let head = get_head_commit_hash(&repo)
-        .await
-        .expect("read original HEAD");
-    let status = async {
-        assert!(
-            Command::new("git")
-                .args(["commit", "--allow-empty", "-qm", "new HEAD"])
-                .current_dir(&repo)
-                .status()
-                .await
-                .expect("commit")
-                .success()
-        );
-        let status = get_worktree_status_in_repo(&repo, &repo)
-            .await
-            .expect("read clean status for the new HEAD");
-        assert!(!status.has_changes);
-        Some(status)
-    };
-    assert_eq!(
-        collect_with_status_after_refs(&repo, status).await,
-        vec![serde_json::json!({"latest_git_commit_hash": head.0})],
-    );
-}
-
-async fn collect_with_status_after_refs(
-    repo: &AbsolutePathBuf,
-    status: impl Future<Output = Option<GitWorktreeStatus>>,
-) -> Vec<Value> {
-    let (send_refs_ready, refs_ready) = tokio::sync::oneshot::channel();
-    let mut send_refs_ready = Some(send_refs_ready);
-    let mut updates = Vec::new();
-    let status = async {
-        refs_ready.await.expect("refs published");
-        status.await
-    };
-    let collect = collect_workspace_git_metadata(
-        get_head_state(repo),
-        |updates| async move { observe_git_remote_urls(repo, &updates).await },
-        status,
-        |workspace| {
-            updates.push(serde_json::to_value(workspace).expect("serialize workspace"));
-            if let Some(ready) = send_refs_ready.take() {
-                ready.send(()).expect("release status scan");
-            }
-        },
-    );
-    tokio::time::timeout(Duration::from_secs(5), collect)
-        .await
-        .expect("refs should be published while status is pending");
-    updates
-}
-
-#[tokio::test]
-async fn turn_metadata_state_preserves_subagent_parent_after_git_enrichment() {
-    let (_temp_dir, repo_path) = create_clean_git_repo("repo").await;
-
-    let permission_profile = PermissionProfile::read_only();
-    let parent_thread_id =
-        ThreadId::from_string("66666666-6666-4666-8666-666666666666").expect("thread id");
-    let state = Arc::new(TurnMetadataState::new(
-        "session-a".to_string(),
-        "thread-a".to_string(),
-        Some(parent_thread_id),
-        Some(parent_thread_id),
-        &SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-            parent_thread_id,
-            depth: 1,
-            agent_path: None,
-            agent_nickname: None,
-            agent_role: None,
-        }),
-        /*thread_source*/ None,
-        "turn-a".to_string(),
-        repo_path,
-        &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
-        /*auto_review_enabled*/ false,
-        &model_info_from_slug("gpt-5.4"),
-    ));
-
-    state.spawn_git_enrichment_task(Arc::default());
-    let json = wait_for_git_enrichment(&state).await;
-
-    assert!(json.get("forked_from_thread_id").is_none());
-    assert_eq!(
-        json["parent_thread_id"].as_str(),
-        Some("66666666-6666-4666-8666-666666666666")
-    );
-    assert_eq!(json["subagent_kind"].as_str(), Some("thread_spawn"));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn turn_metadata_state_coalesces_concurrent_git_enrichment() {
-    let (_temp_dir, repo_path) = create_clean_git_repo("repo").await;
-    let head = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .expect("git rev-parse HEAD");
-    let head = String::from_utf8(head.stdout)
-        .expect("commit hash")
-        .trim()
-        .to_string();
-    let permission_profile = PermissionProfile::read_only();
-    let state = Arc::new(TurnMetadataState::new(
+    let state = TurnMetadataState::new(
         "session-a".to_string(),
         "thread-a".to_string(),
         /*forked_from_thread_id*/ None,
         /*parent_thread_id*/ None,
         &SessionSource::Exec,
-        /*thread_source*/ None,
-        "turn-a".to_string(),
-        repo_path.clone(),
-        &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
-        /*auto_review_enabled*/ false,
-        &model_info_from_slug("gpt-5.4"),
-    ));
-    let git_root_discovery = Arc::default();
-    let barrier = Arc::new(tokio::sync::Barrier::new(8));
-    let tasks = (0..8)
-        .map(|_| {
-            let state = Arc::clone(&state);
-            let barrier = Arc::clone(&barrier);
-            let git_root_discovery = Arc::clone(&git_root_discovery);
-            tokio::spawn(async move {
-                barrier.wait().await;
-                state.spawn_git_enrichment_task(git_root_discovery);
-                state
-                    .enrichment_task
-                    .lock()
-                    .expect("enrichment task lock")
-                    .as_ref()
-                    .expect("enrichment task")
-                    .abort_handle()
-                    .id()
-            })
-        })
-        .collect::<Vec<_>>();
-    let mut task_ids = Vec::new();
-    for task in tasks {
-        task_ids.push(task.await.expect("spawn task"));
-    }
-    assert!(task_ids.iter().all(|task_id| *task_id == task_ids[0]));
-
-    let json = wait_for_git_enrichment(state.as_ref()).await;
-    assert_eq!(
-        json["workspaces"],
-        serde_json::json!({
-            repo_path.to_string_lossy().as_ref(): {
-                "latest_git_commit_hash": head,
-                "has_changes": false,
-            }
-        })
-    );
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn dropping_turn_metadata_aborts_unused_git_enrichment() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let state = Arc::new(TurnMetadataState::new(
-        "session-a".to_string(),
-        "thread-a".to_string(),
-        /*forked_from_thread_id*/ None,
-        /*parent_thread_id*/ None,
-        &SessionSource::Exec,
-        /*thread_source*/ None,
         "turn-a".to_string(),
         temp_dir.path().abs(),
         &PermissionProfile::read_only(),
         WindowsSandboxLevel::Disabled,
         /*enforce_managed_network*/ false,
-        /*auto_review_enabled*/ false,
+        /*auto_review_enabled*/ true,
         &model_info_from_slug("gpt-5.4"),
-    ));
-    let weak_state = Arc::downgrade(&state);
-    state.spawn_git_enrichment_task(Arc::default());
-    let task = state
-        .enrichment_task
-        .lock()
-        .expect("enrichment task lock")
-        .as_ref()
-        .expect("enrichment task")
-        .abort_handle();
+    );
+    state.set_turn_trigger("goal".to_string());
+    state.update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
+        replacement: Some(HashMap::from([
+            (
+                "mcp_request_meta".to_string(),
+                r#"{"selected_connector_ids":["connector-a"]}"#.to_string(),
+            ),
+            ("link_id".to_string(), "link-a".to_string()),
+            ("fiber_run_id".to_string(), "fiber-123".to_string()),
+        ])),
+        ..Default::default()
+    });
 
-    // Drop the history-only context before its task can run. A strong task-owned
-    // reference would retain the metadata even after every caller has left.
-    drop(state);
-    assert!(weak_state.upgrade().is_none());
-
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !task.is_finished() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("dropping turn metadata should abort its enrichment task");
+    assert_eq!(
+        test_mcp_server_metadata(&state),
+        serde_json::json!({
+            "mcp_request_meta": r#"{"selected_connector_ids":["connector-a"]}"#,
+            "link_id": "link-a",
+            AUTO_REVIEW_ENABLED_KEY: true,
+            NODE_REPL_AUTO_REVIEW_REQUIRED_KEY: true,
+            NODE_REPL_DISABLED_KEY: false,
+        })
+    );
+    // An MCP hook server gets the same routing keys and flags, and the ids of the turn.
+    assert_eq!(
+        test_hook_metadata(&state),
+        serde_json::json!({
+            "mcp_request_meta": r#"{"selected_connector_ids":["connector-a"]}"#,
+            "link_id": "link-a",
+            "session_id": "session-a",
+            "thread_id": "thread-a",
+            "turn_id": "turn-a",
+            AUTO_REVIEW_ENABLED_KEY: true,
+            NODE_REPL_AUTO_REVIEW_REQUIRED_KEY: true,
+            NODE_REPL_DISABLED_KEY: false,
+        })
+    );
 }
 
-#[tokio::test]
-async fn git_enrichment_discovers_the_repository_when_it_starts() {
-    let (workspace, repo_path) = create_clean_git_repo("repo").await;
-    let saved_git = workspace.path().join("saved-git");
-    std::fs::rename(repo_path.join(".git"), &saved_git).expect("move Git metadata");
-    let state = Arc::new(TurnMetadataState::new(
+#[test]
+fn mcp_hook_metadata_carries_ids_and_review_flags_only() {
+    let temp_dir = TempDir::new().expect("temp dir");
+    let state = TurnMetadataState::new(
         "session-a".to_string(),
         "thread-a".to_string(),
         /*forked_from_thread_id*/ None,
         /*parent_thread_id*/ None,
         &SessionSource::Exec,
-        /*thread_source*/ None,
         "turn-a".to_string(),
-        repo_path.clone(),
+        temp_dir.path().abs(),
         &PermissionProfile::read_only(),
         WindowsSandboxLevel::Disabled,
         /*enforce_managed_network*/ false,
-        /*auto_review_enabled*/ false,
+        /*auto_review_enabled*/ true,
         &model_info_from_slug("gpt-5.4"),
-    ));
-    std::fs::rename(saved_git, repo_path.join(".git")).expect("restore Git metadata");
-
-    state.spawn_git_enrichment_task(Arc::default());
-    let metadata = wait_for_git_enrichment(&state).await;
-    assert_eq!(
-        metadata["workspaces"]
-            .as_object()
-            .expect("workspace metadata")
-            .keys()
-            .collect::<Vec<_>>(),
-        vec![&repo_path.to_string_lossy().into_owned()],
     );
-}
+    state.set_turn_trigger("goal".to_string());
+    state.set_parent_turn_id("parent-turn-a".to_string());
+    state.set_root_turn_id("root-turn-a".to_string());
+    state.set_responses_api_metadata(BTreeMap::from([(
+        "codex_security_surface".to_string(),
+        "sdk".to_string(),
+    )]));
 
-#[tokio::test]
-async fn turn_metadata_state_git_enrichment_cancellation_is_retryable_and_errors_stay_empty() {
-    let (_temp_dir, repo_path) = create_clean_git_repo("repo").await;
-    let permission_profile = PermissionProfile::read_only();
-    let state = Arc::new(TurnMetadataState::new(
-        "session-a".to_string(),
-        "thread-a".to_string(),
-        /*forked_from_thread_id*/ None,
-        /*parent_thread_id*/ None,
-        &SessionSource::Exec,
-        /*thread_source*/ None,
-        "turn-a".to_string(),
-        repo_path,
-        &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
-        /*auto_review_enabled*/ false,
-        &model_info_from_slug("gpt-5.4"),
-    ));
-    let git_root_discovery = Arc::default();
-    state.spawn_git_enrichment_task(Arc::clone(&git_root_discovery));
-    state.cancel_git_enrichment_task();
-    assert!(
-        state
-            .enrichment_task
-            .lock()
-            .expect("enrichment task lock")
-            .is_none()
-    );
-    tokio::time::timeout(Duration::from_secs(2), state.wait_for_git_enrichment())
-        .await
-        .expect("cancelled git enrichment should unblock waiters");
-    assert!(state.current_workspaces().is_empty());
-
-    state.spawn_git_enrichment_task(git_root_discovery);
-    let json = wait_for_git_enrichment(&state).await;
-    assert_eq!(
-        json["workspaces"].as_object().map(serde_json::Map::len),
-        Some(1)
-    );
-
-    let invalid_repo = TempDir::new().expect("invalid repo");
-    std::fs::create_dir(invalid_repo.path().join(".git")).expect("invalid git directory");
-    std::fs::write(
-        invalid_repo.path().join(".git/HEAD"),
-        "ref: refs/heads/main\n",
-    )
-    .expect("invalid git HEAD");
-    let invalid_state = Arc::new(TurnMetadataState::new(
-        "session-a".to_string(),
-        "thread-a".to_string(),
-        /*forked_from_thread_id*/ None,
-        /*parent_thread_id*/ None,
-        &SessionSource::Exec,
-        /*thread_source*/ None,
-        "turn-b".to_string(),
-        invalid_repo.path().abs(),
-        &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
-        /*auto_review_enabled*/ false,
-        &model_info_from_slug("gpt-5.4"),
-    ));
-    invalid_state.spawn_git_enrichment_task(Arc::default());
-    tokio::time::timeout(
-        Duration::from_secs(2),
-        invalid_state.wait_for_git_enrichment(),
-    )
-    .await
-    .expect("failed git enrichment should complete");
-    assert!(invalid_state.current_workspaces().is_empty());
+    let metadata = test_hook_metadata(&state);
+    assert_no_descriptive_keys(&metadata);
+    assert_eq!(metadata, hook_ids_and_review_flags());
 }

@@ -8,6 +8,7 @@ codex-rs/app-server-test-client/src/lib.rs	0ba0c904f47fdc3d
 codex-rs/app-server-test-client/src/loopback_responses_server.rs	29499e29df20116f
 codex-rs/app-server-transport/src/transport/remote_control/enroll.rs	39ab069c7ea98a53
 codex-rs/app-server/src/lib.rs	60b295733493ed8e
+codex-rs/app-server/src/log_write_warning.rs	8c11354c7e2f3560
 codex-rs/app-server/src/request_processors/feedback_thread_index.rs	fdca7533aea0f100
 codex-rs/app-server/src/request_processors/thread_processor.rs	882ac8cc9e5ff1df
 codex-rs/apply-patch/src/parser.rs	918b146ca7bda5e9
@@ -244,6 +245,7 @@ codex-rs/tui/src/app/working_directory.rs	000d50b111142aa9
 codex-rs/tui/src/app/working_directory.rs	5609dd6db8d32ed8
 codex-rs/tui/src/app/working_directory.rs	a62fea990657bf65
 codex-rs/tui/src/app/working_directory.rs	bd28bdc57418238a
+codex-rs/tui/src/bottom_pane/feedback_view.rs	bc18c29583ad2319
 codex-rs/tui/src/chatwidget.rs	f1ebc4817ef535d1
 codex-rs/tui/src/chatwidget/model_popups.rs	39f3dbe0ed9a5b21
 codex-rs/tui/src/chatwidget/permission_popups.rs	9f74afb6a20bf322

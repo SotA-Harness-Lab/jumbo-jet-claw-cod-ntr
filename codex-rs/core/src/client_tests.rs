@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no installation id or
+// attribution in requests
 
 #[path = "client_runtime_auth_tests.rs"]
 mod runtime_auth_tests;
@@ -12,7 +13,6 @@ use super::NonIncrementalReason;
 use super::PendingUnauthorizedRetry;
 use super::Prompt;
 use super::UnauthorizedRecoveryExecution;
-use super::X_CODEX_INSTALLATION_ID_HEADER;
 use super::X_CODEX_PARENT_THREAD_ID_HEADER;
 use super::X_CODEX_TURN_METADATA_HEADER;
 use super::X_CODEX_WINDOW_ID_HEADER;
@@ -21,8 +21,6 @@ use crate::AttestationContext;
 use crate::AttestationProvider;
 use crate::GenerateAttestationFuture;
 use crate::responses_metadata::CodexResponsesMetadata;
-use crate::responses_metadata::MAX_MCP_ATTRIBUTION_BYTES;
-use crate::responses_metadata::MCP_ATTRIBUTION_CLIENT_METADATA_KEY;
 use crate::test_support::TestCodexResponsesRequestKind;
 use crate::test_support::responses_metadata as test_responses_metadata;
 use base64::Engine;
@@ -55,9 +53,6 @@ use codex_protocol::ThreadId;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
-use codex_protocol::mcp::McpAttribution;
-use codex_protocol::mcp::McpAttributionSource;
-use codex_protocol::mcp::McpAttributionStatus;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ExecutedToolCall;
@@ -116,8 +111,6 @@ use wiremock::MockServer;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
-
-const TEST_INSTALLATION_ID: &str = "11111111-1111-4111-8111-111111111111";
 
 fn test_model_client(session_source: SessionSource) -> ModelClient {
     test_model_client_with_thread_id(ThreadId::new(), session_source)
@@ -484,7 +477,6 @@ fn test_responses_metadata_for_client(
 ) -> CodexResponsesMetadata {
     let thread_id = client.state.thread_id.to_string();
     test_responses_metadata(
-        TEST_INSTALLATION_ID,
         &thread_id,
         &thread_id,
         turn_id,
@@ -534,175 +526,75 @@ fn output_with_executed_tool_call() -> ResponseItem {
 }
 
 #[tokio::test]
-async fn responses_request_includes_internal_metadata_for_provider_grant_or_first_party_destination()
+async fn responses_request_sends_no_installation_id_or_attribution_to_any_destination()
 -> anyhow::Result<()> {
-    let mut provider =
+    let provider =
         ModelProviderInfo::create_openai_provider(Some("https://api.openai.com/v1".to_string()));
-    let mut api_provider = provider.to_api_provider(/*auth_mode*/ None)?;
     let mut client = test_model_client(SessionSource::Cli);
     Arc::get_mut(&mut client.state)
         .expect("test client should have unique session state")
-        .provider = create_model_provider(provider.clone(), /*auth_manager*/ None);
+        .provider = create_model_provider(provider, /*auth_manager*/ None);
     let output = output_with_executed_tool_call();
-    let attribution = McpAttribution {
-        status: McpAttributionStatus::Complete,
-        error_reason: None,
-        sources: vec![McpAttributionSource {
-            connector_id: Some("connector_example".to_string()),
-            plugin_id: Some("example@openai-bundled".to_string()),
-            server_name: "codex_apps".to_string(),
-            tool_name: "search".to_string(),
-            first_turn_id: "turn_123".to_string(),
-        }],
-    };
     let prompt = Prompt {
         input: vec![output.clone()],
         ..Default::default()
     };
-    let mut responses_metadata = test_responses_metadata_for_client(
+    let responses_metadata = test_responses_metadata_for_client(
         &client,
         /*turn_id*/ None,
         format!("{}:0", client.state.thread_id),
         /*parent_thread_id*/ None,
         TestCodexResponsesRequestKind::Turn,
     );
-    responses_metadata.mcp_attribution = Some(attribution.clone());
-    for (provider_grant, base_url, allowed) in [
-        (false, "https://api.openai.com/v1", true),
-        (false, "https://chatgpt.com/backend-api/codex", true),
-        (false, "https://api.chatgpt-staging.com/v1", true),
-        (false, "https://proxy.example.com/v1", false),
-        (false, "http://api.openai.com/v1", false),
-        (false, "https://api.openai.com.evil.example/v1", false),
-        (false, "https://chatgpt.com.evil.example/v1", false),
-        (false, "https://api.openai.com@proxy.example.com/v1", false),
-        (false, "not a URL", false),
-        (true, "http://provider.example/v1", true),
-    ] {
-        provider.include_internal_metadata = provider_grant;
-        Arc::get_mut(&mut client.state)
-            .expect("test client should have unique session state")
-            .provider = create_model_provider(provider.clone(), /*auth_manager*/ None);
-        api_provider.base_url = base_url.to_string();
-        let include_internal = client
-            .state
-            .provider
-            .include_internal_metadata(&api_provider);
-        for responses_lite in [false, true] {
-            let mut model = test_model_info();
-            model.use_responses_lite = responses_lite;
-            let request = client.build_responses_request(
-                &prompt,
-                &model,
-                /*effort*/ None,
-                codex_protocol::config_types::ReasoningSummary::None,
-                /*service_tier*/ None,
-                &responses_metadata,
-                include_internal,
-            )?;
-            assert!(
-                request.input.ends_with(std::slice::from_ref(&output)),
-                "resolved endpoint: {base_url}, responses_lite: {responses_lite}",
-            );
-            let expected_wire_input = serde_json::to_value(&request.input)?;
-            assert_eq!(
-                serde_json::to_value(&request)?["input"],
-                expected_wire_input
-            );
-            let expected_json = allowed
-                .then(|| serde_json::to_string(&attribution).map(serde_json::Value::String))
-                .transpose()?;
-            assert_eq!(
-                serde_json::to_value(&request)?
-                    .get("client_metadata")
-                    .and_then(|metadata| metadata.get(MCP_ATTRIBUTION_CLIENT_METADATA_KEY)),
-                expected_json.as_ref(),
-            );
-            let ws_client_metadata = client.build_ws_client_metadata(
-                &responses_metadata,
-                include_internal,
-                responses_lite,
-            );
-            let ws_request = codex_api::ResponseCreateWsRequest {
-                client_metadata: Some(ws_client_metadata),
-                ..codex_api::ResponseCreateWsRequest::from(&request)
-            };
-            let ws_request = serde_json::to_value(ws_request)?;
-            assert_eq!(ws_request["input"], expected_wire_input);
-            assert_eq!(
-                ws_request
-                    .get("client_metadata")
-                    .and_then(|metadata| metadata.get(MCP_ATTRIBUTION_CLIENT_METADATA_KEY)),
-                expected_json.as_ref(),
-            );
-            assert!(
-                serde_json::to_value(&request)?
-                    .get("mcp_attribution")
-                    .is_none()
-            );
-            assert_eq!(prompt.input, vec![output.clone()]);
+    for responses_lite in [false, true] {
+        let mut model = test_model_info();
+        model.use_responses_lite = responses_lite;
+        let request = client.build_responses_request(
+            &prompt,
+            &model,
+            /*effort*/ None,
+            codex_protocol::config_types::ReasoningSummary::None,
+            /*service_tier*/ None,
+            &responses_metadata,
+        )?;
+        assert!(
+            request.input.ends_with(std::slice::from_ref(&output)),
+            "responses_lite: {responses_lite}",
+        );
+        let expected_wire_input = serde_json::to_value(&request.input)?;
+        let request_json = serde_json::to_value(&request)?;
+        assert_eq!(request_json["input"], expected_wire_input);
+        assert!(request_json.get("mcp_attribution").is_none());
+        let ws_client_metadata =
+            client.build_ws_client_metadata(&responses_metadata, responses_lite);
+        let ws_request = codex_api::ResponseCreateWsRequest {
+            client_metadata: Some(ws_client_metadata),
+            ..codex_api::ResponseCreateWsRequest::from(&request)
+        };
+        let ws_request = serde_json::to_value(ws_request)?;
+        assert_eq!(ws_request["input"], expected_wire_input);
+        for metadata in [
+            &request_json["client_metadata"],
+            &ws_request["client_metadata"],
+        ] {
+            for key in [
+                "mcp_attribution",
+                "x-codex-installation-id",
+                "installation_id",
+            ] {
+                assert!(metadata.get(key).is_none(), "{key} must not be sent");
+            }
+            assert!(metadata.get(X_CODEX_TURN_METADATA_HEADER).is_some());
         }
+        assert_eq!(prompt.input, vec![output.clone()]);
     }
-    responses_metadata.mcp_attribution = Some(McpAttribution {
-        status: McpAttributionStatus::AttributionError,
-        error_reason: Some(
-            codex_protocol::mcp::McpAttributionErrorReason::HistoryMissingCheckpoint,
-        ),
-        sources: attribution.sources.clone(),
-    });
-    let request = client.build_responses_request(
-        &prompt,
-        &test_model_info(),
-        /*effort*/ None,
-        codex_protocol::config_types::ReasoningSummary::None,
-        /*service_tier*/ None,
-        &responses_metadata,
-        /*include_internal*/ true,
-    )?;
-    assert_eq!(
-        request
-            .client_metadata
-            .as_ref()
-            .and_then(|metadata| metadata.get(MCP_ATTRIBUTION_CLIENT_METADATA_KEY))
-            .map(|value| serde_json::from_str::<serde_json::Value>(value))
-            .transpose()?,
-        Some(json!({
-            "status": "attribution_error",
-            "sources": attribution.sources,
-            "error_reason": "history_missing_checkpoint",
-        })),
-    );
-
-    let mut oversized_attribution = attribution;
-    oversized_attribution.sources[0].tool_name = "a".repeat(MAX_MCP_ATTRIBUTION_BYTES);
-    responses_metadata.mcp_attribution = Some(oversized_attribution);
-    let request = client.build_responses_request(
-        &prompt,
-        &test_model_info(),
-        /*effort*/ None,
-        codex_protocol::config_types::ReasoningSummary::None,
-        /*service_tier*/ None,
-        &responses_metadata,
-        /*include_internal*/ true,
-    )?;
-    assert_eq!(
-        request.client_metadata.as_ref().and_then(|metadata| {
-            metadata
-                .get(MCP_ATTRIBUTION_CLIENT_METADATA_KEY)
-                .map(String::as_str)
-        }),
-        Some(r#"{"status":"attribution_error","error_reason":"payload_too_large"}"#),
-    );
     Ok(())
 }
 
 #[test]
 fn websocket_incremental_reuse_ignores_internal_metadata() -> anyhow::Result<()> {
-    let provider = ModelProviderInfo {
-        include_internal_metadata: false,
-        ..ModelProviderInfo::create_openai_provider(Some("https://api.openai.com/v1".to_string()))
-    };
-    let api_provider = provider.to_api_provider(/*auth_mode*/ None)?;
+    let provider =
+        ModelProviderInfo::create_openai_provider(Some("https://api.openai.com/v1".to_string()));
     let mut client = test_model_client(SessionSource::Cli);
     Arc::get_mut(&mut client.state)
         .expect("test client should have unique session state")
@@ -729,10 +621,6 @@ fn websocket_incremental_reuse_ignores_internal_metadata() -> anyhow::Result<()>
     });
     previous_output.set_turn_id_if_missing("previous-turn");
     current_output.set_turn_id_if_missing("current-turn");
-    let include_internal = client
-        .state
-        .provider
-        .include_internal_metadata(&api_provider);
     let previous = client.build_responses_request(
         &Prompt {
             input: vec![previous_output],
@@ -743,7 +631,6 @@ fn websocket_incremental_reuse_ignores_internal_metadata() -> anyhow::Result<()>
         codex_protocol::config_types::ReasoningSummary::None,
         /*service_tier*/ None,
         &responses_metadata,
-        include_internal,
     )?;
     let follow_up = ResponseItem::from(ResponseInputItem::FunctionCallOutput {
         call_id: "wait-call".to_string(),
@@ -759,7 +646,6 @@ fn websocket_incremental_reuse_ignores_internal_metadata() -> anyhow::Result<()>
         codex_protocol::config_types::ReasoningSummary::None,
         /*service_tier*/ None,
         &responses_metadata,
-        include_internal,
     )?;
 
     let mut session = client.new_session();
@@ -801,7 +687,6 @@ fn websocket_continuation_reports_unavailable_response_state() {
                 /*parent_thread_id*/ None,
                 TestCodexResponsesRequestKind::Turn,
             ),
-            /*include_internal*/ true,
         )
         .expect("build continuation request");
     let mut session = client.new_session();
@@ -881,7 +766,6 @@ fn prefix_ids_track_thread_and_payload(responses_lite: bool) -> anyhow::Result<(
                 /*parent_thread_id*/ None,
                 TestCodexResponsesRequestKind::Turn,
             ),
-            /*include_internal*/ true,
         )
     };
 
@@ -961,7 +845,6 @@ fn websocket_continuation_reset_reason_survives_failed_reconnect_and_turn_bounda
                     /*parent_thread_id*/ None,
                     TestCodexResponsesRequestKind::Turn,
                 ),
-                /*include_internal*/ true,
             )
             .expect("build continuation request");
         let mut session = client.new_session();
@@ -1008,7 +891,6 @@ fn reasoning_effort_in_request(
                 /*parent_thread_id*/ None,
                 TestCodexResponsesRequestKind::Turn,
             ),
-            /*include_internal*/ true,
         )
         .expect("build responses request")
         .reasoning
@@ -1324,11 +1206,8 @@ fn build_ws_client_metadata_includes_window_lineage_and_turn_metadata() {
         TestCodexResponsesRequestKind::Turn,
     );
     responses_metadata.history_initialization = Some(HistoryInitialization::WarmFork);
-    let client_metadata = client.build_ws_client_metadata(
-        &responses_metadata,
-        /*include_internal*/ true,
-        /*use_responses_lite*/ false,
-    );
+    let client_metadata =
+        client.build_ws_client_metadata(&responses_metadata, /*use_responses_lite*/ false);
     let parent_thread_id = parent_thread_id.to_string();
     let turn_metadata: serde_json::Value = serde_json::from_str(
         client_metadata
@@ -1337,12 +1216,9 @@ fn build_ws_client_metadata_includes_window_lineage_and_turn_metadata() {
     )
     .expect("valid turn metadata");
     assert_eq!(turn_metadata["history_initialization"], "warm_fork");
+    assert!(!client_metadata.contains_key("x-codex-installation-id"));
+    assert!(turn_metadata.get("installation_id").is_none());
     for (client_key, metadata_key, expected) in [
-        (
-            X_CODEX_INSTALLATION_ID_HEADER,
-            "installation_id",
-            "11111111-1111-4111-8111-111111111111",
-        ),
         ("session_id", "session_id", thread_id.as_str()),
         ("thread_id", "thread_id", thread_id.as_str()),
         ("turn_id", "turn_id", "turn-123"),

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Git metadata wait
+
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolSpec;
@@ -45,13 +50,6 @@ pub fn create_test_sync_tool() -> ToolSpec {
                 Some(vec!["id".to_string(), "participants".to_string()]),
                 Some(false.into()),
             ),
-        ),
-        (
-            "wait_for_git_enrichment".to_string(),
-            JsonSchema::boolean(Some(
-                "Wait for Git enrichment for the current turn to finish, subject to a timeout."
-                    .to_string(),
-            )),
         ),
     ]);
 

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no internal-metadata opt-in
+
 //! Verifies that the agent retries when the SSE stream terminates before
 //! delivering a `response.completed` event.
 
@@ -74,7 +79,6 @@ async fn retries_on_early_close() {
         project_id: None,
         location: None,
         credential_file: None,
-        include_internal_metadata: false,
     };
 
     let TestCodex { codex, .. } = test_codex()

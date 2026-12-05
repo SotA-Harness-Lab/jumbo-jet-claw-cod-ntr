@@ -75,7 +75,6 @@ mod experimental_feature_list;
 mod external_agent_config;
 mod external_agent_import_sync;
 mod external_agent_memory_concurrency;
-mod feedback;
 mod frozen_cloud_skills;
 mod fs;
 #[path = "gateway_oauth_tests.rs"]

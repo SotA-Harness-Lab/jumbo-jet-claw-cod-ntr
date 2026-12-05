@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no descriptive turn metadata
 
 use crate::extensions::seed_extension_instructions;
 use crate::memory_root;
@@ -733,7 +733,6 @@ async fn memories_startup_phase1_uses_live_thread_service_tier_and_detached_meta
             &test.config,
             codex_core::Prompt::default(),
             &request_context,
-            tokio::task::JoinSet::new(),
         )
         .await?;
     let request = wait_for_single_request(&stage_one).await;
@@ -750,15 +749,15 @@ async fn memories_startup_phase1_uses_live_thread_service_tier_and_detached_meta
     .expect("client metadata json");
     assert_eq!(client_metadata, metadata);
     assert_eq!(metadata["request_kind"].as_str(), Some("memory"));
-    assert_eq!(
-        metadata["turn_trigger"].as_str(),
-        Some("memory_consolidation")
-    );
-    assert_eq!(
-        metadata["thread_source"].as_str(),
-        Some("memory_consolidation")
-    );
-    assert_eq!(metadata["sandbox_mode"].as_str(), Some("workspace-write"));
+    // The trigger, the thread source, the sandbox and the workspace stay on this machine.
+    for key in [
+        "turn_trigger",
+        "thread_source",
+        "sandbox_mode",
+        "installation_id",
+    ] {
+        assert!(metadata.get(key).is_none(), "{key} must not be sent");
+    }
     assert!(metadata.get("session_id").is_none());
     assert!(metadata.get("thread_id").is_none());
     let turn_id = metadata["turn_id"].as_str().expect("memory turn ID");
@@ -1166,7 +1165,7 @@ async fn run_memory_phase_two_model_request_test(
             .as_str()
             .expect("consolidation turn metadata"),
     )?;
-    assert_eq!(turn_metadata["turn_trigger"], "memory_consolidation");
+    assert!(turn_metadata.get("turn_trigger").is_none());
     let consolidation_thread_id = ThreadId::from_string(
         request.body_json()["client_metadata"]["thread_id"]
             .as_str()

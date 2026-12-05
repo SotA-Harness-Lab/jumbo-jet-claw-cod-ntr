@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no managed feedback requirement
+
 //! Requirements layers are composed in the same order as config layers: lowest
 //! precedence first, highest precedence last. Most fields use the same
 //! TOML-level merge policy as config: lower-priority layers provide defaults,
@@ -277,7 +282,6 @@ fn populate_merged_regular_fields_with_sources(
         model_providers,
         check_for_update_on_startup,
         allow_login_shell,
-        feedback,
         allowed_approval_policies,
         allowed_approvals_reviewers,
         allowed_sandbox_modes,
@@ -331,7 +335,6 @@ fn populate_merged_regular_fields_with_sources(
         &["check_for_update_on_startup"]
     );
     set_sourced!(allow_login_shell, &["allow_login_shell"]);
-    set_sourced!(feedback, &["feedback"]);
     set_sourced!(allowed_approval_policies, &["allowed_approval_policies"]);
     set_sourced!(
         allowed_approvals_reviewers,

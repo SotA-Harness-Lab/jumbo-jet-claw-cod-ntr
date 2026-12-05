@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; no internal-metadata opt-in
 
 //! Direct-call metadata coverage, including malformed calls and metadata budgets.
 
@@ -668,12 +668,10 @@ async fn direct_function_and_tool_search_mark_complete_attempts(
     Ok(())
 }
 
-#[test_case(false, false; "ungranted_provider")]
-#[test_case(true, false; "granted_provider_cold_fork")]
-#[test_case(true, true; "granted_provider_warm_fork")]
+#[test_case(false; "cold_fork")]
+#[test_case(true; "warm_fork")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn direct_metadata_omits_result_metadata_across_fork_and_resume(
-    include_internal_metadata: bool,
     fork_from_running_thread: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -725,23 +723,21 @@ async fn direct_metadata_omits_result_metadata_across_fork_and_resume(
         ]),
         sse(vec![ev_response_created("resp-3"), ev_completed("resp-3")]),
     ];
-    if include_internal_metadata {
-        for query in ["fork", "resume"] {
-            events.push(sse(vec![
-                ev_response_created(&format!("resp-{query}")),
-                ev_function_call_with_namespace(
-                    query,
-                    SEARCH_CALENDAR_NAMESPACE,
-                    SEARCH_CALENDAR_LIST_TOOL,
-                    &json!({"query": query}).to_string(),
-                ),
-                ev_completed(&format!("resp-{query}")),
-            ]));
-            events.push(sse(vec![
-                ev_response_created(&format!("resp-{query}-done")),
-                ev_completed(&format!("resp-{query}-done")),
-            ]));
-        }
+    for query in ["fork", "resume"] {
+        events.push(sse(vec![
+            ev_response_created(&format!("resp-{query}")),
+            ev_function_call_with_namespace(
+                query,
+                SEARCH_CALENDAR_NAMESPACE,
+                SEARCH_CALENDAR_LIST_TOOL,
+                &json!({"query": query}).to_string(),
+            ),
+            ev_completed(&format!("resp-{query}")),
+        ]));
+        events.push(sse(vec![
+            ev_response_created(&format!("resp-{query}-done")),
+            ev_completed(&format!("resp-{query}-done")),
+        ]));
     }
     let responses = mount_sse_sequence(&server, events).await;
     let mock_url = server.uri();
@@ -751,7 +747,6 @@ async fn direct_metadata_omits_result_metadata_across_fork_and_resume(
             config.model_provider.base_url.as_deref(),
             Some(format!("{mock_url}/v1").as_str())
         );
-        config.model_provider.include_internal_metadata = include_internal_metadata;
         config
             .features
             .enable(Feature::ExecutedToolCallMetadata)
@@ -832,10 +827,6 @@ async fn direct_metadata_omits_result_metadata_across_fork_and_resume(
     }
     let first_metadata = tool_call_metadata(recorded_outputs[0].clone());
     let second_metadata = tool_call_metadata(recorded_outputs[1].clone());
-    if !include_internal_metadata {
-        return Ok(());
-    }
-
     let rollout_path = test.codex.rollout_path().expect("rollout path");
     if fork_from_running_thread {
         test.codex.flush_rollout().await?;

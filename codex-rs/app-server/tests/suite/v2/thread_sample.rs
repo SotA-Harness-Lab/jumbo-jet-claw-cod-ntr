@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the thread source and turn trigger stay local
+
 //! Exercises sampling through JSON-RPC, including cache identity and cleanup.
 
 use anyhow::Result;
@@ -406,8 +411,9 @@ async fn sample_preserves_context_and_keeps_source_unchanged(
             .header("x-codex-turn-metadata")
             .expect("turn metadata"),
     )?;
-    assert_eq!(metadata["thread_source"], "composer_predictions");
-    assert_eq!(metadata["turn_trigger"], "composer_predictions");
+    assert!(metadata.get("thread_source").is_none());
+    // Codex sends no trigger of its own; the client's value is one of its extras.
+    assert_eq!(metadata["turn_trigger"], "client-supplied");
     assert_eq!(metadata["generation_trigger"], "composer_prediction");
     let body_metadata: Value = serde_json::from_str(
         prediction.body_json()["client_metadata"]["x-codex-turn-metadata"]
@@ -853,7 +859,7 @@ async fn sample_preserves_effort_baseline(
             .header("x-codex-turn-metadata")
             .expect("turn metadata"),
     )?;
-    assert_eq!(metadata["thread_source"], "thread_sample");
+    assert!(metadata.get("thread_source").is_none());
     assert!(metadata.get("turn_trigger").is_none());
     Ok(())
 }

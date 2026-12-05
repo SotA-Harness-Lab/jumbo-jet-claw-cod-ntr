@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: send no descriptive turn metadata
+
 use anyhow::Result;
 use codex_api::ApiError;
 use codex_context_fragments::RenderedFragment;
@@ -157,8 +162,6 @@ fn assert_connection_metadata(
                 "guardian_classifier_source_thread_id": "thread-1",
                 "turn_id": turn_id,
                 "parent_turn_id": parent_turn_id,
-                "thread_source": "guardian_classifier",
-                "turn_trigger": "guardian_classifier",
             },
         });
         if let Some(root_turn_id) = root_turn_id {

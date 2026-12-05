@@ -903,7 +903,7 @@ impl TestCodexBuilder {
                 manager.clone(),
             );
             if config.features.enabled(Feature::GuardianV2) {
-                codex_guardian_v2::install(&mut extensions, auth_manager.clone(), manager.clone());
+                codex_guardian_v2::install(&mut extensions, manager.clone());
             } else {
                 codex_guardian_v2::install_reviewer(&mut extensions, manager.clone());
             }

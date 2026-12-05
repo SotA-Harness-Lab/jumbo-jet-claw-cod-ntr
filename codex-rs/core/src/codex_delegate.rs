@@ -27,7 +27,6 @@ use crate::config::Config;
 use crate::config::Constrained;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::session::ForkPersistence;
-use crate::session::GitEnrichmentPolicy;
 use crate::session::SUBMISSION_CHANNEL_CAPACITY;
 use crate::session::SessionIo;
 use crate::session::SessionSpawnArgs;
@@ -65,7 +64,6 @@ pub(crate) async fn run_codex_thread_interactive(
     subagent_source: SubAgentSource,
     isolation: codex_extension_api::SessionIsolation,
     initial_history: Option<InitialHistory>,
-    git_enrichment_policy: GitEnrichmentPolicy,
     windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
 ) -> Result<(Arc<Session>, SessionIo), CodexErr> {
     if config.permissions.approval_policy.value() != AskForApproval::Never {
@@ -121,7 +119,6 @@ pub(crate) async fn run_codex_thread_interactive(
         auth_manager,
         runtime_auth: parent_session.services.runtime_auth.clone(),
         models_manager,
-        git_root_discovery: Arc::clone(&parent_session.services.git_root_discovery),
         environment_manager: parent_session
             .services
             .turn_environments
@@ -172,7 +169,6 @@ pub(crate) async fn run_codex_thread_interactive(
         attestation_provider: parent_session.services.attestation_provider.clone(),
         external_time_provider: Some(Arc::clone(&parent_session.services.time_provider)),
         inherited_multi_agent_version: Some(MultiAgentVersion::Disabled),
-        git_enrichment_policy,
         windows_sandbox_proxy_settings_mode,
     })
     .or_cancel(&cancel_token)
@@ -255,7 +251,6 @@ pub(crate) async fn run_codex_thread_one_shot(
         subagent_source,
         codex_extension_api::SessionIsolation::Inherit,
         initial_history,
-        GitEnrichmentPolicy::Fresh,
         codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
     ))
     .await?;

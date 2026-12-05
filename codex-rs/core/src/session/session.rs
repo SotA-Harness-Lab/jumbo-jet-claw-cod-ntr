@@ -56,7 +56,6 @@ use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::protocol::TurnEnvironmentSelections;
 use codex_sandboxing::SandboxType;
 use codex_skills::SkillError;
-use codex_utils_git_discovery::GitRootDiscovery;
 use codex_utils_path::replace_path_and_deduplicate;
 use std::sync::OnceLock;
 use tokio::sync::Semaphore;
@@ -119,7 +118,6 @@ pub(crate) struct Session {
     pub(crate) async_hook_results: async_channel::Receiver<HookCompletedEvent>,
     pub(crate) input_queue: InputQueue,
     pub(crate) services: SessionServices,
-    pub(super) git_enrichment_policy: GitEnrichmentPolicy,
     pub(super) fork_persistence: ForkPersistence,
     pub(super) history_initialization: HistoryInitialization,
     pub(super) forked_from_ordinal_exclusive: Option<u64>,
@@ -702,11 +700,10 @@ impl Session {
         let state = self.state.lock().await;
         let (window_id, window_number, context_window_id) = self.current_window_from_state(&state);
         drop(state);
-        let mut responses_metadata = step_context.turn.turn_metadata_state.to_responses_metadata(
-            self.installation_id.clone(),
-            window_id,
-            request_kind,
-        );
+        let mut responses_metadata = step_context
+            .turn
+            .turn_metadata_state
+            .to_responses_metadata(window_id, request_kind);
         ExecutionMetadata::from_settings(&step_context.settings).apply_to(&mut responses_metadata);
         responses_metadata.request_country = step_context.settings.request_country().clone();
         responses_metadata.guardian_recorded_items = self.parent_observer_event_tx.get().is_some();
@@ -752,11 +749,9 @@ impl Session {
         let (window_id, window_number, context_window_id) = self.current_window_from_state(&state);
         drop(state);
         let settings = &turn_context.initial_settings;
-        let mut responses_metadata = turn_context.turn_metadata_state.to_responses_metadata(
-            self.installation_id.clone(),
-            window_id,
-            request_kind,
-        );
+        let mut responses_metadata = turn_context
+            .turn_metadata_state
+            .to_responses_metadata(window_id, request_kind);
         ExecutionMetadata::from_settings(settings).apply_to(&mut responses_metadata);
         responses_metadata.request_country = settings.request_country().clone();
         self.with_window_and_fork_metadata(
@@ -790,7 +785,6 @@ impl Session {
     ) -> CodexResponsesMetadata {
         let turn_context = &step_context.turn;
         let mut responses_metadata = turn_context.turn_metadata_state.to_responses_metadata(
-            self.installation_id.clone(),
             window_id,
             CodexResponsesRequestKind::Compaction(compaction_metadata),
         );
@@ -814,7 +808,6 @@ impl Session {
             history_initialization: Some(self.history_initialization),
             window_number: Some(window_number),
             context_window_id: Some(context_window_id),
-            mcp_attribution: Some(self.services.executed_tool_calls.mcp_attribution_snapshot()),
             history_ingest_requested: turn_context
                 .config
                 .token_budget
@@ -842,7 +835,6 @@ impl Session {
         auth_manager: Arc<AuthManager>,
         runtime_auth: RuntimeAuthSlot,
         models_manager: SharedModelsManager,
-        git_root_discovery: Arc<GitRootDiscovery>,
         model_info: CatalogModel,
         exec_policy: Arc<ExecPolicyManager>,
         tx_event: Sender<Event>,
@@ -869,7 +861,6 @@ impl Session {
         attestation_provider: Option<Arc<dyn AttestationProvider>>,
         external_time_provider: Option<Arc<dyn TimeProvider>>,
         multi_agent_version: Option<MultiAgentVersion>,
-        git_enrichment_policy: GitEnrichmentPolicy,
         windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
     ) -> anyhow::Result<Arc<Self>> {
         debug!(
@@ -1860,7 +1851,7 @@ impl Session {
                 reasoning_effort_override_enabled,
                 config.features.enabled(Feature::EnableRequestCompression),
                 config.features.enabled(Feature::RuntimeMetrics),
-                Self::build_model_client_beta_features_header(config.as_ref()),
+                Self::build_model_client_beta_features_header(),
                 /*concurrent_reasoning_summaries_enabled*/
                 config
                     .features
@@ -1947,7 +1938,6 @@ impl Session {
                 },
                 session_telemetry,
                 models_manager: Arc::clone(&models_manager),
-                git_root_discovery,
                 tool_approvals: Mutex::new(ApprovalStore::default()),
                 granted_permissions_by_environment_id: Arc::default(),
                 runtime_handle: tokio::runtime::Handle::current(),
@@ -2025,7 +2015,6 @@ impl Session {
                     Arc::clone(&services.agent_control),
                 ),
                 services,
-                git_enrichment_policy,
                 fork_persistence,
                 history_initialization,
                 forked_from_ordinal_exclusive,

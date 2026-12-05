@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tell requests apart without the thread source
+
 //! Resume and fork picker and --last provider defaults through the real CLI and app server.
 
 use super::focus_palette::PtyCodex;
@@ -111,7 +116,7 @@ async fn selected_gateway_authenticates_before_its_first_chat() -> Result<()> {
     let server = responses::start_mock_server().await;
     let reply = responses::mount_sse_once_match(
         &server,
-        wiremock::matchers::body_string_contains(r#"\"thread_source\":\"user\""#),
+        responses::conversation_turn_request,
         responses::sse(vec![
             responses::ev_assistant_message("msg", "gateway handoff verified"),
             responses::ev_completed("resp"),

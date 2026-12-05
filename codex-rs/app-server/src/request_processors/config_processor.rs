@@ -37,7 +37,6 @@ use codex_app_server_protocol::ConfiguredHookHandler;
 use codex_app_server_protocol::ConfiguredHookMatcherGroup;
 use codex_app_server_protocol::ExperimentalFeatureEnablementSetParams;
 use codex_app_server_protocol::ExperimentalFeatureEnablementSetResponse;
-use codex_app_server_protocol::FeedbackRequirements;
 use codex_app_server_protocol::InAppBrowserRequirements;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ManagedHooksRequirements;
@@ -622,9 +621,6 @@ pub(crate) fn map_requirements_to_api(
         model_catalog_json: requirements.model_catalog_json.map(Into::into),
         check_for_update_on_startup: requirements.check_for_update_on_startup,
         allow_login_shell: requirements.allow_login_shell,
-        feedback: requirements.feedback.map(|feedback| FeedbackRequirements {
-            enabled: feedback.enabled,
-        }),
     })
 }
 
@@ -961,7 +957,6 @@ mod tests {
     use codex_app_server_protocol::ComputerUseRequirements;
     use codex_app_server_protocol::ComputerUseWindowsExeRequirement;
     use codex_app_server_protocol::ComputerUseWindowsRequirements;
-    use codex_app_server_protocol::FeedbackRequirements;
     use codex_app_server_protocol::WindowsSandboxImplementation;
     use codex_config::AllowDenyRequirementToml;
     use codex_config::AutoReviewRequirementsToml;
@@ -978,7 +973,6 @@ mod tests {
     use codex_config::ModelsRequirementsToml;
     use codex_config::NewThreadModelDefaultsToml;
     use codex_config::WindowsRequirementsToml;
-    use codex_config::types::FeedbackConfigToml;
     use codex_config::types::ToolSuggestDisabledTool;
     use codex_exec_server::EnvironmentManager;
     use codex_login::CodexAuth;
@@ -1329,9 +1323,6 @@ client_id = "mcp-client"
             model_catalog_json: Some(model_catalog_json.clone()),
             check_for_update_on_startup: Some(false),
             allow_login_shell: Some(false),
-            feedback: Some(FeedbackConfigToml {
-                enabled: Some(false),
-            }),
             ..ConfigRequirementsToml::default()
         });
 
@@ -1343,11 +1334,5 @@ client_id = "mcp-client"
         );
         assert_eq!(mapped.check_for_update_on_startup, Some(false));
         assert_eq!(mapped.allow_login_shell, Some(false));
-        assert_eq!(
-            mapped.feedback,
-            Some(FeedbackRequirements {
-                enabled: Some(false),
-            })
-        );
     }
 }

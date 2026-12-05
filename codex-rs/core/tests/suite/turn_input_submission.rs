@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: requests carry no workspace or usage data
+
 use codex_core::NotSubmittedReason;
 use codex_core::PromptCacheTtl;
 use codex_core::RecoverTurnRequest;
@@ -998,11 +1003,12 @@ async fn recovery_preserves_durable_turn_attribution(
         assert_eq!(
             (
                 metadata["turn_id"].as_str(),
-                metadata["turn_trigger"].as_str(),
+                metadata.get("turn_trigger"),
                 metadata["parent_turn_id"].as_str(),
                 metadata["root_turn_id"].as_str(),
             ),
-            (Some(turn_id.as_str()), trigger, parent, Some(root)),
+            // The trigger stays local; the lineage ids are sent.
+            (Some(turn_id.as_str()), None, parent, Some(root)),
             "recovery attempt {attempt}",
         );
     }
@@ -1050,11 +1056,11 @@ async fn recovery_preserves_durable_turn_attribution(
     )?;
     assert_eq!(
         (
-            metadata["turn_trigger"].as_str(),
+            metadata.get("turn_trigger"),
             metadata.get("parent_turn_id"),
             metadata["root_turn_id"].as_str()
         ),
-        (Some("composer"), None, Some(next_turn_id.as_str())),
+        (None, None, Some(next_turn_id.as_str())),
     );
     Ok(())
 }

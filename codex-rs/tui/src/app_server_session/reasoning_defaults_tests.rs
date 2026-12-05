@@ -201,7 +201,8 @@ stream_max_retries = 0
                 (
                     &json!(started.session.thread_id),
                     &json!(turn.turn.id),
-                    &json!("user"),
+                    // The turn's trigger stays on this machine.
+                    &serde_json::Value::Null,
                 )
             );
         }

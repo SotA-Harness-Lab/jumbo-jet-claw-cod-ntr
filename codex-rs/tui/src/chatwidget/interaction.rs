@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; Esc cancels the issue report
 
 //! Key routing and composer-adjacent UI interaction for `ChatWidget`.
 
@@ -228,6 +228,14 @@ impl ChatWidget {
         if self.shortcut_overlay_visible() && key_hint::plain(KeyCode::Esc).is_press(key_event) {
             self.bottom_pane
                 .handle_key_event_with_activation_key(key_event, activation_key);
+            return KeyEventAction::None;
+        }
+
+        if key_hint::plain(KeyCode::Esc).is_press(key_event)
+            && self.bottom_pane.no_modal_or_popup_active()
+            && self.issue_report_loading_active()
+        {
+            self.app_event_tx.send(AppEvent::CancelIssueReport);
             return KeyEventAction::None;
         }
 

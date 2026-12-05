@@ -85,7 +85,6 @@ pub(crate) async fn prepare_prompt(
             codex_protocol::config_types::ReasoningSummary::None,
             /*service_tier*/ None,
             metadata,
-            /*include_internal*/ true,
         )?;
         let context = PreparedReviewContext::prepare(
             retained.context.clone(),
@@ -166,7 +165,6 @@ pub(crate) async fn prepare_prompt(
         codex_protocol::config_types::ReasoningSummary::None,
         /*service_tier*/ None,
         metadata,
-        /*include_internal*/ true,
     )?;
     let total = estimate_request_tokens(&request);
     if total > maximum {

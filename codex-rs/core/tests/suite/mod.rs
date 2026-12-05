@@ -99,7 +99,6 @@ mod extension_sandbox;
 mod external_auth;
 mod fork_thread;
 mod gcp;
-mod git_enrichment;
 mod guardian_authorization;
 mod guardian_authorization_refresh;
 #[path = "guardian_cached_score_tests.rs"]
@@ -265,13 +264,13 @@ mod turn_error_details;
 mod turn_input_submission;
 mod turn_phase_trace;
 mod turn_state;
+mod unfinished_work;
 mod unified_exec;
 #[path = "unified_exec_launch_failure_tests.rs"]
 mod unified_exec_launch_failure;
 mod unified_exec_process_events;
 mod unified_exec_stdin_approval;
 mod unified_exec_stdin_review_size;
-mod unfinished_work;
 mod unstable_features_warning;
 mod user_notification;
 mod user_shell_cmd;

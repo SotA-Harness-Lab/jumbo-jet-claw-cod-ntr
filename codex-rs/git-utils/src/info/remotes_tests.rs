@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no HEAD, worktree or remote observation for request metadata
+
 #![cfg(test)]
 
 use super::*;
@@ -146,32 +151,8 @@ async fn git_remote_urls_keep_filtered_fetch_remotes() {
     append_raw_config(
         b"\n[url \"https://unused-invalid-utf8.invalid/\"]\n\tinsteadOf = \xff\n\n[remote \"unused\"]\n\tpromisor\n\n[remote \"bad\xff\"]\n\turl = https://invalid-name.invalid/repo\n",
     );
-    let mut updates = Vec::new();
-    let complete =
-        get_git_remote_urls_with_progress(&repo, |urls| updates.push(urls.clone())).await;
+    let complete = get_git_remote_urls_assume_git_repo(&repo).await;
     assert_eq!(complete.as_ref(), Some(&expected));
-    let verified = updates.first().expect("publish unambiguous fetch URLs");
-    assert_eq!(verified.get("upstream"), expected.get("upstream"));
-    assert!(!verified.contains_key("origin"));
-    assert!(!verified.contains_key("reset"));
-    assert!(!verified.contains_key("middle-reset"));
-    assert!(
-        verified
-            .iter()
-            .all(|(name, url)| expected.get(name) == Some(url))
-    );
-    for name in ["origin", "rewritten"].into_iter().chain(fallback_names) {
-        assert!(!verified.contains_key(name));
-        assert!(
-            updates
-                .iter()
-                .any(|urls| urls.len() == 1 && urls.get(name) == expected.get(name))
-        );
-    }
-    assert_eq!(
-        updates.into_iter().flatten().collect::<BTreeMap<_, _>>(),
-        expected
-    );
     config(
         "remote.origin.partialclonefilter",
         "blob:none]\nforged\thttps://other.invalid/repo (fetch)\nforged\thttps://other.invalid/repo (push)\n[tree:0",

@@ -197,7 +197,6 @@ use codex_thread_store::ResumeThreadParams;
 use codex_thread_store::ThreadStore;
 use codex_thread_store::ThreadStoreResumePreparation;
 use codex_utils_audio::prepare_response_items as prepare_audio_response_items;
-use codex_utils_git_discovery::GitRootDiscovery;
 use codex_utils_output_truncation::with_serialization_allowance;
 use codex_utils_path_uri::PathUri;
 use futures::future::BoxFuture;
@@ -474,12 +473,6 @@ pub(crate) struct SessionIo {
 
 pub(crate) type SessionLoopTermination = Shared<BoxFuture<'static, ()>>;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum GitEnrichmentPolicy {
-    Fresh,
-    Skip,
-}
-
 /// Controls which fork history belongs in the newly created thread's own rollout.
 pub(crate) enum ForkPersistence {
     Copied,
@@ -525,7 +518,6 @@ pub(crate) struct SessionSpawnArgs {
     pub(crate) auth_manager: Arc<AuthManager>,
     pub(crate) runtime_auth: RuntimeAuthSlot,
     pub(crate) models_manager: SharedModelsManager,
-    pub(crate) git_root_discovery: Arc<GitRootDiscovery>,
     pub(crate) environment_manager: Arc<EnvironmentManager>,
     pub(crate) skills_service: Arc<HostSkillsService>,
     pub(crate) plugins_manager: Arc<PluginsManager>,
@@ -565,7 +557,6 @@ pub(crate) struct SessionSpawnArgs {
     pub(crate) attestation_provider: Option<Arc<dyn AttestationProvider>>,
     pub(crate) external_time_provider: Option<Arc<dyn TimeProvider>>,
     pub(crate) inherited_multi_agent_version: Option<MultiAgentVersion>,
-    pub(crate) git_enrichment_policy: GitEnrichmentPolicy,
     pub(crate) windows_sandbox_proxy_settings_mode:
         codex_sandboxing::WindowsSandboxProxySettingsMode,
 }
@@ -735,7 +726,6 @@ impl Session {
             auth_manager,
             runtime_auth,
             models_manager,
-            git_root_discovery,
             environment_manager,
             skills_service,
             plugins_manager,
@@ -771,7 +761,6 @@ impl Session {
             attestation_provider,
             external_time_provider,
             inherited_multi_agent_version,
-            git_enrichment_policy,
             windows_sandbox_proxy_settings_mode,
         } = args;
         let (tx_sub, rx_sub) = async_channel::bounded(SUBMISSION_CHANNEL_CAPACITY);
@@ -1110,7 +1099,6 @@ impl Session {
             auth_manager.clone(),
             runtime_auth,
             models_manager.clone(),
-            git_root_discovery,
             model_info,
             exec_policy,
             tx_event.clone(),
@@ -1137,7 +1125,6 @@ impl Session {
             attestation_provider,
             external_time_provider,
             multi_agent_version,
-            git_enrichment_policy,
             windows_sandbox_proxy_settings_mode,
         ))
         .await
@@ -1432,22 +1419,13 @@ impl Session {
 
     /// Builds the `x-codex-beta-features` header value for this session.
     ///
-    /// `ModelClient` is session-scoped and intentionally does not depend on the full `Config`, so
-    /// we precompute the comma-separated list of enabled experimental feature keys at session
-    /// creation time and thread it into the client. Remote compaction stays advertised unconditionally.
-    fn build_model_client_beta_features_header(config: &Config) -> Option<String> {
-        Some(
-            FEATURES
-                .iter()
-                .filter(|spec| {
-                    spec.id == Feature::RemoteCompactionV2
-                        || (spec.stage.experimental_menu_description().is_some()
-                            && config.features.enabled(spec.id))
-                })
-                .map(|spec| spec.key)
-                .collect::<Vec<_>>()
-                .join(","),
-        )
+    /// The header carries only the beta features the service acts on: remote compaction. The
+    /// user's own enabled features stay local.
+    fn build_model_client_beta_features_header() -> Option<String> {
+        FEATURES
+            .iter()
+            .find(|spec| spec.id == Feature::RemoteCompactionV2)
+            .map(|spec| spec.key.to_string())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3715,9 +3693,6 @@ impl Session {
             is_blocking: args.is_blocking,
             auto_resolution_ms: args.auto_resolution_ms,
         });
-        turn_context
-            .turn_metadata_state
-            .mark_user_input_requested_during_turn();
         // A subagent waiting on the user is Claude Code's `agent_needs_input` notification;
         // the main session's question has none.
         if matches!(turn_context.session_source, SessionSource::SubAgent(_)) {

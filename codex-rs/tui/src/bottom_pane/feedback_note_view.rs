@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; the note becomes an issue report
 
-//! Collects a feedback note that is saved with the report in a local ZIP file.
-//! The editor and save controls remain visible when the disclosure must scroll.
-//! Enter saves once the paste burst has ended.
+//! Collects the note an issue report is drafted from.
+//! The editor and its controls remain visible when the disclosure must scroll.
+//! Enter continues to the conversation choice once the paste burst has ended.
 
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -30,6 +30,7 @@ use crate::key_hint;
 use crate::key_hint::has_ctrl_or_alt;
 use crate::render::renderable::Renderable;
 use crate::wrapping::RtOptions;
+use crate::wrapping::url_preserving_wrap_options;
 use crate::wrapping::word_wrap_lines;
 
 use super::CancellationEvent;
@@ -43,13 +44,10 @@ enum IntroContent {
     DisclosureOnly,
 }
 
-/// Minimal input overlay to collect an optional feedback note, then save it
-/// through the app-server-managed feedback flow.
+/// Input overlay for the note of an issue report; Enter asks whether to attach the conversation.
 pub(crate) struct FeedbackNoteView {
     category: FeedbackCategory,
-    turn_id: Option<String>,
     app_event_tx: AppEventSender,
-    include_logs: bool,
 
     // UI state
     textarea: TextArea,
@@ -61,17 +59,10 @@ pub(crate) struct FeedbackNoteView {
 }
 
 impl FeedbackNoteView {
-    pub(crate) fn new(
-        category: FeedbackCategory,
-        turn_id: Option<String>,
-        app_event_tx: AppEventSender,
-        include_logs: bool,
-    ) -> Self {
+    pub(crate) fn new(category: FeedbackCategory, app_event_tx: AppEventSender) -> Self {
         Self {
             category,
-            turn_id,
             app_event_tx,
-            include_logs,
             textarea: TextArea::new(),
             textarea_state: RefCell::new(TextAreaState::default()),
             paste_burst: PasteBurst::default(),
@@ -83,13 +74,11 @@ impl FeedbackNoteView {
 
     fn submit(&mut self) {
         let note = self.textarea.text().trim().to_string();
-        let reason = if note.is_empty() { None } else { Some(note) };
-        self.app_event_tx.send(AppEvent::SubmitFeedback {
-            category: self.category,
-            reason,
-            turn_id: self.turn_id.clone(),
-            include_logs: self.include_logs,
-        });
+        self.app_event_tx
+            .send(AppEvent::OpenFeedbackConversationChoice {
+                category: self.category,
+                note,
+            });
         self.complete = true;
     }
 
@@ -219,7 +208,7 @@ impl Renderable for FeedbackNoteView {
 
         buf.set_style(area, crate::style::user_message_style());
 
-        // Four rows leave room for one intro line; show the disclosure before saving.
+        // Four rows leave room for one intro line; show the disclosure before continuing.
         let intro_content = if area.height == 4 {
             IntroContent::DisclosureOnly
         } else {
@@ -321,11 +310,11 @@ impl Renderable for FeedbackNoteView {
 
         let hint_y = hint_blank_y.saturating_add(hint_spacing);
         if hint_y < area.y.saturating_add(area.height) {
-            let action_line = |save: &str| {
+            let action_line = |next: &str| {
                 super::footer::footer_hint_items_line(&[
                     (
                         key_hint::plain(KeyCode::Enter).display_label(),
-                        save.to_owned(),
+                        next.to_owned(),
                     ),
                     (
                         key_hint::plain(KeyCode::Esc).display_label(),
@@ -333,9 +322,9 @@ impl Renderable for FeedbackNoteView {
                     ),
                 ])
             };
-            let mut hints = action_line(tr!("save ZIP"));
+            let mut hints = action_line(tr!("continue"));
             if hints.width() > usize::from(area.width) {
-                hints = action_line(tr!("save"));
+                hints = action_line(tr!("next"));
             }
             Paragraph::new(hints).render(
                 Rect {
@@ -380,15 +369,20 @@ impl FeedbackNoteView {
             IntroContent::DisclosureOnly => Vec::new(),
         };
         lines.push(
-            tr!("The report is saved to a ZIP file on this computer.")
-                .dim()
-                .into(),
+            tr!(
+                "The report is written as an issue into $CODEX_HOME/feedback/ on this computer. Nothing is sent anywhere."
+            )
+            .dim()
+            .into(),
         );
         word_wrap_lines(
             lines,
-            RtOptions::new(usize::from(width.max(1)))
-                .initial_indent(Line::from(gutter()))
-                .subsequent_indent(Line::from(gutter())),
+            // Breaks at spaces only, so the path stays on one line.
+            url_preserving_wrap_options(
+                RtOptions::new(usize::from(width.max(1)))
+                    .initial_indent(Line::from(gutter()))
+                    .subsequent_indent(Line::from(gutter())),
+            ),
         )
     }
 }
@@ -399,26 +393,25 @@ fn gutter() -> Span<'static> {
 
 fn feedback_title_and_placeholder(category: FeedbackCategory) -> (String, String) {
     match category {
-        FeedbackCategory::BadResult => (
-            tr!("Add a note (bad result)").to_string(),
-            tr!("(optional) Write a short description to keep with the report").to_string(),
-        ),
-        FeedbackCategory::GoodResult => (
-            tr!("Add a note (good result)").to_string(),
-            tr!("(optional) Write a short description to keep with the report").to_string(),
-        ),
         FeedbackCategory::Bug => (
-            tr!("Add a note (bug)").to_string(),
-            tr!("(optional) Write a short description to keep with the report").to_string(),
+            tr!("Describe the problem (bug)").to_string(),
+            tr!("What happened, what you did before, and what you expected").to_string(),
+        ),
+        FeedbackCategory::BadResult => (
+            tr!("Describe the problem (bad result)").to_string(),
+            tr!("What the model did, and what it should have done").to_string(),
         ),
         FeedbackCategory::SafetyCheck => (
-            tr!("Add a note (safety check)").to_string(),
-            tr!("(optional) Describe what was refused and why it should have been allowed")
-                .to_string(),
+            tr!("Describe the problem (safety check)").to_string(),
+            tr!("What was refused, and why it should have been allowed").to_string(),
+        ),
+        FeedbackCategory::FeatureRequest => (
+            tr!("Describe the request (feature request)").to_string(),
+            tr!("What you want to be able to do, and why").to_string(),
         ),
         FeedbackCategory::Other => (
-            tr!("Add a note (other)").to_string(),
-            tr!("(optional) Write a short description to keep with the report").to_string(),
+            tr!("Describe the question (other)").to_string(),
+            tr!("What you are trying to do, and what you want to know").to_string(),
         ),
     }
 }

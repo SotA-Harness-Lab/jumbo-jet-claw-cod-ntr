@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: feedback is saved as a local ZIP only
+// Modified by Tianyu (Sky) Lu in 2026: /feedback writes an issue report
 
 use super::*;
 use crate::app_event::ConnectorsSnapshot;
@@ -51,7 +51,6 @@ async fn experimental_mode_plan_is_ignored_on_startup() {
         has_chatgpt_account: false,
         has_codex_backend_auth: false,
         model_catalog: test_model_catalog(&cfg),
-        feedback: codex_feedback::CodexFeedback::new(),
         is_first_run: true,
         status_account_display: None,
         initial_plan_type: None,
@@ -4319,69 +4318,71 @@ async fn feedback_selection_popup_snapshot() {
         std::iter::from_fn(|| rx.try_recv().ok())
             .any(|event| matches!(event, AppEvent::OpenFeedback))
     );
-    chat.open_feedback(crate::ThreadParamsMode::Embedded);
+    chat.open_feedback();
 
     let popup = render_bottom_popup(&chat, /*width*/ 80);
     assert_chatwidget_snapshot!("feedback_selection_popup", popup);
 }
 
 #[tokio::test]
-async fn feedback_stops_before_collecting_a_note_without_a_local_app_server() {
-    use crate::ThreadParamsMode;
-
+async fn feedback_note_leads_to_the_conversation_choice() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.open_feedback(ThreadParamsMode::Cloud);
-    chat.open_feedback(ThreadParamsMode::Remote);
 
-    assert!(chat.bottom_pane.no_modal_or_popup_active());
-    let messages = lines_to_single_string(&drain_insert_history(&mut rx).concat());
-    insta::assert_snapshot!(messages.trim(), @"
-    • Feedback is unavailable in Cloud threads.
+    chat.open_feedback_note(crate::app_event::FeedbackCategory::Bug);
+    assert!(render_bottom_popup(&chat, /*width*/ 80).contains("Describe the problem (bug)"));
+    chat.handle_paste("It hangs on startup.".to_string());
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let Some((category, note)) =
+        std::iter::from_fn(|| rx.try_recv().ok()).find_map(|event| match event {
+            AppEvent::OpenFeedbackConversationChoice { category, note } => Some((category, note)),
+            _ => None,
+        })
+    else {
+        panic!("expected the conversation choice");
+    };
+    assert_eq!(
+        (category, note.as_str()),
+        (
+            crate::app_event::FeedbackCategory::Bug,
+            "It hangs on startup."
+        )
+    );
 
-    • Saving a feedback ZIP requires a local app server.
-    ");
+    chat.open_feedback_conversation_choice(category, note);
+    let popup = render_bottom_popup(&chat, /*width*/ 80);
+    assert!(popup.contains("Attach the conversation to the report?"));
+    assert!(popup.contains("1. Yes"));
+    assert!(popup.contains("› 2. No"));
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::SubmitFeedback {
+                category: crate::app_event::FeedbackCategory::Bug,
+                note,
+                include_conversation: false,
+            } if note == "It hangs on startup."
+        ))
+    );
 }
 
 #[tokio::test]
-async fn feedback_consent_popup_snapshot() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+async fn esc_cancels_the_issue_report_while_it_is_written() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
-    chat.show_selection_view(crate::bottom_pane::feedback_consent_params(
-        chat.app_event_tx.clone(),
-        crate::app_event::FeedbackCategory::Bug,
-        chat.current_rollout_path.clone(),
-        Some("auto-review-rollout-thread-1.jsonl".to_string()),
-        /*include_windows_sandbox_log*/ true,
-        &codex_feedback::FeedbackDiagnostics::new(vec![codex_feedback::FeedbackDiagnostic {
-            headline: "Proxy environment variables are set and may affect connectivity."
-                .to_string(),
-            details: vec!["HTTPS_PROXY = hello".to_string()],
-        }]),
-    ));
+    chat.show_issue_report_loading();
+    chat.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::CancelIssueReport))
+    );
 
-    let popup = render_bottom_popup(&chat, /*width*/ 80);
-    assert_chatwidget_snapshot!("feedback_consent_popup", popup);
-}
-
-#[tokio::test]
-async fn feedback_good_result_consent_popup_includes_connectivity_diagnostics_filename() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-
-    chat.show_selection_view(crate::bottom_pane::feedback_consent_params(
-        chat.app_event_tx.clone(),
-        crate::app_event::FeedbackCategory::GoodResult,
-        chat.current_rollout_path.clone(),
-        Some("auto-review-rollout-thread-1.jsonl".to_string()),
-        /*include_windows_sandbox_log*/ false,
-        &codex_feedback::FeedbackDiagnostics::new(vec![codex_feedback::FeedbackDiagnostic {
-            headline: "Proxy environment variables are set and may affect connectivity."
-                .to_string(),
-            details: vec!["HTTPS_PROXY = hello".to_string()],
-        }]),
-    ));
-
-    let popup = render_bottom_popup(&chat, /*width*/ 80);
-    assert_chatwidget_snapshot!("feedback_good_result_consent_popup", popup);
+    chat.clear_issue_report_loading();
+    chat.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(
+        !std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::CancelIssueReport))
+    );
 }
 
 #[tokio::test]

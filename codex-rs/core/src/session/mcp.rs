@@ -899,9 +899,6 @@ impl Session {
             request,
         });
         let plugin_install_telemetry = plugin_install_elicitation_telemetry_metadata(&event);
-        turn_context
-            .turn_metadata_state
-            .mark_user_input_requested_during_turn();
         self.send_event(turn_context, event).await;
         if let Some(plugin_install_telemetry) = plugin_install_telemetry {
             turn_context

@@ -4456,30 +4456,6 @@
           "type": "object"
         },
         {
-          "properties": {
-            "id": {
-              "$ref": "#/definitions/RequestId"
-            },
-            "method": {
-              "enum": [
-                "feedback/save"
-              ],
-              "title": "Feedback/saveRequestMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/FeedbackSaveParams"
-            }
-          },
-          "required": [
-            "id",
-            "method",
-            "params"
-          ],
-          "title": "Feedback/saveRequest",
-          "type": "object"
-        },
-        {
           "description": "Execute a standalone command (argv vector) under the server's sandbox.",
           "properties": {
             "id": {
@@ -6497,16 +6473,6 @@
             "null"
           ]
         },
-        "feedback": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/FeedbackRequirements"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "inAppBrowser": {
           "anyOf": [
             {
@@ -8159,96 +8125,6 @@
         "remoteMcpServersConfig"
       ],
       "type": "string"
-    },
-    "FeedbackRequirements": {
-      "properties": {
-        "enabled": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "FeedbackSaveParams": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "classification": {
-          "type": "string"
-        },
-        "extraLogFiles": {
-          "items": {
-            "type": "string"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "includeLogs": {
-          "type": "boolean"
-        },
-        "reason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "savePath": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/LegacyAppPathString"
-            }
-          ],
-          "description": "Absolute, previously unused ZIP path on the app-server host. The caller owns this file, including after a disconnected RPC."
-        },
-        "tags": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "threadId": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "classification",
-        "savePath"
-      ],
-      "title": "FeedbackSaveParams",
-      "type": "object"
-    },
-    "FeedbackSaveResponse": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "promptHash": {
-          "description": "Whitespace-normalized SHA-256 of the session base instructions, matching the report's `prompt_hash` tag. Does not include later developer messages. Null when the reported rollout has no prompt metadata.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "savedPath": {
-          "$ref": "#/definitions/LegacyAppPathString"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "savedPath",
-        "threadId"
-      ],
-      "title": "FeedbackSaveResponse",
-      "type": "object"
     },
     "FileChangeOutputDeltaNotification": {
       "$schema": "http://json-schema.org/draft-07/schema#",

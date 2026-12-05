@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; quit from the prompt after asking about running work
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; quit from the prompt after asking about running work; /feedback writes an issue report
 
 //! Application-level events used to coordinate UI actions.
 //!
@@ -1868,33 +1868,42 @@ pub(crate) enum AppEvent {
         crate::bottom_pane::user_verification::UserVerificationRequest,
     ),
 
-    /// Open feedback for the active connection.
+    /// Open the `/feedback` category picker.
     OpenFeedback,
 
-    /// Open the feedback note entry overlay after the user selects a category.
+    /// Open the note view for an issue report after the user picks a category.
     OpenFeedbackNote {
         category: FeedbackCategory,
-        include_logs: bool,
     },
 
-    /// Open the attachment consent popup for feedback after selecting a category.
-    OpenFeedbackConsent {
+    /// Ask whether to attach the conversation once the note is written.
+    OpenFeedbackConversationChoice {
         category: FeedbackCategory,
+        note: String,
     },
 
-    /// Save feedback for the current thread as a ZIP via the app-server `feedback/save` RPC.
+    /// Draft and write the issue report into `$CODEX_HOME/feedback/`.
     SubmitFeedback {
         category: FeedbackCategory,
-        reason: Option<String>,
-        turn_id: Option<String>,
-        include_logs: bool,
+        note: String,
+        include_conversation: bool,
     },
 
-    /// Save result for the thread that requested feedback: the ZIP's path, or the error.
-    FeedbackSubmitted {
-        origin_thread_id: Option<ThreadId>,
+    /// The hidden thread that drafts the issue report has started, or could not start.
+    IssueReportThreadStarted {
+        request_id: Uuid,
         result: Result<String, String>,
     },
+
+    /// The issue report was written, failed, or was cancelled.
+    IssueReportFinished {
+        request_id: Uuid,
+        temporary_thread_id: Option<ThreadId>,
+        outcome: crate::app::IssueReportOutcome,
+    },
+
+    /// Stop writing the issue report; nothing is saved.
+    CancelIssueReport,
 
     /// Launch the external editor after a normal draw has completed.
     LaunchExternalEditor,
@@ -2083,10 +2092,10 @@ pub(crate) enum RunningTaskExitAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeedbackCategory {
-    BadResult,
-    GoodResult,
     Bug,
+    BadResult,
     SafetyCheck,
+    FeatureRequest,
     Other,
 }
 

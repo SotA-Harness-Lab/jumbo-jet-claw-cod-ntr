@@ -556,6 +556,9 @@ mod tests {
         )
         .expect("metadata JSON");
         assert_eq!(metadata["node_repl_disabled"], json!(node_repl_disabled));
+        for key in ["model", "reasoning_effort", "codex_version", "sandbox_mode"] {
+            assert!(metadata.get(key).is_none(), "{key} stays local");
+        }
         assert_eq!(
             captured_call.source,
             ExtensionToolCallSource::CodeMode {

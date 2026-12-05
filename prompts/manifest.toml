@@ -2793,6 +2793,13 @@ item = "UNCOMMITTED_PROMPT"
 synced = "60d2696672405cf4"
 
 [[text]]
+path = "tui/app/issue_report/draft_prompt.md"
+origin = "jjcn"
+source = "codex-rs/tui/src/app/issue_report.rs"
+item = "draft_prompt"
+synced = "6935a443af0e9041"
+
+[[text]]
 path = "tui/app/thread_title/recent_conversation_prompt.md"
 origin = "upstream"
 source = "codex-rs/tui/src/app/thread_title.rs"

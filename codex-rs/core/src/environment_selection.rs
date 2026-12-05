@@ -1498,12 +1498,6 @@ impl TurnEnvironmentSnapshot {
 
         (!environment.environment().is_remote()).then_some(environment)
     }
-
-    pub(crate) fn single_local_environment_cwd(&self) -> Option<AbsolutePathBuf> {
-        // TODO(anp): Migrate local-environment consumers to PathUri so this compatibility
-        // conversion can be removed.
-        self.single_local_environment()?.cwd().to_abs_path().ok()
-    }
 }
 
 #[cfg(test)]
@@ -2604,66 +2598,6 @@ url = "ws://127.0.0.1:8765"
         let changed_snapshot = parent.snapshot().await;
         let changed_environment = changed_snapshot.primary().expect("changed environment");
         assert_eq!(changed_environment.config(), &child_thread_config);
-    }
-
-    #[tokio::test]
-    async fn single_local_environment_cwd_requires_exactly_one_local_environment() {
-        let cwd = AbsolutePathBuf::current_dir().expect("cwd");
-        let cwd_uri = PathUri::from_abs_path(&cwd);
-        let remote_cwd_uri = PathUri::from_abs_path(&cwd.join("remote-cwd"));
-        let local_manager = Arc::new(EnvironmentManager::default_for_tests());
-        let local = resolve_turn_environments(
-            Arc::clone(&local_manager),
-            &[TurnEnvironmentSelection {
-                selected_capability_roots: Default::default(),
-                environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
-                cwd: cwd_uri.clone(),
-                workspace_roots: Vec::new(),
-                config: EnvironmentConfigState::FromThread,
-            }],
-        )
-        .await;
-        let local = local.snapshot().await;
-        let remote_environment = Arc::new(
-            Environment::create_for_tests(Some("ws://127.0.0.1:8765".to_string()))
-                .expect("remote environment"),
-        );
-        let remote = TurnEnvironmentSnapshot {
-            environments: vec![TurnEnvironmentState::Ready(TurnEnvironment::new(
-                TurnEnvironmentSelection {
-                    selected_capability_roots: Default::default(),
-                    environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
-                    cwd: remote_cwd_uri.clone(),
-                    workspace_roots: Vec::new(),
-                    config: EnvironmentConfigState::Ready(test_environment_config()),
-                },
-                EnvironmentConfigOrigin::Thread,
-                remote_environment.clone(),
-                /*shell*/ None,
-            ))],
-        };
-        let multiple = TurnEnvironmentSnapshot {
-            environments: vec![
-                TurnEnvironmentState::Ready(TurnEnvironment::new(
-                    TurnEnvironmentSelection {
-                        selected_capability_roots: Default::default(),
-                        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
-                        cwd: remote_cwd_uri,
-                        workspace_roots: Vec::new(),
-                        config: EnvironmentConfigState::Ready(test_environment_config()),
-                    },
-                    EnvironmentConfigOrigin::Thread,
-                    remote_environment,
-                    /*shell*/ None,
-                )),
-                TurnEnvironmentState::Ready(local.primary().expect("local environment").clone()),
-            ],
-        };
-
-        assert_eq!(local.single_local_environment_cwd(), Some(cwd.clone()));
-        assert_eq!(remote.single_local_environment_cwd(), None);
-        assert_eq!(multiple.single_local_environment_cwd(), None);
-        assert_eq!(multiple.local_environment_cwd(), Some(cwd));
     }
 
     #[tokio::test]

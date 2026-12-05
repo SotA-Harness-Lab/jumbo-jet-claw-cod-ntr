@@ -619,12 +619,13 @@ async fn queue_only_agent_mail_wakes_sleeping_root_with_previous_turn_context(
         metadata
             .iter()
             .map(|value| (
-                value["turn_trigger"].as_str(),
+                value.get("turn_trigger"),
                 value["parent_turn_id"].as_str(),
                 value["root_turn_id"].as_str(),
             ))
             .collect::<Vec<_>>(),
-        vec![(trigger, parent, Some(root)); 2],
+        // The trigger stays local; the lineage ids are sent.
+        vec![(None, parent, Some(root)); 2],
     );
     assert_ne!(metadata[0]["turn_id"], metadata[1]["turn_id"]);
     // Live wake keeps the existing execution-setting behavior. Attribution after
@@ -691,11 +692,11 @@ async fn queue_only_agent_mail_wakes_sleeping_root_with_previous_turn_context(
     )?;
     assert_eq!(
         (
-            followup["turn_trigger"].as_str(),
+            followup.get("turn_trigger"),
             followup["parent_turn_id"].as_str(),
             followup["root_turn_id"].as_str(),
         ),
-        (Some("composer"), Some("new-parent"), Some("new-root")),
+        (None, Some("new-parent"), Some("new-root")),
     );
     Ok(())
 }

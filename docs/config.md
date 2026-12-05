@@ -639,14 +639,13 @@ says how each is treated.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `feedback.enabled` | `true` | `false` keeps failed Guardian reviews out of the diagnostics that `/feedback` saves. |
 | `check_for_update_on_startup` | `true` | `false` stops the check for a new version at startup. |
 | `[otel]` | no export | Export of logs, traces and metrics with OpenTelemetry. |
 
 jjcn sends no usage data, metrics or feedback to OpenAI, and has no setting that turns such
-sending on. `/feedback` saves a ZIP of logs and diagnostics on this computer, with `feedback.enabled`
-set either way. Logs, traces and metrics leave the machine only through an exporter you configure
-under `[otel]`.
+sending on. `/feedback` writes an issue report for jjcn's repository into `$CODEX_HOME/feedback/` on
+this computer and sends nothing; it has no setting. Logs, traces and metrics leave the machine only
+through an exporter you configure under `[otel]`.
 
 ```toml
 [otel]
@@ -660,9 +659,9 @@ log_user_prompt = false
 `otlp-grpc` table (`endpoint` required); each is `"none"` when not set. `otel.environment` is `dev`
 when not set. The remaining `[otel]` keys are in the reference below.
 
-`config.toml` is shared with Codex, which has settings jjcn does not: an `[analytics]` table, at
-the top level or in a profile, and `otel.metrics_exporter = "statsig"` are accepted and have no
-effect.
+`config.toml` is shared with Codex, which has settings jjcn does not: an `[analytics]` table and a
+`[feedback]` table, at the top level or in a profile, and `otel.metrics_exporter = "statsig"` are
+accepted and have no effect.
 
 ## Reference: keys of `config.toml`
 
@@ -795,7 +794,7 @@ model, the provider or the platform.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `analytics` | table | not set | Accepted for a `config.toml` shared with Codex; has no effect. |
-| `feedback` | table | `enabled = true` | `enabled`: `false` keeps failed Guardian reviews out of the diagnostics that `/feedback` saves. |
+| `feedback` | table | not set | Accepted for a `config.toml` shared with Codex; has no effect. |
 | `otel` | table | no export | `environment` (default `dev`), `exporter`, `trace_exporter`, `metrics_exporter` (default `none`), `log_user_prompt`, `log_agent_responses` (default `false`), `log_guardian_assessments` (default `false`), `log_sse_deltas` (default `true`), `tool_result.max_bytes` (default `2048`), `headers_helper`, `headers_helper_refresh_interval_ms` (default 29 minutes), `span_attributes`, `tracestate`. |
 
 ### Kept for other clients, experimental, or without effect

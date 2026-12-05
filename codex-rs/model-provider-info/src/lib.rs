@@ -235,11 +235,6 @@ pub struct ModelProviderInfo {
     /// Whether this provider supports the standalone web-search endpoint.
     #[serde(default)]
     pub supports_standalone_web_search: bool,
-    /// Runtime-only opt-in for internal metadata, independent of the destination check.
-    /// This cannot be loaded from or written to serialized provider configuration.
-    #[serde(skip)]
-    #[schemars(skip)]
-    pub include_internal_metadata: bool,
 }
 
 /// AWS SigV4 auth configuration for a model provider.
@@ -621,7 +616,6 @@ other non-default provider fields are not supported"
             project_id: None,
             location: None,
             credential_file: None,
-            include_internal_metadata: true,
         }
     }
 
@@ -664,7 +658,6 @@ other non-default provider fields are not supported"
             project_id: None,
             location: None,
             credential_file: None,
-            include_internal_metadata: false,
         }
     }
 
@@ -703,7 +696,6 @@ other non-default provider fields are not supported"
             project_id: None,
             location: None,
             credential_file: None,
-            include_internal_metadata: false,
         }
     }
 
@@ -949,7 +941,6 @@ pub fn create_oss_provider_with_base_url(base_url: &str, wire_api: WireApi) -> M
         project_id: None,
         location: None,
         credential_file: None,
-        include_internal_metadata: false,
     }
 }
 

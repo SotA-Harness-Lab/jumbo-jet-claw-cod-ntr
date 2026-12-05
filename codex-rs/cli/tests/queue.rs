@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: renamed the program; the turn trigger stays local
 
 use std::path::Path;
 use std::process::Output;
@@ -420,7 +420,7 @@ async fn remote_session_commands_with_workload_identity_use_server_auth() -> Res
         "Bearer server-only-test-key"
     );
     let metadata: Value = serde_json::from_str(request.headers["x-codex-turn-metadata"].to_str()?)?;
-    assert_eq!(metadata["turn_trigger"], "queue");
+    assert!(metadata.get("turn_trigger").is_none());
 
     let exec_home = TempDir::new()?;
     for args in [

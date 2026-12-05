@@ -5107,8 +5107,6 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
     assert_eq!(
         compact_metadata["compaction"],
         json!({
-            "trigger": "manual",
-            "reason": "user_requested",
             "implementation": "responses",
             "phase": "standalone_turn",
             "strategy": "memento",

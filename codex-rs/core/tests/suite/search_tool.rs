@@ -700,43 +700,30 @@ async fn tool_search_returns_deferred_tools_without_follow_up_tool_injection() -
         }))
     );
     assert_eq!(
-        apps_tool_call.pointer("/params/_meta/x-codex-turn-metadata/session_id"),
+        apps_tool_call.pointer("/params/_meta/sessionId"),
         Some(&json!(test.session_configured.session_id.to_string()))
     );
     assert_eq!(
-        apps_tool_call.pointer("/params/_meta/x-codex-turn-metadata/thread_id"),
+        apps_tool_call.pointer("/params/_meta/threadId"),
         Some(&json!(test.session_configured.thread_id.to_string()))
     );
-    assert!(
-        apps_tool_call
-            .pointer("/params/_meta/x-codex-turn-metadata/turn_id")
-            .and_then(Value::as_str)
-            .is_some_and(|turn_id| !turn_id.is_empty()),
-        "apps tools/call should include turn metadata turn_id: {apps_tool_call:?}"
-    );
+    let mcp_turn_metadata = apps_tool_call
+        .pointer("/params/_meta/x-codex-turn-metadata")
+        .and_then(Value::as_object)
+        .expect("MCP tools/call turn metadata");
+    // Only the review flags reach the server: no ids, version, model, sandbox or usage flags.
+    let mut keys = mcp_turn_metadata
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
     assert_eq!(
-        apps_tool_call
-            .pointer("/params/_meta/x-codex-turn-metadata/model")
-            .and_then(Value::as_str),
-        Some("gpt-5.5")
-    );
-    let first_request_reasoning_effort = first_request_body
-        .pointer("/reasoning/effort")
-        .and_then(Value::as_str)
-        .expect("first response request should include reasoning effort");
-    assert_eq!(
-        apps_tool_call
-            .pointer("/params/_meta/x-codex-turn-metadata/reasoning_effort")
-            .and_then(Value::as_str),
-        Some(first_request_reasoning_effort)
-    );
-    let mcp_turn_started_at_unix_ms = apps_tool_call
-        .pointer("/params/_meta/x-codex-turn-metadata/turn_started_at_unix_ms")
-        .and_then(Value::as_i64)
-        .expect("apps tools/call should include turn_started_at_unix_ms");
-    assert!(
-        mcp_turn_started_at_unix_ms > 0,
-        "apps tools/call should include a positive turn_started_at_unix_ms: {apps_tool_call:?}"
+        keys,
+        vec![
+            "auto_review_enabled",
+            "node_repl_auto_review_required",
+            "node_repl_disabled",
+        ]
     );
 
     let first_request_turn_metadata: Value = serde_json::from_str(
@@ -745,12 +732,13 @@ async fn tool_search_returns_deferred_tools_without_follow_up_tool_injection() -
             .expect("first response request should include turn metadata"),
     )
     .expect("first response request turn metadata should be valid JSON");
-    assert_eq!(
-        first_request_turn_metadata
-            .get("turn_started_at_unix_ms")
-            .and_then(Value::as_i64),
-        Some(mcp_turn_started_at_unix_ms)
-    );
+    for key in ["turn_started_at_unix_ms", "model", "reasoning_effort"] {
+        assert_eq!(
+            first_request_turn_metadata.get(key),
+            None,
+            "first response request should not carry `{key}`"
+        );
+    }
 
     let first_request_tools = tool_names(&first_request_body);
     assert!(

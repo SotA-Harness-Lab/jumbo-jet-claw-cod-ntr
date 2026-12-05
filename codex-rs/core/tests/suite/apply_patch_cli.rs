@@ -431,7 +431,8 @@ async fn mxc_config_routes_command_and_patch_to_the_windows_executor() -> Result
             .header("x-codex-turn-metadata")
             .expect("turn metadata header"),
     )?;
-    assert_eq!(metadata["sandbox"], "windows_mxc");
+    // The sandbox label stays local.
+    assert_eq!(metadata.get("sandbox"), None);
 
     Ok(())
 }

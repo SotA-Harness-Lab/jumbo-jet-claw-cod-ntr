@@ -62,7 +62,6 @@ fn focus_gained_with_unanswered_palette_queries_preserves_immediate_input() -> R
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interactive_startup_honors_codex_home_symlink_opt_out() -> Result<()> {
     use core_test_support::responses;
-    use wiremock::matchers::body_string_contains;
 
     core_test_support::skip_if_sandbox!(Ok(()));
     let workspace = tempfile::tempdir()?;
@@ -77,7 +76,7 @@ async fn interactive_startup_honors_codex_home_symlink_opt_out() -> Result<()> {
     // Automatic thread-title requests must not consume the tool responses.
     let _title_mock = responses::mount_sse_once_match(
         &server,
-        body_string_contains(r#"\"thread_source\":\"system\""#),
+        responses::structured_output_request,
         responses::sse(vec![
             responses::ev_assistant_message("title", r#"{"title":"Symlink probe"}"#),
             responses::ev_completed("title"),
@@ -86,7 +85,7 @@ async fn interactive_startup_honors_codex_home_symlink_opt_out() -> Result<()> {
     .await;
     let _write_mock = responses::mount_sse_once_match(
         &server,
-        body_string_contains(r#"\"thread_source\":\"user\""#),
+        responses::conversation_turn_request,
         responses::sse(vec![
             responses::ev_bash_call(
                 "write",
@@ -105,7 +104,7 @@ async fn interactive_startup_honors_codex_home_symlink_opt_out() -> Result<()> {
     .await;
     let completion_mock = responses::mount_sse_once_match(
         &server,
-        body_string_contains(r#"\"thread_source\":\"user\""#),
+        responses::conversation_turn_request,
         responses::sse(vec![
             responses::ev_assistant_message("ready", "symlink-opt-out-ready"),
             responses::ev_completed("complete"),

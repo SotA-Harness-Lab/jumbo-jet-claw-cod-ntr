@@ -14,7 +14,6 @@ use crate::app_backtrack::BacktrackState;
 use crate::app_command::AppCommand;
 use crate::app_event::AppEvent;
 use crate::app_event::ExitMode;
-use crate::app_event::FeedbackCategory;
 use crate::app_event::HistoryLookupResponse;
 use crate::app_event::PermissionProfileSelection;
 use crate::app_event::PluginLocation;
@@ -109,7 +108,6 @@ use codex_app_server_protocol::ConfigBatchWriteParams;
 use codex_app_server_protocol::ConfigReadResponse;
 use codex_app_server_protocol::ConfigValueWriteParams;
 use codex_app_server_protocol::ConfigWriteResponse;
-use codex_app_server_protocol::FeedbackReportParams;
 use codex_app_server_protocol::GetAccountRateLimitsResponse;
 use codex_app_server_protocol::HooksListEntry;
 use codex_app_server_protocol::ListMcpServerStatusParams;
@@ -243,11 +241,12 @@ mod event_dispatch;
 mod exit_from_prompt;
 mod exit_summary;
 mod experimental_features;
-mod feedback_save;
 mod file_change_approvals;
 mod history_pagination;
 mod history_ui;
 mod input;
+mod issue_report;
+pub(crate) use issue_report::IssueReportOutcome;
 mod link_hover;
 mod loaded_threads;
 mod managed_worktree_creation;
@@ -683,6 +682,8 @@ pub(crate) struct App {
             mpsc::UnboundedSender<ServerNotification>,
         ),
     >,
+    /// The `/feedback` issue report being drafted or written.
+    issue_report: Option<issue_report::IssueReportState>,
     /// Track title generation across thread switches and deduplicate automatic requests.
     /// Each pending Cloud title holds a receiver until its name has been saved.
     cloud_title_shutdown: tokio::sync::watch::Sender<()>,
@@ -866,7 +867,6 @@ impl App {
             requires_openai_auth: self.chat_widget.requires_openai_auth,
             has_codex_backend_auth: self.chat_widget.has_codex_backend_auth(),
             model_catalog: self.model_catalog.clone(),
-            feedback: self.feedback.clone(),
             is_first_run: false,
             status_account_display: self.chat_widget.status_account_display().cloned(),
             initial_plan_type: self.chat_widget.account_plan,

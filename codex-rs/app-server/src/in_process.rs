@@ -159,9 +159,9 @@ pub struct InProcessStartArgs {
     pub embedded_network_policy: EmbeddedNetworkPolicy,
     /// Loader used to fetch typed thread config sources before a thread starts.
     pub thread_config_loader: Arc<dyn ThreadConfigLoader>,
-    /// Feedback sink used by app-server/core telemetry and logs.
+    /// In-memory log ring that `/feedback` reads warnings and errors from.
     pub feedback: CodexFeedback,
-    /// SQLite tracing layer used to flush recently emitted logs before feedback is saved.
+    /// SQLite tracing layer that stores the process's logs.
     pub log_db: Option<LogDbLayer>,
     /// Process-wide SQLite state handle shared with embedded app-server consumers.
     pub state_db: Option<StateDbHandle>,
@@ -497,9 +497,8 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
         );
 
         let log_write_warning = crate::log_write_warning::LogWriteWarningReporter::new(
-            args.feedback.clone(),
+            args.feedback,
             &outgoing_message_sender,
-            &args.config,
         );
         if let Some(log_db) = &args.log_db {
             log_db.set_failure_reporter(log_write_warning.clone());
@@ -543,7 +542,6 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
                 startup_cwd,
                 config_manager,
                 environment_manager: args.environment_manager,
-                feedback: args.feedback,
                 log_db: args.log_db,
                 state_db: args.state_db,
                 config_warnings: args.config_warnings,

@@ -244,9 +244,9 @@ pub struct InProcessClientStartArgs {
     pub cloud_config_bundle: CloudConfigBundleLoader,
     /// Policy shared with transports created by the embedder before startup.
     pub embedded_network_policy: EmbeddedNetworkPolicy,
-    /// Feedback sink used by app-server/core telemetry and logs.
+    /// In-memory log ring that `/feedback` reads warnings and errors from.
     pub feedback: CodexFeedback,
-    /// SQLite tracing layer used to flush recently emitted logs before feedback is saved.
+    /// SQLite tracing layer that stores the process's logs.
     pub log_db: Option<LogDbLayer>,
     /// Process-wide SQLite state handle shared with the embedded app-server.
     pub state_db: Option<StateDbHandle>,

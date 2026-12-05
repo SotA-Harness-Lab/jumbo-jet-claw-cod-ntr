@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; /feedback writes an issue report
 
 //! Background app-server requests launched by the TUI app.
 //!
 //! This module owns fire-and-forget fetch/write helpers for MCP inventory, skills, plugins, rate
-//! limits, add-credit nudges, and feedback ZIP saves. Results are routed back through `AppEvent` so
+//! limits, and add-credit nudges, and routes `/feedback`'s issue report to the thread that asked
+//! for it. Results are routed back through `AppEvent` so
 //! the main event loop remains single-threaded.
 
-use super::feedback_save::save_feedback;
 use super::plugin_mentions::fetch_plugin_mentions;
 use super::*;
 use crate::app_event::ConnectorsSnapshot;
@@ -662,51 +662,17 @@ impl App {
         });
     }
 
-    pub(super) fn submit_feedback(
-        &mut self,
-        app_server: &AppServerSession,
-        category: FeedbackCategory,
-        reason: Option<String>,
-        turn_id: Option<String>,
-        include_logs: bool,
-    ) {
-        if app_server.uses_remote_workspace() {
-            self.chat_widget.add_info_message(
-                tr!("Saving a feedback ZIP requires a local app server.").to_string(),
-                /*hint*/ None,
-            );
-            return;
-        }
-        let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
-        let origin_thread_id = self.chat_widget.thread_id();
-        let params =
-            build_feedback_params(origin_thread_id, category, reason, turn_id, include_logs);
-        let codex_home = app_server.codex_home_path(&self.config.codex_home);
-        let feedback = self.feedback.clone();
-        tokio::spawn(async move {
-            let result = save_feedback(request_handle, codex_home, params, feedback)
-                .await
-                .map_err(|err| format!("{err:#}"));
-            app_event_tx.send(AppEvent::FeedbackSubmitted {
-                origin_thread_id,
-                result,
-            });
-        });
-    }
-
     pub(super) fn handle_feedback_thread_event(&mut self, event: FeedbackThreadEvent) {
         match event.result {
-            Ok(path) => {
-                self.chat_widget
-                    .add_to_history(history_cell::new_info_event(
-                        tr!("Feedback ZIP saved to {path}", path),
-                        /*hint*/ None,
-                    ))
-            }
-            Err(err) => self
+            Ok(report) => self
                 .chat_widget
-                .add_to_history(history_cell::new_error_event(err)),
+                .add_to_history(super::issue_report::issue_report_cell(&report)),
+            Err(error) => self
+                .chat_widget
+                .add_to_history(history_cell::new_error_event(tr!(
+                    "Could not write the issue report: {error}",
+                    error
+                ))),
         }
     }
 
@@ -741,19 +707,6 @@ impl App {
                     tracing::warn!("thread {thread_id} event channel closed");
                 }
             }
-        }
-    }
-
-    pub(super) async fn handle_feedback_submitted(
-        &mut self,
-        origin_thread_id: Option<ThreadId>,
-        result: Result<String, String>,
-    ) {
-        let event = FeedbackThreadEvent { result };
-        if let Some(thread_id) = origin_thread_id {
-            self.enqueue_thread_feedback_event(thread_id, event).await;
-        } else {
-            self.handle_feedback_thread_event(event);
         }
     }
 
@@ -1316,25 +1269,6 @@ pub(super) async fn write_hook_enabled(
         .wrap_err("config/batchWrite failed while updating hook enablement in TUI")
 }
 
-pub(super) fn build_feedback_params(
-    origin_thread_id: Option<ThreadId>,
-    category: FeedbackCategory,
-    reason: Option<String>,
-    turn_id: Option<String>,
-    include_logs: bool,
-) -> FeedbackReportParams {
-    let tags = turn_id.map(|turn_id| BTreeMap::from([(String::from("turn_id"), turn_id)]));
-    FeedbackReportParams {
-        classification: crate::bottom_pane::feedback_classification(category).to_string(),
-        reason,
-        thread_id: origin_thread_id.map(|thread_id| thread_id.to_string()),
-        include_logs,
-        // The app-server `feedback/save` RPC handler selects persisted transcripts by thread ID.
-        extra_log_files: None,
-        tags,
-    }
-}
-
 /// Convert flat `McpServerStatus` responses into the per-server maps used by the
 /// in-process MCP subsystem (tools keyed as `mcp__{server}__{tool}`, plus
 /// per-server resource/template/auth maps). Test-only because the TUI
@@ -1711,50 +1645,5 @@ mod tests {
         app.agent_navigation.mark_closed(thread_id);
 
         assert_eq!(app.mcp_inventory_request_thread_id(Some(thread_id)), None);
-    }
-
-    #[test]
-    fn build_feedback_params_includes_thread_id_and_turn_id() {
-        let thread_id = ThreadId::new();
-
-        let params = build_feedback_params(
-            Some(thread_id),
-            FeedbackCategory::SafetyCheck,
-            Some("needs follow-up".to_string()),
-            Some("turn-123".to_string()),
-            /*include_logs*/ true,
-        );
-
-        assert_eq!(params.classification, "safety_check");
-        assert_eq!(params.reason, Some("needs follow-up".to_string()));
-        assert_eq!(params.thread_id, Some(thread_id.to_string()));
-        assert_eq!(
-            params
-                .tags
-                .as_ref()
-                .and_then(|tags| tags.get("turn_id"))
-                .map(String::as_str),
-            Some("turn-123")
-        );
-        assert_eq!(params.include_logs, true);
-        assert_eq!(params.extra_log_files, None);
-    }
-
-    #[test]
-    fn build_feedback_params_omits_absent_thread_and_turn() {
-        let params = build_feedback_params(
-            /*origin_thread_id*/ None,
-            FeedbackCategory::GoodResult,
-            /*reason*/ None,
-            /*turn_id*/ None,
-            /*include_logs*/ false,
-        );
-
-        assert_eq!(params.classification, "good_result");
-        assert_eq!(params.reason, None);
-        assert_eq!(params.thread_id, None);
-        assert_eq!(params.tags, None);
-        assert_eq!(params.include_logs, false);
-        assert_eq!(params.extra_log_files, None);
     }
 }

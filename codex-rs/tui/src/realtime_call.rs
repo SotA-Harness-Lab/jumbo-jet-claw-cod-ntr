@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: realtime headers carry no thread source
+
 //! Negotiate the TUI's media connection using the local user's provider and credentials.
 
 use crate::app_command::RealtimeSdp;
@@ -60,11 +65,7 @@ pub(crate) async fn create(
     )?;
     let id = thread.id.clone();
     let voice_session_id = Uuid::new_v4();
-    let mut headers = build_realtime_thread_headers(
-        thread.session_id.clone(),
-        id.clone(),
-        thread.thread_source.clone().map(Into::into),
-    );
+    let mut headers = build_realtime_thread_headers(thread.session_id.clone(), id.clone());
     headers.insert("openai-alpha", HeaderValue::from_static("quicksilver=v2"));
     headers.insert("x-session-id", HeaderValue::from_str(&id)?);
     headers.insert(

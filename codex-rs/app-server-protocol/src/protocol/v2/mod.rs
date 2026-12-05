@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no feedback/save request
+
 mod shared;
 
 mod account;
@@ -13,7 +18,6 @@ mod config;
 mod diagnostics;
 mod environment;
 mod experimental_feature;
-mod feedback;
 mod fs;
 mod gcp;
 mod hook;
@@ -57,7 +61,6 @@ pub use config::*;
 pub use diagnostics::*;
 pub use environment::*;
 pub use experimental_feature::*;
-pub use feedback::*;
 pub use fs::*;
 pub use gcp::*;
 pub use hook::*;

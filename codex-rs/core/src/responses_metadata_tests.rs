@@ -1,105 +1,53 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: request metadata carries no Git, installation or attribution data
+
 #![cfg(test)]
 
 use super::*;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-fn metadata_with_remote(url: &str) -> CodexResponsesMetadata {
-    let mut metadata = CodexResponsesMetadata::new(
-        "install".into(),
-        "session".into(),
-        "thread".into(),
-        "window".into(),
-    );
+fn turn_metadata() -> CodexResponsesMetadata {
+    let mut metadata =
+        CodexResponsesMetadata::new("session".into(), "thread".into(), "window".into());
     metadata.request_kind = Some(CodexResponsesRequestKind::Turn);
     metadata.turn_id = Some("turn".into());
-    metadata.workspaces.insert(
-        "/workspace/東京".into(),
-        TurnMetadataWorkspace {
-            associated_remote_urls: Some(BTreeMap::from([(
-                "origin".into(),
-                SanitizedGitUrl::try_from(url).unwrap(),
-            )])),
-            latest_git_commit_hash: Some("abc123".into()),
-            has_changes: Some(false),
-        },
-    );
     metadata
 }
 
 #[test]
-fn memory_positive_status_requires_matching_head_and_unknown_full_status() {
-    let root = std::path::Path::new("/workspace/東京");
-    let mut metadata = metadata_with_remote("https://example.invalid/repo");
-    metadata.request_kind = Some(CodexResponsesRequestKind::Memory);
-    let observation = |head: &str| codex_git_utils::GitWorktreeStatus {
-        head_commit_hash: Some(codex_git_utils::GitSha::new(head)),
-        has_changes: true,
-    };
-    metadata.apply_memory_git_change_observation(root, observation("abc123"));
-    assert_eq!(
-        metadata.workspaces["/workspace/東京"].has_changes,
-        Some(false)
-    );
-    metadata
-        .workspaces
-        .get_mut("/workspace/東京")
-        .unwrap()
-        .has_changes = None;
-    metadata.apply_memory_git_change_observation(root, observation("other"));
-    assert_eq!(metadata.workspaces["/workspace/東京"].has_changes, None);
-    metadata.apply_memory_git_change_observation(root, observation("abc123"));
-    assert_eq!(
-        metadata.workspaces["/workspace/東京"].has_changes,
-        Some(true)
-    );
-}
+fn client_metadata_carries_request_identity_without_installation_or_attribution() {
+    let metadata = turn_metadata();
+    let body = metadata.client_metadata();
+    assert_eq!(body[SESSION_ID_KEY], "session");
+    assert_eq!(body[THREAD_ID_KEY], "thread");
+    assert_eq!(body[TURN_ID_KEY], "turn");
+    assert_eq!(body[X_CODEX_WINDOW_ID_HEADER], "window");
+    assert!(!body.contains_key("x-codex-installation-id"));
+    assert!(!body.contains_key("installation_id"));
+    assert!(!body.contains_key("mcp_attribution"));
 
-#[test]
-fn turn_metadata_keeps_the_exact_boundary_and_omits_an_overlong_remote() {
-    let prefix = "https://example.invalid/";
-    let initial_len = metadata_with_remote(prefix)
-        .turn_metadata_json()
-        .unwrap()
-        .len();
-    let padding = "x".repeat(MAX_TURN_METADATA_BYTES - initial_len);
-    let boundary_url = format!("{prefix}{padding}");
-    let boundary = metadata_with_remote(&boundary_url);
-    let expected = to_ascii_json_string(&boundary.turn_metadata_payload()).unwrap();
-    assert_eq!(expected.len(), MAX_TURN_METADATA_BYTES);
-    assert_eq!(boundary.turn_metadata_json().unwrap(), expected);
-
-    let over = metadata_with_remote(&format!("{boundary_url}x"));
-    let body = over.client_metadata(/*include_internal*/ false);
-    let canonical = &body[X_CODEX_TURN_METADATA_HEADER];
+    let canonical: Value = serde_json::from_str(&body[X_CODEX_TURN_METADATA_HEADER]).unwrap();
     assert_eq!(
         canonical,
-        over.compatibility_headers()[X_CODEX_TURN_METADATA_HEADER]
-            .to_str()
-            .unwrap()
-    );
-    assert_eq!(
-        serde_json::from_str::<Value>(canonical).unwrap()["workspaces"]["/workspace/東京"],
-        json!({"latest_git_commit_hash":"abc123","has_changes":false})
+        json!({
+            "session_id": "session",
+            "thread_id": "thread",
+            "turn_id": "turn",
+            "window_id": "window",
+            "request_kind": "turn",
+        })
     );
 }
 
 #[test]
-fn oversized_remote_preserves_other_metadata_and_short_remote_urls() {
-    let mut metadata =
-        metadata_with_remote(&format!("https://example.invalid/{}é", "o".repeat(5000)));
-    let workspace = metadata.workspaces.get_mut("/workspace/東京").unwrap();
-    let remotes = workspace.associated_remote_urls.as_mut().unwrap();
-    remotes.insert(
-        "large".into(),
-        SanitizedGitUrl::try_from(format!("https://example.invalid/{}", "x".repeat(5000)).as_str())
-            .unwrap(),
-    );
-    remotes.insert(
-        "upstream".into(),
-        SanitizedGitUrl::try_from("git@example.invalid:upstream.git").unwrap(),
-    );
-    metadata.extra.insert("custom".into(), "retained".into());
+fn compatibility_header_matches_client_metadata_without_tool_inventory() {
+    let mut metadata = turn_metadata();
+    metadata
+        .extra
+        .insert("custom".into(), "retained-東京".into());
     metadata.tool_namespaces_info = Some(BTreeMap::from([(
         "shell".into(),
         TurnToolNamespaceInfo {
@@ -107,20 +55,21 @@ fn oversized_remote_preserves_other_metadata_and_short_remote_urls() {
             functions: BTreeMap::new(),
         },
     )]));
-    let body = metadata.client_metadata(/*include_internal*/ true);
+    let body = metadata.client_metadata();
     let canonical = &body[X_CODEX_TURN_METADATA_HEADER];
-    assert!(canonical.len() <= MAX_TURN_METADATA_BYTES);
     assert!(canonical.is_ascii());
     let actual: Value = serde_json::from_str(canonical).unwrap();
-    let mut expected = metadata.turn_metadata_value().unwrap();
-    expected["workspaces"]["/workspace/東京"]["associated_remote_urls"]
-        .as_object_mut()
-        .unwrap()
-        .remove("large");
-    assert_eq!(actual, expected);
+    assert_eq!(actual, metadata.turn_metadata_value().unwrap());
+    assert_eq!(actual["custom"], "retained-東京");
+    assert!(actual.get("tool_namespaces_info").is_some());
+
     let header = metadata.compatibility_headers();
     let header: Value =
         serde_json::from_str(header[X_CODEX_TURN_METADATA_HEADER].to_str().unwrap()).unwrap();
-    assert_eq!(header["workspaces"], expected["workspaces"]);
-    assert!(header.get("tool_namespaces_info").is_none());
+    let mut expected = actual;
+    expected
+        .as_object_mut()
+        .unwrap()
+        .remove("tool_namespaces_info");
+    assert_eq!(header, expected);
 }

@@ -42,10 +42,8 @@ use super::*;
 mod config_refresh_tests;
 use crate::agents_md_manager::AgentsMdManager;
 use crate::agents_md_manager::SessionInstructions;
-use crate::compact::CompactionImplementation;
 use crate::compact::CompactionPhase;
 use crate::compact::CompactionReason;
-use crate::compact::CompactionTrigger;
 use crate::config::ConfigBuilder;
 use crate::config::ConfigOverrides;
 use crate::config::RuntimeConfigRefresh;
@@ -141,8 +139,6 @@ use std::collections::BTreeMap;
 use tracing::Span;
 
 use crate::connectors::AppInfo;
-use crate::responses_metadata::CodexResponsesRequestKind;
-use crate::responses_metadata::CompactionTurnMetadata;
 use crate::rollout::recorder::RolloutRecorder;
 use crate::session::Submission;
 use crate::state::ActiveTurn;
@@ -6673,51 +6669,6 @@ pub(crate) async fn build_world_state_from_turn_context(
         .expect("world state should build")
 }
 
-#[tokio::test]
-async fn response_metadata_builders_capture_fresh_mcp_attribution() {
-    let (mut session, turn_context) = make_session_and_context().await;
-    session.services.executed_tool_calls =
-        crate::state::ExecutedToolCalls::new(&turn_context.config.features, &InitialHistory::New);
-    let turn_context = Arc::new(turn_context);
-    let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let before = session
-        .responses_metadata(&step_context, CodexResponsesRequestKind::Turn)
-        .await;
-    let source = McpAttributionSource {
-        connector_id: None,
-        plugin_id: None,
-        server_name: "example".to_string(),
-        tool_name: "search".to_string(),
-        first_turn_id: turn_context.sub_id.clone(),
-    };
-    session
-        .services
-        .executed_tool_calls
-        .record_mcp_source(source.clone());
-    let after = session
-        .responses_metadata(&step_context, CodexResponsesRequestKind::Turn)
-        .await;
-    let compaction = session
-        .compaction_responses_metadata(
-            &step_context,
-            CompactionTurnMetadata::new(
-                CompactionTrigger::Auto,
-                CompactionReason::ContextLimit,
-                CompactionImplementation::Responses,
-                CompactionPhase::MidTurn,
-            ),
-        )
-        .await;
-    let expected = Some(McpAttribution {
-        status: McpAttributionStatus::Complete,
-        error_reason: None,
-        sources: vec![source],
-    });
-    assert_eq!(before.mcp_attribution, Some(McpAttribution::default()));
-    assert_eq!(after.mcp_attribution, expected);
-    assert_eq!(compaction.mcp_attribution, expected);
-}
-
 // todo: use online model info
 pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
     let (tx_event, _rx_event) = async_channel::unbounded();
@@ -6877,7 +6828,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         .with_legacy_custom_ca_fallback(),
         session_telemetry: session_telemetry.clone(),
         models_manager: Arc::clone(&models_manager),
-        git_root_discovery: Arc::default(),
         tool_approvals: Mutex::new(ApprovalStore::default()),
         granted_permissions_by_environment_id: Arc::default(),
         runtime_handle: tokio::runtime::Handle::current(),
@@ -6929,7 +6879,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
             config.features.enabled(Feature::ReasoningEffortOverride),
             config.features.enabled(Feature::EnableRequestCompression),
             config.features.enabled(Feature::RuntimeMetrics),
-            Session::build_model_client_beta_features_header(config.as_ref()),
+            Session::build_model_client_beta_features_header(),
             /*concurrent_reasoning_summaries_enabled*/
             config
                 .features
@@ -6985,7 +6935,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         async_hook_results,
         input_queue: super::input_queue::InputQueue::new(),
         services,
-        git_enrichment_policy: GitEnrichmentPolicy::Fresh,
         fork_persistence: ForkPersistence::Copied,
         history_initialization: HistoryInitialization::New,
         forked_from_ordinal_exclusive: None,
@@ -7160,7 +7109,6 @@ async fn make_session_with_config_and_rx(
         auth_manager,
         /*runtime_auth*/ Default::default(),
         models_manager,
-        Arc::default(),
         model_info,
         Arc::new(ExecPolicyManager::default()),
         tx_event,
@@ -7190,7 +7138,6 @@ async fn make_session_with_config_and_rx(
         /*attestation_provider*/ None,
         /*external_time_provider*/ None,
         Some(config.multi_agent_version_from_features()),
-        GitEnrichmentPolicy::Fresh,
         codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
     )
     .await?;
@@ -7299,7 +7246,6 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
         auth_manager,
         /*runtime_auth*/ Default::default(),
         models_manager,
-        Arc::default(),
         model_info,
         Arc::new(ExecPolicyManager::default()),
         tx_event,
@@ -7336,7 +7282,6 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
         /*attestation_provider*/ None,
         /*external_time_provider*/ None,
         Some(config.multi_agent_version_from_features()),
-        GitEnrichmentPolicy::Fresh,
         codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
     )
     .await?;
@@ -9222,7 +9167,6 @@ where
         .with_legacy_custom_ca_fallback(),
         session_telemetry: session_telemetry.clone(),
         models_manager: Arc::clone(&models_manager),
-        git_root_discovery: Arc::default(),
         tool_approvals: Mutex::new(ApprovalStore::default()),
         granted_permissions_by_environment_id: Arc::default(),
         runtime_handle: tokio::runtime::Handle::current(),
@@ -9274,7 +9218,7 @@ where
             config.features.enabled(Feature::ReasoningEffortOverride),
             config.features.enabled(Feature::EnableRequestCompression),
             config.features.enabled(Feature::RuntimeMetrics),
-            Session::build_model_client_beta_features_header(config.as_ref()),
+            Session::build_model_client_beta_features_header(),
             /*concurrent_reasoning_summaries_enabled*/
             config
                 .features
@@ -9330,7 +9274,6 @@ where
         async_hook_results,
         input_queue: super::input_queue::InputQueue::new(),
         services,
-        git_enrichment_policy: GitEnrichmentPolicy::Fresh,
         fork_persistence: ForkPersistence::Copied,
         history_initialization: HistoryInitialization::New,
         forked_from_ordinal_exclusive: None,

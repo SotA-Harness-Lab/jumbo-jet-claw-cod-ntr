@@ -97,7 +97,7 @@ impl SlashCommand {
     pub fn description(self) -> &'static str {
         let description = match self {
             SlashCommand::Config => "configure Codex preferences",
-            SlashCommand::Feedback => "save logs and diagnostics as a ZIP",
+            SlashCommand::Feedback => "write an issue report for jjcn's repository",
             SlashCommand::New => "start a new chat during a conversation",
             SlashCommand::Init => "create an AGENTS.md file with instructions for Codex",
             SlashCommand::Compact => "summarize conversation to prevent hitting the context limit",

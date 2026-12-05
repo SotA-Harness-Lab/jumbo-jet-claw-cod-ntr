@@ -1063,7 +1063,6 @@ impl Session {
             session_configuration.forked_from_thread_id,
             session_configuration.parent_thread_id,
             &session_configuration.session_source,
-            session_configuration.thread_source.clone(),
             sub_id.clone(),
             cwd.clone(),
             &permission_profile,
@@ -1214,7 +1213,6 @@ impl Session {
             turn_environments,
             options,
             TurnContextBuildMode::Full,
-            self.git_enrichment_policy,
         ))
         .await
     }
@@ -1231,7 +1229,6 @@ impl Session {
             turn_environments,
             NewTurnContextOptions::default(),
             TurnContextBuildMode::StartupPrewarm,
-            GitEnrichmentPolicy::Skip,
         ))
         .await
     }
@@ -1248,7 +1245,6 @@ impl Session {
         turn_environments: TurnEnvironmentSnapshot,
         options: NewTurnContextOptions,
         build_mode: TurnContextBuildMode,
-        git_enrichment_policy: GitEnrichmentPolicy,
     ) -> Arc<TurnContext> {
         let primary_turn_environment = turn_environments.primary();
         let mut per_turn_config =
@@ -1405,18 +1401,7 @@ impl Session {
         if let Some(program) = turn_context.cyber_access_program {
             turn_context.extension_data.insert(program);
         }
-        let turn_context = Arc::new(turn_context);
-        if git_enrichment_policy == GitEnrichmentPolicy::Fresh
-            && turn_context
-                .initial_environments
-                .single_local_environment_cwd()
-                .is_some()
-        {
-            turn_context
-                .turn_metadata_state
-                .spawn_git_enrichment_task(Arc::clone(&self.services.git_root_discovery));
-        }
-        turn_context
+        Arc::new(turn_context)
     }
 
     pub(crate) async fn maybe_emit_model_warnings_for_turn(&self, tc: &TurnContext) {
@@ -1477,7 +1462,6 @@ impl Session {
             turn_environments,
             NewTurnContextOptions::default(),
             build_mode,
-            self.git_enrichment_policy,
         ))
         .await
     }

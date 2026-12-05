@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; the turn trigger stays local
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -513,7 +513,7 @@ async fn idle_queue_dispatch_preserves_client_id() -> Result<()> {
         metadata["turn_id"].as_str(),
         Some(completed.turn.id.as_str())
     );
-    assert_eq!(metadata["turn_trigger"].as_str(), Some("queue"));
+    assert!(metadata.get("turn_trigger").is_none());
     Ok(())
 }
 
@@ -946,7 +946,7 @@ async fn queue_start_without_id_starts_the_head_when_idle() -> Result<()> {
             .to_str()
             .context("queued turn metadata header is not valid ASCII")?;
         let metadata: Value = serde_json::from_str(metadata_header)?;
-        assert_eq!(metadata["turn_trigger"].as_str(), Some("queue"));
+        assert!(metadata.get("turn_trigger").is_none());
     }
     Ok(())
 }

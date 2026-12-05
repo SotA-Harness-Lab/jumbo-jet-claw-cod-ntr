@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no internal-metadata opt-in
+
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
@@ -205,7 +210,6 @@ fn model_provider_from_proto(
         project_id: provider.project_id,
         location: provider.location,
         credential_file: provider.credential_file.map(Into::into),
-        include_internal_metadata: false,
     };
     Ok((id, info))
 }
@@ -238,7 +242,6 @@ fn model_provider_to_proto(
         requires_openai_auth,
         supports_websockets,
         supports_standalone_web_search,
-        include_internal_metadata: _,
         credential_file,
         capabilities,
     } = provider;
@@ -632,7 +635,6 @@ mod tests {
             project_id: None,
             location: None,
             credential_file: None,
-            include_internal_metadata: false,
         }
     }
 

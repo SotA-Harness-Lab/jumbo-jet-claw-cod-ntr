@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: issue report drafts, with their own time and size limits
+
 //! Run isolated structured requests through existing app-server methods.
 
 use codex_app_server_client::AppServerRequestHandle;
@@ -30,11 +35,17 @@ use uuid::Uuid;
 
 const STRUCTURED_TURN_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);
 const STRUCTURED_RESPONSE_MAX_BYTES: usize = 8 * 1024;
+const ISSUE_REPORT_TURN_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 120);
+const ISSUE_REPORT_RESPONSE_MAX_BYTES: usize = 64 * 1024;
+/// `thread_source` of the hidden thread that drafts an issue report.
+pub(crate) const ISSUE_REPORT_THREAD_SOURCE: &str = "issue_report";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TemporaryThreadKind {
     Title,
     Recap,
+    /// Drafts the issue report that `/feedback` writes.
+    IssueReport,
 }
 
 /// Settings for an isolated structured request using the visible thread's provider.
@@ -65,6 +76,11 @@ pub(crate) async fn start_temporary_thread(
     let (source, permissions, approval_policy) = match kind {
         TemporaryThreadKind::Title => (
             "thread_title",
+            Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
+            Some(AskForApproval::Never),
+        ),
+        TemporaryThreadKind::IssueReport => (
+            ISSUE_REPORT_THREAD_SOURCE,
             Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
             Some(AskForApproval::Never),
         ),
@@ -184,6 +200,22 @@ pub(crate) async fn start_temporary_thread(
 }
 
 impl TemporaryThreadKind {
+    /// How long the structured turn may run before it is interrupted.
+    fn turn_timeout(self) -> Duration {
+        match self {
+            Self::Title | Self::Recap => STRUCTURED_TURN_TIMEOUT,
+            Self::IssueReport => ISSUE_REPORT_TURN_TIMEOUT,
+        }
+    }
+
+    /// The largest response accepted from the structured turn.
+    pub(crate) fn response_max_bytes(self) -> usize {
+        match self {
+            Self::Title | Self::Recap => STRUCTURED_RESPONSE_MAX_BYTES,
+            Self::IssueReport => ISSUE_REPORT_RESPONSE_MAX_BYTES,
+        }
+    }
+
     pub(crate) fn turn_params(
         self,
         thread_id: String,
@@ -191,15 +223,15 @@ impl TemporaryThreadKind {
         output_schema: Value,
         effort: Option<ReasoningEffort>,
     ) -> TurnStartParams {
-        let is_title = self == Self::Title;
+        let read_only = matches!(self, Self::Title | Self::IssueReport);
         TurnStartParams {
             thread_id,
             input: vec![UserInput::Text {
                 text: prompt,
                 text_elements: Vec::new(),
             }],
-            permissions: is_title.then(|| BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
-            runtime_workspace_roots: is_title.then(Vec::new),
+            permissions: read_only.then(|| BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
+            runtime_workspace_roots: read_only.then(Vec::new),
             output_schema: Some(output_schema),
             effort,
             ..Default::default()
@@ -211,16 +243,18 @@ impl TemporaryThreadKind {
 pub(crate) async fn collect_structured_response(
     mut notifications: UnboundedReceiver<ServerNotification>,
     turn_id: &str,
+    kind: TemporaryThreadKind,
 ) -> color_eyre::Result<String> {
+    let max_bytes = kind.response_max_bytes();
     let mut response = None;
 
     while let Some(notification) = notifications.recv().await {
         match notification {
             ServerNotification::ItemCompleted(completed) if completed.turn_id == turn_id => {
                 if let ThreadItemPayload::AgentMessage { text, .. } = completed.item.payload {
-                    if text.len() > STRUCTURED_RESPONSE_MAX_BYTES {
+                    if text.len() > max_bytes {
                         return Err(eyre!(
-                            "temporary structured response exceeds {STRUCTURED_RESPONSE_MAX_BYTES} bytes"
+                            "temporary structured response exceeds {max_bytes} bytes"
                         ));
                     }
                     response = Some(text);
@@ -279,13 +313,14 @@ pub(crate) async fn unsubscribe_temporary_thread(
 /// Run a bounded structured turn, interrupt it on cancellation, and detach the temporary thread.
 pub(crate) async fn run_temporary_structured_turn(
     request_handle: AppServerRequestHandle,
+    kind: TemporaryThreadKind,
     params: TurnStartParams,
     notifications: UnboundedReceiver<ServerNotification>,
     cancellation: CancellationToken,
 ) -> color_eyre::Result<String> {
     let thread_id = params.thread_id.clone();
     let mut turn_id = None;
-    let result = tokio::time::timeout(STRUCTURED_TURN_TIMEOUT, async {
+    let result = tokio::time::timeout(kind.turn_timeout(), async {
         if cancellation.is_cancelled() {
             return Err(eyre!("temporary structured turn cancelled"));
         }
@@ -305,7 +340,7 @@ pub(crate) async fn run_temporary_structured_turn(
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => Err(eyre!("temporary structured turn cancelled")),
-            result = collect_structured_response(notifications, &turn.turn.id) => result,
+            result = collect_structured_response(notifications, &turn.turn.id, kind) => result,
         }
     })
     .await;

@@ -1888,28 +1888,22 @@ async fn response_metadata_uses_the_captured_step_after_a_turn_update() -> Resul
             .collect::<Vec<_>>(),
         vec![json!(MODEL_A), json!(MODEL_B)]
     );
+    // Each request carries its own settings; its turn metadata names neither.
     assert_eq!(
         response_mock
             .requests()
             .iter()
-            .map(request_turn_metadata)
-            .map(|metadata| {
-                json!({
-                    "model": metadata["model"],
-                    "reasoning_effort": metadata["reasoning_effort"],
-                })
-            })
+            .map(|request| request.body_json()["reasoning"]["effort"].clone())
             .collect::<Vec<_>>(),
-        vec![
-            json!({
-                "model": MODEL_A,
-                "reasoning_effort": "low",
-            }),
-            json!({
-                "model": MODEL_B,
-                "reasoning_effort": "high",
-            }),
-        ]
+        vec![json!("low"), json!("high")]
+    );
+    assert!(
+        response_mock
+            .requests()
+            .iter()
+            .map(request_turn_metadata)
+            .all(|metadata| metadata.get("model").is_none()
+                && metadata.get("reasoning_effort").is_none())
     );
     // B's matching response header is not a reroute from the turn's initial A.
     // Buffering metadata likewise belongs to the captured B step.
@@ -3079,8 +3073,9 @@ async fn captured_step_settings_and_history_reach_extension_executor(
         serde_json::from_str::<Value>(&output)?,
         json!({
             "model": MODEL_B,
-            "metadata_model": MODEL_B,
-            "effort": "high",
+            // The extension's request metadata carries no model or effort.
+            "metadata_model": null,
+            "effort": null,
             "output_bytes": 512,
         })
     );

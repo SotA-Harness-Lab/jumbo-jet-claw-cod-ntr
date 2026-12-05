@@ -94,10 +94,7 @@ const WS_V2_BETA_HEADER_VALUE: &str = "responses_websockets=2026-02-06";
 const X_CLIENT_REQUEST_ID_HEADER: &str = "x-client-request-id";
 const WS_REQUEST_HEADER_RESPONSES_LITE_CLIENT_METADATA_KEY: &str =
     "ws_request_header_x_openai_internal_codex_responses_lite";
-const TEST_INSTALLATION_ID: &str = "11111111-1111-4111-8111-111111111111";
 const TEST_WINDOW_ID: &str = "test-thread:0";
-const X_CODEX_WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY: &str =
-    "x-codex-ws-stream-request-start-ms";
 
 fn assert_request_trace_matches(body: &serde_json::Value, expected_trace: &W3cTraceContext) {
     let client_metadata = body["client_metadata"]
@@ -144,7 +141,6 @@ fn responses_metadata(
     request_kind: TestCodexResponsesRequestKind,
 ) -> CodexResponsesMetadata {
     test_responses_metadata(
-        TEST_INSTALLATION_ID,
         &harness.session_id.to_string(),
         &harness.thread_id.to_string(),
         turn_id,
@@ -272,17 +268,16 @@ async fn responses_websocket_streams_request() {
         handshake.header(USER_AGENT_HEADER),
         Some(codex_login::default_client::get_codex_user_agent())
     );
-    assert_eq!(
-        body["client_metadata"]["x-codex-installation-id"].as_str(),
-        Some(TEST_INSTALLATION_ID)
-    );
-    let stream_request_start_ms = body["client_metadata"]
-        [X_CODEX_WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY]
-        .as_str()
-        .expect("missing websocket stream request start timestamp")
-        .parse::<i64>()
-        .expect("websocket stream request start timestamp should be an integer");
-    assert!(stream_request_start_ms > 0);
+    // The request carries neither the installation id nor transport timing.
+    for key in [
+        "x-codex-installation-id",
+        "x-codex-ws-stream-request-start-ms",
+    ] {
+        assert!(
+            body["client_metadata"].get(key).is_none(),
+            "websocket request should not carry `{key}`"
+        );
+    }
 
     server.shutdown().await;
 }
@@ -2844,7 +2839,6 @@ fn websocket_provider_with_connect_timeout(
         project_id: None,
         location: None,
         credential_file: None,
-        include_internal_metadata: false,
     }
 }
 

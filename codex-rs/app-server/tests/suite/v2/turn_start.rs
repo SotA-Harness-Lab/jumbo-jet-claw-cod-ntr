@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set; the turn trigger stays local
 
 use anyhow::Context;
 use anyhow::Result;
@@ -798,7 +798,7 @@ async fn turn_start_steers_active_turn_and_returns_active_turn_id() -> Result<()
                 .as_str()
                 .context("expected x-codex-turn-metadata")?,
         )?;
-        assert_eq!(turn_metadata["turn_trigger"].as_str(), Some("goal"));
+        assert!(turn_metadata.get("turn_trigger").is_none());
         assert_eq!(turn_metadata["parent_turn_id"], "initiating-turn");
         assert_eq!(turn_metadata["root_turn_id"], "causal-root");
     }

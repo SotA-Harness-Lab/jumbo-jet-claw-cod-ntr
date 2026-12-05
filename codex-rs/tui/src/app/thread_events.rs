@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: feedback is saved as a local ZIP only
+// Modified by Tianyu (Sky) Lu in 2026: /feedback writes an issue report
 
 //! Thread event buffering and replay state for the TUI app.
 //!
@@ -86,8 +86,8 @@ fn hide_private_items_after_voice_handoff(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FeedbackThreadEvent {
-    /// The saved ZIP's path, or the error that prevented the save.
-    pub(super) result: Result<String, String>,
+    /// The issue report written for this thread, or the error that prevented it.
+    pub(super) result: Result<super::issue_report::WrittenIssueReport, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

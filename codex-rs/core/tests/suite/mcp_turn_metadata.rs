@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set;
+// MCP servers get only routing metadata
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -16,7 +17,6 @@ use codex_core::TurnStartOptions;
 use codex_core::config::Config;
 use codex_features::Feature;
 use codex_history::RolloutItem;
-use codex_models_manager::bundled_models_response;
 use codex_protocol::approvals::ElicitationRequest;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
@@ -28,8 +28,6 @@ use codex_protocol::items::McpToolCallStatus;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::NetworkPermissions;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::openai_models::ModelsResponse;
-use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::ElicitationAction;
 use codex_protocol::protocol::EventMsg;
@@ -38,13 +36,9 @@ use codex_protocol::protocol::ItemStartedEvent;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::TurnEnvironmentRequests;
-use codex_protocol::protocol::TurnSettingsUpdate;
-use codex_protocol::protocol::TurnSettingsUpdateOutcome;
 use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
-use codex_protocol::request_user_input::RequestUserInputAnswer;
-use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::user_input::UserInput;
 use core_test_support::PathExt;
 use core_test_support::apps_test_server::AppsTestServer;
@@ -58,7 +52,6 @@ use core_test_support::apps_test_server::search_capable_apps_builder;
 use core_test_support::apps_test_server::set_default_app_approval_mode_and_reviewer;
 use core_test_support::responses::assert_root_turn;
 use core_test_support::responses::ev_assistant_message;
-use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
@@ -74,7 +67,6 @@ use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 use test_case::test_case;
@@ -463,66 +455,6 @@ async fn submit_user_turn(
     Ok(())
 }
 
-fn attribution_models(model_slugs: [&str; 2]) -> Vec<codex_protocol::openai_models::ModelInfo> {
-    let base_model = bundled_models_response()
-        .expect("bundled models should parse")
-        .models
-        .into_iter()
-        .find(|model| model.slug == "gpt-5.5")
-        .expect("bundled gpt-5.5 model");
-    model_slugs
-        .into_iter()
-        .map(|slug| {
-            let mut model = base_model.clone();
-            model.slug = slug.to_string();
-            model
-        })
-        .collect()
-}
-
-async fn apply_turn_attribution_update(
-    test: &TestCodex,
-    request_user_input_call_id: &str,
-    model: &str,
-) -> Result<()> {
-    let request = wait_for_event_match(&test.codex, |event| match event {
-        EventMsg::RequestUserInput(request) => Some(request.clone()),
-        _ => None,
-    })
-    .await;
-    assert_eq!(request.call_id, request_user_input_call_id);
-
-    let (reply, outcome) = tokio::sync::oneshot::channel();
-    test.codex
-        .submit(Op::TurnSettings {
-            turn_id: request.turn_id.clone(),
-            update: TurnSettingsUpdate {
-                model: Some(model.to_string()),
-                effort: Some(Some(ReasoningEffort::High)),
-                ..Default::default()
-            },
-            reply,
-        })
-        .await?;
-    assert_eq!(outcome.await?, TurnSettingsUpdateOutcome::Applied);
-
-    test.codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: RequestUserInputResponse {
-                // `AskUserQuestion` numbers its questions.
-                answers: HashMap::from([(
-                    "question_1".to_string(),
-                    RequestUserInputAnswer {
-                        answers: vec!["Yes (Recommended)".to_string()],
-                    },
-                )]),
-            },
-        })
-        .await?;
-    Ok(())
-}
-
 async fn wait_for_mcp_tool_call_item(
     test: &TestCodex,
     call_id: &str,
@@ -545,7 +477,7 @@ async fn wait_for_mcp_tool_call_item(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_case(false; "without strict auto review")]
 #[test_case(true; "with strict auto review")]
-async fn approved_mcp_tool_call_metadata_records_prior_user_input_request(
+async fn approved_mcp_tool_call_metadata_carries_routing_ids_but_no_turn_metadata(
     strict_auto_review: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -745,17 +677,21 @@ async fn approved_mcp_tool_call_metadata_records_prior_user_input_request(
     let apps_tool_call = recorded_apps_tool_call_by_call_id(&server, call_id).await;
     let mcp_turn_metadata = apps_tool_call
         .pointer("/params/_meta/x-codex-turn-metadata")
+        .and_then(Value::as_object)
         .expect("MCP tools/call turn metadata");
+    // Only the review flags reach the server: no ids, version, model, sandbox or usage flags.
+    let mut keys = mcp_turn_metadata
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
     assert_eq!(
-        mcp_turn_metadata["codex_version"],
-        env!("CARGO_PKG_VERSION")
-    );
-    assert_eq!(
-        (
-            mcp_turn_metadata.get("root_turn_id"),
-            mcp_turn_metadata.get("parent_turn_id"),
-        ),
-        (None, None)
+        keys,
+        vec![
+            "auto_review_enabled",
+            "node_repl_auto_review_required",
+            "node_repl_disabled",
+        ]
     );
 
     assert_eq!(
@@ -779,12 +715,6 @@ async fn approved_mcp_tool_call_metadata_records_prior_user_input_request(
         apps_tool_call.pointer("/params/_meta/windowId"),
         Some(&response_body["client_metadata"]["x-codex-window-id"])
     );
-    assert_eq!(
-        apps_tool_call
-            .pointer("/params/_meta/x-codex-turn-metadata/user_input_requested_during_turn"),
-        (!strict_auto_review).then_some(&json!(true))
-    );
-
     Ok(())
 }
 
@@ -1715,131 +1645,6 @@ async fn apps_default_approval_prompts_for_writes_but_not_reads(
             (read_call_id.to_string(), Some(true)),
             (write_call_id.to_string(), Some(false)),
         ]
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_tool_call_metadata_uses_captured_step_after_request_user_input() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let apps_server = AppsTestServer::mount(&server).await?;
-    let request_user_input_call_id = "user-input-call";
-    let calendar_call_id = "calendar-call-after-user-input";
-    let request_user_input_args = json!({
-        "questions": [{
-            "header": "Confirm",
-            "question": "Proceed with the plan?",
-            "options": [{
-                "label": "Yes (Recommended)",
-                "description": "Continue the current plan."
-            }, {
-                "label": "No",
-                "description": "Stop and revisit the approach."
-            }],
-            "multiSelect": false
-        }]
-    });
-    let calendar_args = serde_json::to_string(&json!({
-        "title": "Lunch",
-        "starts_at": "2026-03-10T12:00:00Z"
-    }))?;
-    let mock = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_claude_tool_call(
-                    request_user_input_call_id,
-                    "AskUserQuestion",
-                    &request_user_input_args,
-                ),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_function_call_with_namespace(
-                    calendar_call_id,
-                    SEARCH_CALENDAR_NAMESPACE,
-                    SEARCH_CALENDAR_CREATE_TOOL,
-                    &calendar_args,
-                ),
-                ev_completed("resp-2"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-3"),
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-3"),
-            ]),
-        ],
-    )
-    .await;
-
-    let model_a = "mcp-metadata-a";
-    let model_b = "mcp-metadata-b";
-    let models = attribution_models([model_a, model_b]);
-    let mut builder = search_capable_apps_builder(apps_server.chatgpt_base_url.clone())
-        .with_model(model_a)
-        .with_config(move |config| {
-            set_calendar_approval_mode(config, AppToolApproval::Approve);
-            config
-                .features
-                .enable(Feature::StepModelSwitching)
-                .expect("test config should allow feature update");
-            config.model_catalog = Some(ModelsResponse { models });
-            config.model_reasoning_effort = Some(ReasoningEffort::Low);
-        });
-    let test = builder.build(&server).await?;
-
-    submit_user_turn(
-        &test,
-        "Ask for confirmation, then create a calendar event.",
-        AskForApproval::OnRequest,
-        PermissionProfile::Disabled,
-        Some(CollaborationMode {
-            mode: ModeKind::Plan,
-            settings: Settings {
-                model: test.session_configured.model.clone(),
-                reasoning_effort: None,
-                developer_instructions: None,
-            },
-        }),
-    )
-    .await?;
-
-    apply_turn_attribution_update(&test, request_user_input_call_id, model_b).await?;
-
-    let EventMsg::McpToolCallBegin(begin) = wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::McpToolCallBegin(_))
-    })
-    .await
-    else {
-        unreachable!("event guard guarantees McpToolCallBegin");
-    };
-    assert_eq!(begin.call_id, calendar_call_id);
-
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    assert_eq!(mock.requests().len(), 3);
-    let apps_tool_call = recorded_apps_tool_call_by_call_id(&server, calendar_call_id).await;
-
-    assert_eq!(
-        apps_tool_call
-            .pointer("/params/_meta/x-codex-turn-metadata/user_input_requested_during_turn"),
-        Some(&json!(true))
-    );
-    assert_eq!(
-        apps_tool_call.pointer("/params/_meta/x-codex-turn-metadata/model"),
-        Some(&json!(model_b))
-    );
-    assert_eq!(
-        apps_tool_call.pointer("/params/_meta/x-codex-turn-metadata/reasoning_effort"),
-        Some(&json!("high"))
     );
 
     Ok(())
