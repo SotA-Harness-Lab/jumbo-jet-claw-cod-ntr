@@ -163,7 +163,7 @@ impl PluginStore {
             .join(hex_prefix(&digest.finalize(), /*count*/ 32))
     }
 
-    pub(crate) fn mcp_data_root(
+    pub(crate) fn plugin_data_root_for_format(
         &self,
         plugin_id: &PluginId,
         manifest_format: PluginManifestFormat,

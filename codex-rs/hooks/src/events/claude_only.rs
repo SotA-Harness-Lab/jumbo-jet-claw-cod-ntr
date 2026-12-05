@@ -330,7 +330,7 @@ impl ClaudeHooksEngine {
             .filter_map(|(handler, result)| {
                 post_tool_use_failure_context(&result).map(|text| AdditionalContext {
                     context: crate::HookContext {
-                        text,
+                        payload: crate::HookContextPayload::Text(text),
                         metadata: result.context_metadata.clone(),
                     },
                     limit: handler.additional_context_limit,

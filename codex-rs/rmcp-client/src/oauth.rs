@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
 
-//! This file handles all logic related to managing MCP OAuth credentials.
-//! All credentials are stored using the keyring crate which uses os-specific keyring services.
+//! Manages local MCP OAuth credentials. Disabled storage skips both the keyring and files.
+//! The keyring backend uses OS-specific services.
 //! https://crates.io/crates/keyring
 //! macOS: macOS keychain.
 //! Windows: Windows Credential Manager
@@ -19,7 +19,7 @@
 //! keystore that always encrypts secrets when they are transferred across the bus. If DBus isn't installed the keystore will fall back to the json
 //! file because we don't use the "vendored" feature.
 //!
-//! If the keyring is not available or fails, we fall back to CODEX_HOME/.credentials.json which is consistent with other coding CLI agents.
+//! Auto mode can fall back to CODEX_HOME/.credentials.json.
 
 mod credential_store;
 mod ema_identity;
@@ -91,7 +91,7 @@ use codex_utils_home_dir::find_codex_home;
 pub(crate) use self::credential_store::OAuthCredentialStore;
 pub use self::ema_identity::EmaCredentialLease;
 pub use self::ema_identity::EmaCredentialSnapshot;
-pub(crate) use self::ema_identity::stored_oidc_identity;
+pub(crate) use self::ema_identity::stored_ema_subject;
 pub(crate) use self::enterprise_generation::EnterpriseOAuthGeneration;
 pub(crate) use self::enterprise_generation::EnterpriseOAuthGenerationFile;
 pub(crate) use self::enterprise_generation::EnterpriseOAuthGenerationKind;
@@ -110,6 +110,37 @@ pub(crate) use self::transport::OAuthStreamableHttpClient;
 const KEYRING_SERVICE: &str = "Codex MCP Credentials";
 const MCP_OAUTH_SECRET_PREFIX: &str = "MCP_OAUTH";
 const REFRESH_SKEW_MILLIS: u64 = 30_000;
+
+/// Reject local MCP login before discovery, callback setup, or credential access.
+pub fn ensure_oauth_storage_enabled(mode: OAuthCredentialsStoreMode) -> Result<()> {
+    EnabledStoreMode::require(mode)?;
+    Ok(())
+}
+
+/// Checked before resolving a backend or taking a credential lock.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum EnabledStoreMode {
+    Auto,
+    File,
+    Keyring,
+}
+
+impl EnabledStoreMode {
+    fn from_config(mode: OAuthCredentialsStoreMode) -> Option<Self> {
+        match mode {
+            OAuthCredentialsStoreMode::Disabled => None,
+            OAuthCredentialsStoreMode::Auto => Some(Self::Auto),
+            OAuthCredentialsStoreMode::File => Some(Self::File),
+            OAuthCredentialsStoreMode::Keyring => Some(Self::Keyring),
+        }
+    }
+
+    pub(crate) fn require(mode: OAuthCredentialsStoreMode) -> Result<Self> {
+        Self::from_config(mode).context(
+            "local MCP OAuth credential storage is disabled by `mcp_oauth_credentials_store`",
+        )
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StoredOAuthTokens {
@@ -231,6 +262,9 @@ impl StoredOAuthCredentialSnapshot {
         store_mode: OAuthCredentialsStoreMode,
         keyring_backend_kind: AuthKeyringBackendKind,
     ) -> Result<Option<StoredOAuthTokens>> {
+        if store_mode == OAuthCredentialsStoreMode::Disabled {
+            return Ok(None);
+        }
         if self.store == ResolvedOAuthCredentialStore::file()
             && store_mode == OAuthCredentialsStoreMode::Auto
         {
@@ -491,6 +525,7 @@ pub async fn save_oauth_tokens(
     store_mode: OAuthCredentialsStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<()> {
+    let store_mode = EnabledStoreMode::require(store_mode)?;
     let lock = RefreshCredentialLock::acquire_for_server(server_name, &tokens.url).await?;
     save_oauth_tokens_with_lock_held(&lock, server_name, tokens, store_mode, keyring_backend_kind)
 }
@@ -500,25 +535,25 @@ pub(crate) fn save_oauth_tokens_with_lock_held(
     lock: &RefreshCredentialLock,
     server_name: &str,
     tokens: &StoredOAuthTokens,
-    store_mode: OAuthCredentialsStoreMode,
+    store_mode: EnabledStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<()> {
     invalidate_enterprise_credential_version(server_name, &tokens.url, lock)?;
     let keyring_store = DefaultKeyringStore;
     let mut observation = telemetry::policy(store_mode, keyring_backend_kind, Operation::Save);
     match store_mode {
-        OAuthCredentialsStoreMode::Auto => save_oauth_tokens_with_keyring_with_fallback_to_file(
+        EnabledStoreMode::Auto => save_oauth_tokens_with_keyring_with_fallback_to_file(
             &keyring_store,
             keyring_backend_kind,
             server_name,
             tokens,
         ),
-        OAuthCredentialsStoreMode::File => {
+        EnabledStoreMode::File => {
             let result = save_oauth_tokens_to_file(tokens);
             observation.record_save_attempt(Store::File, &result);
             result
         }
-        OAuthCredentialsStoreMode::Keyring => {
+        EnabledStoreMode::Keyring => {
             let result = save_oauth_tokens_with_keyring_and_cleanup_file(
                 &keyring_store,
                 store_mode,
@@ -607,7 +642,7 @@ fn save_oauth_tokens_to_secrets_keyring_with_lock_held<K: KeyringStore + Clone +
 /// Saves to the selected keyring backend, then best-effort removes the fallback File entry.
 fn save_oauth_tokens_with_keyring_and_cleanup_file<K: KeyringStore + Clone + 'static>(
     keyring_store: &K,
-    store_mode: OAuthCredentialsStoreMode,
+    store_mode: EnabledStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
     server_name: &str,
     tokens: &StoredOAuthTokens,
@@ -631,13 +666,13 @@ fn save_oauth_tokens_with_keyring_with_fallback_to_file<K: KeyringStore + Clone 
     tokens: &StoredOAuthTokens,
 ) -> Result<()> {
     let mut observation = telemetry::policy(
-        OAuthCredentialsStoreMode::Auto,
+        EnabledStoreMode::Auto,
         keyring_backend_kind,
         Operation::Save,
     );
     let result = save_oauth_tokens_with_keyring_and_cleanup_file(
         keyring_store,
-        OAuthCredentialsStoreMode::Auto,
+        EnabledStoreMode::Auto,
         keyring_backend_kind,
         server_name,
         tokens,
@@ -668,6 +703,9 @@ pub async fn delete_oauth_tokens(
     store_mode: OAuthCredentialsStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<bool> {
+    let Some(store_mode) = EnabledStoreMode::from_config(store_mode) else {
+        return Ok(false);
+    };
     let lock = RefreshCredentialLock::acquire_for_server(server_name, url).await?;
     delete_oauth_tokens_with_lock_held(&lock, server_name, url, store_mode, keyring_backend_kind)
 }
@@ -677,7 +715,7 @@ pub(crate) fn delete_oauth_tokens_with_lock_held(
     lock: &RefreshCredentialLock,
     server_name: &str,
     url: &str,
-    store_mode: OAuthCredentialsStoreMode,
+    store_mode: EnabledStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<bool> {
     invalidate_enterprise_credential_version(server_name, url, lock)?;
@@ -693,7 +731,7 @@ pub(crate) fn delete_oauth_tokens_with_lock_held(
 
 fn delete_oauth_tokens_from_keyring_and_file<K: KeyringStore + Clone + 'static>(
     keyring_store: &K,
-    store_mode: OAuthCredentialsStoreMode,
+    store_mode: EnabledStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
     server_name: &str,
     url: &str,
@@ -707,10 +745,10 @@ fn delete_oauth_tokens_from_keyring_and_file<K: KeyringStore + Clone + 'static>(
             Err(error) => {
                 warn!("failed to delete OAuth tokens from keyring");
                 match store_mode {
-                    OAuthCredentialsStoreMode::Auto | OAuthCredentialsStoreMode::Keyring => {
+                    EnabledStoreMode::Auto | EnabledStoreMode::Keyring => {
                         return Err(error).context("failed to delete OAuth tokens from keyring");
                     }
-                    OAuthCredentialsStoreMode::File => false,
+                    EnabledStoreMode::File => false,
                 }
             }
         };
@@ -1762,7 +1800,7 @@ mod tests {
 
         let removed = super::delete_oauth_tokens_from_keyring_and_file(
             &store,
-            OAuthCredentialsStoreMode::Auto,
+            EnabledStoreMode::Auto,
             AuthKeyringBackendKind::Secrets,
             &tokens.server_name,
             &tokens.url,
@@ -1806,7 +1844,7 @@ mod tests {
 
         let removed = super::delete_oauth_tokens_from_keyring_and_file(
             &store,
-            OAuthCredentialsStoreMode::Auto,
+            EnabledStoreMode::Auto,
             AuthKeyringBackendKind::Direct,
             &tokens.server_name,
             &tokens.url,
@@ -1853,7 +1891,7 @@ mod tests {
 
         let removed = super::delete_oauth_tokens_from_keyring_and_file(
             &store,
-            OAuthCredentialsStoreMode::Auto,
+            EnabledStoreMode::Auto,
             AuthKeyringBackendKind::Direct,
             &tokens.server_name,
             &tokens.url,
@@ -1875,7 +1913,7 @@ mod tests {
 
         let result = super::delete_oauth_tokens_from_keyring_and_file(
             &store,
-            OAuthCredentialsStoreMode::Auto,
+            EnabledStoreMode::Auto,
             AuthKeyringBackendKind::Direct,
             &tokens.server_name,
             &tokens.url,

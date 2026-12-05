@@ -56,6 +56,8 @@ use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
 use crate::session::tests::mcp_config_for_test;
 use crate::session::turn_context::TurnContext;
+use crate::tools::handlers::ENVIRONMENT_ID_DESCRIPTION;
+use crate::tools::handlers::LEGACY_ENVIRONMENT_ID_DESCRIPTION;
 use crate::tools::handlers::McpHandler;
 use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::handlers::WaitForEnvironmentHandler;
@@ -74,7 +76,7 @@ const MULTI_AGENT_V2_NAMESPACE: &str = "collaboration";
 struct ToolPlanInputs {
     tool_runtimes: Vec<RegisteredTool>,
     tool_suggest_candidates: Option<ToolSuggestCandidates>,
-    extension_tool_executors: Vec<Arc<dyn for<'call> ToolExecutor<ExtensionToolCall<'call>>>>,
+    extension_tool_executors: Vec<Arc<dyn ToolExecutor>>,
     wait_for_environment_tool_config: Option<Arc<WaitForEnvironmentToolConfig>>,
     dynamic_tools: Vec<DynamicToolSpec>,
 }
@@ -322,7 +324,7 @@ struct TestNamespaceExtensionTool {
     tool_name: &'static str,
 }
 
-impl<'call> ToolExecutor<ExtensionToolCall<'call>> for TestNamespaceExtensionTool {
+impl ToolExecutor for TestNamespaceExtensionTool {
     fn tool_name(&self) -> ToolName {
         ToolName::namespaced(self.namespace, self.tool_name)
     }
@@ -342,10 +344,7 @@ impl<'call> ToolExecutor<ExtensionToolCall<'call>> for TestNamespaceExtensionToo
         })
     }
 
-    fn handle<'a>(&'a self, _call: ExtensionToolCall<'call>) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, _call: ExtensionToolCall<'a>) -> codex_tools::ToolExecutorFuture<'a> {
         Box::pin(async {
             Ok(Box::new(codex_tools::JsonToolOutput::new(json!({}))) as Box<dyn ToolOutput>)
         })
@@ -354,7 +353,7 @@ impl<'call> ToolExecutor<ExtensionToolCall<'call>> for TestNamespaceExtensionToo
 
 struct DeferredExtensionTool;
 
-impl<'call> ToolExecutor<ExtensionToolCall<'call>> for DeferredExtensionTool {
+impl ToolExecutor for DeferredExtensionTool {
     fn tool_name(&self) -> ToolName {
         ToolName::plain("extension_echo")
     }
@@ -381,19 +380,16 @@ impl<'call> ToolExecutor<ExtensionToolCall<'call>> for DeferredExtensionTool {
         ToolExposure::Deferred
     }
 
-    fn handle<'a>(&'a self, _call: ExtensionToolCall<'call>) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, _call: ExtensionToolCall<'a>) -> codex_tools::ToolExecutorFuture<'a> {
         Box::pin(async { panic!("spec planning should not execute extension tools") })
     }
 }
 
-fn duplicate_primary_environment(turn: &mut TurnContext) {
+fn duplicate_default_environment(turn: &mut TurnContext) {
     let mut second_environment = turn
         .initial_environments
-        .primary()
-        .expect("primary environment")
+        .resolve_env(/*target*/ None)
+        .expect("default environment")
         .clone();
     second_environment.selection.environment_id = "secondary".to_string();
     turn.initial_environments
@@ -438,6 +434,7 @@ fn mcp_runtime(
         runtime: handler,
         exposure,
         native_review: Default::default(),
+        is_trusted: false,
         model_spec: None,
     }
 }
@@ -540,10 +537,7 @@ async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
                 mcp_runtime("kept", "kept", "lookup", ToolExposure::Deferred),
                 mcp_runtime("excluded", "excluded", "lookup", ToolExposure::Deferred),
             ],
-            [Arc::new(DeferredExtensionTool)
-                as Arc<
-                    dyn for<'call> ToolExecutor<ExtensionToolCall<'call>>,
-                >],
+            [Arc::new(DeferredExtensionTool) as Arc<dyn ToolExecutor>],
             &[dynamic_tool(
                 /*namespace*/ None,
                 "dynamic_echo",
@@ -737,15 +731,15 @@ async fn reviewer_tool_policy_require_managed_secondary_environments() {
             .initial_environments
             .environments
             .first_mut()
-            .expect("primary environment")
+            .expect("default environment")
         else {
-            panic!("primary environment should be ready");
+            panic!("default environment should be ready");
         };
         primary.config_mut().permission_profile =
             codex_protocol::models::PermissionProfileSnapshot::legacy(
                 codex_protocol::models::PermissionProfile::workspace_write(),
             );
-        duplicate_primary_environment(&mut turn);
+        duplicate_default_environment(&mut turn);
         let secondary_workspace_root =
             codex_utils_path_uri::PathUri::from_abs_path(&turn.config.cwd.join("secondary"));
         let TurnEnvironmentState::Ready(secondary) = turn
@@ -1007,13 +1001,13 @@ async fn exec_command_guidance_follows_executor_platform_and_fallbacks() {
                 .initial_environments
                 .environments
                 .first_mut()
-                .expect("primary environment")
+                .expect("default environment")
             else {
-                panic!("primary environment should be ready");
+                panic!("default environment should be ready");
             };
             environment.executor_platform_os = platform_os.map(str::to_string);
             if multiple_environments {
-                duplicate_primary_environment(turn);
+                duplicate_default_environment(turn);
             }
         })
         .await;
@@ -1047,9 +1041,9 @@ async fn disabling_shell_tools_disables_command_tools_for_all_environments() {
             .initial_environments
             .environments
             .first_mut()
-            .expect("primary environment")
+            .expect("default environment")
         else {
-            panic!("primary environment should be ready");
+            panic!("default environment should be ready");
         };
         environment.selection.environment_id = "remote".to_string();
         environment.attachment = attachment;
@@ -1064,7 +1058,7 @@ async fn disabling_shell_tools_disables_command_tools_for_all_environments() {
         update_turn_settings_for_test(turn, |settings| {
             Arc::make_mut(&mut settings.model_info).shell_type = ConfigShellToolType::UnifiedExec;
         });
-        duplicate_primary_environment(turn);
+        duplicate_default_environment(turn);
     })
     .await;
     multiple_local_environments.assert_visible_lacks(&["exec_command", "write_stdin"]);
@@ -1074,7 +1068,7 @@ async fn disabling_shell_tools_disables_command_tools_for_all_environments() {
 #[tokio::test]
 async fn dynamic_tools_cannot_reclaim_the_reserved_exec_command_name() {
     let plan = probe_with(
-        duplicate_primary_environment,
+        duplicate_default_environment,
         ToolPlanInputs {
             dynamic_tools: vec![
                 dynamic_tool(
@@ -1099,36 +1093,64 @@ async fn dynamic_tools_cannot_reclaim_the_reserved_exec_command_name() {
     );
 }
 
+#[test_case::test_case(false; "legacy context")]
+#[test_case::test_case(true; "per-environment context")]
 #[tokio::test]
-async fn multiple_environments_expose_environment_selectors() {
-    let multiple_environments = probe(|turn| {
-        duplicate_primary_environment(turn);
-        set_feature(turn, Feature::ShellTool, /*enabled*/ true);
-        set_feature(turn, Feature::RequestPermissionsTool, /*enabled*/ true);
-        update_turn_settings_for_test(turn, |settings| {
-            Arc::make_mut(&mut settings.model_info).apply_patch_tool_type =
-                Some(ApplyPatchToolType::Freeform);
-        });
-    })
-    .await;
-    multiple_environments.assert_visible_contains(&[
-        "exec_command",
-        "apply_patch",
-        "view_image",
-        "request_permissions",
-    ]);
-    assert!(multiple_environments.has_terminal_controls);
-    assert!(has_parameter(
-        multiple_environments.visible_spec("exec_command"),
-        "environment_id"
-    ));
-    assert!(apply_patch_accepts_environment_id(
-        multiple_environments.visible_spec("apply_patch")
-    ));
-    assert!(has_parameter(
-        multiple_environments.visible_spec("view_image"),
-        "environment_id"
-    ));
+async fn multiple_environments_expose_environment_selectors(per_environment: bool) {
+    for environment_count in 0..=2 {
+        let plan = probe(|turn| {
+            set_feature(turn, Feature::PerEnvironmentContext, per_environment);
+            if environment_count == 2 {
+                duplicate_default_environment(turn);
+            } else {
+                turn.initial_environments
+                    .environments
+                    .truncate(environment_count);
+            }
+            set_feature(turn, Feature::ShellTool, /*enabled*/ true);
+            set_feature(turn, Feature::RequestPermissionsTool, /*enabled*/ true);
+            update_turn_settings_for_test(turn, |settings| {
+                Arc::make_mut(&mut settings.model_info).apply_patch_tool_type =
+                    Some(ApplyPatchToolType::Freeform);
+            });
+        })
+        .await;
+        assert!(plan.has_terminal_controls);
+        for name in ["exec_command", "view_image", "request_permissions"] {
+            let ToolSpec::Function(tool) = plan.visible_spec(name) else {
+                panic!("expected {name} function");
+            };
+            let field = tool
+                .parameters
+                .properties
+                .as_ref()
+                .unwrap()
+                .get("environment_id");
+            let expected_description = if per_environment {
+                Some(ENVIRONMENT_ID_DESCRIPTION)
+            } else if name == "request_permissions" || environment_count > 1 {
+                Some(LEGACY_ENVIRONMENT_ID_DESCRIPTION)
+            } else {
+                None
+            };
+            assert_eq!(
+                field.and_then(|schema| schema.description.as_deref()),
+                expected_description
+            );
+            assert!(
+                !tool
+                    .parameters
+                    .required
+                    .as_ref()
+                    .unwrap()
+                    .contains(&"environment_id".to_string())
+            );
+        }
+        assert_eq!(
+            apply_patch_accepts_environment_id(plan.visible_spec("apply_patch")),
+            environment_count > 1
+        );
+    }
 }
 
 #[tokio::test]
@@ -1157,12 +1179,7 @@ async fn environment_tools_follow_the_step_context() {
             /*tool_suggest_candidates*/ None,
             /*wait_for_environment_tool_config*/ None,
         ),
-        super::hosted_model_tool_specs(
-            turn.as_ref(),
-            turn.model_info(),
-            turn.config.web_search_mode.value(),
-            &[],
-        ),
+        super::hosted_model_tool_specs(turn.as_ref(), turn.model_info(), &[]),
         &Default::default(),
     ));
 
@@ -1757,6 +1774,7 @@ async fn strict_namespace_ownership_requires_tool_namespace_inventory_opt_in() {
                 runtime: Arc::new(McpHandler::new(tool).expect("MCP tool spec should build")),
                 exposure,
                 native_review: Default::default(),
+                is_trusted: false,
                 model_spec: None,
             }
         })
@@ -2054,6 +2072,7 @@ async fn strict_tool_collisions_allow_multiple_tools_in_one_namespace() {
                     ),
                     exposure: ToolExposure::Direct,
                     native_review: Default::default(),
+                    is_trusted: false,
                     model_spec: None,
                 },
                 mcp_runtime("shared", "shared", "lookup", ToolExposure::Direct),
@@ -2097,6 +2116,7 @@ async fn relaxed_tool_collisions_preserve_first_nonempty_namespace_description()
                 runtime: Arc::new(McpHandler::new(tool).expect("MCP tool spec should build")),
                 exposure: ToolExposure::Direct,
                 native_review: Default::default(),
+                is_trusted: false,
                 model_spec: None,
             }
         };
@@ -2293,7 +2313,6 @@ async fn tool_search_cache_rebuilds_when_deferred_sources_change() {
         super::hosted_model_tool_specs(
             first_step_context.turn.as_ref(),
             first_step_context.turn.model_info(),
-            first_step_context.turn.config.web_search_mode.value(),
             &[],
         ),
         &cache,
@@ -2328,7 +2347,6 @@ async fn tool_search_cache_rebuilds_when_deferred_sources_change() {
         super::hosted_model_tool_specs(
             second_step_context.turn.as_ref(),
             second_step_context.turn.model_info(),
-            second_step_context.turn.config.web_search_mode.value(),
             &[],
         ),
         &cache,
@@ -2394,7 +2412,6 @@ async fn tool_search_cache_rebuilds_when_deferred_world_state_changes() {
             super::hosted_model_tool_specs(
                 step_context.turn.as_ref(),
                 step_context.turn.model_info(),
-                step_context.turn.config.web_search_mode.value(),
                 &[],
             ),
             &cache,
@@ -2604,6 +2621,33 @@ async fn code_mode_only_exposes_code_executor_and_hides_nested_tools() {
 }
 
 #[tokio::test]
+async fn code_mode_all_tools_schema_uses_model_override_before_runtime_feature() {
+    for (model_override, runtime_feature, structured) in [
+        (None, false, false),
+        (None, true, true),
+        (Some(true), false, true),
+        (Some(false), true, false),
+    ] {
+        let plan = probe(|turn| {
+            set_features(turn, &[Feature::CodeMode]);
+            set_feature(turn, Feature::CodeModeAllToolsSchema, runtime_feature);
+            update_turn_settings_for_test(turn, |settings| {
+                Arc::make_mut(&mut settings.model_info).code_mode_all_tools_schema = model_override;
+            });
+        })
+        .await;
+        let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
+            panic!("expected code mode exec tool");
+        };
+        assert_eq!(
+            exec.description
+                .contains("{ name, description, signature }"),
+            structured
+        );
+    }
+}
+
+#[tokio::test]
 async fn code_mode_config_updates_exec_description() {
     for (configured_yield_time_ms, expected_yield_time_ms) in
         [(None, 30_000), (Some(10_000), 10_000)]
@@ -2809,6 +2853,7 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
         );
     }
     assert!(!properties.contains_key("agent_type"));
+    assert!(!properties.contains_key("service_tier"));
 
     let v2 = probe(|turn| {
         set_feature(turn, Feature::MultiAgentV2, /*enabled*/ true);
@@ -2867,9 +2912,8 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
     for property in ["model", "reasoning_effort"] {
         assert!(spawn_agent_properties.contains_key(property));
     }
-    for property in ["agent_type", "service_tier"] {
-        assert!(!spawn_agent_properties.contains_key(property));
-    }
+    assert!(!spawn_agent_properties.contains_key("agent_type"));
+    assert!(!spawn_agent_properties.contains_key("service_tier"));
     let spawn_agent_description = spawn_agent.description.as_str();
     assert!(!spawn_agent_description.contains("max_concurrent_threads_per_session"));
     assert!(spawn_agent_description.contains(
@@ -3255,6 +3299,248 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
 }
 
 #[tokio::test]
+async fn search_mcp_assignment_skips_native_tools_without_discovery() {
+    for standalone in [false, true] {
+        for choice in [None, Some(false), Some(true)] {
+            let plan = probe_with(
+                |turn| {
+                    set_feature(turn, Feature::StandaloneWebSearch, standalone);
+                    set_web_search_mode(turn, WebSearchMode::Live);
+                    update_config(turn, |config| config.use_search_mcp = choice);
+                },
+                ToolPlanInputs {
+                    extension_tool_executors: vec![Arc::new(TestNamespaceExtensionTool {
+                        namespace: "web",
+                        tool_name: "run",
+                    })],
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert_eq!(
+                (
+                    plan.visible_names.iter().any(|name| name == "web_search"),
+                    plan.registered_names.iter().any(|name| name == "webrun"),
+                ),
+                (
+                    choice != Some(true) && !standalone,
+                    choice != Some(true) && standalone,
+                ),
+                "standalone={standalone}, use_search_mcp={choice:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn search_mcp_respects_explicit_apps_policy() -> anyhow::Result<()> {
+    core_test_support::skip_if_no_network!(Ok(()));
+    let server = core_test_support::responses::start_mock_server().await;
+    let apps =
+        core_test_support::apps_test_server::AppsTestServer::mount_search_mcp(&server, "web_run")
+            .await?;
+    for (policy, expected_exposure) in [
+        (None, None),
+        (Some("enabled = false"), None),
+        (Some("tools.web_run.enabled = false"), None),
+        (Some("open_world_enabled = false"), None),
+        (
+            Some("open_world_enabled = false\ntools.web_run.enabled = true"),
+            Some(ToolExposure::Direct),
+        ),
+        (
+            Some(r#"omit_tools_from = ["direct", "code_mode"]"#),
+            Some(ToolExposure::DeferredModelOnly),
+        ),
+    ] {
+        let step = search_mcp_plan(&apps.chatgpt_base_url, ToolMode::Direct, |config| {
+            if let Some(policy) = policy {
+                let connector = codex_api::SEARCH_MCP_CONNECTOR_ID;
+                let layer = toml::from_str(&format!("[apps.{connector}]\n{policy}"))
+                    .expect("valid Search app policy");
+                config.config_layer_stack = config
+                    .config_layer_stack
+                    .clone()
+                    .with_session_config(layer)
+                    .expect("apply Search app policy");
+            } else {
+                config
+                    .features
+                    .disable(Feature::Apps)
+                    .expect("disable Apps");
+            }
+        })
+        .await?;
+        let tool = registered_search_web_run(&step);
+        assert!(
+            policy.is_none() || tool.is_some(),
+            "discovery for {policy:?}"
+        );
+        assert_eq!(
+            tool.filter(|name| step.tool_router.exposes_tool(name))
+                .and_then(|name| step.tool_router.tool_exposure_for_test(&name)),
+            expected_exposure,
+            "Search MCP exposure for {policy:?}"
+        );
+        assert_search_mcp_plan_has_no_native_search(&step);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn search_mcp_code_mode_defers_only_in_strict_mode() -> anyhow::Result<()> {
+    core_test_support::skip_if_no_network!(Ok(()));
+    let server = core_test_support::responses::start_mock_server().await;
+    let apps =
+        core_test_support::apps_test_server::AppsTestServer::mount_search_mcp(&server, "web_run")
+            .await?;
+    for strict in [false, true] {
+        let step = search_mcp_plan(&apps.chatgpt_base_url, ToolMode::CodeModeOnly, |config| {
+            for feature in [Feature::CodeMode, Feature::CodeModeOnly] {
+                config.features.enable(feature).expect("enable Code Mode");
+            }
+            if strict {
+                config
+                    .features
+                    .enable(Feature::CodeModeOnlyStrictThirdPartyTools)
+                    .expect("enable strict third-party tool exposure");
+            } else {
+                config
+                    .features
+                    .disable(Feature::CodeModeOnlyStrictThirdPartyTools)
+                    .expect("disable strict third-party tool exposure");
+            }
+        })
+        .await?;
+        let tool = registered_search_web_run(&step).expect("official Search registration");
+        let router = &step.tool_router;
+        assert_eq!(router.tool_mode(), ToolMode::CodeModeOnly);
+        assert_eq!(
+            router
+                .tool_exposure_for_test(&tool)
+                .map(ToolExposure::is_deferred),
+            Some(strict),
+            "ordinary Search deferral with strict={strict}"
+        );
+        assert!(
+            router
+                .code_mode_tool_names()
+                .values()
+                .any(|name| name == &tool),
+            "{tool} must be callable through Code Mode with strict={strict}"
+        );
+        assert_search_mcp_plan_has_no_native_search(&step);
+    }
+    Ok(())
+}
+
+async fn search_mcp_plan(
+    apps_base_url: &str,
+    mode: ToolMode,
+    configure: impl FnOnce(&mut crate::config::Config),
+) -> anyhow::Result<Arc<StepContext>> {
+    let home = tempfile::tempdir()?;
+    let (mut session, _, _) =
+        crate::session::tests::make_session_and_context_with_auth_config_home_and_rx(
+            CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+            Vec::new(),
+            home.path(),
+            |config| {
+                config.chatgpt_base_url = apps_base_url.to_owned();
+                config.features.enable(Feature::Apps).expect("enable Apps");
+                config.use_search_mcp = Some(true);
+                config
+                    .web_search_mode
+                    .set(WebSearchMode::Live)
+                    .expect("enable ordinary web search");
+                config
+                    .features
+                    .enable(Feature::StandaloneWebSearch)
+                    .expect("enable the native extension for the fixture");
+                configure(config);
+            },
+        )
+        .await;
+    let mut extensions = codex_extension_api::ExtensionRegistryBuilder::new();
+    extensions.tool_contributor(Arc::new(NativeSearchPlanContributor));
+    Arc::get_mut(&mut session)
+        .expect("new test session")
+        .services
+        .extensions = Arc::new(extensions.build());
+
+    let mut turn = session.new_default_turn().await;
+    let context = Arc::get_mut(&mut turn).expect("new test turn");
+    context.code_mode_available = true;
+    update_turn_settings_for_test(context, |settings| {
+        let model = Arc::make_mut(&mut settings.model_info);
+        model.supports_search_tool = true;
+        model.tool_mode = Some(mode);
+    });
+    if turn.apps_enabled() {
+        session
+            .wait_for_mcp_server(&McpServerKey::unscoped(
+                codex_mcp::CODEX_APPS_MCP_SERVER_NAME,
+            ))
+            .await;
+    }
+    let step = session
+        .capture_step_context_with_required_mcp_servers(
+            turn,
+            &tokio_util::sync::CancellationToken::new(),
+            &[],
+            &Default::default(),
+        )
+        .await?;
+    session.services.mcp_runtime.shutdown().await;
+    Ok(step)
+}
+
+struct NativeSearchPlanContributor;
+
+impl codex_extension_api::ToolContributor for NativeSearchPlanContributor {
+    fn tools(
+        &self,
+        _session_store: &codex_extension_api::ExtensionData,
+        _thread_store: &codex_extension_api::ExtensionData,
+    ) -> Vec<Arc<dyn ToolExecutor>> {
+        vec![Arc::new(TestNamespaceExtensionTool {
+            namespace: "web",
+            tool_name: "run",
+        })]
+    }
+}
+
+fn registered_search_web_run(step: &StepContext) -> Option<ToolName> {
+    let server = McpServerKey::unscoped(codex_mcp::CODEX_APPS_MCP_SERVER_NAME);
+    let registration = step.mcp.prepare_call(&server, "search_service.web_run")?;
+    assert!(registration.is_host_owned_apps());
+    let tool = registration.tool_info();
+    assert_eq!(
+        tool.connector_id.as_deref(),
+        Some(codex_api::SEARCH_MCP_CONNECTOR_ID)
+    );
+    Some(tool.canonical_tool_name())
+}
+
+fn assert_search_mcp_plan_has_no_native_search(step: &StepContext) {
+    let router = &step.tool_router;
+    assert!(step.turn.provider.capabilities().web_search);
+    assert!(
+        router
+            .registered_tool(&ToolName::namespaced("web", "run"))
+            .is_none(),
+        "native standalone search must not register for an assigned MCP route"
+    );
+    assert!(
+        !router
+            .model_visible_specs()
+            .iter()
+            .any(|spec| matches!(spec, ToolSpec::WebSearch { .. })),
+        "native hosted search must not appear for an assigned MCP route"
+    );
+}
+
+#[tokio::test]
 async fn hosted_web_search_fallback_follows_winning_browser_runtime() {
     let plan = probe_with(
         |turn| {
@@ -3456,6 +3742,7 @@ async fn hosted_web_search_and_standalone_image_generation_follow_runtime_gates(
     standalone_web_search.assert_visible_lacks(&["web_search"]);
 
     let bedrock_cached_web_search = probe(|turn| {
+        set_web_search_mode(turn, WebSearchMode::Cached);
         use_bedrock_provider(turn);
         update_turn_settings_for_test(turn, |settings| {
             Arc::make_mut(&mut settings.model_info).web_search_tool_type = WebSearchToolType::Text;

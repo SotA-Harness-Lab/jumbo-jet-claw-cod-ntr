@@ -166,7 +166,7 @@ impl Ripgrep {
             .exec
             .handle(delegated(invocation, payload.clone()))
             .await?;
-        Ok(output.code_mode_result(&payload))
+        Ok(output.code_mode_result(&payload).into_json())
     }
 }
 

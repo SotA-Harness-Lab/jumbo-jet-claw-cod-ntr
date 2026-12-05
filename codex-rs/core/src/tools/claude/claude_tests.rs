@@ -218,7 +218,7 @@ async fn file_tool_hooks_get_an_absolute_file_path() {
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
         )),
-        call_id: "call-read".to_string(),
+        call_id: "call-read".into(),
         tool_name: ToolName::plain("Read"),
         source: crate::tools::context::ToolCallSource::Direct,
         payload: ToolPayload::Function {

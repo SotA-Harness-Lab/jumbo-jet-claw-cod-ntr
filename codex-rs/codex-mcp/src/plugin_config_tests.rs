@@ -580,6 +580,7 @@ fn declared_placement_preserves_local_plugin_normalization() {
             http_headers: None,
             env_http_headers: None,
             http_headers_helper: None,
+            http_headers_helper_env_vars: None,
         },
         environment_id: DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
         enabled: true,
@@ -616,7 +617,7 @@ fn declared_placement_preserves_local_plugin_normalization() {
     else {
         unreachable!("expected HTTP transport");
     };
-    *http_headers_helper = Some("./auth.sh".to_string());
+    *http_headers_helper = Some(codex_config::McpHttpHeadersHelper::new("./auth.sh"));
 
     let outcome = parse_plugin_mcp_config(
         &plugin_root,
@@ -631,7 +632,7 @@ fn declared_placement_preserves_local_plugin_normalization() {
                 "url": "https://example.com/mcp",
                 "oauth": {"clientId": "client-id", "clientSecret": "plugin-client-secret", "callbackUrl": "http://127.0.0.1/callback/registered", "callbackPort": 9876}
             },
-            "helper": {"type":"http","url":"https://example.com/mcp","http_headers_helper":"./auth.sh"}
+            "helper": {"type":"http","url":"https://example.com/mcp","http_headers_helper":"./auth.sh","http_headers_helper_env_vars":["HTTPS_PROXY"]}
         }"#,
     )
     .expect("parse plugin MCP config");
@@ -914,6 +915,7 @@ fn local_environment_placement_preserves_http_env_references() {
                             "ACCOUNT_ID".to_string(),
                         )])),
                         http_headers_helper: None,
+                        http_headers_helper_env_vars: None,
                     },
                     environment_id: DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
                     enabled: true,
@@ -1064,7 +1066,9 @@ fn headers_helper_of(outcome: &PluginMcpConfigParseOutcome, name: &str) -> Optio
         McpServerTransportConfig::StreamableHttp {
             http_headers_helper,
             ..
-        } => http_headers_helper.clone(),
+        } => http_headers_helper
+            .as_ref()
+            .map(|helper| helper.command.clone()),
         McpServerTransportConfig::Stdio { .. } => None,
     }
 }

@@ -82,14 +82,21 @@ impl HookMcpExecutor for HookCalls {
         self.mcp.lock().expect("MCP calls").push(call);
         Box::pin(async {
             Ok(HookMcpOutput {
-                text: json!({
-                    "hookSpecificOutput": {
-                        "hookEventName": "PostToolUseFailure",
-                        "additionalContext": "check the generated report"
-                    }
-                })
-                .to_string(),
-                structured_content: None,
+                result: codex_protocol::mcp::CallToolResult {
+                    content: vec![json!({
+                        "type": "text",
+                        "text": json!({
+                            "hookSpecificOutput": {
+                                "hookEventName": "PostToolUseFailure",
+                                "additionalContext": "check the generated report"
+                            }
+                        })
+                        .to_string(),
+                    })],
+                    structured_content: None,
+                    meta: None,
+                    is_error: None,
+                },
                 source_tool_namespace: None,
             })
         })
@@ -204,7 +211,10 @@ async fn post_tool_use_failure_hooks_get_claude_input_and_give_context() {
         outcome
             .additional_contexts
             .iter()
-            .map(|context| context.text.as_str())
+            .map(|context| match &context.payload {
+                crate::HookContextPayload::Text(text) => text.as_str(),
+                crate::HookContextPayload::EncryptedToolOutput { .. } => "",
+            })
             .collect::<Vec<_>>(),
         vec!["look at the link first"]
     );
@@ -302,7 +312,10 @@ async fn failure_hooks_dispatch_judges_and_mcp_and_apply_http_policy() {
         outcome
             .additional_contexts
             .iter()
-            .map(|context| context.text.as_str())
+            .map(|context| match &context.payload {
+                crate::HookContextPayload::Text(text) => text.as_str(),
+                crate::HookContextPayload::EncryptedToolOutput { .. } => "",
+            })
             .collect::<Vec<_>>(),
         [
             "Prompt hook condition was not met: inspect the failure",
@@ -488,6 +501,7 @@ fn turn_errors_map_to_claude_code_error_kinds() {
 #[test]
 fn post_tool_use_failure_context_comes_from_json_or_exit_code_two() {
     let result = |exit_code: Option<i32>, stdout: &str, stderr: &str| HandlerRunResult {
+        encrypted_context: Vec::new(),
         structured_content: None,
         context_metadata: codex_protocol::models::ContentItemMetadata::harness(),
         started_at: 0,
@@ -583,6 +597,7 @@ async fn post_compact_hooks_of_claude_settings_get_the_summary() {
 
 fn run_result(exit_code: Option<i32>, stdout: &str) -> HandlerRunResult {
     HandlerRunResult {
+        encrypted_context: Vec::new(),
         structured_content: None,
         context_metadata: codex_protocol::models::ContentItemMetadata::harness(),
         started_at: 0,

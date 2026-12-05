@@ -18,6 +18,7 @@ use crate::compact_remote_v2::retained_client_items;
 use crate::context::BaseInstructionsFragment;
 use crate::context::CompactionSummary;
 use crate::context::ContextualUserFragment;
+use crate::context::world_state::ActiveInputContext;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::WorldStateSnapshot;
 use crate::context::world_state::split_prefix_updates;
@@ -448,6 +449,7 @@ async fn run_compact_task_inner_impl(
                 .and_then(|metadata| metadata.history_sequence)
         });
         new_history = crate::compact_remote_v2::truncate_retained_messages_for_remote_compaction(
+            &ActiveInputContext::from_history(&history_snapshot),
             new_history,
             COMPACT_USER_MESSAGE_MAX_TOKENS,
             &history.file_audio_durations,
@@ -749,6 +751,7 @@ pub(crate) fn build_compacted_history(
     summary_text: &str,
 ) -> Vec<ResponseItemEnvelope> {
     build_compacted_history_with_limit(
+        &ActiveInputContext::from_history(history),
         history.annotated_items(),
         summary_text,
         COMPACT_USER_MESSAGE_MAX_TOKENS,
@@ -757,6 +760,7 @@ pub(crate) fn build_compacted_history(
 }
 
 fn build_compacted_history_with_limit(
+    active: &ActiveInputContext<'_>,
     items: &[ResponseItemEnvelope],
     summary_text: &str,
     max_tokens: usize,
@@ -768,6 +772,7 @@ fn build_compacted_history_with_limit(
         items,
         audio_durations,
         ResponseItemEnvelope::is_always_retained,
+        /*window_features*/ None,
     );
     if max_tokens > 0 {
         let mut remaining = max_tokens;
@@ -785,11 +790,14 @@ fn build_compacted_history_with_limit(
             else {
                 continue;
             };
+            // A user already selected by retained_client_items is explicitly pinned.
             if selected.contains_key(&position) {
-                remaining = remaining.saturating_sub(tokens);
                 continue;
             }
             let mut harness_metadata = message.harness_metadata.cloned();
+            if let Some(metadata) = &mut harness_metadata {
+                metadata.file_audio_transcripts.clear();
+            }
             let preserve_content = tokens <= remaining
                 && content
                     .iter()
@@ -856,6 +864,7 @@ fn build_compacted_history_with_limit(
             remaining = remaining.saturating_sub(tokens);
         }
     }
+    active.retain(items, &mut selected);
     let mut history: Vec<_> = selected.into_values().collect();
 
     let summary_text = if summary_text.is_empty() {
@@ -957,6 +966,7 @@ async fn drain_to_completed(
                 }
                 sess.record_observed_response_completed(
                     turn_context,
+                    /*sampling_settings*/ None,
                     &response_id,
                     token_usage.as_ref(),
                     usage_metadata.as_ref(),
@@ -981,7 +991,7 @@ async fn drain_to_completed(
                 if let CodexErrorDetails::ResponseIncomplete(incomplete) = e.details() {
                     sess.record_incomplete_response_usage(
                         turn_context,
-                        &turn_context.initial_settings,
+                        /*sampling_settings*/ None,
                         incomplete,
                         hook_output,
                     )

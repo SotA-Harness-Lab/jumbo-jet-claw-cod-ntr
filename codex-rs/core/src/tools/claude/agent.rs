@@ -69,7 +69,9 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
             turn_context.config.multi_agent_v2.tool_namespace.clone(),
             "spawn_agent",
         ),
-        MultiAgentVersion::Disabled => return,
+        // V3 workers report through their own tool and cannot end with a final answer, which
+        // `Agent` waits for: the turn keeps Codex's own tools.
+        MultiAgentVersion::Disabled | MultiAgentVersion::V3 => return,
     };
     let Some(spawn_agent) = swap.take_named(spawn_agent) else {
         return;
@@ -185,10 +187,7 @@ impl ToolExecutor<ToolInvocation> for AgentHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }

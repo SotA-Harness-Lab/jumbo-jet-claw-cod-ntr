@@ -118,6 +118,10 @@ pub(crate) async fn run(
     let input = match serde_json::to_value(build_command_input(&request)) {
         Ok(input) => input,
         Err(error) => {
+            let decision = matched
+                .iter()
+                .find_map(ConfiguredHandler::failure_block_reason)
+                .map(|message| PermissionRequestDecision::Deny { message });
             let hook_events = common::serialization_failure_hook_events_for_tool_use(
                 matched,
                 Some(request.turn_id.clone()),
@@ -126,7 +130,7 @@ pub(crate) async fn run(
             );
             return PermissionRequestOutcome {
                 hook_events,
-                decision: None,
+                decision,
             };
         }
     };
@@ -313,6 +317,10 @@ fn parse_completed(
         },
     }
 
+    if let Some(message) = common::apply_failure_policy(handler, &mut status, &mut entries) {
+        decision = Some(PermissionRequestDecision::Deny { message });
+    }
+
     let completed = HookCompletedEvent {
         turn_id,
         run: dispatcher::completed_summary(handler, &run_result, status, entries),
@@ -459,6 +467,7 @@ mod tests {
             matcher: None,
             timeout_sec: 600,
             status_message: None,
+            on_failure: Default::default(),
             additional_context_limit: Default::default(),
             source_path: test_path_buf("/tmp/hooks.json").abs().into(),
             source: codex_protocol::protocol::HookSource::User,
@@ -475,6 +484,7 @@ mod tests {
 
     fn run_result(exit_code: Option<i32>, stdout: &str, stderr: &str) -> HandlerRunResult {
         HandlerRunResult {
+            encrypted_context: Vec::new(),
             structured_content: None,
             context_metadata: codex_protocol::models::ContentItemMetadata::harness(),
             started_at: 1,

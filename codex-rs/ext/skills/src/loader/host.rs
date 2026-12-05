@@ -23,7 +23,6 @@ use codex_utils_path_uri::PathUri;
 use codex_utils_plugins::PluginIdentity;
 use codex_utils_plugins::PluginSkillRoot;
 use codex_utils_plugins::SkillDiscoveryMode;
-use codex_utils_plugins::discoverable_plugin_manifest_uri;
 use futures::StreamExt;
 use tracing::error;
 
@@ -43,6 +42,7 @@ use super::metadata::load_host_skill_metadata;
 use super::metadata::sanitize_single_line;
 use super::metadata::validate_len;
 use super::namespace::SkillNamespaceResolver;
+use super::namespace::discoverable_plugin_manifest_uri;
 
 /// A resolved host skill root ready for filesystem discovery.
 pub(crate) struct HostSkillRoot<'a> {

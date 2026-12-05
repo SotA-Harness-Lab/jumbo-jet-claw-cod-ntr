@@ -140,7 +140,7 @@ pub(crate) fn restore<'a>(
     if !super::enabled(turn_context) {
         return;
     }
-    let Some(environment) = turn_context.initial_environments.primary() else {
+    let Some(environment) = turn_context.initial_environments.turn_environments().next() else {
         return;
     };
     restore_into(&ReadFiles::of(session), environment.cwd(), history);

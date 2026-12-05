@@ -177,6 +177,8 @@ fn normalize_plugin_mcp_server(
         );
     }
     let mut object = normalize_plugin_mcp_server_value(name, value, source);
+    // Only host config layers can declare helper environment grants.
+    object.remove("http_headers_helper_env_vars");
     if let PluginMcpSource::Environment {
         root,
         environment_id,

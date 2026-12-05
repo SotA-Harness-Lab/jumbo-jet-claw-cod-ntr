@@ -1,14 +1,18 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: do not prefix a skill name that has its plugin's prefix
+// Modified by Tianyu (Sky) Lu in 2026: do not prefix a skill name that has its plugin's prefix;
+// skip a byte order mark at the start of plugin.json
 
 use std::collections::HashMap;
 use std::collections::HashSet;
 
 use codex_exec_server::EnvironmentAccess;
+use codex_exec_server::EnvironmentAccessExt;
+use codex_exec_server::GetMetadataOptions;
+use codex_exec_server::ReadFileOptions;
 use codex_utils_path_uri::PathUri;
-use codex_utils_plugins::plugin_namespace_for_root_uri;
+use codex_utils_plugins::DISCOVERABLE_PLUGIN_MANIFEST_PATHS;
 use futures::StreamExt;
 
 use super::discovery::MAX_CONCURRENT_SKILL_LOADS;
@@ -194,6 +198,55 @@ impl ResolvedSkillNamespace {
             Self::Plugin(namespace) => format!("{namespace}:{base_name}"),
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPluginManifestName {
+    #[serde(default)]
+    name: String,
+}
+
+/// Finds the first manifest supported by plugin discovery under this root.
+pub(crate) async fn discoverable_plugin_manifest_uri(
+    fs: &dyn EnvironmentAccess,
+    plugin_root: &PathUri,
+) -> Option<PathUri> {
+    for relative_path in DISCOVERABLE_PLUGIN_MANIFEST_PATHS {
+        let candidate = plugin_root.join(relative_path).ok()?;
+        match fs
+            .get_metadata(&candidate, GetMetadataOptions::default())
+            .await
+        {
+            Ok(metadata) if metadata.is_file => return Some(candidate),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    None
+}
+
+/// Returns the plugin manifest `name` defined directly below `plugin_root`.
+async fn plugin_namespace_for_root_uri(
+    fs: &dyn EnvironmentAccess,
+    plugin_root: &PathUri,
+) -> Option<String> {
+    let manifest_path = discoverable_plugin_manifest_uri(fs, plugin_root).await?;
+    let contents = fs
+        .read_file_text(&manifest_path, ReadFileOptions::default())
+        .await
+        .ok()?;
+    // A manifest saved with a UTF-8 byte order mark is read as if it had none, as Claude
+    // Code reads it.
+    let contents = contents
+        .strip_prefix('\u{feff}')
+        .unwrap_or(contents.as_str());
+    let RawPluginManifestName { name: raw_name } = serde_json::from_str(contents).ok()?;
+    Some(
+        plugin_root
+            .basename()
+            .filter(|_| raw_name.trim().is_empty())
+            .unwrap_or(raw_name),
+    )
 }
 
 #[cfg(test)]
