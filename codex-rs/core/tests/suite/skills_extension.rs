@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code;
+// scaled the catalog tests' context windows to ccn's skill budget
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -270,6 +271,12 @@ impl SkillProvider for CatalogSkillProvider {
     fn search(&self, _request: SkillSearchRequest) -> SkillProviderFuture<'_, SkillSearchResult> {
         Box::pin(async { Ok(SkillSearchResult::default()) })
     }
+}
+
+/// The window that gives ccn's skill catalog the budget upstream's 2% of `upstream_window` gives:
+/// ccn gives the catalog 5% of the context window, so the tests' windows are scaled by 2/5.
+const fn ccn_window(upstream_window: i64) -> i64 {
+    upstream_window * 2 / 5
 }
 
 const FULL_CATALOG_CONTEXT_WINDOW: i64 = 40_000;
@@ -550,7 +557,7 @@ async fn rendered_catalogs_for_turns(
         .with_home(Arc::clone(&codex_home))
         .with_extensions(extensions)
         .with_model_info_override("gpt-5.5", move |model_info| {
-            model_info.context_window = Some(context_window);
+            model_info.context_window = Some(ccn_window(context_window));
             model_info.max_context_window = None;
         })
         .with_config(configure_catalog_test);
@@ -2811,8 +2818,8 @@ async fn assert_catalog_model_switch(max_context_tokens: Option<usize>) -> Resul
                 .expect("gpt-5.5");
             config.model_catalog = Some(ModelsResponse {
                 models: [
-                    (MODEL_A, Some(10_000), None, false),
-                    (MODEL_B, None, Some(400_000), true),
+                    (MODEL_A, Some(ccn_window(10_000)), None, false),
+                    (MODEL_B, None, Some(ccn_window(400_000)), true),
                 ]
                 .into_iter()
                 .map(|(slug, window, max_window, usage)| {
@@ -3617,6 +3624,8 @@ async fn production_turn_keeps_rebalanced_catalogs_stable_after_compaction_and_r
         })
         .with_config(|config| {
             configure_catalog_test(config);
+            // Upstream's 2% of the window: the window itself also sets when compaction runs.
+            config.skill_max_context_tokens = std::num::NonZeroUsize::new(240);
             config.cloud_skill_enabled = true;
             config.model_provider.name = "Skills compaction test".to_string();
             config.model_post_turn_compact_threshold_percent = 50;
@@ -4124,7 +4133,7 @@ async fn production_turn_fairly_shortens_extension_catalog_descriptions() -> Res
     let mut builder = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_model_info_override("gpt-5.5", |model_info| {
-            model_info.context_window = Some(100_000);
+            model_info.context_window = Some(ccn_window(100_000));
             model_info.max_context_window = None;
         })
         .with_config(|config| {
