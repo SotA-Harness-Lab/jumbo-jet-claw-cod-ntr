@@ -288,7 +288,10 @@ impl ChatWidget {
             self.bump_active_cell_revision();
         }
         // Emit notices after replacing or removing the placeholder header.
-        if self.daybreak_enabled && previous_thread_id != self.thread_id {
+        if previous_thread_id != self.thread_id
+            && !matches!(display, SessionConfiguredDisplay::SideConversation)
+            && self.daybreak_enabled_for_model(self.current_model())
+        {
             self.add_info_message(
                 tr!("Daybreak is on for new turns.").into(),
                 /*hint*/ None,
