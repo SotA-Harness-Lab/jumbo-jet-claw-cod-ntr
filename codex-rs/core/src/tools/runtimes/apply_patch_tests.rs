@@ -18,6 +18,7 @@ use codex_protocol::protocol::GranularApprovalConfig;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::sandbox::SandboxOverride;
 use codex_sandboxing::SandboxManager;
+use codex_sandboxing::SandboxSelection;
 use codex_sandboxing::SandboxType;
 use codex_sandboxing::policy_transforms::effective_file_system_sandbox_policy;
 use codex_sandboxing::policy_transforms::effective_network_sandbox_policy;
@@ -44,6 +45,7 @@ fn test_turn_environment(environment_id: &str) -> crate::session::turn_context::
                 ),
                 shell_environment_policy: Default::default(),
                 exec_policy: None,
+                plugins: Default::default(),
                 mcp_policy: None,
                 network_policy: None,
                 selected_capability_roots: Vec::new(),
@@ -186,9 +188,10 @@ async fn approval_keys_include_environment_id() {
 }
 
 #[tokio::test]
-async fn sandbox_cwd_uses_patch_action_cwd() {
+async fn sandbox_cwd_uses_environment_cwd() {
     let runtime = ApplyPatchRuntime::new();
     let path = std::env::temp_dir()
+        .join("nested")
         .join("apply-patch-runtime-sandbox-cwd.txt")
         .abs();
     let req = ApplyPatchRequest {
@@ -207,7 +210,7 @@ async fn sandbox_cwd_uses_patch_action_cwd() {
         permissions_preapproved: false,
     };
 
-    assert_eq!(runtime.sandbox_cwd(&req), Some(&req.action.cwd));
+    assert_eq!(runtime.sandbox_cwd(&req), Some(req.turn_environment.cwd()));
 }
 
 #[tokio::test]
@@ -246,7 +249,7 @@ async fn file_system_sandbox_context_preserves_executor_workspace_permissions() 
     let sandbox_policy_cwd = PathUri::from_abs_path(&path);
     let attempt = SandboxAttempt {
         sandbox_override: SandboxOverride::NoOverride,
-        sandbox: SandboxType::MacosSeatbelt,
+        local_selection: SandboxSelection::Explicit(SandboxType::MacosSeatbelt),
         sandbox_requested: true,
         permissions: &permissions,
         exec_server_permissions: &exec_server_permissions,
@@ -315,7 +318,7 @@ async fn file_system_sandbox_context_respects_sandbox_request() {
     let sandbox_policy_cwd = PathUri::from_abs_path(&path);
     let attempt = SandboxAttempt {
         sandbox_override: SandboxOverride::NoOverride,
-        sandbox: SandboxType::None,
+        local_selection: SandboxSelection::Explicit(SandboxType::None),
         sandbox_requested: false,
         permissions: &permissions,
         exec_server_permissions: &permissions,

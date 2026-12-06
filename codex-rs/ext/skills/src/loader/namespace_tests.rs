@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: do not prefix a skill name that has its plugin's prefix
+// Modified by Tianyu (Sky) Lu in 2026: do not prefix a skill name that has its plugin's prefix;
+// skip a byte order mark at the start of plugin.json
 
 use codex_exec_server::FileSystemEnvironmentAccessor;
 use codex_exec_server::LOCAL_FS;
@@ -66,6 +67,40 @@ async fn namespaces_for(
         .iter()
         .map(|path| resolver.for_skill(&root, path).qualify("skill"))
         .collect()
+}
+
+#[tokio::test]
+async fn uses_manifest_name_from_each_discoverable_path() {
+    for directory in [".codex-plugin", ".claude-plugin", ".cursor-plugin"] {
+        let root = TempDir::new().expect("root temp dir");
+        let manifest_dir = root.path().join(directory);
+        fs::create_dir(&manifest_dir).expect("create manifest directory");
+        fs::write(manifest_dir.join("plugin.json"), r#"{"name":"sample"}"#)
+            .expect("write manifest");
+        let skill = write_skill(root.path(), "skills/search");
+
+        let namespaces =
+            namespaces_for(root.path(), &[skill], HashSet::new(), HashSet::new()).await;
+
+        assert_eq!(namespaces, vec!["sample:skill"], "{directory}");
+    }
+}
+
+#[tokio::test]
+async fn uses_name_from_a_manifest_with_a_byte_order_mark() {
+    let root = TempDir::new().expect("root temp dir");
+    let manifest_dir = root.path().join(".claude-plugin");
+    fs::create_dir(&manifest_dir).expect("create manifest directory");
+    fs::write(
+        manifest_dir.join("plugin.json"),
+        "\u{feff}{\"name\":\"acme\"}",
+    )
+    .expect("write manifest");
+    let skill = write_skill(root.path(), "skills/search");
+
+    let namespaces = namespaces_for(root.path(), &[skill], HashSet::new(), HashSet::new()).await;
+
+    assert_eq!(namespaces, vec!["acme:skill"]);
 }
 
 #[tokio::test]

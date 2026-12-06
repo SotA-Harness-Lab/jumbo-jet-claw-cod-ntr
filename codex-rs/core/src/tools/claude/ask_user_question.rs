@@ -164,10 +164,7 @@ impl ToolExecutor<ToolInvocation> for AskUserQuestionHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -247,7 +244,7 @@ impl AskUserQuestionHandler {
 
 /// The JSON result of a delegated Codex tool, whether it gives it as a value or as text.
 pub(super) fn output_json(output: &dyn ToolOutput, payload: &ToolPayload) -> Option<Value> {
-    match output.code_mode_result(payload) {
+    match output.code_mode_result(payload).into_json() {
         Value::String(text) => serde_json::from_str(&text).ok(),
         Value::Null => None,
         value => Some(value),

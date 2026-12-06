@@ -72,6 +72,7 @@ pub(crate) async fn run_http(
         Err(error) => (1, String::new(), error),
     };
     HandlerRunResult {
+        encrypted_context: Vec::new(),
         structured_content: None,
         context_metadata: ContentItemMetadata::command_hook(),
         started_at,

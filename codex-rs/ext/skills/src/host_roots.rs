@@ -16,6 +16,7 @@ use codex_config::merge_toml_values;
 use codex_config::project_root_markers_from_config;
 use codex_exec_server::EnvironmentAccess;
 use codex_exec_server::EnvironmentAccessKey;
+use codex_exec_server::FileMetadata;
 use codex_exec_server::FileSystemEnvironmentAccessor;
 use codex_exec_server::GetMetadataOptions;
 use codex_exec_server::LOCAL_FS;
@@ -289,17 +290,21 @@ async fn repo_agents_skill_roots<'a>(
         cwd,
     )
     .await;
-    let directories = dirs_between_project_root_and_cwd(cwd, &project_root);
-    let mut roots = Vec::new();
-    let mut missing = Vec::new();
+    let mut directories = Vec::new();
+    for directory in cwd.ancestors() {
+        let at_project_root = directory == project_root;
+        directories.push(directory);
+        if at_project_root {
+            break;
+        }
+    }
+    directories.reverse();
     // Claude Code keeps a project's skills in `.claude/skills`, beside Codex's `.agents/skills`.
     let config_dirs: &[&str] = if !cfg!(test) && codex_claude_compat::enabled() {
         &[AGENTS_DIR_NAME, CLAUDE_DIR_NAME]
     } else {
         &[AGENTS_DIR_NAME]
     };
-    // Collected first: a borrowing iterator inside the stream makes the future's `Send`
-    // bound not general enough for the callers that need it.
     // Each candidate is a directory and whether it holds Claude Code's commands rather than
     // skills (`.claude/commands`, next to `.claude/skills`).
     let candidates = directories
@@ -313,16 +318,14 @@ async fn repo_agents_skill_roots<'a>(
             })
         })
         .collect::<Vec<_>>();
-    let mut results = futures::stream::iter(candidates)
-        .map(|(agents_skills, command_files)| async move {
-            let agents_skills_uri = PathUri::from_abs_path(&agents_skills);
-            let result = repository_fs_accessor
-                .get_metadata(&agents_skills_uri, GetMetadataOptions::default())
-                .await;
-            (agents_skills, command_files, result)
-        })
-        .buffered(MAX_CONCURRENT_ANCESTOR_PROBES);
-    while let Some((agents_skills, command_files, result)) = results.next().await {
+    let paths = candidates
+        .iter()
+        .map(|(path, _)| path.clone())
+        .collect::<Vec<_>>();
+    let results = skill_root_metadata(repository_fs_accessor, &paths).await;
+    let mut roots = Vec::new();
+    let mut missing = Vec::new();
+    for ((agents_skills, command_files), result) in candidates.into_iter().zip(results) {
         let root = if command_files {
             HostSkillRoot::commands(agents_skills, SkillScope::Repo, repository_fs_accessor)
         } else if agents_skills
@@ -404,6 +407,36 @@ async fn repo_agents_skill_roots<'a>(
         }
     }
     roots
+}
+
+async fn skill_root_metadata(
+    fs: &dyn EnvironmentAccess,
+    paths: &[AbsolutePathBuf],
+) -> Vec<io::Result<FileMetadata>> {
+    let options = GetMetadataOptions::default();
+    let mut results = Vec::with_capacity(paths.len());
+    // Keep the existing probe concurrency limit inside each helper. If a batch fails,
+    // retry the remaining paths individually.
+    for chunk in paths.chunks(MAX_CONCURRENT_ANCESTOR_PROBES) {
+        if chunk.len() == 1 {
+            break;
+        }
+        let uris = chunk.iter().map(PathUri::from_abs_path).collect::<Vec<_>>();
+        match fs.get_metadata_batch(&uris, options).await {
+            Ok(batch) if batch.len() == chunk.len() => results.extend(batch),
+            _ => break,
+        }
+    }
+    let mut remaining = futures::stream::iter(results.len()..paths.len())
+        .map(|index| async move {
+            fs.get_metadata(&PathUri::from_abs_path(&paths[index]), options)
+                .await
+        })
+        .buffered(MAX_CONCURRENT_ANCESTOR_PROBES);
+    while let Some(metadata) = remaining.next().await {
+        results.push(metadata);
+    }
+    results
 }
 
 fn project_root_markers_from_stack(config_layer_stack: &ConfigLayerStack) -> Vec<String> {
@@ -491,27 +524,6 @@ async fn find_project_root(
         marker: None,
         complete: true,
     }
-}
-
-fn dirs_between_project_root_and_cwd(
-    cwd: &AbsolutePathBuf,
-    project_root: &AbsolutePathBuf,
-) -> Vec<AbsolutePathBuf> {
-    let mut directories = cwd
-        .ancestors()
-        .scan(false, |done, directory| {
-            if *done {
-                None
-            } else {
-                if &directory == project_root {
-                    *done = true;
-                }
-                Some(directory)
-            }
-        })
-        .collect::<Vec<_>>();
-    directories.reverse();
-    directories
 }
 
 fn dedupe_skill_roots_by_path(roots: &mut Vec<HostSkillRoot>) {

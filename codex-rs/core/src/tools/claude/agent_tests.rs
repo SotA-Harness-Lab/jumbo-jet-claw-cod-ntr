@@ -31,8 +31,12 @@ async fn a_finished_background_agent_gives_back_its_thread() {
         .expect("start thread");
     let thread_id = agent.thread_id;
     // One control for the whole test: each `agent_control()` is an agent tree of its own, with
-    // its own record of completion notices.
-    let control = manager.agent_control();
+    // its own record of completion notices. It acts for the agent's session, which alone may
+    // close it.
+    let control = manager
+        .agent_control()
+        .runtime
+        .control(agent.thread.session.session_id());
     close_when_finished(control.clone(), thread_id);
     assert_ne!(control.get_status(thread_id).await, AgentStatus::NotFound);
 
@@ -44,6 +48,7 @@ async fn a_finished_background_agent_gives_back_its_thread() {
             agent_turn.as_ref(),
             EventMsg::TurnComplete(TurnCompleteEvent {
                 root_turn_id: None,
+                client_turn_id: None,
                 turn_id: agent_turn.sub_id.clone(),
                 started_at: None,
                 last_agent_message: Some("done".to_string()),

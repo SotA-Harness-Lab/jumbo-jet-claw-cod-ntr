@@ -141,10 +141,7 @@ impl ToolExecutor<ToolInvocation> for BashHandler {
         true
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -235,7 +232,7 @@ impl BashHandler {
 
         // The structured result of `exec_command`: its truncated output, exit code, and the
         // session of a process still running.
-        let result = output.code_mode_result(&payload);
+        let result = output.code_mode_result(&payload).into_json();
         let text = result
             .get("output")
             .and_then(Value::as_str)

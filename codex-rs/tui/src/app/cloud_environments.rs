@@ -6,10 +6,10 @@
 //! Shows saved Cloud environments before starting a conversation on the Cloud backend.
 
 use crate::app_event::AppEvent;
+use crate::backend_id::ThreadKey;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
 use codex_app_server_client::SavedEnvironment;
-use codex_protocol::ThreadId;
 
 pub(super) const LOADING_VIEW_ID: &str = "cloud_environment_loading";
 
@@ -24,7 +24,7 @@ pub(super) fn loading_view() -> SelectionViewParams {
 
 pub(super) fn cloud_environment_picker(
     result: Result<Vec<SavedEnvironment>, String>,
-    source: ThreadId,
+    source: ThreadKey,
 ) -> SelectionViewParams {
     let (environments, subtitle) = match result {
         Ok(environments) => (environments, None),

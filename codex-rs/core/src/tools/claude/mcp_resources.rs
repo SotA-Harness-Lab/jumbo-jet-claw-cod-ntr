@@ -91,10 +91,7 @@ impl ToolExecutor<ToolInvocation> for ListHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let arguments = arguments(&invocation)?;
             let _permission = check_permission(
@@ -169,10 +166,7 @@ impl ToolExecutor<ToolInvocation> for ReadHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let arguments = arguments(&invocation)?;
             let server = arguments

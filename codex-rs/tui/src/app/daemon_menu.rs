@@ -46,7 +46,7 @@ impl App {
         }
     }
 
-    pub(super) fn open_daemon_menu(&mut self) {
+    pub(super) fn open_daemon_menu(&mut self, policy_error: Option<&str>) {
         let status = self
             .chat_widget
             .remote_connection
@@ -55,7 +55,7 @@ impl App {
             .map(|connection| {
                 tr!(
                     "Running daemon: {version}",
-                    version = connection.version.to_string()
+                    version = connection.version.as_deref().unwrap_or("unknown")
                 )
             })
             .unwrap_or_else(|| tr!("Not connected to the local background server.").to_string());
@@ -74,6 +74,10 @@ impl App {
         } else {
             None
         };
+        let updates_allowed = policy_error.is_none();
+        if let Some(error) = policy_error {
+            header.push(Line::from(error.to_owned().dim()));
+        }
         if let Some(guidance) = unavailable {
             header.push(Line::from(guidance.dim()));
         }
@@ -89,6 +93,7 @@ impl App {
         let mut items: Vec<SelectionItem> =
             [(DaemonUpdateSource::ThisCli, tr!("Use this CLI build"))]
                 .into_iter()
+                .filter(|_| updates_allowed)
                 .map(|(source, name)| SelectionItem {
                     name: name.to_string(),
                     is_disabled: unavailable.is_some(),

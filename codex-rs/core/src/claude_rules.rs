@@ -119,7 +119,12 @@ pub(crate) async fn record_for_tool(invocation: &ToolInvocation) {
     if cfg!(test) || !codex_claude_compat::enabled() {
         return;
     }
-    let Some(environment) = invocation.turn.initial_environments.primary() else {
+    let Some(environment) = invocation
+        .turn
+        .initial_environments
+        .turn_environments()
+        .next()
+    else {
         return;
     };
     // Instruction files are read from this host, so a remote executor is out of reach.
@@ -528,7 +533,8 @@ mod tests {
             content: "sub doc".to_string(),
         };
         let message: ResponseItem = ContextualUserFragment::into(HookAdditionalContext::new(
-            codex_hooks::HookContext::harness(render_instruction_files(&[shown])),
+            render_instruction_files(&[shown]),
+            codex_protocol::models::ContentItemMetadata::harness(),
         ));
 
         assert_eq!(
@@ -609,7 +615,8 @@ mod tests {
         );
         // The note is not read back as a file shown.
         let message: ResponseItem = ContextualUserFragment::into(HookAdditionalContext::new(
-            codex_hooks::HookContext::harness(note),
+            note,
+            codex_protocol::models::ContentItemMetadata::harness(),
         ));
         assert_eq!(shown_in_history([message].iter()), HashSet::new());
     }

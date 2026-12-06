@@ -7,7 +7,6 @@
 //! Retries preserve the launch-resolved local presentation settings from the first attempt.
 
 use crate::app::AppExitInfo;
-use crate::app::ExitReason;
 use crate::app_server_session::AppServerSession;
 use crate::app_server_session::AppServerStartedThread;
 use crate::app_server_session::ForkPermissionMode;
@@ -19,7 +18,7 @@ use crate::unarchive_prompt::UnarchiveChoice;
 use color_eyre::Result;
 use color_eyre::eyre::WrapErr;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum SessionStartAction {
     Resume(
         ResumeModelSettings,
@@ -29,7 +28,7 @@ pub(crate) enum SessionStartAction {
 }
 
 impl SessionStartAction {
-    pub(crate) fn verb(self) -> &'static str {
+    pub(crate) fn verb(&self) -> &'static str {
         match self {
             Self::Resume(..) => "resume",
             Self::Fork(_) => "fork",
@@ -98,10 +97,7 @@ pub(crate) async fn complete_session_start(
         Err(err) => {
             // Match the requested ID as well as the server's archive guidance: an unrelated
             // startup failure must never cause us to unarchive a session.
-            let archived_prefix = format!("session {} is archived. ", target.thread_id);
-            if !archived_session_guidance(&err)
-                .is_some_and(|message| message.starts_with(&archived_prefix))
-            {
+            if !is_archived_session_error(&err, target.thread_id) {
                 return Err(session_start_error(action.verb(), target, err));
             }
         }
@@ -123,26 +119,19 @@ pub(crate) async fn complete_session_start(
             )
         })?;
     // Retry by ID, not by the old rollout path, which unarchiving may have moved.
+    let verb = action.verb();
     action
         .start(app_server, config.config, config.local_settings, target)
         .await
         .map(|started| SessionStartOutcome::Started(Box::new(started)))
-        .map_err(|err| session_start_error(action.verb(), target, err))
+        .map_err(|err| session_start_error(verb, target, err))
 }
 
 pub(crate) async fn cancel_session_start(app_server: AppServerSession) -> AppExitInfo {
     if let Err(err) = app_server.shutdown().await {
         tracing::warn!("app-server shutdown failed: {err}");
     }
-    AppExitInfo {
-        token_usage: Default::default(),
-        thread_id: None,
-        resume_hint: None,
-        archive_warnings: Vec::new(),
-        disconnect_info: None,
-        update_action: None,
-        exit_reason: ExitReason::UserRequested,
-    }
+    AppExitInfo::default()
 }
 
 fn session_start_error(
@@ -175,6 +164,14 @@ fn session_start_error(
             )
         )
     }
+}
+
+pub(crate) fn is_archived_session_error(
+    err: &color_eyre::Report,
+    thread_id: codex_protocol::ThreadId,
+) -> bool {
+    let prefix = format!("session {thread_id} is archived. ");
+    archived_session_guidance(err).is_some_and(|message| message.starts_with(&prefix))
 }
 
 fn archived_session_guidance(err: &color_eyre::Report) -> Option<String> {

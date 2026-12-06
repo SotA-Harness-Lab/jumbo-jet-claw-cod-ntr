@@ -24,6 +24,7 @@ use codex_hooks::HookEnvironmentExecutor;
 use codex_hooks::Hooks;
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::models::PermissionProfile;
+use codex_utils_path_uri::PathUri;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 
@@ -49,6 +50,7 @@ pub(crate) fn with_environment_hooks(
         turn,
         environments,
         /*target_environments*/ &[],
+        /*tool_cwd*/ None,
     )
 }
 
@@ -57,9 +59,18 @@ pub(crate) fn with_tool_environment_hooks(
     turn: &Arc<TurnContext>,
     environments: &TurnEnvironmentSnapshot,
     target_environments: &[&str],
+    tool_cwd: Option<&PathUri>,
 ) -> Hooks {
+    let mut sources = environment_hook_sources(environments, target_environments);
+    if let ([environment_id], Some(cwd)) = (target_environments, tool_cwd)
+        && let Some(source) = sources
+            .iter_mut()
+            .find(|source| source.environment_id == *environment_id)
+    {
+        source.tool_cwd = Some(cwd.clone());
+    }
     session.hooks().with_environment_hooks(
-        environment_hook_sources(environments, target_environments),
+        sources,
         Arc::new(EnvironmentCommandExecutor {
             environments: environments.clone(),
             session: Arc::clone(session),
@@ -82,6 +93,7 @@ pub(crate) fn environment_hook_sources(
         .map(|environment| EnvironmentHookSource {
             environment_id: environment.selection.environment_id.clone(),
             cwd: environment.cwd().clone(),
+            tool_cwd: None,
             hooks: environment.config().environment_hooks.clone(),
         })
         .collect()
@@ -105,7 +117,9 @@ impl EnvironmentCommandExecutor {
             &self.session,
             &self.turn,
             Some(environment),
-            self.turn.network.clone(),
+            self.turn
+                .network_for(environment.permission_profile())
+                .cloned(),
             &environment.selection.environment_id,
             environment.permission_profile(),
             environment.config().network_policy.as_ref(),

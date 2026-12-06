@@ -279,8 +279,22 @@ pub(crate) fn parse_interrupt(stdout: &str) -> Option<InterruptOutput> {
 }
 
 pub(crate) fn parse_user_prompt_submit(stdout: &str) -> Option<UserPromptSubmitOutput> {
-    let wire: UserPromptSubmitCommandOutputWire = parse_json(stdout)?;
+    // Inspect the flag before the universal wire type defaults an omitted continue to true.
+    let value: serde_json::Value = serde_json::from_str(stdout.trim()).ok()?;
+    let explicitly_allowed = value
+        .as_object()?
+        .get("continue")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    let wire: UserPromptSubmitCommandOutputWire = serde_json::from_value(value).ok()?;
     let should_block = matches!(wire.decision, Some(BlockDecisionWire::Block));
+    // As in Claude Code, a block without a reason still blocks, with the default reason.
+    let reason = if should_block {
+        Some(reason_or_default(wire.reason.as_deref()))
+    } else {
+        wire.reason
+            .filter(|reason| explicitly_allowed && !reason.trim().is_empty())
+    };
     let invalid_block_reason = None;
     let additional_context = wire
         .hook_specific_output
@@ -288,11 +302,7 @@ pub(crate) fn parse_user_prompt_submit(stdout: &str) -> Option<UserPromptSubmitO
     Some(UserPromptSubmitOutput {
         universal: UniversalOutput::from(wire.universal),
         should_block,
-        reason: if should_block {
-            Some(reason_or_default(wire.reason.as_deref()))
-        } else {
-            wire.reason
-        },
+        reason,
         invalid_block_reason,
         additional_context,
     })
