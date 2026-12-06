@@ -73,5 +73,16 @@ if ! verify; then
   fi
 fi
 
+# Some published bindings (x86_64-apple-darwin, 152.2.0) were generated with a typed-array heap
+# limit of 0, while the archive keeps V8's default of 64: typed arrays up to 64 bytes live on the
+# V8 heap, and a binding that says otherwise lets code copy from storage that is not there.
+# codex-v8-poc's reads_typed_array_contents_with_the_compiled_binding_size checks the value used.
+if grep -q 'TYPED_ARRAY_MAX_SIZE_IN_HEAP: usize = 0;' "$binding"; then
+  fixed="${binding%.rs}.heap64.rs"
+  sed 's/TYPED_ARRAY_MAX_SIZE_IN_HEAP: usize = 0;/TYPED_ARRAY_MAX_SIZE_IN_HEAP: usize = 64;/' \
+    "$binding" > "$fixed"
+  binding="$fixed"
+fi
+
 printf 'export RUSTY_V8_ARCHIVE=%q\n' "$PWD/$archive"
 printf 'export RUSTY_V8_SRC_BINDING_PATH=%q\n' "$PWD/$binding"
