@@ -213,6 +213,8 @@ pub enum Feature {
     WriteStdinApproval,
     /// Expose the built-in request_permissions tool.
     RequestPermissionsTool,
+    /// Let the root agent inspect and propose changes to live settings.
+    ConfigTools,
     /// Allow the model to request web searches that fetch live content.
     WebSearchRequest,
     /// Allow the model to request web searches that fetch cached content.
@@ -236,6 +238,8 @@ pub enum Feature {
     DeferredExecutor,
     /// Describe each selected environment's filesystem and permissions separately.
     PerEnvironmentContext,
+    /// Keep environment IDs in the prompt and expose details through the info tool.
+    DeferEnvironmentContext,
     /// Describe uniform workspace-write permissions without repeating paths or nested XML.
     CompactFilesystemContext,
     /// Use the current working directory for turn diff display paths.
@@ -1395,6 +1399,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
+        id: Feature::DeferEnvironmentContext,
+        key: "defer_environment_context",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
         id: Feature::CompactFilesystemContext,
         key: "compact_filesystem_context",
         stage: Stage::UnderDevelopment,
@@ -1697,6 +1707,12 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::RequestPermissionsTool,
         key: "request_permissions_tool",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
+        id: Feature::ConfigTools,
+        key: "config_tools",
         stage: Stage::UnderDevelopment,
         default_enabled: false,
     },

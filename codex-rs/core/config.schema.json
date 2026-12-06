@@ -991,6 +991,9 @@
             "concurrent_reasoning_summaries": {
               "type": "boolean"
             },
+            "config_tools": {
+              "type": "boolean"
+            },
             "connector_tool_result_passthrough": {
               "type": "boolean"
             },
@@ -1025,6 +1028,9 @@
               "type": "boolean"
             },
             "default_mode_request_user_input": {
+              "type": "boolean"
+            },
+            "defer_environment_context": {
               "type": "boolean"
             },
             "defer_goal_tools": {
@@ -8528,6 +8534,9 @@
         "concurrent_reasoning_summaries": {
           "type": "boolean"
         },
+        "config_tools": {
+          "type": "boolean"
+        },
         "connector_tool_result_passthrough": {
           "type": "boolean"
         },
@@ -8562,6 +8571,9 @@
           "type": "boolean"
         },
         "default_mode_request_user_input": {
+          "type": "boolean"
+        },
+        "defer_environment_context": {
           "type": "boolean"
         },
         "defer_goal_tools": {

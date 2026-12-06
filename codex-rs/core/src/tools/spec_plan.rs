@@ -15,9 +15,11 @@ use crate::tools::effective_tool_mode;
 use crate::tools::handlers::ApplyPatchHandler;
 use crate::tools::handlers::CodeModeExecuteHandler;
 use crate::tools::handlers::CodeModeWaitHandler;
+use crate::tools::handlers::ConfigTool;
 use crate::tools::handlers::CurrentTimeHandler;
 use crate::tools::handlers::DynamicToolHandler;
 use crate::tools::handlers::ENVIRONMENT_ID_DESCRIPTION;
+use crate::tools::handlers::EnvironmentInfoHandler;
 use crate::tools::handlers::ExecCommandHandler;
 use crate::tools::handlers::ExecCommandHandlerOptions;
 use crate::tools::handlers::GetContextRemainingHandler;
@@ -114,6 +116,7 @@ const IMAGEGEN_TOOL_NAME: &str = "imagegen";
 
 #[derive(Clone, Copy)]
 struct CoreToolPlanContext<'a> {
+    dynamic_tools: &'a [DynamicToolSpec],
     tool_policy: &'a codex_extension_api::ToolPolicy,
     turn_context: &'a TurnContext,
     model_info: &'a ModelInfo,
@@ -160,6 +163,7 @@ pub(crate) fn build_tool_router(
         .thread_extension_data
         .get::<crate::WaitForEnvironmentToolConfig>();
     let context = CoreToolPlanContext {
+        dynamic_tools,
         tool_policy: &session.tool_policy,
         turn_context,
         model_info,
@@ -206,13 +210,27 @@ pub(crate) fn build_tool_router(
         standalone_web_search_tool.as_slice(),
     );
 
-    finalize_tool_router(
+    let router = finalize_tool_router(
         turn_context,
         model_info,
         registry,
         hosted_specs,
         &session.services.tool_search_handler_cache,
-    )
+    )?;
+    // The skill calls both tools by their Code Mode names. Check what those
+    // names resolve to after exclusions and collisions.
+    let exposes = |tool: ConfigTool| {
+        let name = tool.tool_name();
+        let key = codex_tools::code_mode_name_for_tool_name(&name);
+        router.code_mode_tool_names().get(&key) == Some(&name)
+    };
+    if turn_context.config.features.enabled(Feature::ConfigTools)
+        && exposes(ConfigTool::List)
+        && exposes(ConfigTool::Update)
+    {
+        step_store.insert(codex_skills_extension::ShowSettingsSkill);
+    }
+    Ok(router)
 }
 
 /// Use the effective mode because the model can override the thread's configured mode.
@@ -342,6 +360,7 @@ pub(crate) fn build_core_tool_registry(
     let default_agent_type_description =
         crate::agent::role::spawn_tool_spec::build(&std::collections::BTreeMap::new());
     let context = CoreToolPlanContext {
+        dynamic_tools: &[],
         tool_policy: &Default::default(),
         turn_context,
         model_info,
@@ -432,8 +451,7 @@ pub(crate) fn finalize_tool_router(
         }
     }
     let tool_search_name = ToolName::plain(TOOL_SEARCH_TOOL_NAME);
-    let search_exposure = if model_info.supports_search_tool
-        && registry.tool_policy.allows(&tool_search_name)
+    let search_exposure = if tool_search_enabled(model_info, &registry)
         && registry.entries().any(|tool| {
             tool.runtime.tool_name() != tool_search_name
                 && tool.exposure.is_deferred()
@@ -640,7 +658,7 @@ fn tool_exposure_with_namespace_override(
     tool_name: ToolName,
     exposure: ToolExposure,
 ) -> ToolExposure {
-    if exposure.is_available_in_code_mode()
+    if (exposure.is_available_in_code_mode() || exposure.is_deferred())
         && tool_name
             .with_default_namespace()
             .namespace
@@ -978,16 +996,27 @@ fn is_excluded_from_code_mode(turn_context: &TurnContext, tool_name: &ToolName) 
     })
 }
 
+fn exec_enabled(mode: ToolMode, registry: &ToolRegistry) -> bool {
+    matches!(mode, ToolMode::CodeMode | ToolMode::CodeModeOnly)
+        && registry
+            .tool_policy
+            .allows(&ToolName::plain(codex_code_mode::PUBLIC_TOOL_NAME))
+}
+
+fn tool_search_enabled(model: &ModelInfo, registry: &ToolRegistry) -> bool {
+    model.supports_search_tool
+        && registry
+            .tool_policy
+            .allows(&ToolName::plain(TOOL_SEARCH_TOOL_NAME))
+}
+
 fn code_mode_tools<'a>(
     turn_context: &'a TurnContext,
     model_info: &'a ModelInfo,
     registry: &'a ToolRegistry,
 ) -> impl Iterator<Item = (String, Arc<ToolSpec>, &'a RegisteredTool)> {
     let tool_mode = effective_tool_mode(turn_context, model_info);
-    let enabled = matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly)
-        && registry
-            .tool_policy
-            .allows(&ToolName::plain(codex_code_mode::PUBLIC_TOOL_NAME));
+    let enabled = exec_enabled(tool_mode, registry);
     let mut seen = HashSet::new();
     registry.entries().filter_map(move |tool| {
         if !enabled || !tool.exposure.is_available_in_code_mode() {
@@ -1231,6 +1260,16 @@ fn code_mode_namespace_descriptions(
 
 #[instrument(level = "trace", skip_all)]
 fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistry) {
+    // This lookup reads session metadata without using the sandbox. The tool
+    // allowlist still applies, even when all other core tools are blocked.
+    let config = &context.turn_context.config;
+    let id_only_context = tool_environment_mode(context.environments).has_environment()
+        && config.include_environment_context
+        && config.features.enabled(Feature::DeferEnvironmentContext);
+    if id_only_context {
+        registry.add(EnvironmentInfoHandler);
+    }
+
     // The startup ceiling applies to the thread and every selected environment.
     if context.tool_policy.require_managed_sandbox
         && (!matches!(
@@ -1248,7 +1287,7 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
 
     add_shell_tools(context, registry);
     add_mcp_resource_tools(context, registry);
-    add_core_utility_tools(context, registry);
+    add_core_utility_tools(context, registry, id_only_context);
     add_collaboration_tools(context, registry);
     crate::tools::claude::replace_codex_tools(context.turn_context, registry);
 }
@@ -1363,7 +1402,11 @@ fn add_mcp_resource_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
 }
 
 #[instrument(level = "trace", skip_all)]
-fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistry) {
+fn add_core_utility_tools(
+    context: &CoreToolPlanContext<'_>,
+    registry: &mut ToolRegistry,
+    id_only_context: bool,
+) {
     let turn_context = context.turn_context;
     let features = turn_context.config.features.get();
     let environment_mode = tool_environment_mode(context.environments);
@@ -1374,24 +1417,37 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
     }
 
     if features.enabled(Feature::DeferredExecutor) {
-        registry.add(
-            context
-                .wait_for_environment_tool_config
-                .map(Arc::as_ref)
-                .map_or_else(
-                    WaitForEnvironmentHandler::default,
-                    WaitForEnvironmentHandler::new,
-                ),
-        );
+        registry.add(WaitForEnvironmentHandler::new(
+            context.wait_for_environment_tool_config.map(Arc::as_ref),
+            id_only_context,
+        ));
     }
 
     if turn_context.config.experimental_request_user_input_enabled {
-        registry.add_with_exposure(
-            RequestUserInputHandler {
-                available_modes: request_user_input_available_modes(features),
-            },
-            ToolExposure::DirectModelOnly,
-        );
+        let handler = RequestUserInputHandler {
+            available_modes: request_user_input_available_modes(features),
+        };
+        let tool_mode = effective_tool_mode(turn_context, context.model_info);
+        let via_exec = exec_enabled(tool_mode, registry)
+            && !is_excluded_from_code_mode(turn_context, &handler.tool_name());
+        let via_search = tool_mode != ToolMode::CodeModeOnly
+            && tool_search_enabled(context.model_info, registry);
+        // Deferring a searchable tool activates native search. Preserve client-owned search.
+        let client_search = context.model_info.supports_search_tool
+            && context.dynamic_tools.iter().any(|tool| match tool {
+                DynamicToolSpec::Function(tool) => tool.name == TOOL_SEARCH_TOOL_NAME,
+                DynamicToolSpec::Namespace(namespace) => namespace.name == TOOL_SEARCH_TOOL_NAME,
+            });
+        let exposure = if client_search {
+            ToolExposure::DirectModelOnly
+        } else if via_exec {
+            ToolExposure::Deferred
+        } else if via_search {
+            ToolExposure::DeferredModelOnly
+        } else {
+            ToolExposure::DirectModelOnly
+        };
+        registry.add_with_exposure(handler, exposure);
     }
 
     if turn_context.config.experimental_request_user_input_enabled
@@ -1448,6 +1504,25 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
         });
     }
 
+    let code_mode = &turn_context.config.code_mode;
+    if features.enabled(Feature::ConfigTools)
+        && !turn_context.root_capabilities_restricted
+        && !code_mode
+            .excluded_tool_namespaces
+            .iter()
+            .chain(&code_mode.direct_only_tool_namespaces)
+            .any(|name| name == ConfigTool::NAMESPACE)
+        && matches!(
+            effective_tool_mode(turn_context, context.model_info),
+            ToolMode::CodeMode | ToolMode::CodeModeOnly
+        )
+    {
+        registry.add_with_exposure(ConfigTool::List, ToolExposure::Deferred);
+        if turn_context.supports_elicitation() {
+            registry.add_with_exposure(ConfigTool::Update, ToolExposure::Deferred);
+        }
+    }
+
     if features.enabled(Feature::TokenBudget) {
         let messages = model_messages.context_management();
         registry.add_with_exposure(
@@ -1489,8 +1564,7 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
         registry.add(SleepHandler);
     }
 
-    // Exec cancels every elicitation, so it cannot fulfill plugin or connector install requests.
-    if turn_context.app_server_client_name.as_deref() != Some("codex_exec")
+    if turn_context.supports_elicitation()
         && tool_suggest_enabled(turn_context)
         && let Some(candidates) = context
             .tool_suggest_candidates

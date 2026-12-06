@@ -41,7 +41,15 @@ use crate::tools::registry::ToolExecutor;
 
 /// Offers `AskUserQuestion` in place of `request_user_input`, when the turn has it.
 pub(super) fn install(swap: &mut ToolSwap<'_>) {
-    if swap.take("request_user_input").is_some() {
+    // A turn that can discover the tool lists it in the `message_user` namespace.
+    let taken = swap.take("request_user_input").is_some()
+        || swap
+            .take_named(ToolName::namespaced(
+                crate::tools::handlers::request_user_input_spec::MESSAGE_USER_NAMESPACE,
+                "request_user_input",
+            ))
+            .is_some();
+    if taken {
         // Claude Code asks in every permission mode, where Codex's tool asks only in Plan
         // mode unless a feature lets it in Default mode too: Claude Code's tool may ask in
         // every mode the user can pick.
