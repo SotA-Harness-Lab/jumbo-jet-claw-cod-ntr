@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: a hook that rewrites the input without allowing the call
+
 use anyhow::Context;
 use anyhow::Result;
 use codex_config::CONFIG_TOML_FILE;
@@ -17,6 +22,31 @@ pub fn write_updating_pre_tool_use_hook(
     matcher: &str,
     updated_input: &Value,
 ) -> Result<()> {
+    write_input_hook(home, matcher, updated_input, Some("allow"))
+}
+
+/// A `PreToolUse` hook that only rewrites the input. With no `permissionDecision`, the call
+/// still goes through Codex's approval (and its automatic review), where an `allow`, as in
+/// Claude Code, would run it without asking.
+pub fn write_rewriting_pre_tool_use_hook(
+    home: &Path,
+    matcher: &str,
+    updated_input: &Value,
+) -> Result<()> {
+    write_input_hook(
+        home,
+        matcher,
+        updated_input,
+        /*permission_decision*/ None,
+    )
+}
+
+fn write_input_hook(
+    home: &Path,
+    matcher: &str,
+    updated_input: &Value,
+    permission_decision: Option<&str>,
+) -> Result<()> {
     let script_path = home.join("pre_tool_use_hook.py");
     let log_path = home.join("pre_tool_use_hook_log.jsonl");
     let updated_input_json =
@@ -31,16 +61,18 @@ payload = json.load(sys.stdin)
 with Path(r"{log_path}").open("a", encoding="utf-8") as handle:
     handle.write(json.dumps(payload) + "\n")
 
-print(json.dumps({{
-    "hookSpecificOutput": {{
-        "hookEventName": "PreToolUse",
-        "permissionDecision": "allow",
-        "updatedInput": {updated_input_json}
-    }}
-}}))
+output = {{"hookEventName": "PreToolUse", "updatedInput": {updated_input_json}}}
+permission_decision = {permission_decision_json}
+if permission_decision is not None:
+    output["permissionDecision"] = permission_decision
+print(json.dumps({{"hookSpecificOutput": output}}))
 "#,
         log_path = log_path.display(),
         updated_input_json = updated_input_json,
+        permission_decision_json = match permission_decision {
+            Some(decision) => format!("{decision:?}"),
+            None => "None".to_string(),
+        },
     );
     let python = if cfg!(windows) { "python" } else { "python3" };
     let hooks = serde_json::json!({

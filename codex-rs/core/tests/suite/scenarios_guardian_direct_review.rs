@@ -310,9 +310,8 @@ async fn direct_patch_review_matches_live_action_without_writes(
         .with_pre_build_hook(move |home| {
             write_patch_review_hook(
                 home,
-                PatchReviewHook::Reply(
-                    json!({"permissionDecision": "allow", "updatedInput": updated_input}),
-                ),
+                // Only a rewrite: an `allow` runs the call without its review, as in Claude Code.
+                PatchReviewHook::Reply(json!({"updatedInput": updated_input})),
             )
             .expect("write patch review hook");
         })

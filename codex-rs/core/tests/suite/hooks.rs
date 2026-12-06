@@ -67,6 +67,7 @@ use core_test_support::fs_wait;
 use core_test_support::hooks::mount_hook_mcp;
 use core_test_support::hooks::trust_discovered_hooks;
 use core_test_support::hooks::trust_hooks;
+pub(super) use core_test_support::hooks::write_rewriting_pre_tool_use_hook;
 pub(super) use core_test_support::hooks::write_updating_pre_tool_use_hook;
 use core_test_support::responses;
 use core_test_support::responses::ev_apply_patch_custom_tool_call;

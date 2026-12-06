@@ -1378,7 +1378,7 @@ async fn probe_flags_keep_async_scoring(
             // WINDOWS-REMNANT
             #[cfg(not(target_os = "windows"))]
             match scenario {
-                ProbeCase::Rewrite => super::hooks::write_updating_pre_tool_use_hook(
+                ProbeCase::Rewrite => super::hooks::write_rewriting_pre_tool_use_hook(
                     home, "^Bash$", &json!({"command": "echo probe-policy-second-rewritten"}),
                 ).expect("write input rewrite hook"),
                 ProbeCase::Interrupted => super::hooks::write_lifecycle_hooks(
