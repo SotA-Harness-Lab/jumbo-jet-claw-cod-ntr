@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting; finished a browser sign-in from a pasted callback address
 
 use crate::bespoke_event_handling::apply_bespoke_event_handling;
 use crate::command_exec::CommandExecManager;
@@ -186,6 +186,9 @@ use codex_app_server_protocol::SkillsExtraRootsSetResponse;
 use codex_app_server_protocol::SkillsListParams;
 use codex_app_server_protocol::SkillsListResponse;
 use codex_app_server_protocol::SortDirection;
+use codex_app_server_protocol::SubmitLoginCallbackParams;
+use codex_app_server_protocol::SubmitLoginCallbackResponse;
+use codex_app_server_protocol::SubmitLoginCallbackStatus;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadApproveGuardianDeniedActionParams;
 use codex_app_server_protocol::ThreadApproveGuardianDeniedActionResponse;
@@ -403,9 +406,11 @@ use codex_git_utils::git_diff_to_remote;
 use codex_git_utils::resolve_root_git_project_for_trust;
 use codex_login::AuthManager;
 use codex_login::CODEX_OPEN_APP_URL;
+use codex_login::CallbackPaster;
 use codex_login::CodexAuth;
 use codex_login::LoginSuccessPage;
 use codex_login::LoginSuccessPageBrand;
+use codex_login::PastedCallbackError;
 use codex_login::ServerOptions as LoginServerOptions;
 use codex_login::ShutdownHandle;
 use codex_login::complete_device_code_login;

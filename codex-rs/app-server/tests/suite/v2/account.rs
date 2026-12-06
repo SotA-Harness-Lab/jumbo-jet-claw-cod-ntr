@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; finished a browser sign-in from a pasted callback address
 
 use anyhow::Result;
 use anyhow::bail;
@@ -48,6 +48,9 @@ use codex_app_server_protocol::LogoutAccountResponse;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
+use codex_app_server_protocol::SubmitLoginCallbackParams;
+use codex_app_server_protocol::SubmitLoginCallbackResponse;
+use codex_app_server_protocol::SubmitLoginCallbackStatus;
 use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnStatus;
 use codex_config::types::AuthCredentialsStoreMode;
@@ -3100,6 +3103,108 @@ async fn login_account_chatgpt_redirects_to_hosted_success_page() -> Result<()> 
             onboarding_entrypoint: Some(DesktopOnboardingEntrypoint::LifeSciences),
         }
     );
+    Ok(())
+}
+
+#[tokio::test]
+// Serialize tests that launch the login server since it binds to a fixed port.
+#[serial(login_port)]
+async fn login_account_chatgpt_completes_from_a_pasted_callback_address() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    create_config_toml(codex_home.path(), CreateConfigTomlParams::default())?;
+    let mock_server = MockServer::start().await;
+    let id_token = encode_id_token(
+        &ChatGptIdTokenClaims::new()
+            .email("pasted@example.com")
+            .plan_type("pro")
+            .chatgpt_account_id(WORKSPACE_ID_EMBEDDED),
+    )?;
+    mock_oauth_token(&mock_server, &id_token).await;
+    let issuer = mock_server.uri();
+
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .with_env_overrides(&[(LOGIN_ISSUER_ENV_VAR, Some(issuer.as_str()))])
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+
+    let request_id = mcp.send_login_account_chatgpt_request().await?;
+    let login: LoginAccountResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
+    let LoginAccountResponse::Chatgpt { login_id, auth_url } = login else {
+        bail!("unexpected login response: {login:?}");
+    };
+    let auth_url = Url::parse(&auth_url)?;
+    let callback_url = auth_url
+        .query_pairs()
+        .find_map(|(key, value)| (key == "redirect_uri").then(|| value.into_owned()))
+        .ok_or_else(|| anyhow::anyhow!("missing redirect_uri"))?;
+    let state = auth_url
+        .query_pairs()
+        .find_map(|(key, value)| (key == "state").then(|| value.into_owned()))
+        .ok_or_else(|| anyhow::anyhow!("missing state"))?;
+
+    // A paste for another attempt is answered and leaves this one open.
+    let request_id = mcp
+        .send_submit_login_callback_request(SubmitLoginCallbackParams {
+            login_id: login_id.clone(),
+            callback_url: format!("{callback_url}?code=test-code&state=another-state"),
+        })
+        .await?;
+    let response: SubmitLoginCallbackResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
+    assert_eq!(
+        response,
+        SubmitLoginCallbackResponse {
+            status: SubmitLoginCallbackStatus::StateMismatch,
+            message: None,
+        }
+    );
+
+    let request_id = mcp
+        .send_submit_login_callback_request(SubmitLoginCallbackParams {
+            login_id: login_id.clone(),
+            callback_url: format!(" {callback_url}?code=test-code&state={state}\n"),
+        })
+        .await?;
+    let response: SubmitLoginCallbackResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
+    assert_eq!(
+        response,
+        SubmitLoginCallbackResponse {
+            status: SubmitLoginCallbackStatus::SignedIn,
+            message: None,
+        }
+    );
+    let notification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_notification_message("account/login/completed"),
+    )
+    .await??;
+    let ServerNotification::AccountLoginCompleted(payload) = notification.try_into()? else {
+        bail!("unexpected notification")
+    };
+    assert_eq!(
+        payload,
+        AccountLoginCompletedNotification {
+            login_id: Some(login_id.clone()),
+            success: true,
+            error: None,
+            onboarding_entrypoint: None,
+        }
+    );
+
+    // The attempt is over.
+    let request_id = mcp
+        .send_submit_login_callback_request(SubmitLoginCallbackParams {
+            login_id,
+            callback_url: format!("{callback_url}?code=test-code&state={state}"),
+        })
+        .await?;
+    let response: SubmitLoginCallbackResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
+    assert_eq!(response.status, SubmitLoginCallbackStatus::NotFound);
     Ok(())
 }
 

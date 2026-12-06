@@ -5377,6 +5377,32 @@ class SubagentMigration(BaseModel):
     name: str
 
 
+class SubmitLoginCallbackParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    callback_url: Annotated[
+        str,
+        Field(
+            alias="callbackUrl",
+            description="The pasted text: the full callback address, `/auth/callback?...`, or only its query.",
+        ),
+    ]
+    login_id: Annotated[
+        str, Field(alias="loginId", description="The `loginId` returned by `account/login/start`.")
+    ]
+
+
+class SubmitLoginCallbackStatus(Enum):
+    signed_in = "signedIn"
+    not_a_callback_url = "notACallbackUrl"
+    state_mismatch = "stateMismatch"
+    provider_error = "providerError"
+    missing_code = "missingCode"
+    not_found = "notFound"
+    failed = "failed"
+
+
 class TerminalInteractionNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -8373,6 +8399,18 @@ class AccountLoginCancelRequest(BaseModel):
     params: CancelLoginAccountParams
 
 
+class AccountLoginSubmitCallbackRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["account/login/submitCallback"],
+        Field(title="Account/login/submitCallbackRequestMethod"),
+    ]
+    params: SubmitLoginCallbackParams
+
+
 class AccountLogoutRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -10825,6 +10863,16 @@ class SubAgentSource(
     RootModel[SubAgentSourceValue | ThreadSpawnSubAgentSource | OtherSubAgentSource]
 ):
     root: SubAgentSourceValue | ThreadSpawnSubAgentSource | OtherSubAgentSource
+
+
+class SubmitLoginCallbackResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    message: Annotated[
+        str | None, Field(description="A message for the user, for `providerError` and `failed`.")
+    ] = None
+    status: SubmitLoginCallbackStatus
 
 
 class ThreadForkParams(BaseModel):
@@ -14023,6 +14071,7 @@ class ClientRequest(
         | WindowsSandboxReadinessRequest
         | AccountLoginStartRequest
         | AccountLoginCancelRequest
+        | AccountLoginSubmitCallbackRequest
         | AccountLogoutRequest
         | AccountSecuritySetupReadRequest
         | AccountRateLimitsReadRequest
@@ -14134,6 +14183,7 @@ class ClientRequest(
         | WindowsSandboxReadinessRequest
         | AccountLoginStartRequest
         | AccountLoginCancelRequest
+        | AccountLoginSubmitCallbackRequest
         | AccountLogoutRequest
         | AccountSecuritySetupReadRequest
         | AccountRateLimitsReadRequest

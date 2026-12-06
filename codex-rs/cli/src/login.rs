@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: renamed the program; accepted the callback address pasted from a browser on another computer
+
 //! CLI login commands and their direct-user observability surfaces.
 //!
 //! The TUI path already installs a broader tracing stack with feedback, OpenTelemetry, and other
@@ -15,6 +20,8 @@ use codex_login::AuthKeyringBackendKind;
 use codex_login::AuthManager;
 use codex_login::AuthRouteConfig;
 use codex_login::CLIENT_ID;
+use codex_login::CallbackPaster;
+use codex_login::LoginServer;
 use codex_login::ServerOptions;
 use codex_login::is_workload_identity_selected;
 use codex_login::login_with_access_token;
@@ -28,6 +35,7 @@ use codex_protocol::config_types::ForcedLoginMethod;
 use codex_rmcp_client::EnterpriseOAuthCredentialGuard;
 use codex_utils_cli::CliConfigOverrides;
 use std::fs::OpenOptions;
+use std::io::BufRead;
 use std::io::IsTerminal;
 use std::io::Read;
 use std::path::Path;
@@ -120,8 +128,48 @@ fn init_login_file_logging(config: &Config) -> Option<WorkerGuard> {
 
 fn print_login_server_start(actual_port: u16, auth_url: &str) {
     eprintln!(
-        "Starting local login server on http://localhost:{actual_port}.\nIf your browser did not open, navigate to this URL to authenticate:\n\n{auth_url}\n\nOn a remote or headless machine? Use `jjcn login --device-auth` instead."
+        "Starting local login server on http://localhost:{actual_port}.\nIf your browser did not open, navigate to this URL to authenticate:\n\n{auth_url}\n\nBrowser on another computer? Sign in there; the browser then ends on a page that does not load,\nat http://127.0.0.1:{actual_port}/auth/callback?code=... Copy that whole address from the address bar,\npaste it here and press Enter. `jjcn login --device-auth` signs in with a one-time code instead."
     );
+}
+
+/// Waits for the browser sign-in to finish, either through the local callback server or through
+/// the callback address the user pastes into the terminal (or pipes into standard input, as with
+/// `ssh <HOST> jjcn login`, which gives the command no terminal).
+async fn wait_for_browser_login(server: LoginServer) -> std::io::Result<()> {
+    print_login_server_start(server.actual_port, &server.auth_url);
+    spawn_pasted_callback_reader(server.callback_paster());
+    server.block_until_done().await
+}
+
+/// Reads pasted callback addresses from standard input, one a line, until one signs in.
+fn spawn_pasted_callback_reader(paster: CallbackPaster) {
+    let (line_tx, mut line_rx) = tokio::sync::mpsc::channel::<String>(4);
+    // Blocking stdin reads stay off the runtime; the thread ends with the process.
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else {
+                break;
+            };
+            if line_tx.blocking_send(line).is_err() {
+                break;
+            }
+        }
+    });
+    tokio::spawn(async move {
+        while let Some(line) = line_rx.recv().await {
+            if line.trim().is_empty() {
+                continue;
+            }
+            match paster.submit(&line).await {
+                Ok(()) => break,
+                Err(error) if error.can_retry() => {
+                    eprintln!("{error}\nPaste the address again, or press Ctrl+C to stop.");
+                }
+                // The sign-in has ended; its own result is reported when the server stops.
+                Err(_) => break,
+            }
+        }
+    });
 }
 
 async fn clear_existing_auth_before_login(
@@ -166,10 +214,7 @@ pub async fn login_with_chatgpt(
         auth_route_config,
     );
     let server = run_login_server(opts)?;
-
-    print_login_server_start(server.actual_port, &server.auth_url);
-
-    server.block_until_done().await
+    wait_for_browser_login(server).await
 }
 
 /// Signs into the config server if needed, then reloads configuration.
@@ -459,19 +504,16 @@ pub async fn run_login_with_device_code_fallback_to_browser(
             if e.kind() == std::io::ErrorKind::NotFound {
                 eprintln!("Device code login is not enabled; falling back to browser login.");
                 match run_login_server(opts) {
-                    Ok(server) => {
-                        print_login_server_start(server.actual_port, &server.auth_url);
-                        match server.block_until_done().await {
-                            Ok(()) => {
-                                eprintln!("{LOGIN_SUCCESS_MESSAGE}");
-                                std::process::exit(0);
-                            }
-                            Err(e) => {
-                                eprintln!("Error logging in: {e}");
-                                std::process::exit(1);
-                            }
+                    Ok(server) => match wait_for_browser_login(server).await {
+                        Ok(()) => {
+                            eprintln!("{LOGIN_SUCCESS_MESSAGE}");
+                            std::process::exit(0);
                         }
-                    }
+                        Err(e) => {
+                            eprintln!("Error logging in: {e}");
+                            std::process::exit(1);
+                        }
+                    },
                     Err(e) => {
                         eprintln!("Error logging in: {e}");
                         std::process::exit(1);

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: finished the sign-in from a callback address the user pastes
+
 //! Local OAuth callback server for CLI login.
 //!
 //! This module runs the short-lived localhost server used by interactive sign-in.
@@ -46,6 +51,10 @@ use crate::oauth::build_authorization_url;
 use crate::oauth::generate_state;
 use crate::oauth::sanitize_url_for_logging;
 use crate::outbound_proxy::AuthRouteConfig;
+use crate::pasted_callback::CallbackPaster;
+use crate::pasted_callback::PastedCallbackError;
+use crate::pasted_callback::PastedCallbackReply;
+use crate::pasted_callback::pasted_callback_target;
 use crate::pkce::PkceCodes;
 use crate::pkce::generate_pkce;
 use crate::success_page::LoginSuccessPage;
@@ -136,6 +145,7 @@ pub struct LoginServer {
     pub actual_port: u16,
     server_handle: tokio::task::JoinHandle<io::Result<LoginCallbackResult>>,
     shutdown_handle: ShutdownHandle,
+    callback_paster: CallbackPaster,
 }
 
 impl LoginServer {
@@ -161,6 +171,12 @@ impl LoginServer {
     /// Returns a cloneable cancel handle for the running server.
     pub fn cancel_handle(&self) -> ShutdownHandle {
         self.shutdown_handle.clone()
+    }
+
+    /// Returns a cloneable handle that finishes the sign-in from a callback address the user
+    /// pasted, for a browser that cannot reach this machine's callback server.
+    pub fn callback_paster(&self) -> CallbackPaster {
+        self.callback_paster.clone()
     }
 }
 
@@ -228,6 +244,7 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
     };
 
     let shutdown_notify = Arc::new(tokio::sync::Notify::new());
+    let (paste_tx, mut paste_rx) = tokio::sync::mpsc::channel::<(String, PastedCallbackReply)>(4);
     let server_handle = {
         let shutdown_notify = shutdown_notify.clone();
         let server = server;
@@ -237,6 +254,21 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
                 tokio::select! {
                     _ = shutdown_notify.notified() => {
                         break Err(io::Error::other("Login was not completed"));
+                    }
+                    Some((input, reply)) = paste_rx.recv() => {
+                        let (outcome, exit_result) = process_pasted_callback(
+                            &input,
+                            &opts,
+                            &redirect_uri,
+                            &pkce,
+                            actual_port,
+                            &state,
+                        )
+                        .await;
+                        let _ = reply.send(outcome);
+                        if let Some(result) = exit_result {
+                            break result;
+                        }
                     }
                     maybe_req = rx.recv() => {
                         let Some(req) = maybe_req else {
@@ -325,7 +357,44 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
         actual_port,
         server_handle,
         shutdown_handle: ShutdownHandle { shutdown_notify },
+        callback_paster: CallbackPaster::new(paste_tx),
     })
+}
+
+/// Finishes the sign-in from a pasted callback address through the same path as a callback that
+/// reached the server. A paste that fails before the code is used leaves the attempt open; a
+/// failure after that ends it, as it would for a real callback.
+async fn process_pasted_callback(
+    input: &str,
+    opts: &ServerOptions,
+    redirect_uri: &str,
+    pkce: &PkceCodes,
+    actual_port: u16,
+    state: &str,
+) -> (
+    Result<(), PastedCallbackError>,
+    Option<io::Result<LoginCallbackResult>>,
+) {
+    let target = match pasted_callback_target(input, state) {
+        Ok(target) => target,
+        Err(error) => {
+            info!(%error, "pasted login callback rejected");
+            return (Err(error), None);
+        }
+    };
+    info!("received pasted login callback");
+    match process_request(&target, opts, redirect_uri, pkce, actual_port, state).await {
+        HandledRequest::RedirectWithHeader { result, .. }
+        | HandledRequest::RedirectAndExit { result, .. } => (Ok(()), Some(Ok(result))),
+        HandledRequest::ResponseAndExit { result, .. } => match result {
+            Ok(()) => (Ok(()), Some(Ok(LoginCallbackResult::default()))),
+            Err(error) => (
+                Err(crate::pasted_callback::failed(&error)),
+                Some(Err(error)),
+            ),
+        },
+        HandledRequest::Response(_) => (Err(PastedCallbackError::NotACallbackUrl), None),
+    }
 }
 
 /// Internal callback handling outcome.
@@ -964,7 +1033,10 @@ fn is_missing_codex_entitlement_error(error_code: &str, error_description: Optio
 }
 
 /// Converts OAuth callback errors into a user-facing message.
-fn oauth_callback_error_message(error_code: &str, error_description: Option<&str>) -> String {
+pub(crate) fn oauth_callback_error_message(
+    error_code: &str,
+    error_description: Option<&str>,
+) -> String {
     if is_missing_codex_entitlement_error(error_code, error_description) {
         return "Codex is not enabled for your workspace. Contact your workspace administrator to request access to Codex.".to_string();
     }

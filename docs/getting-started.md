@@ -56,9 +56,10 @@ a few questions, in this order when they apply:
    reports that one. The first time, it asks whether to wait for the lookup; answer yes. Later
    starts use the saved value. See
    [The version reported to the service](./claude-compat.md#the-version-reported-to-the-service).
-2. **Sign in.** Choose **Sign in with ChatGPT** to use your ChatGPT plan (a browser opens),
-   **Sign in with Device Code** on a machine without a browser, or an API key for usage-based
-   billing. From the shell, the same is done with `jjcn login`, `jjcn login --device-auth` and
+2. **Sign in.** Choose **Sign in with ChatGPT** to use your ChatGPT plan (a browser opens; when
+   jjcn runs over ssh, open the link on your own computer and paste the address the browser ends
+   on back into jjcn), **Sign in with Device Code** to type a one-time code instead, or an API key
+   for usage-based billing. From the shell, the same is done with `jjcn login`, `jjcn login --device-auth` and
    `printenv OPENAI_API_KEY | jjcn login --with-api-key`. `jjcn login status` shows the current state
    and `jjcn logout` removes the stored credentials. jjcn shares the sign-in with Codex: if you are
    signed in there, you are signed in here. Details: [Authentication](./authentication.md).

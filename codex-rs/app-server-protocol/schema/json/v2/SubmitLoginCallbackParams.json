@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Finishes a ChatGPT browser sign-in from the callback address the user copied out of a browser that could not reach the app server's local callback server (a browser on another computer).",
+  "properties": {
+    "callbackUrl": {
+      "description": "The pasted text: the full callback address, `/auth/callback?...`, or only its query.",
+      "type": "string"
+    },
+    "loginId": {
+      "description": "The `loginId` returned by `account/login/start`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "callbackUrl",
+    "loginId"
+  ],
+  "title": "SubmitLoginCallbackParams",
+  "type": "object"
+}

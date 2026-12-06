@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: finished the sign-in from a callback address the user pastes
+
 pub mod auth;
 pub mod auth_env_telemetry;
 pub mod test_support;
@@ -14,6 +19,7 @@ mod oauth;
 mod oauth_session;
 pub use credential_export::run_credential_export;
 mod outbound_proxy;
+mod pasted_callback;
 mod pkce;
 mod server;
 mod success_page;
@@ -26,6 +32,8 @@ pub use device_code_auth::DeviceCode;
 pub use device_code_auth::complete_device_code_login;
 pub use device_code_auth::request_device_code;
 pub use device_code_auth::run_device_code_login;
+pub use pasted_callback::CallbackPaster;
+pub use pasted_callback::PastedCallbackError;
 pub use server::LoginServer;
 pub use server::ServerOptions;
 pub use server::ShutdownHandle;

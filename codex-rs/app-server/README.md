@@ -597,6 +597,26 @@ cancels the previous attempt and waits for its callback listener to close. Use
 `account/login/cancel` to cancel explicitly. Start a fresh session after success to
 use the saved grant.
 
+# ChatGPT sign-in from a browser on another computer
+
+A ChatGPT browser sign-in started with `account/login/start` (`type: "chatgpt"`)
+redirects the browser to the app server's local callback address
+(`http://127.0.0.1:<port>/auth/callback?code=...&state=...`). A browser on another
+computer cannot load it. The client then asks the user to copy that address and
+sends it with `account/login/submitCallback`, passing the attempt's `loginId` and the
+pasted text as `callbackUrl` (the full address, `/auth/callback?...`, or only the
+query; surrounding whitespace is ignored). The app server checks the state and uses
+the code exactly as it would for a callback that reached it, and the callback server
+keeps listening, so whichever arrives first completes the attempt.
+
+The response's `status` is `signedIn` when the login is stored (an
+`account/login/completed` notification follows). `notACallbackUrl`, `stateMismatch`,
+`missingCode` and `providerError` (with the provider's description or error code in
+`message`) leave the attempt open for another paste. `failed` (with `message`) means
+the code was accepted but finishing the sign-in failed; the attempt has ended and
+`account/login/completed` reports it. `notFound` means no browser sign-in with that
+`loginId` is running.
+
 # Account identity
 
 `account/read` returns a nullable `userId` alongside `account`. For ChatGPT and

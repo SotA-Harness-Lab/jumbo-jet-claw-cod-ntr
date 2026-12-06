@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set; finished a browser sign-in from a pasted callback address
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -91,6 +91,7 @@ use codex_app_server_protocol::SendAddCreditsNudgeEmailParams;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::SkillsExtraRootsSetParams;
 use codex_app_server_protocol::SkillsListParams;
+use codex_app_server_protocol::SubmitLoginCallbackParams;
 use codex_app_server_protocol::ThreadArchiveParams;
 use codex_app_server_protocol::ThreadCompactStartParams;
 use codex_app_server_protocol::ThreadDeleteParams;
@@ -1530,6 +1531,16 @@ impl TestAppServer {
     ) -> anyhow::Result<i64> {
         let params = Some(serde_json::to_value(params)?);
         self.send_request("account/login/cancel", params).await
+    }
+
+    /// Send an `account/login/submitCallback` JSON-RPC request.
+    pub async fn send_submit_login_callback_request(
+        &mut self,
+        params: SubmitLoginCallbackParams,
+    ) -> anyhow::Result<i64> {
+        let params = Some(serde_json::to_value(params)?);
+        self.send_request("account/login/submitCallback", params)
+            .await
     }
 
     /// Send a `fuzzyFileSearch` JSON-RPC request.

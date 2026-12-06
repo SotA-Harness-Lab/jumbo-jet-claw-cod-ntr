@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: finished a browser sign-in from a pasted callback address
+
 use super::ThreadUsage;
 use crate::JsonSchema;
 use crate::TS;
@@ -198,6 +203,52 @@ pub enum CancelLoginAccountStatus {
 #[ts(export_to = "v2/")]
 pub struct CancelLoginAccountResponse {
     pub status: CancelLoginAccountStatus,
+}
+
+/// Finishes a ChatGPT browser sign-in from the callback address the user copied out of a browser
+/// that could not reach the app server's local callback server (a browser on another computer).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct SubmitLoginCallbackParams {
+    /// The `loginId` returned by `account/login/start`.
+    pub login_id: String,
+    /// The pasted text: the full callback address, `/auth/callback?...`, or only its query.
+    pub callback_url: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub enum SubmitLoginCallbackStatus {
+    /// The login is stored; `account/login/completed` follows.
+    SignedIn,
+    /// The text is not a sign-in callback address. The attempt stays open.
+    NotACallbackUrl,
+    /// The address belongs to another sign-in attempt. The attempt stays open.
+    StateMismatch,
+    /// The provider returned an error instead of a code; `message` holds its description, or its
+    /// error code when it gave none. The attempt stays open.
+    ProviderError,
+    /// The address has no authorization code. The attempt stays open.
+    MissingCode,
+    /// No browser sign-in with this `loginId` is running.
+    NotFound,
+    /// Finishing the sign-in failed after the code was accepted; `message` says why. The attempt
+    /// has ended and `account/login/completed` reports the failure.
+    Failed,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct SubmitLoginCallbackResponse {
+    pub status: SubmitLoginCallbackStatus,
+    /// A message for the user, for `providerError` and `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]

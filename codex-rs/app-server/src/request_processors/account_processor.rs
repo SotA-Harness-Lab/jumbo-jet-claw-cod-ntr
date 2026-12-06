@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: finished a browser sign-in from a pasted callback address
+
 use super::bedrock_auth::BedrockProviderConfig;
 use super::bedrock_auth::clear_user_model_provider_if_bedrock;
 use super::bedrock_auth::prepare_bedrock_provider;
@@ -48,6 +53,7 @@ const LOGIN_OPEN_APP_URL_OVERRIDE_ENV_VAR: &str = "CODEX_APP_SERVER_DEV_OPEN_APP
 enum ActiveLogin {
     Browser {
         shutdown_handle: ShutdownHandle,
+        callback_paster: CallbackPaster,
         login_id: Uuid,
     },
     DeviceCode {
@@ -193,6 +199,15 @@ impl AccountRequestProcessor {
         params: CancelLoginAccountParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         self.cancel_login_response(params)
+            .await
+            .map(|response| Some(response.into()))
+    }
+
+    pub(crate) async fn submit_login_callback(
+        &self,
+        params: SubmitLoginCallbackParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        self.submit_login_callback_response(params)
             .await
             .map(|response| Some(response.into()))
     }
@@ -718,6 +733,7 @@ impl AccountRequestProcessor {
             .map_err(|err| internal_error(format!("failed to start login server: {err}")))?;
         let login_id = Uuid::new_v4();
         let shutdown_handle = server.cancel_handle();
+        let callback_paster = server.callback_paster();
 
         // Replace active login if present.
         {
@@ -727,6 +743,7 @@ impl AccountRequestProcessor {
             }
             *guard = Some(ActiveLogin::Browser {
                 shutdown_handle: shutdown_handle.clone(),
+                callback_paster,
                 login_id,
             });
         }
@@ -883,6 +900,52 @@ impl AccountRequestProcessor {
             Err(CancelLoginError::NotFound) => CancelLoginAccountStatus::NotFound,
         };
         Ok(CancelLoginAccountResponse { status })
+    }
+
+    async fn submit_login_callback_response(
+        &self,
+        params: SubmitLoginCallbackParams,
+    ) -> Result<SubmitLoginCallbackResponse, JSONRPCErrorError> {
+        let login_id = params.login_id;
+        let uuid = Uuid::parse_str(&login_id)
+            .map_err(|_| invalid_request(format!("invalid login id: {login_id}")))?;
+        // Release the lock before the sign-in finishes: its completion task takes it again.
+        let callback_paster = match self.active_login.lock().await.as_ref() {
+            Some(ActiveLogin::Browser {
+                callback_paster,
+                login_id,
+                ..
+            }) if *login_id == uuid => Some(callback_paster.clone()),
+            _ => None,
+        };
+        let Some(callback_paster) = callback_paster else {
+            return Ok(SubmitLoginCallbackResponse {
+                status: SubmitLoginCallbackStatus::NotFound,
+                message: None,
+            });
+        };
+        let (status, message) = match callback_paster.submit(&params.callback_url).await {
+            Ok(()) => (SubmitLoginCallbackStatus::SignedIn, None),
+            Err(PastedCallbackError::NotACallbackUrl) => {
+                (SubmitLoginCallbackStatus::NotACallbackUrl, None)
+            }
+            Err(PastedCallbackError::StateMismatch) => {
+                (SubmitLoginCallbackStatus::StateMismatch, None)
+            }
+            Err(PastedCallbackError::Provider {
+                error_code,
+                description,
+            }) => (
+                SubmitLoginCallbackStatus::ProviderError,
+                Some(description.unwrap_or(error_code)),
+            ),
+            Err(PastedCallbackError::MissingCode) => (SubmitLoginCallbackStatus::MissingCode, None),
+            Err(PastedCallbackError::LoginEnded) => (SubmitLoginCallbackStatus::NotFound, None),
+            Err(PastedCallbackError::Failed(message)) => {
+                (SubmitLoginCallbackStatus::Failed, Some(message))
+            }
+        };
+        Ok(SubmitLoginCallbackResponse { status, message })
     }
 
     async fn login_chatgpt_auth_tokens(

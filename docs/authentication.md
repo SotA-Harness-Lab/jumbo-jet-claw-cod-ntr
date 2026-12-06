@@ -19,7 +19,8 @@ Three things are worth knowing first:
 | You have | Do this |
 | --- | --- |
 | A ChatGPT plan, and a browser on this machine | `jjcn login` |
-| A ChatGPT plan, no browser on this machine (ssh, container) | `jjcn login --device-auth` |
+| A ChatGPT plan, jjcn on a machine reached over ssh, a browser on your own computer | `jjcn login`, then [paste the address the browser ends on](#1-paste-the-address-the-browser-ends-on) |
+| A ChatGPT plan, and a one-time code typed on any device | `jjcn login --device-auth` |
 | An OpenAI API key | `printenv OPENAI_API_KEY \| jjcn login --with-api-key` |
 | A script that runs `jjcn exec` | set `CODEX_API_KEY` for that command |
 
@@ -37,7 +38,7 @@ with the same choices; see [Signing in from the sign-in screen](#signing-in-from
 | | ChatGPT account | API key |
 | --- | --- | --- |
 | Who pays | Usage is part of the ChatGPT plan (the sign-in screen names Plus, Pro, Business and Enterprise) | The API account pays for what is used |
-| How to sign in | Browser, or a one-time code typed on another device | The key, piped into `jjcn login --with-api-key` |
+| How to sign in | Browser (on this machine or another), or a one-time code typed on another device | The key, piped into `jjcn login --with-api-key` |
 | What is stored | Tokens that jjcn renews by itself | The key itself |
 | Good for | Daily interactive work | Scripts and CI, or when you have no plan |
 
@@ -56,7 +57,9 @@ What happens:
 1. Any login that is already stored is removed first, and its tokens are revoked.
 2. jjcn starts a small server on this machine at `http://localhost:1455` and opens your browser at the
    sign-in page. It also prints the address, so you can open it yourself if no browser appears.
-3. You sign in in the browser. The browser sends the result back to `127.0.0.1:1455`.
+3. You sign in in the browser. The browser sends the result back to `127.0.0.1:1455`. When the
+   browser runs on another computer, that last page does not load there; copy its address and paste
+   it into jjcn instead (see [Paste the address the browser ends on](#1-paste-the-address-the-browser-ends-on)).
 4. jjcn stores the tokens and prints `Successfully logged in`.
 
 If port 1455 is in use, jjcn first asks an older sign-in server on that port to stop, tries again for
@@ -96,7 +99,8 @@ Details:
 
 When `jjcn` starts and no login is stored, it offers:
 
-1. **Sign in with ChatGPT**: the browser flow described above.
+1. **Sign in with ChatGPT**: the browser flow described above. With the browser on another computer,
+   paste the address it ends on into this screen.
 2. **Sign in with Device Code**: the one-time code flow described below.
 3. **Sign in another way**: shows a second list. Choose **Use an OpenAI API key** there, then paste
    or type the key. If `OPENAI_API_KEY` is set, the field is filled in with it, and you can replace it.
@@ -216,14 +220,55 @@ With `jjcn --daemon`, sessions run in a background server of jjcn's own (see
 [The background server](./getting-started.md#the-background-server)). The server uses the same
 `CODEX_HOME` and the same `cli_auth_credentials_store` as the command line, so it works with the same
 stored login. When you sign in from the sign-in screen, the request goes to the server, which stores
-the login and loads it at once.
+the login and loads it at once. A callback address pasted into the sign-in screen goes to the same
+server, so pasting works with the background server too.
 
 ## A machine without a browser
 
 On a server reached over ssh, or in a container, the browser on that machine cannot be used. There are
-three ways; try them in this order.
+four ways; try them in this order.
 
-### 1. A one-time code
+### 1. Paste the address the browser ends on
+
+Run `jjcn login` on the remote machine (or choose **Sign in with ChatGPT** on the sign-in screen) and
+open the printed link in the browser on your own computer. After you sign in, the browser goes to an
+address on the remote machine's sign-in server, which your computer cannot reach, so the page does
+not load. That address carries the result of the sign-in:
+
+```text
+http://127.0.0.1:1455/auth/callback?code=<CODE>&scope=<SCOPES>&state=<STATE>
+```
+
+Copy the whole address from the browser's address bar and paste it into jjcn:
+
+- `jjcn login` prints, below the link, `Browser on another computer? Sign in there; the browser then
+  ends on a page that does not load, ...`. Paste the address there and press Enter. It reads the
+  address from standard input, so this also works through `ssh <HOST> jjcn login`, which gives the
+  command no terminal.
+- On the sign-in screen, the line `Browser on another computer? Sign in there, then copy the address
+  the browser ends on (a page that does not load) and paste it here.` stands below the link. Paste
+  the address; no Enter is needed. The screen shows `Checking the pasted address…` until jjcn has
+  an answer.
+
+jjcn then finishes the sign-in exactly as if the browser had reached it: it checks that the address
+belongs to this sign-in attempt, exchanges the code for tokens and stores them. Spaces and line breaks
+around the address are ignored, and the part after the question mark alone
+(`code=<CODE>&state=<STATE>`) is accepted too. The sign-in server keeps listening meanwhile, so when
+the browser can reach it after all, whichever arrives first signs you in.
+
+A paste that cannot sign you in leaves the attempt open, and you can paste again:
+
+| Message | What to do |
+| --- | --- |
+| `That is not the address the browser ended on. ...` | Copy the address of the page that did not load, not the sign-in link or another page |
+| `That address belongs to another sign-in attempt. ...` | The address comes from an older sign-in. Open the link jjcn shows now, sign in, and paste the new address |
+| `That address has no authorization code. ...` | Part of the address is missing. Copy all of it, including everything after `?` |
+| `Sign-in failed: <REASON>. Open the sign-in link again to retry.` on the command line, `The sign-in page returned an error (<REASON>). ...` on the sign-in screen | The sign-in page refused, for example because you cancelled. Open the link again |
+
+When finishing the sign-in fails after the code was accepted (the token exchange or saving the login),
+the attempt ends with that error, as it would for a browser on this machine: run `jjcn login` again.
+
+### 2. A one-time code
 
 ```shell
 jjcn login --device-auth
@@ -236,9 +281,9 @@ prints `Successfully logged in` when it is done. In the interactive program, the
 
 OpenAI's documentation says that this way of signing in must be turned on for an account or a
 workspace: in ChatGPT's security settings for a personal account, and by an administrator in the
-workspace permissions for a workspace. If it is off, use one of the next two ways.
+workspace permissions for a workspace. If it is off, use one of the other ways.
 
-### 2. Forward the sign-in port over ssh
+### 3. Forward the sign-in port over ssh
 
 The browser flow needs your browser to reach port 1455 on the machine where jjcn runs. ssh can carry
 that port:
@@ -251,7 +296,7 @@ In that ssh session, run `jjcn login`, and copy the printed address into the bro
 machine. After you sign in, the browser's answer goes through the ssh connection to jjcn. If
 jjcn reports that it started on port 1457, forward 1457 instead.
 
-### 3. Copy the login from another machine
+### 4. Copy the login from another machine
 
 Sign in on a machine that has a browser, then copy the file. This needs `file` storage (the default) on
 both machines:
@@ -370,15 +415,16 @@ in both lists. If nothing is left that a user could sign in with, jjcn stops wit
 ## Common problems
 
 **The browser does not open, or the page cannot reach `127.0.0.1:1455`.** You are probably on a remote
-machine. Use `jjcn login --device-auth`, or one of the other ways under
-[A machine without a browser](#a-machine-without-a-browser).
+machine. Copy the address of the page that did not load and paste it into jjcn (see
+[Paste the address the browser ends on](#1-paste-the-address-the-browser-ends-on)), or use one of the
+other ways under [A machine without a browser](#a-machine-without-a-browser).
 
 **`Port 127.0.0.1:1457 is already in use`.** Ports 1455 and 1457 are both taken. Find what holds them
 (`ss -ltnp | grep -E ':145[57]'` on Linux, `lsof -iTCP:1455 -sTCP:LISTEN` on macOS), stop it, and run
 `jjcn login` again.
 
 **`device code login is not enabled for this Codex server`.** The sign-in server answered that it does
-not offer the one-time code flow. See [A one-time code](#1-a-one-time-code).
+not offer the one-time code flow. See [A one-time code](#2-a-one-time-code).
 
 **`device auth timed out after 15 minutes`.** The code was not entered in time. Run
 `jjcn login --device-auth` again for a new code.

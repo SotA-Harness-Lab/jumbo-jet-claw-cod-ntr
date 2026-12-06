@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "SubmitLoginCallbackStatus": {
+      "oneOf": [
+        {
+          "description": "The login is stored; `account/login/completed` follows.",
+          "enum": [
+            "signedIn"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The text is not a sign-in callback address. The attempt stays open.",
+          "enum": [
+            "notACallbackUrl"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The address belongs to another sign-in attempt. The attempt stays open.",
+          "enum": [
+            "stateMismatch"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The provider returned an error instead of a code; `message` holds its description, or its error code when it gave none. The attempt stays open.",
+          "enum": [
+            "providerError"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The address has no authorization code. The attempt stays open.",
+          "enum": [
+            "missingCode"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "No browser sign-in with this `loginId` is running.",
+          "enum": [
+            "notFound"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Finishing the sign-in failed after the code was accepted; `message` says why. The attempt has ended and `account/login/completed` reports the failure.",
+          "enum": [
+            "failed"
+          ],
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "properties": {
+    "message": {
+      "description": "A message for the user, for `providerError` and `failed`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "$ref": "#/definitions/SubmitLoginCallbackStatus"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "title": "SubmitLoginCallbackResponse",
+  "type": "object"
+}

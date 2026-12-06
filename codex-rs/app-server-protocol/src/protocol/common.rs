@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: reported language server diagnostics
+// Modified by Tianyu (Sky) Lu in 2026: reported language server diagnostics; finished a browser sign-in from a pasted callback address
 
 #[cfg(test)]
 use std::path::Path;
@@ -1421,6 +1421,12 @@ client_request_definitions! {
         params: v2::CancelLoginAccountParams,
         serialization: global("account-auth"),
         response: v2::CancelLoginAccountResponse,
+    },
+
+    SubmitLoginCallback => "account/login/submitCallback" {
+        params: v2::SubmitLoginCallbackParams,
+        serialization: global("account-auth"),
+        response: v2::SubmitLoginCallbackResponse,
     },
 
     #[experimental("accountSession/list")]

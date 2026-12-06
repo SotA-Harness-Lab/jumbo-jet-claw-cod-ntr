@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tested finishing the sign-in from a pasted callback address
+
 #![allow(clippy::unwrap_used)]
 use std::io;
 use std::net::SocketAddr;
@@ -15,6 +20,7 @@ use codex_login::LoginCallbackResult;
 use codex_login::LoginOnboardingEntrypoint;
 use codex_login::LoginSuccessPage;
 use codex_login::LoginSuccessPageBrand;
+use codex_login::PastedCallbackError;
 use codex_login::ServerOptions;
 use codex_login::run_login_server;
 use core_test_support::skip_if_no_network;
@@ -240,6 +246,130 @@ async fn end_to_end_login_flow_persists_auth_json() -> Result<()> {
 
     // Stop mock issuer
     drop(issuer_handle);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pasted_callback_address_completes_login_after_rejected_pastes() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let (issuer_addr, _issuer_handle) = start_mock_issuer(WORKSPACE_ID_ALLOWED);
+    let issuer = format!("http://{}:{}", issuer_addr.ip(), issuer_addr.port());
+    let tmp = tempdir()?;
+    let codex_home = tmp.path().to_path_buf();
+    let server = run_login_server(ServerOptions {
+        codex_home: codex_home.clone(),
+        cli_auth_credentials_store_mode: AuthCredentialsStoreMode::File,
+        auth_route_config: codex_login::test_support::transport_default_auth_route_config(),
+        client_id: codex_login::CLIENT_ID.to_string(),
+        issuer,
+        port: 0,
+        open_browser: false,
+        force_state: Some("paste_state".to_string()),
+        workspace_login: None,
+        forced_chatgpt_workspace_id: None,
+        codex_streamlined_login: false,
+        login_success_page: LoginSuccessPage::Local,
+        auth_keyring_backend_kind: AuthKeyringBackendKind::Direct,
+    })?;
+    let port = server.actual_port;
+    let paster = server.callback_paster();
+
+    // Wrong pastes are answered and leave the attempt open.
+    assert_eq!(
+        paster.submit("not an address").await,
+        Err(PastedCallbackError::NotACallbackUrl)
+    );
+    assert_eq!(
+        paster
+            .submit(&format!(
+                "http://127.0.0.1:{port}/auth/callback?code=abc&state=other_state"
+            ))
+            .await,
+        Err(PastedCallbackError::StateMismatch)
+    );
+    assert_eq!(
+        paster
+            .submit(&format!(
+                "http://127.0.0.1:{port}/auth/callback?error=access_denied&state=paste_state"
+            ))
+            .await,
+        Err(PastedCallbackError::Provider {
+            error_code: "access_denied".to_string(),
+            description: None,
+        })
+    );
+    assert!(!codex_home.join("auth.json").exists());
+
+    // The address the browser ended on, pasted with the whitespace a terminal adds.
+    paster
+        .submit(&format!(
+            "  http://localhost:{port}/auth/callback?code=abc&scope=openid&state=paste_state\n"
+        ))
+        .await?;
+    tokio::time::timeout(Duration::from_secs(5), server.block_until_done()).await??;
+
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(codex_home.join("auth.json"))?)?;
+    assert_eq!(json["tokens"]["access_token"], "access-123");
+    assert_eq!(json["tokens"]["refresh_token"], "refresh-123");
+    assert_eq!(json["tokens"]["account_id"], WORKSPACE_ID_ALLOWED);
+
+    // The attempt is over: a late paste is refused.
+    assert_eq!(
+        paster
+            .submit(&format!(
+                "http://127.0.0.1:{port}/auth/callback?code=abc&state=paste_state"
+            ))
+            .await,
+        Err(PastedCallbackError::LoginEnded)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn callback_reaching_the_server_ends_the_paste_path() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let (issuer_addr, _issuer_handle) = start_mock_issuer(WORKSPACE_ID_ALLOWED);
+    let issuer = format!("http://{}:{}", issuer_addr.ip(), issuer_addr.port());
+    let tmp = tempdir()?;
+    let server = run_login_server(ServerOptions {
+        codex_home: tmp.path().to_path_buf(),
+        cli_auth_credentials_store_mode: AuthCredentialsStoreMode::File,
+        auth_route_config: codex_login::test_support::transport_default_auth_route_config(),
+        client_id: codex_login::CLIENT_ID.to_string(),
+        issuer,
+        port: 0,
+        open_browser: false,
+        force_state: Some("race_state".to_string()),
+        workspace_login: None,
+        forced_chatgpt_workspace_id: None,
+        codex_streamlined_login: false,
+        login_success_page: LoginSuccessPage::Local,
+        auth_keyring_backend_kind: AuthKeyringBackendKind::Direct,
+    })?;
+    let port = server.actual_port;
+    let paster = server.callback_paster();
+
+    let client = HttpClientBuilder::new().build_direct()?;
+    let response = client
+        .get(format!(
+            "http://127.0.0.1:{port}/auth/callback?code=abc&state=race_state"
+        ))
+        .send()
+        .await?;
+    assert!(response.status().is_success());
+    tokio::time::timeout(Duration::from_secs(5), server.block_until_done()).await??;
+
+    assert_eq!(
+        paster
+            .submit(&format!(
+                "http://127.0.0.1:{port}/auth/callback?code=abc&state=race_state"
+            ))
+            .await,
+        Err(PastedCallbackError::LoginEnded)
+    );
     Ok(())
 }
 

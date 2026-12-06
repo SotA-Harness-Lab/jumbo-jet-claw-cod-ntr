@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place
+// Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; finished a browser sign-in from a pasted callback address
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -1896,6 +1896,9 @@ impl MessageProcessor {
             }
             ClientRequest::CancelLoginAccount { params, .. } => {
                 self.account_processor.cancel_login_account(params).await
+            }
+            ClientRequest::SubmitLoginCallback { params, .. } => {
+                self.account_processor.submit_login_callback(params).await
             }
             ClientRequest::GetAccount { params, .. } => {
                 self.account_processor.get_account(params).await

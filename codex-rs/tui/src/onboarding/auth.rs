@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; finished a browser sign-in from a pasted callback address
 
 //! Authentication step UI and state transitions used by onboarding.
 //!
@@ -20,6 +20,9 @@ use codex_app_server_protocol::CancelLoginAccountParams;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::LoginAccountParams;
 use codex_app_server_protocol::LoginAccountResponse;
+use codex_app_server_protocol::SubmitLoginCallbackParams;
+use codex_app_server_protocol::SubmitLoginCallbackResponse;
+use codex_app_server_protocol::SubmitLoginCallbackStatus;
 use codex_login::AuthConfig;
 use codex_login::read_openai_api_key_from_env;
 use codex_protocol::auth::AuthMode;
@@ -160,6 +163,25 @@ pub(crate) struct ApiKeyInputState {
 pub(crate) struct ContinueInBrowserState {
     pub(super) login_id: String,
     pub(super) auth_url: String,
+    /// What became of the callback address the user pasted last, if any.
+    pub(super) pasted_callback: Option<PastedCallbackStatus>,
+}
+
+impl ContinueInBrowserState {
+    pub(super) fn new(login_id: String, auth_url: String) -> Self {
+        Self {
+            login_id,
+            auth_url,
+            pasted_callback: None,
+        }
+    }
+}
+
+/// A callback address pasted from a browser on another computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PastedCallbackStatus {
+    Checking,
+    Rejected(String),
 }
 
 #[derive(Clone)]
@@ -294,6 +316,11 @@ impl KeyboardHandler for AuthModeWidget {
         }
         let mut state = self.sign_in_state.write().unwrap();
         let input = match &mut *state {
+            SignInState::ChatGptContinueInBrowser(_) => {
+                drop(state);
+                self.submit_pasted_callback(pasted);
+                return;
+            }
             SignInState::Bedrock(state) => state.active_input_mut(),
             SignInState::Gcp(state) => state.active_input_mut(),
             SignInState::ApiKeyEntry(_) => {
@@ -757,6 +784,22 @@ impl AuthModeWidget {
                 state.auth_url.as_str().cyan().underlined(),
             ]));
             lines.push("".into());
+            lines.push(
+                tr!(
+                    "  Browser on another computer? Sign in there, then copy the address the browser ends on (a page that does not load) and paste it here."
+                )
+                .into(),
+            );
+            match &state.pasted_callback {
+                Some(PastedCallbackStatus::Checking) => {
+                    lines.push(tr!("  Checking the pasted address…").dim().into());
+                }
+                Some(PastedCallbackStatus::Rejected(message)) => {
+                    lines.push(format!("  {message}").red().into());
+                }
+                None => {}
+            }
+            lines.push("".into());
             lines.push(Line::from(vec![
                 tr!("  On a remote or headless machine? Press ").into(),
                 self.cancel_binding().into(),
@@ -1139,7 +1182,7 @@ impl AuthModeWidget {
                         &app_server_target,
                         &sign_in_state,
                         &request_frame,
-                        ContinueInBrowserState { login_id, auth_url },
+                        ContinueInBrowserState::new(login_id, auth_url),
                         webbrowser::open,
                     );
                 }
@@ -1155,6 +1198,56 @@ impl AuthModeWidget {
                     *error.write().unwrap() = Some(err.to_string());
                 }
             }
+            request_frame.schedule_frame();
+        });
+    }
+
+    /// Finishes the browser sign-in from the callback address the user pasted, for a browser on
+    /// another computer that could not reach the local callback server.
+    fn submit_pasted_callback(&self, pasted: String) {
+        let callback_url = pasted.trim().to_string();
+        if callback_url.is_empty() {
+            return;
+        }
+        let login_id = {
+            let mut guard = self.sign_in_state.write().unwrap();
+            let SignInState::ChatGptContinueInBrowser(state) = &mut *guard else {
+                return;
+            };
+            state.pasted_callback = Some(PastedCallbackStatus::Checking);
+            state.login_id.clone()
+        };
+        self.request_frame.schedule_frame();
+
+        let request_handle = self.app_server_request_handle.clone();
+        let sign_in_state = self.sign_in_state.clone();
+        let request_frame = self.request_frame.clone();
+        tokio::spawn(async move {
+            let result = request_handle
+                .request_typed::<SubmitLoginCallbackResponse>(ClientRequest::SubmitLoginCallback {
+                    request_id: onboarding_request_id(),
+                    params: SubmitLoginCallbackParams {
+                        login_id: login_id.clone(),
+                        callback_url,
+                    },
+                })
+                .await;
+            let status = match result {
+                Ok(response) => {
+                    pasted_callback_rejection(response).map(PastedCallbackStatus::Rejected)
+                }
+                Err(err) => Some(PastedCallbackStatus::Rejected(tr!(
+                    "Could not check the pasted address: {error}",
+                    error = err.to_string()
+                ))),
+            };
+            let mut guard = sign_in_state.write().unwrap();
+            if let SignInState::ChatGptContinueInBrowser(state) = &mut *guard
+                && state.login_id == login_id
+            {
+                state.pasted_callback = status;
+            }
+            drop(guard);
             request_frame.schedule_frame();
         });
     }
@@ -1341,6 +1434,39 @@ fn show_chatgpt_login_in_browser(
     }
 }
 
+/// The message for a pasted callback address that did not sign the user in, or `None` when it did
+/// or when the sign-in's own completion reports the outcome.
+fn pasted_callback_rejection(response: SubmitLoginCallbackResponse) -> Option<String> {
+    match response.status {
+        SubmitLoginCallbackStatus::SignedIn | SubmitLoginCallbackStatus::Failed => None,
+        SubmitLoginCallbackStatus::NotACallbackUrl => Some(
+            tr!(
+                "That is not the address the browser ended on. After signing in, copy the whole address from the browser's address bar: it contains /auth/callback?code="
+            )
+            .to_string(),
+        ),
+        SubmitLoginCallbackStatus::StateMismatch => Some(
+            tr!(
+                "That address belongs to another sign-in attempt. Open the link above, sign in, and paste the address the browser ends on."
+            )
+            .to_string(),
+        ),
+        SubmitLoginCallbackStatus::ProviderError => Some(tr!(
+            "The sign-in page returned an error ({reason}). Open the link above to try again.",
+            reason = response.message.unwrap_or_default()
+        )),
+        SubmitLoginCallbackStatus::MissingCode => Some(
+            tr!(
+                "That address has no authorization code. Copy the whole address, including everything after the question mark."
+            )
+            .to_string(),
+        ),
+        SubmitLoginCallbackStatus::NotFound => {
+            Some(tr!("This sign-in attempt has already ended.").to_string())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1403,10 +1529,7 @@ mod tests {
                 &target,
                 &RwLock::new(SignInState::PickMode),
                 &FrameRequester::test_dummy(),
-                ContinueInBrowserState {
-                    login_id: "login-1".to_string(),
-                    auth_url: url.to_string(),
-                },
+                ContinueInBrowserState::new("login-1".to_string(), url.to_string()),
                 |url| {
                     opened_url = Some(url.to_owned());
                     Ok(())
@@ -1426,10 +1549,10 @@ mod tests {
             &crate::AppServerTarget::Embedded,
             &sign_in_state,
             &request_frame,
-            ContinueInBrowserState {
-                login_id: "login-1".to_string(),
-                auth_url: "https://example.test/authorize".to_string(),
-            },
+            ContinueInBrowserState::new(
+                "login-1".to_string(),
+                "https://example.test/authorize".to_string(),
+            ),
             |_| {
                 widget.on_account_login_completed(AccountLoginCompletedNotification {
                     login_id: Some("login-1".to_string()),
@@ -1663,10 +1786,10 @@ mod tests {
         let (widget, _tmp) = widget_forced_chatgpt().await;
         *widget.error.write().unwrap() = Some("still logging in".to_string());
         *widget.sign_in_state.write().unwrap() =
-            SignInState::ChatGptContinueInBrowser(ContinueInBrowserState {
-                login_id: "login-1".to_string(),
-                auth_url: "https://auth.example.com".to_string(),
-            });
+            SignInState::ChatGptContinueInBrowser(ContinueInBrowserState::new(
+                "login-1".to_string(),
+                "https://auth.example.com".to_string(),
+            ));
 
         widget.cancel_active_attempt();
 
@@ -1723,10 +1846,10 @@ mod tests {
         let (widget, _tmp) = runtime.block_on(widget_forced_chatgpt());
         widget.set_animations_suppressed(/*suppressed*/ true);
         *widget.sign_in_state.write().unwrap() =
-            SignInState::ChatGptContinueInBrowser(ContinueInBrowserState {
-                login_id: "login-1".to_string(),
-                auth_url: PRODUCTION_LENGTH_AUTH_URL.to_string(),
-            });
+            SignInState::ChatGptContinueInBrowser(ContinueInBrowserState::new(
+                "login-1".to_string(),
+                PRODUCTION_LENGTH_AUTH_URL.to_string(),
+            ));
 
         let width = 44;
         let height = 30;
@@ -1754,6 +1877,83 @@ mod tests {
         insta::assert_snapshot!("continue_in_browser_narrow_long_url", contents);
         assert!(contents.contains("On a remote or headless machine?"));
         assert!(contents.contains("Press esc to cancel"));
+    }
+
+    #[tokio::test]
+    async fn pasted_callback_is_submitted_and_its_rejection_shown() {
+        let (mut widget, _tmp) = widget_forced_chatgpt().await;
+        widget.set_animations_suppressed(/*suppressed*/ true);
+        // No sign-in with this id runs in the app server, so the paste is refused as ended.
+        *widget.sign_in_state.write().unwrap() =
+            SignInState::ChatGptContinueInBrowser(ContinueInBrowserState::new(
+                "00000000-0000-4000-8000-000000000001".to_string(),
+                "https://auth.example.com".to_string(),
+            ));
+
+        widget.handle_paste("  http://127.0.0.1:1455/auth/callback?code=c&state=s\n".to_string());
+        let pasted_callback = || match &*widget.sign_in_state.read().unwrap() {
+            SignInState::ChatGptContinueInBrowser(state) => state.pasted_callback.clone(),
+            _ => None,
+        };
+        assert_eq!(pasted_callback(), Some(PastedCallbackStatus::Checking));
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while pasted_callback() == Some(PastedCallbackStatus::Checking) {
+            assert!(
+                Instant::now() < deadline,
+                "the pasted address was not answered"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            pasted_callback(),
+            Some(PastedCallbackStatus::Rejected(
+                "This sign-in attempt has already ended.".to_string()
+            ))
+        );
+
+        let area = Rect::new(0, 0, 160, 20);
+        let mut buf = Buffer::empty(area);
+        widget.render_ref(area, &mut buf);
+        let text = (area.top()..area.bottom())
+            .map(|row| {
+                (area.left()..area.right())
+                    .map(|column| buf[(column, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("Browser on another computer?"), "{text}");
+        assert!(
+            text.contains("This sign-in attempt has already ended."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn pasted_callback_rejections_name_what_to_do() {
+        let rejection = |status| {
+            pasted_callback_rejection(SubmitLoginCallbackResponse {
+                status,
+                message: Some("access_denied".to_string()),
+            })
+        };
+        assert_eq!(rejection(SubmitLoginCallbackStatus::SignedIn), None);
+        assert_eq!(rejection(SubmitLoginCallbackStatus::Failed), None);
+        assert_eq!(
+            rejection(SubmitLoginCallbackStatus::ProviderError),
+            Some(
+                "The sign-in page returned an error (access_denied). Open the link above to try again."
+                    .to_string()
+            )
+        );
+        for status in [
+            SubmitLoginCallbackStatus::NotACallbackUrl,
+            SubmitLoginCallbackStatus::StateMismatch,
+            SubmitLoginCallbackStatus::MissingCode,
+            SubmitLoginCallbackStatus::NotFound,
+        ] {
+            assert!(rejection(status).is_some_and(|message| !message.is_empty()));
+        }
     }
 
     #[test]

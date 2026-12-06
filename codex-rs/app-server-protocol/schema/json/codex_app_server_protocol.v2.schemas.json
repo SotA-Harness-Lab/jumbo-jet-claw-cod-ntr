@@ -4285,6 +4285,30 @@
             },
             "method": {
               "enum": [
+                "account/login/submitCallback"
+              ],
+              "title": "Account/login/submitCallbackRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SubmitLoginCallbackParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Account/login/submitCallbackRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
                 "account/logout"
               ],
               "title": "Account/logoutRequestMethod",
@@ -20126,6 +20150,99 @@
         "name"
       ],
       "type": "object"
+    },
+    "SubmitLoginCallbackParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "Finishes a ChatGPT browser sign-in from the callback address the user copied out of a browser that could not reach the app server's local callback server (a browser on another computer).",
+      "properties": {
+        "callbackUrl": {
+          "description": "The pasted text: the full callback address, `/auth/callback?...`, or only its query.",
+          "type": "string"
+        },
+        "loginId": {
+          "description": "The `loginId` returned by `account/login/start`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "callbackUrl",
+        "loginId"
+      ],
+      "title": "SubmitLoginCallbackParams",
+      "type": "object"
+    },
+    "SubmitLoginCallbackResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "message": {
+          "description": "A message for the user, for `providerError` and `failed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/SubmitLoginCallbackStatus"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "SubmitLoginCallbackResponse",
+      "type": "object"
+    },
+    "SubmitLoginCallbackStatus": {
+      "oneOf": [
+        {
+          "description": "The login is stored; `account/login/completed` follows.",
+          "enum": [
+            "signedIn"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The text is not a sign-in callback address. The attempt stays open.",
+          "enum": [
+            "notACallbackUrl"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The address belongs to another sign-in attempt. The attempt stays open.",
+          "enum": [
+            "stateMismatch"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The provider returned an error instead of a code; `message` holds its description, or its error code when it gave none. The attempt stays open.",
+          "enum": [
+            "providerError"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The address has no authorization code. The attempt stays open.",
+          "enum": [
+            "missingCode"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "No browser sign-in with this `loginId` is running.",
+          "enum": [
+            "notFound"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Finishing the sign-in failed after the code was accepted; `message` says why. The attempt has ended and `account/login/completed` reports the failure.",
+          "enum": [
+            "failed"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "TerminalInteractionNotification": {
       "$schema": "http://json-schema.org/draft-07/schema#",
