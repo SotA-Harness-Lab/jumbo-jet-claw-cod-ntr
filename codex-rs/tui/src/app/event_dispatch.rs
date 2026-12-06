@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; made the interface translatable; ask before quitting from the prompt while work runs
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; made the interface translatable; ask before quitting from the prompt while work runs;
+// exit when the turn ended while the running-task menu was open
 
 //! AppEvent dispatch for the TUI app.
 //!
@@ -32,6 +33,9 @@ use codex_app_server_protocol::ThreadStatus;
 // WINDOWS-REMNANT
 #[cfg(target_os = "windows")]
 use codex_app_server_protocol::WindowsSandboxSetupMode;
+
+/// The app server's answer to an interrupt when the turn has already ended.
+const NO_ACTIVE_TURN_TO_INTERRUPT: &str = "no active turn to interrupt";
 
 pub(super) const SHUTDOWN_FIRST_EXIT_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 2);
 
@@ -1407,6 +1411,15 @@ impl App {
                         Ok(()) => {
                             self.app_event_tx
                                 .send(AppEvent::Exit(ExitMode::ShutdownAfterInterrupt));
+                        }
+                        // The turn ended while the menu was open: nothing is left to stop, so
+                        // the user's choice to exit stands.
+                        Err(codex_app_server_client::TypedRequestError::Server { source, .. })
+                            if source.code == -32600
+                                && source.message == NO_ACTIVE_TURN_TO_INTERRUPT =>
+                        {
+                            self.app_event_tx
+                                .send(AppEvent::Exit(ExitMode::ShutdownFirst));
                         }
                         Err(error) => {
                             self.chat_widget
@@ -3219,7 +3232,7 @@ impl App {
                 if origin == self.active_thread_id() {
                     match result {
                         Ok(name) => self.chat_widget.add_info_message(
-                            tr!("Voice set to {name}.", name = name.to_string()),
+                            tr!("Voice set to {name}.", name),
                             /*hint*/ None,
                         ),
                         Err(error) => {
@@ -3856,7 +3869,7 @@ impl App {
                         && self.document_preview_available(tui, app_server);
                     match path {
                         Ok(path) => Box::pin(self.open_resolved_document(tui, app_server, source, original_path, path, location, focus)).await?,
-                        Err(error) if focus => self.chat_widget.add_error_message(tr!("Could not open {original_path}: {error}", original_path = original_path.to_string(), error = error.to_string())),
+                        Err(error) if focus => self.chat_widget.add_error_message(tr!("Could not open {original_path}: {error}", original_path = original_path.to_string(), error)),
                         Err(_) => {}
                     }
                 }
