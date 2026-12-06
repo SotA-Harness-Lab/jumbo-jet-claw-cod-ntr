@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the escaped child daemonizes, since stopping a server reaches
+// its descendants
+
 //! The local stderr reader must close when its MCP transport ends, even when
 //! a descendant outside the server process group still has stderr open.
 
@@ -111,6 +117,10 @@ server_pid_path.write_text(str(os.getpid()))
 ready_reader, ready_writer = os.pipe()
 if os.fork() == 0:  # fork() returns zero in the child.
     os.close(ready_reader)
+    # Daemonize: the child of a process that has exited is no longer the server's
+    # descendant, which stopping the server would reach as Claude Code's kill does.
+    if os.fork() != 0:
+        os._exit(os.EX_OK)
     os.setsid()
     signal.alarm(MAX_FIXTURE_LIFETIME_SECONDS)
     os.close(sys.stdin.fileno())
