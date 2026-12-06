@@ -1384,6 +1384,11 @@ async fn run_claude_after_tool_call(
     failure: Option<String>,
     failure_target: Option<(HookToolName, String, Value)>,
 ) -> Result<(), FunctionCallError> {
+    // A cancelled call leaves at once. Racing these steps against its token would let the
+    // cancellation win now and then, and the error would skip the call's finish notice.
+    if invocation.cancellation_token.is_cancelled() {
+        return Ok(());
+    }
     crate::tools::claude::after_tool_call(invocation)
         .or_cancel_tool(&invocation.cancellation_token)
         .await?;
