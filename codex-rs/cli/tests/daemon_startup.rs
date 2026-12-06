@@ -201,6 +201,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
     let home = tempfile::Builder::new().tempdir_in("/tmp")?;
     #[cfg(not(unix))]
     let home = tempfile::tempdir()?;
+    app_test_support::write_reported_version(home.path())?;
     // Keep cold Rosetta translation outside the timed startup assertions.
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
     anyhow::ensure!(
@@ -341,7 +342,10 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
             .join("packages/ccn-app-server-daemon/current/bin")
             // WINDOWS-REMNANT
             .join(if cfg!(windows) { "codex.exe" } else { "codex" });
-        fs::create_dir_all(home.path().join("packages/ccn-app-server-daemon/current/bin"))?;
+        fs::create_dir_all(
+            home.path()
+                .join("packages/ccn-app-server-daemon/current/bin"),
+        )?;
         // Hard links change the executable's ctime and invalidate Rosetta's translation cache.
         #[cfg(unix)]
         std::os::unix::fs::symlink(&codex, &managed)?;

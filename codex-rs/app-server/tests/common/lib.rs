@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: recorded the reported version in test homes
+
 #![allow(clippy::expect_used)]
 
 mod analytics_server;
@@ -7,6 +12,7 @@ mod json_logging;
 mod local_websocket_exec_server;
 mod mock_model_server;
 mod models_cache;
+mod reported_version;
 mod responses;
 mod rollout;
 mod rpc_delay;
@@ -40,6 +46,8 @@ pub use mock_model_server::create_mock_responses_server_sequence;
 pub use mock_model_server::create_mock_responses_server_sequence_unchecked;
 pub use models_cache::write_models_cache;
 pub use models_cache::write_models_cache_with_models;
+pub use reported_version::TEST_REPORTED_VERSION;
+pub use reported_version::write_reported_version;
 pub use responses::create_apply_patch_sse_response;
 pub use responses::create_command_execution_sse_response;
 pub use responses::create_escalated_command_execution_sse_response;

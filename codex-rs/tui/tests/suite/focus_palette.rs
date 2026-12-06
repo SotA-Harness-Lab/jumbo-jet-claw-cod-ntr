@@ -64,7 +64,7 @@ fn startup_finishes_when_launcher_restores_blocking_input() -> Result<()> {
         return Err(std::io::Error::last_os_error().into());
     }
     terminal.write_input(b"\x1b[1;1R")?;
-    while !terminal.screen_contains("OpenAI Codex") {
+    while !terminal.screen_contains("ClawCod NTR") {
         terminal.ensure_running()?;
         ensure!(Instant::now() < deadline, "startup hung on blocking input");
         terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
@@ -748,6 +748,8 @@ pub(super) fn write_test_config(codex_home: &Path, repo_root: &Path) -> Result<(
     );
     std::fs::write(codex_home.join("config.toml"), config)
         .context("write focus-test Codex configuration")?;
+    app_test_support::write_reported_version(codex_home)
+        .context("record the reported version for the focus test")?;
     std::fs::write(
         codex_home.join("auth.json"),
         r#"{"OPENAI_API_KEY":"focus-palette-test","tokens":null,"last_refresh":null}"#,

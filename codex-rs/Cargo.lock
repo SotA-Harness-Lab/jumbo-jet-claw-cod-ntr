@@ -300,6 +300,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "codex-app-server-protocol",
+ "codex-claude-compat",
  "codex-config",
  "codex-core",
  "codex-exec-server",

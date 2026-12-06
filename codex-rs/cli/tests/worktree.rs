@@ -168,6 +168,7 @@ async fn worktree_start_and_fork(backend: &str) -> anyhow::Result<()> {
     for path in [&home, &source, &launcher, &launcher.join("extra")] {
         fs::create_dir(path)?;
     }
+    app_test_support::write_reported_version(&home)?;
     // Forking without --cd must select the daemon using the resolved project, not this launcher.
     fs::create_dir(launcher.join(".codex"))?;
     fs::write(
@@ -652,6 +653,23 @@ trust_level = "trusted"
             } else {
                 session.writer_sender().send(b"/quit\r".to_vec()).await?;
             }
+            // ccn asks before quitting while a turn still runs, as Claude Code does: take the
+            // option that quits (the embedded server's dialog, or the background server's menu).
+            let _ = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), async {
+                while let Some(bytes) = stdout.recv().await {
+                    output.push_str(&String::from_utf8_lossy(&bytes));
+                    let choice: &[u8] = if output.contains("Exit and stop tasks") {
+                        b"2"
+                    } else if output.contains("Stop the current task and exit") {
+                        b"3"
+                    } else {
+                        continue;
+                    };
+                    let _ = session.writer_sender().send(choice.to_vec()).await;
+                    break;
+                }
+            })
+            .await;
         } else {
             session.terminate();
         }
