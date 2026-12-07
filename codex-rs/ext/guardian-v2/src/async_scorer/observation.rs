@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: read the sandbox request of a Bash call
+
 //! Selects tool observations for classification and captures their evidence before spawning.
 //! Keep snapshots on their existing side of the background task boundary.
 
@@ -16,6 +21,8 @@ use codex_extension_api::ToolCallSource;
 use codex_extension_api::ToolPayload;
 use codex_extension_api::ToolStartInput;
 use codex_protocol::ThreadId;
+use codex_protocol::claude_tools::ShellSandboxRequest;
+use codex_protocol::claude_tools::shell_sandbox_request;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::mcp::is_node_repl_backed_connector;
 use codex_protocol::openai_models::GuardianReviewMode;
@@ -212,14 +219,10 @@ impl GuardianV2Extension {
                 UnscoredAction::Ignore | UnscoredAction::AgeScore => {
                     let index = score_progress.observe(&input);
                     // Unscored permission widening must not reuse an earlier approval score.
-                    if input.tool_name.is_default_namespace()
-                        && input.tool_name.name == "exec_command"
-                        && let ToolPayload::Function { arguments } = input.payload
+                    if let ToolPayload::Function { arguments } = input.payload
                         && let Ok(arguments) = serde_json::from_str::<serde_json::Value>(arguments)
-                        && arguments
-                            .get("sandbox_permissions")
-                            .and_then(serde_json::Value::as_str)
-                            == Some("with_additional_permissions")
+                        && shell_sandbox_request(input.tool_name, &arguments)
+                            == Some(ShellSandboxRequest::AdditionalPermissions)
                     {
                         score_progress.invalidate(index);
                     }

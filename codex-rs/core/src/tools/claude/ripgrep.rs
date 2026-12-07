@@ -13,6 +13,7 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::delegated;
+use super::environment::EnvironmentSelector;
 use super::failed;
 use super::scratch_file;
 use crate::function_tool::FunctionCallError;
@@ -28,12 +29,15 @@ pub(super) struct Ripgrep {
     /// Runs a command to completion or its timeout. Its options only shape the spec of
     /// `exec_command`, which the model never sees here.
     exec: ExecCommandHandler,
+    /// Whether the search names the environment of the call it is run for.
+    environment: EnvironmentSelector,
 }
 
 impl Ripgrep {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(environment: EnvironmentSelector) -> Self {
         Self {
             exec: ExecCommandHandler::one_shot(ExecCommandHandlerOptions::default()),
+            environment,
         }
     }
 
@@ -159,6 +163,7 @@ impl Ripgrep {
         if let Some(workdir) = workdir {
             arguments["workdir"] = json!(workdir);
         }
+        self.environment.pass_on(invocation, &mut arguments);
         let payload = ToolPayload::Function {
             arguments: arguments.to_string(),
         };

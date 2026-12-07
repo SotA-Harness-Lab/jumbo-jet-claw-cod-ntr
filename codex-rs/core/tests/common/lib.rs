@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests of
+// Claude Code's tool set
 
 #![allow(clippy::expect_used)]
 
@@ -33,6 +34,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 pub mod apps_test_server;
+pub mod claude_tools;
 #[cfg(unix)]
 pub mod code_mode_host;
 pub mod context_snapshot;

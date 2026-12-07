@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests through
+// Claude Code's tool set
 
 //! Direct review matches live action rendering, and hook updates preserve Guardian review boundaries.
 
@@ -1796,3 +1797,6 @@ async fn direct_exec_review_honors_hook_denial_before_policy_skip() -> Result<()
     test.codex.shutdown_and_wait().await?;
     Ok(())
 }
+
+#[path = "scenarios_guardian_direct_review_claude_tools.rs"]
+mod claude_tools;

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 #![cfg(test)]
 
 //! Shell patch interception keeps shell policy checks and the canonical patch hook lifecycle.
@@ -786,3 +791,6 @@ fn owner_patch_hooks(log_path: &str) -> Value {
     });
     json!({"PreToolUse": [group], "PostToolUse": [group]})
 }
+
+#[path = "hooks_intercepted_patch_tests_claude_tools.rs"]
+mod claude_tools;

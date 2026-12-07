@@ -19,19 +19,19 @@ use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use serde_json::Value;
 
 use super::OFFERED_TOOLS;
 use super::PermissionInput;
 use super::ToolSwap;
 use super::check_permission;
+use super::environment::EnvironmentSelector;
 use super::files::FileTarget;
 use super::output::ClaudeToolOutput;
-use super::parse_claude_arguments;
 use super::permissions::read_deny_args;
 use super::rejected;
 use super::ripgrep::Ripgrep;
 use crate::function_tool::FunctionCallError;
+use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -41,16 +41,19 @@ use crate::tools::registry::ToolExecutor;
 
 /// Offers `Glob` where commands can run, that is where `Bash` is offered. It replaces no
 /// Codex tool.
-pub(super) fn install(swap: &mut ToolSwap<'_>) {
+pub(super) fn install(swap: &mut ToolSwap<'_>, environment: EnvironmentSelector) {
     if swap.offers(codex_claude_compat::tools::BASH) {
         swap.add(GlobHandler {
-            ripgrep: Ripgrep::new(),
+            ripgrep: Ripgrep::new(environment),
+            environment,
         });
     }
 }
 
 struct GlobHandler {
     ripgrep: Ripgrep,
+    /// Whether a call may name its environment.
+    environment: EnvironmentSelector,
 }
 
 impl ToolExecutor<ToolInvocation> for GlobHandler {
@@ -59,7 +62,7 @@ impl ToolExecutor<ToolInvocation> for GlobHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             (
                 "pattern".to_string(),
                 JsonSchema::string(Some(glob::PATTERN_PARAM_DESCRIPTION.to_string())),
@@ -69,6 +72,7 @@ impl ToolExecutor<ToolInvocation> for GlobHandler {
                 JsonSchema::string(Some(glob::PATH_PARAM_DESCRIPTION.to_string())),
             ),
         ]);
+        self.environment.add_parameter(&mut properties);
         ToolSpec::Function(ResponsesApiTool {
             name: GLOB.to_string(),
             description: glob::description(OFFERED_TOOLS),
@@ -93,6 +97,25 @@ impl ToolExecutor<ToolInvocation> for GlobHandler {
 }
 
 impl CoreToolRuntime for GlobHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: &ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolPayload, FunctionCallError> {
+        super::with_validated_hook_input(self.environment, invocation, updated_input, |arguments| {
+            glob::GlobInput::parse(arguments).map_err(|message| rejected(&message))
+        })
+    }
+
+    fn environments_for_input(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<ToolEnvironments, FunctionCallError> {
+        self.environment.environments_for_input(GLOB, invocation)
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
@@ -104,7 +127,7 @@ impl GlobHandler {
         invocation: ToolInvocation,
     ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
         let start = Instant::now();
-        let arguments: Value = parse_claude_arguments(GLOB, &invocation)?;
+        let arguments = self.environment.arguments(GLOB, &invocation)?;
         let input = glob::GlobInput::parse(arguments).map_err(|message| rejected(&message))?;
         if let Some(path) = &input.path {
             let directory = FileTarget::resolve(&invocation, path)?;

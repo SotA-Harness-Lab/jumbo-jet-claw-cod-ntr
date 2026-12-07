@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour
+// Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour; review recorded calls of Claude Code's tools
 
 //! Prepares a recorded tool call for review against captured history and current policy.
 //! Preparation never executes the tool or grants permissions.
@@ -19,6 +19,7 @@ use codex_guardian_reviewer::GuardianReviewOutcome;
 use codex_guardian_reviewer::ReviewDeadline;
 use codex_guardian_reviewer::ReviewHost;
 use codex_protocol::approvals::GuardianReviewReason;
+use codex_protocol::claude_tools;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 use codex_protocol::models::ResponseItem;
@@ -74,8 +75,14 @@ pub(crate) async fn review_tool_call(
             && !call_id.trim().is_empty()
             && matches!(status.as_deref(), None | Some("completed")) =>
         {
-            matches!(name.as_str(), "exec_command" | "request_permissions")
-                && ToolName::new(namespace.clone(), name).is_default_namespace()
+            // With Claude Code's tool set on, the history holds the model's call under the
+            // name of the Claude Code tool: it is reviewed as the Codex tool it stands for.
+            let tool = ToolName::new(namespace.clone(), name);
+            tool.is_default_namespace()
+                && matches!(
+                    claude_tools::codex_name(&tool),
+                    "exec_command" | "apply_patch" | "request_permissions"
+                )
         }
         ResponseItem::CustomToolCall {
             call_id,
@@ -173,6 +180,26 @@ pub(crate) async fn review_tool_call(
             PreToolUseError::Failed(err) => tool_error(err),
             PreToolUseError::Cancelled(_) => CodexErr::TurnAborted,
         })?;
+        // A Claude Code tool is prepared as the runtime it delegates to prepares the payload
+        // the tool would hand it.
+        let codex_tool = claude_tools::codex_name(&invocation.tool_name);
+        let delegated_payload =
+            if advertised_mcp_tool.is_some() || codex_tool == invocation.tool_name.name {
+                None
+            } else {
+                let payload = tool
+                    .runtime
+                    .delegated_payload(&invocation)
+                    .await
+                    .map_err(tool_error)?
+                    .ok_or_else(|| {
+                        CodexErr::InvalidRequest(format!(
+                            "direct review cannot prepare a {} call",
+                            invocation.tool_name.name
+                        ))
+                    })?;
+                Some(payload)
+            };
         let step = &invocation.step_context;
         let (context, approval, request) = if let Some(tool_info) = advertised_mcp_tool {
             let request = mcp_tool_call::recorded::prepare_review_request(&invocation, tool_info)
@@ -191,8 +218,10 @@ pub(crate) async fn review_tool_call(
                 call_id: invocation.call_id.to_string(),
                 tool_name: invocation.tool_name.clone(),
             };
-            let name = invocation.tool_name.name.as_str();
-            let (requirement, action) = match (name, &invocation.payload) {
+            let (requirement, action) = match (
+                codex_tool,
+                delegated_payload.as_ref().unwrap_or(&invocation.payload),
+            ) {
                 ("exec_command", ToolPayload::Function { arguments }) => {
                     let environment =
                         selected_executor(&invocation.environments, &step.environments)

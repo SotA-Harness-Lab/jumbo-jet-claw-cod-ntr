@@ -17,22 +17,21 @@ use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use serde_json::Value;
+use futures::future::BoxFuture;
 use serde_json::json;
 
 use super::PermissionInput;
 use super::ToolSwap;
 use super::check_permission;
-use super::file_state::FileStamp;
-use super::file_state::ReadFiles;
-use super::file_state::write_refusal;
+use super::environment::EnvironmentSelector;
 use super::files;
 use super::files::FileTarget;
+use super::files::ReadFirst;
 use super::files::apply_patch;
 use super::output::ClaudeToolOutput;
-use super::parse_claude_arguments;
 use super::rejected;
 use crate::function_tool::FunctionCallError;
+use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -43,9 +42,12 @@ use crate::tools::registry::PreToolUsePayload;
 use crate::tools::registry::ToolExecutor;
 
 /// Offers `Write` in place of `apply_patch`.
-pub(super) fn install(swap: &mut ToolSwap<'_>) {
+pub(super) fn install(swap: &mut ToolSwap<'_>, environment: EnvironmentSelector) {
     if let Some(apply_patch) = patch_runtime(swap) {
-        swap.add(WriteHandler { apply_patch });
+        swap.add(WriteHandler {
+            apply_patch,
+            environment,
+        });
     }
 }
 
@@ -62,6 +64,8 @@ pub(super) fn patch_runtime(swap: &mut ToolSwap<'_>) -> Option<Arc<dyn CoreToolR
 
 struct WriteHandler {
     apply_patch: Arc<dyn CoreToolRuntime>,
+    /// Whether a call may name its environment.
+    environment: EnvironmentSelector,
 }
 
 impl ToolExecutor<ToolInvocation> for WriteHandler {
@@ -70,7 +74,7 @@ impl ToolExecutor<ToolInvocation> for WriteHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             (
                 "file_path".to_string(),
                 JsonSchema::string(Some(write::FILE_PATH_PARAM_DESCRIPTION.to_string())),
@@ -80,6 +84,7 @@ impl ToolExecutor<ToolInvocation> for WriteHandler {
                 JsonSchema::string(Some(write::CONTENT_PARAM_DESCRIPTION.to_string())),
             ),
         ]);
+        self.environment.add_parameter(&mut properties);
         ToolSpec::Function(ResponsesApiTool {
             name: WRITE.to_string(),
             description: write::description(),
@@ -100,6 +105,46 @@ impl ToolExecutor<ToolInvocation> for WriteHandler {
 }
 
 impl CoreToolRuntime for WriteHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: &ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolPayload, FunctionCallError> {
+        super::with_validated_hook_input(self.environment, invocation, updated_input, |arguments| {
+            write::WriteInput::parse(arguments).map_err(|message| rejected(&message))
+        })
+    }
+
+    /// The patch the call would hand `apply_patch`, worked out from the file as it is and
+    /// without changing anything: no permission is asked and nothing is recorded as read
+    /// or written. See [`ReadFirst::Waived`] for the rule it leaves out.
+    fn delegated_payload<'a>(
+        &'a self,
+        invocation: &'a ToolInvocation,
+    ) -> BoxFuture<'a, Result<Option<ToolPayload>, FunctionCallError>> {
+        Box::pin(async move {
+            let call = WriteCall::parse(self, invocation)?;
+            let planned = call.plan(invocation, ReadFirst::Waived).await?;
+            match planned.patch {
+                Some(patch) => Ok(Some(files::patch_payload(
+                    invocation,
+                    self.environment,
+                    patch,
+                ))),
+                None => Err(files::nothing_to_patch(WRITE, &call.path)),
+            }
+        })
+    }
+
+    fn environments_for_input(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<ToolEnvironments, FunctionCallError> {
+        self.environment.environments_for_input(WRITE, invocation)
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
@@ -117,14 +162,31 @@ impl CoreToolRuntime for WriteHandler {
     }
 }
 
-impl WriteHandler {
-    async fn handle_call(
-        &self,
-        invocation: ToolInvocation,
-    ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
-        let arguments: Value = parse_claude_arguments(WRITE, &invocation)?;
+/// A `Write` call's input and the file it names.
+struct WriteCall<'a> {
+    args: write::WriteInput,
+    target: FileTarget<'a>,
+    /// The file's path as the executor's operating system writes it.
+    path: String,
+}
+
+/// What a `Write` call does to its file.
+struct PlannedWrite {
+    /// The patch that writes the content; `None` when the file has it already.
+    patch: Option<String>,
+    /// The file's content before the call; `None` for a file the call creates.
+    original: Option<String>,
+}
+
+impl<'a> WriteCall<'a> {
+    /// Reads the call and finds its file, changing nothing.
+    fn parse(
+        handler: &WriteHandler,
+        invocation: &'a ToolInvocation,
+    ) -> Result<Self, FunctionCallError> {
+        let arguments = handler.environment.arguments(WRITE, invocation)?;
         let args = write::WriteInput::parse(arguments).map_err(|message| rejected(&message))?;
-        let target = FileTarget::resolve(&invocation, &args.file_path)?;
+        let target = FileTarget::resolve(invocation, &args.file_path)?;
         let path = target.native_path();
         if !patch::is_patchable_path(&path) {
             return Err(rejected(&format!(
@@ -132,33 +194,58 @@ impl WriteHandler {
                 args.file_path
             )));
         }
-        let _permission =
-            check_permission(&invocation, WRITE, PermissionInput::EditPath(&path)).await?;
+        Ok(Self { args, target, path })
+    }
 
-        let (patch_text, original) = match target.metadata().await? {
-            None => (Some(patch::add_file_patch(&path, &args.content)), None),
+    /// Works out the patch from the file as it is, changing nothing.
+    async fn plan(
+        &self,
+        invocation: &ToolInvocation,
+        read_first: ReadFirst,
+    ) -> Result<PlannedWrite, FunctionCallError> {
+        match self.target.metadata().await? {
+            None => Ok(PlannedWrite {
+                patch: Some(patch::add_file_patch(&self.path, &self.args.content)),
+                original: None,
+            }),
             Some(metadata) if metadata.is_directory => {
-                return Err(rejected(&write::directory_message(&args.file_path)));
+                Err(rejected(&write::directory_message(&self.args.file_path)))
             }
             Some(metadata) => {
-                let current = target.read_text().await?;
-                let record = ReadFiles::of(&invocation.session).get(&target.key());
-                if let Some(message) = write_refusal(
-                    record.as_ref(),
-                    FileStamp::of(&metadata),
+                let current = self.target.read_text().await?;
+                if let Some(message) = read_first.refusal(
+                    invocation,
+                    &self.target,
+                    &metadata,
                     &current.replace("\r\n", "\n"),
                 ) {
                     return Err(rejected(message));
                 }
-                (
-                    patch::update_file_patch(&path, &current, &args.content),
-                    Some(current),
-                )
+                Ok(PlannedWrite {
+                    patch: patch::update_file_patch(&self.path, &current, &self.args.content),
+                    original: Some(current),
+                })
             }
-        };
-        if let Some(patch_text) = patch_text {
-            apply_patch(&self.apply_patch, &invocation, patch_text).await?;
         }
+    }
+}
+
+impl WriteHandler {
+    async fn handle_call(
+        &self,
+        invocation: ToolInvocation,
+    ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
+        let call = WriteCall::parse(self, &invocation)?;
+        let _permission =
+            check_permission(&invocation, WRITE, PermissionInput::EditPath(&call.path)).await?;
+        let PlannedWrite {
+            patch: patch_text,
+            original,
+        } = call.plan(&invocation, ReadFirst::Required).await?;
+        if let Some(patch_text) = patch_text {
+            apply_patch(&self.apply_patch, &invocation, self.environment, patch_text).await?;
+        }
+        let WriteCall { args, target, .. } = call;
         target.record_written(&invocation).await;
 
         let (text, kind) = match &original {

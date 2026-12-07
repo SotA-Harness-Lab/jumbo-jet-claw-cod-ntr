@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Verifies V2 catalog tool messages change only their selected description or parameter schema.
 
 use anyhow::Result;
@@ -399,3 +404,6 @@ async fn channel_catalog_descriptions_change_only_selected_tools(exposure: Expos
     }
     Ok(())
 }
+
+#[path = "multi_agent_tool_descriptions_claude_tools.rs"]
+mod claude_tools;

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 #![cfg(test)]
 //! Checks review counter attribution from admitted main and subagent turns.
 
@@ -124,3 +129,6 @@ async fn guardian_metrics_distinguish_automation_main_and_subagent_turns() -> Re
     assert_eq!(observed, expected);
     Ok(())
 }
+
+#[path = "guardian_automation_metrics_tests_claude_tools.rs"]
+mod claude_tools;

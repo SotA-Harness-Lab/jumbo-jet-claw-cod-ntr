@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: share the model list and service tier schema with Agent
+
 use crate::agent::child_config::MAX_SPAWN_AGENT_MODEL_OVERRIDES;
 use crate::agent::child_config::model_supports_multi_agent_backend;
 use codex_protocol::openai_models::ModelPreset;
@@ -631,7 +636,7 @@ fn create_collab_input_items_schema() -> JsonSchema {
         ))
 }
 
-fn spawn_service_tier_schema() -> JsonSchema {
+pub(crate) fn spawn_service_tier_schema() -> JsonSchema {
     JsonSchema::string(Some(
         "Service tier override for this agent. Use `default` or a tier supported by its model. Omit unless explicitly requested.".to_string(),
     ))
@@ -849,7 +854,7 @@ Note that passing `fork_turns="none"` will not pass any surrounding context to t
     tool_description
 }
 
-fn spawn_agent_models_description(
+pub(crate) fn spawn_agent_models_description(
     models: &[ModelPreset],
     multi_agent_version: MultiAgentVersion,
 ) -> String {

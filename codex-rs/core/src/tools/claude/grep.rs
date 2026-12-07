@@ -23,13 +23,14 @@ use super::OFFERED_TOOLS;
 use super::PermissionInput;
 use super::ToolSwap;
 use super::check_permission;
+use super::environment::EnvironmentSelector;
 use super::files::FileTarget;
 use super::output::ClaudeToolOutput;
-use super::parse_claude_arguments;
 use super::permissions::read_deny_args;
 use super::rejected;
 use super::ripgrep::Ripgrep;
 use crate::function_tool::FunctionCallError;
+use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -39,16 +40,19 @@ use crate::tools::registry::ToolExecutor;
 
 /// Offers `Grep` where commands can run, that is where `Bash` is offered. It replaces no
 /// Codex tool.
-pub(super) fn install(swap: &mut ToolSwap<'_>) {
+pub(super) fn install(swap: &mut ToolSwap<'_>, environment: EnvironmentSelector) {
     if swap.offers(codex_claude_compat::tools::BASH) {
         swap.add(GrepHandler {
-            ripgrep: Ripgrep::new(),
+            ripgrep: Ripgrep::new(environment),
+            environment,
         });
     }
 }
 
 struct GrepHandler {
     ripgrep: Ripgrep,
+    /// Whether a call may name its environment.
+    environment: EnvironmentSelector,
 }
 
 impl ToolExecutor<ToolInvocation> for GrepHandler {
@@ -60,7 +64,7 @@ impl ToolExecutor<ToolInvocation> for GrepHandler {
         let string = |description: &str| JsonSchema::string(Some(description.to_string()));
         let number = |description: &str| JsonSchema::number(Some(description.to_string()));
         let boolean = |description: &str| JsonSchema::boolean(Some(description.to_string()));
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             (
                 "pattern".to_string(),
                 string(grep::PATTERN_PARAM_DESCRIPTION),
@@ -103,6 +107,7 @@ impl ToolExecutor<ToolInvocation> for GrepHandler {
                 boolean(grep::MULTILINE_PARAM_DESCRIPTION),
             ),
         ]);
+        self.environment.add_parameter(&mut properties);
         ToolSpec::Function(ResponsesApiTool {
             name: GREP.to_string(),
             description: grep::description(OFFERED_TOOLS),
@@ -127,6 +132,25 @@ impl ToolExecutor<ToolInvocation> for GrepHandler {
 }
 
 impl CoreToolRuntime for GrepHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: &ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolPayload, FunctionCallError> {
+        super::with_validated_hook_input(self.environment, invocation, updated_input, |arguments| {
+            grep::GrepInput::parse(arguments).map_err(|message| rejected(&message))
+        })
+    }
+
+    fn environments_for_input(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<ToolEnvironments, FunctionCallError> {
+        self.environment.environments_for_input(GREP, invocation)
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
@@ -137,7 +161,7 @@ impl GrepHandler {
         &self,
         invocation: ToolInvocation,
     ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
-        let arguments: Value = parse_claude_arguments(GREP, &invocation)?;
+        let arguments = self.environment.arguments(GREP, &invocation)?;
         let input = grep::GrepInput::parse(arguments).map_err(|message| rejected(&message))?;
         let target = FileTarget::resolve(&invocation, input.path.as_deref().unwrap_or_default())?;
         if let Some(path) = &input.path

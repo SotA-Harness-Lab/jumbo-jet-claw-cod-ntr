@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: recorded the reported version in test homes
+// Modified by Tianyu (Sky) Lu in 2026: recorded the reported version in test homes; turned
+// Claude Code's tool set on in test homes
 
 #![allow(clippy::expect_used)]
 
 mod analytics_server;
 mod auth_fixtures;
+mod claude_tools;
 mod config;
 mod json_logging;
 mod local_websocket_exec_server;
@@ -26,6 +28,7 @@ pub use auth_fixtures::ChatGptIdTokenClaims;
 pub use auth_fixtures::encode_id_token;
 pub use auth_fixtures::mount_workspace_routing;
 pub use auth_fixtures::write_chatgpt_auth;
+pub use claude_tools::write_claude_tools_on;
 use codex_app_server_protocol::JSONRPCResponse;
 pub use config::MockResponsesConfig;
 pub use config::write_mock_responses_config_toml;

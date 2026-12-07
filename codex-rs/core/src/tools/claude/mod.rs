@@ -19,6 +19,7 @@ mod agent;
 mod ask_user_question;
 mod bash;
 mod edit;
+mod environment;
 mod file_state;
 mod files;
 mod glob;
@@ -45,6 +46,9 @@ use std::sync::Arc;
 
 use codex_tools::ToolName;
 use serde::Deserialize;
+use serde_json::Value;
+
+use environment::EnvironmentSelector;
 
 use crate::function_tool::FunctionCallError;
 use crate::session::turn_context::TurnContext;
@@ -98,20 +102,28 @@ pub(crate) const OFFERED_TOOLS: &[&str] = &[
 /// `Bash` is registered by `add_shell_tools` itself, which owns the shell options.
 /// `LSP` replaces no Codex tool and needs none of the others, so it is offered beside
 /// Codex's own tools too, whenever a plugin in use declares a language server.
-pub(crate) fn replace_codex_tools(turn_context: &TurnContext, registry: &mut ToolRegistry) {
+/// `environment_id_description` is how the turn describes the `environment_id` of the Codex
+/// tools that touch files (`apply_patch`, `view_image`), `None` where they take none: the
+/// Claude tools that work in one environment then take it too (see `environment`).
+pub(crate) fn replace_codex_tools(
+    turn_context: &TurnContext,
+    registry: &mut ToolRegistry,
+    environment_id_description: Option<&'static str>,
+) {
     let mut swap = ToolSwap::new(registry);
     if !enabled(turn_context) {
         lsp::install(&mut swap, turn_context);
         return;
     }
-    read::install(&mut swap);
-    write::install(&mut swap);
-    edit::install(&mut swap);
-    notebook_edit::install(&mut swap);
+    let environment = EnvironmentSelector::new(environment_id_description);
+    read::install(&mut swap, environment);
+    write::install(&mut swap, environment);
+    edit::install(&mut swap, environment);
+    notebook_edit::install(&mut swap, environment);
     mcp_resources::install(&mut swap);
-    glob::install(&mut swap);
-    grep::install(&mut swap);
-    web_fetch::install(&mut swap);
+    glob::install(&mut swap, environment);
+    grep::install(&mut swap, environment);
+    web_fetch::install(&mut swap, environment);
     todo_write::install(&mut swap);
     ask_user_question::install(&mut swap);
     agent::install(&mut swap, turn_context);
@@ -243,7 +255,9 @@ pub(crate) async fn after_tool_call(invocation: &ToolInvocation) {
 
 /// The `file_path` of a `Write` or `Edit` call, from its arguments.
 fn written_file_path(tool: &str, arguments: &str) -> Option<String> {
-    let arguments = serde_json::from_str::<serde_json::Value>(arguments).ok()?;
+    let arguments = environment::without_environment_id(
+        serde_json::from_str::<serde_json::Value>(arguments).ok()?,
+    );
     match tool {
         codex_claude_compat::tools::EDIT => {
             codex_claude_compat::tools::edit::EditInput::parse(arguments)
@@ -278,10 +292,64 @@ where
             "{tool} received an unsupported payload"
         )));
     };
-    serde_json::from_str(arguments).map_err(|err| {
-        FunctionCallError::RespondToModel(codex_claude_compat::tools::tool_use_error(&format!(
-            "InputValidationError: {tool} failed due to the following issue: {err}"
-        )))
+    serde_json::from_str(arguments).map_err(|err| invalid_input(tool, &err))
+}
+
+/// Reads `input` as `tool` reads a call's arguments, reporting what it cannot read as Claude
+/// Code does.
+pub(crate) fn claude_input<T>(tool: &str, input: Value) -> Result<T, FunctionCallError>
+where
+    T: for<'de> Deserialize<'de>,
+{
+    serde_json::from_value(input).map_err(|err| invalid_input(tool, &err))
+}
+
+/// Claude Code's report of an input `tool` cannot read.
+fn invalid_input(tool: &str, err: &serde_json::Error) -> FunctionCallError {
+    FunctionCallError::RespondToModel(codex_claude_compat::tools::tool_use_error(&format!(
+        "InputValidationError: {tool} failed due to the following issue: {err}"
+    )))
+}
+
+/// Takes the input a `PreToolUse` hook rewrote a Claude tool's call to only when the tool
+/// can run it: `validate` reads the rewritten input as the tool reads a call's, so that a
+/// rewrite the tool cannot take stops the call before the tool is said to have started.
+/// `environment` is the selector of a tool that works in one environment, which the hook
+/// cannot change (see [`EnvironmentSelector::hook_rewrite_arguments`]); `validate` then
+/// gets the input without `environment_id`.
+pub(crate) fn with_validated_hook_input<T>(
+    environment: EnvironmentSelector,
+    invocation: &ToolInvocation,
+    updated_input: Value,
+    validate: impl FnOnce(Value) -> Result<T, FunctionCallError>,
+) -> Result<ToolPayload, FunctionCallError> {
+    let arguments = environment.hook_rewrite_arguments(invocation, updated_input.clone())?;
+    validate(environment::without_environment_id(arguments))?;
+    let names_environment = |arguments: &Value| {
+        arguments
+            .get(environment::ENVIRONMENT_ID)
+            .is_some_and(|value| !value.is_null())
+    };
+    let call_named_environment = match &invocation.payload {
+        ToolPayload::Function { arguments } => serde_json::from_str::<Value>(arguments)
+            .is_ok_and(|arguments| names_environment(&arguments)),
+        _ => false,
+    };
+    let rewrite_names_environment = names_environment(&updated_input);
+    let payload = crate::tools::registry::with_updated_function_input(invocation, updated_input)?;
+    // The registry keeps the call's environment in a rewrite by naming it. A call that named
+    // none ran in the turn's only one: the rewrite keeps it unnamed, as the call was.
+    if call_named_environment || rewrite_names_environment {
+        return Ok(payload);
+    }
+    let ToolPayload::Function { arguments } = &payload else {
+        return Ok(payload);
+    };
+    let Ok(arguments) = serde_json::from_str::<Value>(arguments) else {
+        return Ok(payload);
+    };
+    Ok(ToolPayload::Function {
+        arguments: environment::without_environment_id(arguments).to_string(),
     })
 }
 

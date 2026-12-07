@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: let Claude Code's Bash report an intercepted patch to hooks
+
 use crate::function_tool::FunctionCallError;
 use crate::sandboxing::SandboxPermissions;
 use crate::session::turn_context::TurnEnvironment;
@@ -128,7 +133,7 @@ pub(crate) struct ResolvedCommand {
     pub(crate) shell: ShellInvocation,
 }
 
-fn post_unified_exec_tool_use_payload(
+pub(crate) fn post_unified_exec_tool_use_payload(
     invocation: &ToolInvocation,
     result: &dyn ToolOutput,
 ) -> Option<PostToolUsePayload> {

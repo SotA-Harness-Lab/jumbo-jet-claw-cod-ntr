@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Exercise incremental tool updates across a persisted old-to-new app-server resume.
 
 use anyhow::Context;
@@ -173,3 +178,6 @@ fn spawn_agent_declarations(input: &[Value]) -> Vec<&Value> {
         .filter_map(|item| responses::namespace_child_tool(item, "collaboration", "spawn_agent"))
         .collect()
 }
+
+#[path = "resume_tests_claude_tools.rs"]
+mod claude_tools;

@@ -9,7 +9,11 @@
 //! background processes (an interactive run, read and stopped with `write_stdin`), output
 //! truncation, events and the TUI. Added: Claude Code's parameters, its timeout default and
 //! cap, its result text (`Exit code N` for a failed command), and a working directory that
-//! carries over from one command to the next (see `shell_cwd`).
+//! carries over from one command to the next (see `shell_cwd`). From `exec_command` it keeps
+//! the `environment_id` of the turns where `exec_command` takes one, the guidance for a
+//! Windows shell, a terminal for a program that reads input (`interactive`), the rule the
+//! model proposes with a command (`prefix_rule`) and a request for access inside the sandbox
+//! (`additional_permissions`).
 
 use std::collections::BTreeMap;
 use std::collections::HashSet;
@@ -19,10 +23,14 @@ use std::sync::PoisonError;
 use codex_claude_compat::tools::BASH;
 use codex_claude_compat::tools::bash;
 use codex_claude_compat::tools::bash::BashInput as BashArgs;
+use codex_code_mode::CodeModeToolResult;
+use codex_protocol::models::ResponseInputItem;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
+use codex_utils_path_uri::PathUri;
+use futures::future::BoxFuture;
 use serde_json::Value;
 use serde_json::json;
 
@@ -30,12 +38,15 @@ use super::OFFERED_TOOLS;
 use super::PermissionInput;
 use super::check_permission;
 use super::delegated;
+use super::environment::EnvironmentSelector;
 use super::output::ClaudeToolOutput;
-use super::parse_claude_arguments;
 use super::rejected;
 use super::shell_cwd::Tracking;
+use super::with_validated_hook_input;
 use crate::function_tool::FunctionCallError;
 use crate::session::session::Session;
+use crate::session::turn_context::TurnEnvironment;
+use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -44,11 +55,16 @@ use crate::tools::handlers::ExecCommandHandler;
 use crate::tools::handlers::ExecCommandHandlerOptions;
 use crate::tools::handlers::WriteStdinHandler;
 use crate::tools::handlers::selected_executor;
+use crate::tools::handlers::shell_spec::create_exec_command_tool;
+use crate::tools::handlers::unified_exec::post_unified_exec_tool_use_payload;
 use crate::tools::registry::CoreToolRuntime;
+use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::registry::ToolRegistry;
+use crate::tools::registry::function_post_tool_use_payload;
 
-/// How long a command started with `run_in_background` is watched before the call returns.
+/// How long a command started with `run_in_background` or `interactive` is watched before
+/// the call returns.
 const BACKGROUND_YIELD_MS: u64 = 1_000;
 
 /// Registers `Bash` in place of `exec_command`, with `write_stdin` beside it when Codex
@@ -66,12 +82,7 @@ pub(crate) fn register(
     {
         return;
     }
-    registry.add(BashHandler {
-        foreground: ExecCommandHandler::one_shot(options),
-        background: unified_exec.then(|| ExecCommandHandler::new(options)),
-        limits,
-        git,
-    });
+    registry.add(BashHandler::new(options, unified_exec, limits, git));
     if unified_exec {
         registry.add(WriteStdinHandler);
     }
@@ -86,6 +97,82 @@ struct BashHandler {
     limits: bash::BashLimits,
     /// What the description says about Git.
     git: bash::GitInstructions,
+    /// Whether a call may name its environment.
+    environment: EnvironmentSelector,
+    /// `exec_command`'s guidance for a Windows shell, where the commands run in one.
+    windows_shell_guidance: Option<String>,
+    /// Whether a call may start its command in a terminal (`interactive`): where commands
+    /// keep running and the session allows terminals, so that `write_stdin` can type.
+    interactive: bool,
+    /// `exec_command`'s schema of a request for access inside the sandbox
+    /// (`additional_permissions`), where the session lets a command ask for it.
+    additional_permissions: Option<JsonSchema>,
+}
+
+impl BashHandler {
+    fn new(
+        options: ExecCommandHandlerOptions,
+        unified_exec: bool,
+        limits: bash::BashLimits,
+        git: bash::GitInstructions,
+    ) -> Self {
+        // What `exec_command` offers in this turn, which `Bash` offers in its own words.
+        let ToolSpec::Function(exec_command) = create_exec_command_tool(options) else {
+            unreachable!("exec_command is a function tool");
+        };
+        let windows_shell_guidance = options
+            .include_windows_shell_guidance
+            .then(|| {
+                exec_command
+                    .description
+                    .split_once("\n\n")
+                    .map(|(_, guidance)| guidance.to_string())
+            })
+            .flatten();
+        let additional_permissions = options
+            .exec_permission_approvals_enabled
+            .then(|| {
+                exec_command
+                    .parameters
+                    .properties
+                    .as_ref()
+                    .and_then(|properties| properties.get("additional_permissions"))
+                    .cloned()
+            })
+            .flatten()
+            .map(|mut schema| {
+                schema.description = Some(bash::ADDITIONAL_PERMISSIONS_PARAM_DESCRIPTION.into());
+                schema
+            });
+        Self {
+            foreground: ExecCommandHandler::one_shot(options),
+            background: unified_exec.then(|| ExecCommandHandler::new(options)),
+            limits,
+            git,
+            environment: EnvironmentSelector::new(options.environment_id_description),
+            windows_shell_guidance,
+            interactive: unified_exec && options.allow_tty,
+            additional_permissions,
+        }
+    }
+
+    /// Claude Code's description, followed by `exec_command`'s guidance for a Windows shell
+    /// where the commands run in one.
+    fn description(&self) -> String {
+        let description = bash::description_for(
+            OFFERED_TOOLS,
+            bash::BackgroundRuns {
+                offered: self.background.is_some(),
+                interactive: self.interactive,
+            },
+            &self.limits,
+            &self.git,
+        );
+        match &self.windows_shell_guidance {
+            Some(guidance) => format!("{description}\n\n{guidance}"),
+            None => description,
+        }
+    }
 }
 
 impl ToolExecutor<ToolInvocation> for BashHandler {
@@ -111,6 +198,13 @@ impl ToolExecutor<ToolInvocation> for BashHandler {
                 "dangerouslyDisableSandbox".to_string(),
                 JsonSchema::boolean(Some(bash::DISABLE_SANDBOX_PARAM_DESCRIPTION.to_string())),
             ),
+            (
+                "prefix_rule".to_string(),
+                JsonSchema::array(
+                    JsonSchema::string(/*description*/ None),
+                    Some(bash::PREFIX_RULE_PARAM_DESCRIPTION.to_string()),
+                ),
+            ),
         ]);
         if self.background.is_some() {
             properties.insert(
@@ -118,14 +212,22 @@ impl ToolExecutor<ToolInvocation> for BashHandler {
                 JsonSchema::boolean(Some(bash::RUN_IN_BACKGROUND_PARAM_DESCRIPTION.to_string())),
             );
         }
+        if self.interactive {
+            properties.insert(
+                "interactive".to_string(),
+                JsonSchema::boolean(Some(bash::INTERACTIVE_PARAM_DESCRIPTION.to_string())),
+            );
+        }
+        if let Some(additional_permissions) = &self.additional_permissions {
+            properties.insert(
+                "additional_permissions".to_string(),
+                additional_permissions.clone(),
+            );
+        }
+        self.environment.add_parameter(&mut properties);
         ToolSpec::Function(ResponsesApiTool {
             name: BASH.to_string(),
-            description: bash::description_with(
-                OFFERED_TOOLS,
-                self.background.is_some(),
-                &self.limits,
-                &self.git,
-            ),
+            description: self.description(),
             strict: false,
             defer_loading: None,
             parameters: JsonSchema::object(
@@ -147,8 +249,75 @@ impl ToolExecutor<ToolInvocation> for BashHandler {
 }
 
 impl CoreToolRuntime for BashHandler {
+    fn environments_for_input(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<ToolEnvironments, FunctionCallError> {
+        self.environment.environments_for_input(BASH, invocation)
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
+    }
+
+    /// The directory the command runs in: where an earlier `cd` left the session, or the
+    /// environment's own. A command on a remote executor has none on the host, where hooks
+    /// run.
+    fn pre_tool_use_cwd(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<Option<PathUri>, FunctionCallError> {
+        let environment = selected_executor(
+            &invocation.environments,
+            &invocation.step_context.environments,
+        )?;
+        if environment.environment().is_remote() {
+            return Ok(None);
+        }
+        Ok(Some(super::shell_cwd::working_directory(
+            invocation,
+            environment,
+        )))
+    }
+
+    /// Takes a `PreToolUse` hook's input only when `Bash` can run it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started. The environment
+    /// of the call is settled before its hooks run and a hook cannot move the call to
+    /// another one.
+    fn with_updated_hook_input(
+        &self,
+        invocation: &ToolInvocation,
+        updated_input: Value,
+    ) -> Result<ToolPayload, FunctionCallError> {
+        with_validated_hook_input(self.environment, invocation, updated_input, |arguments| {
+            BashArgs::parse(arguments).map_err(|message| rejected(&message))
+        })
+    }
+
+    /// The `exec_command` arguments the call would run with, from the directory the next
+    /// command of the session starts in. Nothing is run, asked or recorded.
+    fn delegated_payload<'a>(
+        &'a self,
+        invocation: &'a ToolInvocation,
+    ) -> BoxFuture<'a, Result<Option<ToolPayload>, FunctionCallError>> {
+        Box::pin(async move {
+            let args = self.parse_call(invocation)?;
+            Ok(Some(self.exec_call(invocation, &args)?.payload))
+        })
+    }
+
+    /// An `apply_patch` the command was intercepted as gets the patch's `PostToolUse`, as
+    /// under `exec_command`, in place of the command's own.
+    fn post_tool_use_payload(
+        &self,
+        invocation: &ToolInvocation,
+        result: &dyn ToolOutput,
+    ) -> Option<PostToolUsePayload> {
+        if result.committed_tool_name().is_some() {
+            post_unified_exec_tool_use_payload(invocation, result)
+        } else {
+            function_post_tool_use_payload(invocation, result)
+        }
     }
 }
 
@@ -158,7 +327,7 @@ impl CoreToolRuntime for BashHandler {
 /// Claude Code's (`limits`).
 fn exec_command_arguments(
     args: &BashArgs,
-    background: bool,
+    run: BashRun,
     workdir: Option<&str>,
     limits: &bash::BashLimits,
 ) -> Value {
@@ -173,13 +342,26 @@ fn exec_command_arguments(
     if let Some(workdir) = workdir {
         arguments["workdir"] = json!(workdir);
     }
-    if background {
-        arguments["yield_time_ms"] = json!(BACKGROUND_YIELD_MS);
-    } else {
-        arguments["timeout_ms"] = json!(limits.timeout_ms(args.timeout));
+    match run {
+        BashRun::Interactive => {
+            arguments["yield_time_ms"] = json!(BACKGROUND_YIELD_MS);
+            arguments["tty"] = json!(true);
+        }
+        BashRun::Background => arguments["yield_time_ms"] = json!(BACKGROUND_YIELD_MS),
+        BashRun::Foreground => arguments["timeout_ms"] = json!(limits.timeout_ms(args.timeout)),
     }
-    if args.dangerously_disable_sandbox == Some(true) {
-        arguments["sandbox_permissions"] = json!("require_escalated");
+    // Leaving the sandbox, or staying in it with wider access: one of the two, which the
+    // call's description justifies to whoever approves it.
+    let sandbox_permissions = if args.dangerously_disable_sandbox == Some(true) {
+        Some("require_escalated")
+    } else if let Some(additional_permissions) = &args.additional_permissions {
+        arguments["additional_permissions"] = additional_permissions.clone();
+        Some("with_additional_permissions")
+    } else {
+        None
+    };
+    if let Some(sandbox_permissions) = sandbox_permissions {
+        arguments["sandbox_permissions"] = json!(sandbox_permissions);
         if let Some(description) = args
             .description
             .as_deref()
@@ -188,34 +370,154 @@ fn exec_command_arguments(
             arguments["justification"] = json!(description);
         }
     }
+    if let Some(prefix_rule) = &args.prefix_rule {
+        arguments["prefix_rule"] = json!(prefix_rule);
+    }
     arguments
 }
 
+/// How a `Bash` call runs its command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BashRun {
+    /// Until it exits or its timeout stops it.
+    Foreground,
+    /// `run_in_background`: the call returns at once.
+    Background,
+    /// `interactive`: in a terminal, typed into with `write_stdin`; the call returns at once.
+    Interactive,
+}
+
+/// The `exec_command` call a `Bash` call stands for.
+struct ExecCall<'a> {
+    /// The exec runtime that runs it.
+    handler: &'a ExecCommandHandler,
+    run: BashRun,
+    /// The environment the command runs in.
+    environment: &'a TurnEnvironment,
+    /// Where the session's commands start, when the call's directory is followed.
+    tracking: Option<Tracking>,
+    /// The arguments handed to the exec runtime.
+    payload: ToolPayload,
+}
+
+/// All of the output the exec runtime collected, not cut to the model's budget: what its log
+/// line holds after the `Output:` header. `None` for a result without that header.
+fn whole_output(output: &dyn ToolOutput) -> Option<String> {
+    output
+        .log_output()
+        .split_once("\nOutput:\n")
+        .map(|(_, whole)| whole.to_string())
+}
+
+/// What a code mode script receives from a `Bash` call: the fields of `tool_response`
+/// (Claude Code's `stdout`, `stderr`, `interrupted`, `isImage`, `backgroundTaskId`), with
+/// `exit_code` for a command that ended, and in `stdout` all of the output that was
+/// collected, since a script reads it to work on it and hands the model what it chooses.
+/// `BASH_MAX_OUTPUT_LENGTH`, when set, limits it as it limits what the model reads.
+fn script_result(
+    tool_response: &Value,
+    whole: Option<&str>,
+    exit_code: Option<i32>,
+    limits: &bash::BashLimits,
+) -> Value {
+    let mut result = tool_response.clone();
+    if limits.max_output_length.is_none()
+        && let Some(whole) = whole
+    {
+        result["stdout"] = json!(bash::strip_empty_lines(whole));
+    }
+    if let Some(exit_code) = exit_code {
+        result["exit_code"] = json!(exit_code);
+    }
+    result
+}
+
+/// An error of the exec runtime, naming the tool the model called: the runtime reports a
+/// command it could not start as `exec_command failed: ...`.
+fn named_as_bash(error: FunctionCallError) -> FunctionCallError {
+    match error {
+        FunctionCallError::RespondToModel(message) => {
+            FunctionCallError::RespondToModel(match message.strip_prefix("exec_command failed: ") {
+                Some(rest) => format!("{BASH} failed: {rest}"),
+                None => message,
+            })
+        }
+        error => error,
+    }
+}
+
+/// The directory a call starts its command in, when that is not the project.
+fn start_directory(tracking: Option<&Tracking>) -> Option<&str> {
+    tracking
+        .and_then(|tracking| tracking.start.as_ref())
+        .and_then(|start| start.as_path().to_str())
+}
+
 impl BashHandler {
-    async fn handle_call(
-        &self,
-        invocation: ToolInvocation,
-    ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
-        let arguments: Value = parse_claude_arguments(BASH, &invocation)?;
+    /// Reads a call's input and refuses what this turn does not offer, changing nothing.
+    fn parse_call(&self, invocation: &ToolInvocation) -> Result<BashArgs, FunctionCallError> {
+        let arguments = self.environment.arguments(BASH, invocation)?;
         let args = BashArgs::parse(arguments).map_err(|message| rejected(&message))?;
-        let _permission =
-            check_permission(&invocation, BASH, PermissionInput::Command(&args.command)).await?;
-        let (handler, background) = match &self.background {
-            Some(background) if args.run_in_background == Some(true) => (background, true),
-            _ => (&self.foreground, false),
+        if args.interactive == Some(true) && !self.interactive {
+            return Err(rejected(bash::INTERACTIVE_UNAVAILABLE_MESSAGE));
+        }
+        if args.dangerously_disable_sandbox == Some(true) && args.additional_permissions.is_some() {
+            return Err(rejected(bash::SANDBOX_REQUESTS_CONFLICT_MESSAGE));
+        }
+        Ok(args)
+    }
+
+    /// Works out the `exec_command` call for `args`: how the command runs, where it starts
+    /// and the arguments of the exec runtime. Nothing is run, asked or recorded.
+    fn exec_call<'a>(
+        &'a self,
+        invocation: &'a ToolInvocation,
+        args: &BashArgs,
+    ) -> Result<ExecCall<'a>, FunctionCallError> {
+        let (handler, run) = match &self.background {
+            Some(background) if args.interactive == Some(true) => {
+                (background, BashRun::Interactive)
+            }
+            Some(background) if args.run_in_background == Some(true) => {
+                (background, BashRun::Background)
+            }
+            _ => (&self.foreground, BashRun::Foreground),
         };
         let environment = selected_executor(
             &invocation.environments,
             &invocation.step_context.environments,
         )?;
-        let tracking = Tracking::for_call(&invocation, environment);
-        let workdir = tracking
-            .as_ref()
-            .and_then(|tracking| tracking.start.as_ref())
-            .and_then(|start| start.as_path().to_str());
-        let payload = ToolPayload::Function {
-            arguments: exec_command_arguments(&args, background, workdir, &self.limits).to_string(),
-        };
+        let tracking = Tracking::for_call(invocation, environment);
+        let mut arguments =
+            exec_command_arguments(args, run, start_directory(tracking.as_ref()), &self.limits);
+        self.environment.pass_on(invocation, &mut arguments);
+        Ok(ExecCall {
+            handler,
+            run,
+            environment,
+            tracking,
+            payload: ToolPayload::Function {
+                arguments: arguments.to_string(),
+            },
+        })
+    }
+
+    async fn handle_call(
+        &self,
+        invocation: ToolInvocation,
+    ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
+        let args = self.parse_call(&invocation)?;
+        let _permission =
+            check_permission(&invocation, BASH, PermissionInput::Command(&args.command)).await?;
+        let ExecCall {
+            handler,
+            run,
+            environment,
+            tracking,
+            payload,
+        } = self.exec_call(&invocation, &args)?;
+        let background = run != BashRun::Foreground;
+        let workdir = start_directory(tracking.as_ref());
         // A background command's directory does not carry over, as in Claude Code.
         let report = tracking
             .as_ref()
@@ -228,7 +530,12 @@ impl BashHandler {
         // The exec runtime took the request unless the command never ran.
         let _ = super::take_cwd_report(&invocation.session, &invocation.call_id);
         let _ = take_zsh_prelude(&invocation.session, &invocation.call_id);
-        let output = output?;
+        let output = output.map_err(named_as_bash)?;
+        // A call interrupted while its command started or ran keeps the runtime's own result,
+        // as the model reads it for every interrupted tool.
+        if output.was_aborted() {
+            return Ok(output);
+        }
 
         // The structured result of `exec_command`: its truncated output, exit code, and the
         // session of a process still running.
@@ -242,17 +549,24 @@ impl BashHandler {
             .and_then(Value::as_i64)
             .and_then(|code| i32::try_from(code).ok());
         let session_id = result.get("session_id").and_then(Value::as_i64);
+        let whole = whole_output(output.as_ref());
+        // A command intercepted as an `apply_patch` keeps the patch's result for the hooks
+        // after the call.
+        let patch = output.committed_tool_name().is_some().then_some(output);
 
         if let Some(session_id) = session_id {
             let id = session_id.to_string();
+            // What the command wrote while the call watched it: a later read with
+            // `write_stdin` gives only what comes after.
+            let stdout = bash::strip_empty_lines(text);
             let tool_response = json!({
-                "stdout": "",
+                "stdout": stdout,
                 "stderr": "",
                 "interrupted": false,
                 "isImage": false,
                 "backgroundTaskId": id,
             });
-            let mut message = bash::background_message(&id);
+            let mut message = bash::background_message_with_output(&id, text);
             if bash::changes_directory(&args.command) {
                 let cwd = workdir
                     .map(str::to_string)
@@ -260,15 +574,19 @@ impl BashHandler {
                 message.push('\n');
                 message.push_str(&bash::background_cwd_note(&cwd));
             }
-            return Ok(boxed_tool_output(ClaudeToolOutput::new(
-                message,
-                tool_response,
-            )));
+            let script = script_result(&tool_response, whole.as_deref(), exit_code, &self.limits);
+            return Ok(boxed_tool_output(
+                ClaudeToolOutput::new(message, tool_response).with_code_mode_result(Some(script)),
+            ));
         }
 
-        // A one-shot run stopped at its timeout has neither an exit code nor a process; an
-        // `apply_patch` command Codex intercepts has neither either, but no output chunk.
-        let timed_out = !background && exit_code.is_none() && result.get("chunk_id").is_some();
+        // A one-shot run stopped at its timeout reports the exit code `timeout` itself uses
+        // (124); one the exec runtime gave up waiting on has neither an exit code nor a
+        // process, while an `apply_patch` command Codex intercepts has neither either but no
+        // output chunk.
+        let timed_out = !background
+            && (exit_code == Some(124)
+                || (exit_code.is_none() && result.get("chunk_id").is_some()));
         let run = bash::CommandRun {
             command: &args.command,
             output: text,
@@ -312,11 +630,62 @@ impl BashHandler {
             "interrupted": timed_out,
             "isImage": false,
         });
-        Ok(boxed_tool_output(if is_error {
+        let script = script_result(&tool_response, whole.as_deref(), exit_code, &self.limits);
+        let result = if is_error {
             ClaudeToolOutput::error(model_text, tool_response)
         } else {
             ClaudeToolOutput::new(model_text, tool_response)
-        }))
+        }
+        .with_code_mode_result(Some(script));
+        Ok(match patch {
+            Some(patch) => boxed_tool_output(InterceptedPatchResult { result, patch }),
+            None => boxed_tool_output(result),
+        })
+    }
+}
+
+/// A `Bash` call whose command was intercepted as an `apply_patch`: the model sees the
+/// call's own result, and the hooks after it see the patch, as under `exec_command`.
+struct InterceptedPatchResult {
+    result: ClaudeToolOutput,
+    patch: Box<dyn ToolOutput>,
+}
+
+impl ToolOutput for InterceptedPatchResult {
+    fn log_output(&self) -> String {
+        self.result.log_output()
+    }
+
+    fn success_for_logging(&self) -> bool {
+        self.result.success_for_logging()
+    }
+
+    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
+        self.result.to_response_item(call_id, payload)
+    }
+
+    fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
+        self.result.code_mode_result(payload)
+    }
+
+    fn committed_tool_name(&self) -> Option<&str> {
+        self.patch.committed_tool_name()
+    }
+
+    fn post_tool_use_id(&self, call_id: &str) -> String {
+        self.patch.post_tool_use_id(call_id)
+    }
+
+    fn post_tool_use_cwd(&self) -> Option<PathUri> {
+        self.patch.post_tool_use_cwd()
+    }
+
+    fn post_tool_use_input(&self, payload: &ToolPayload) -> Option<Value> {
+        self.patch.post_tool_use_input(payload)
+    }
+
+    fn post_tool_use_response(&self, call_id: &str, payload: &ToolPayload) -> Option<Value> {
+        self.patch.post_tool_use_response(call_id, payload)
     }
 }
 
@@ -357,8 +726,16 @@ pub(super) fn exec_command_arguments_for_test(arguments: &str, background: bool)
         .unwrap_or_else(|err| panic!("invalid Bash arguments: {err}"));
     exec_command_arguments(
         &args,
-        background,
+        if background {
+            BashRun::Background
+        } else {
+            BashRun::Foreground
+        },
         /*workdir*/ None,
         &bash::BashLimits::default(),
     )
 }
+
+#[cfg(test)]
+#[path = "bash_tests.rs"]
+mod tests;

@@ -81,6 +81,18 @@ SPDX-License-Identifier = "Apache-2.0"
 path = [
     ".github/claw-cod-ntr-logo.svg",
     "README/README_CN.md",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__audio_file__claude_tools__file_backed_custom_tool_call_output_trace.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__audio_file__claude_tools__file_backed_function_call_output_trace.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__audio_file__claude_tools__recorded_audio_transcript_reaches_guardian.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__audio_file__claude_tools__recorded_tool_audio_transcript_reaches_guardian.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__claude_tools__heartbeat_compaction_after_answered_user_turn.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__guardian_direct_review__claude_tools__guardian_direct_exec.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__guardian_direct_review__claude_tools__guardian_direct_exec_patch.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__guardian_direct_review__claude_tools__guardian_direct_patch.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__guardian_direct_review__claude_tools__guardian_direct_pre_tool_use_rewrite.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__guardian_extra_policy__claude_tools__extra_policy_reaches_guardian_review.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__guardian_hosted__claude_tools__hosted_guardian_allow.snap",
+    "codex-rs/core/tests/suite/snapshots/all__suite__scenarios__managed_human_approval__claude_tools__managed_checkpoint_requires_fresh_human_decisions.snap",
     "codex-rs/tui/i18n/zh-CN.json",
     "docs/claude-compat.md",
 ]

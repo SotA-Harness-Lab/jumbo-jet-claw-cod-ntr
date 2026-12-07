@@ -28,14 +28,15 @@ pub struct PastCall<'a> {
 }
 
 /// The whole content (`\r\n` as `\n`) of each file the model knew whole after `calls`, in
-/// the order of the calls: by the key `key` gives the call's `file_path`, the file used last
-/// at the end. A file read whole has the content its numbered lines show, a file written the
-/// content written, and a file edited its content before with the edit made again. A read of
-/// some lines leaves what was known as it was; a call that failed changes nothing; an edit of
-/// a file whose content is not known, or that cannot be made again, makes it unknown.
+/// the order of the calls: by the key `key` gives the call's `environment_id` (`None` for a
+/// call that names no environment) and `file_path`, the file used last at the end. A file
+/// read whole has the content its numbered lines show, a file written the content written,
+/// and a file edited its content before with the edit made again. A read of some lines
+/// leaves what was known as it was; a call that failed changes nothing; an edit of a file
+/// whose content is not known, or that cannot be made again, makes it unknown.
 pub fn seen_files<'a>(
     calls: impl IntoIterator<Item = PastCall<'a>>,
-    key: impl Fn(&str) -> Option<String>,
+    key: impl Fn(Option<&str>, &str) -> Option<String>,
 ) -> Vec<(String, String)> {
     // Each file's content (`None` when it is no longer known) and the call that used it last.
     let mut files: HashMap<String, (Option<String>, usize)> = HashMap::new();
@@ -43,6 +44,10 @@ pub fn seen_files<'a>(
         let Ok(arguments) = serde_json::from_str::<Value>(call.arguments) else {
             continue;
         };
+        let environment_id = arguments
+            .get("environment_id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let (file_path, change) = match call.tool {
             READ => match ReadInput::parse(arguments) {
                 Ok(input) => (input.file_path.clone(), Change::Read(input)),
@@ -58,7 +63,7 @@ pub fn seen_files<'a>(
             },
             _ => continue,
         };
-        let Some(key) = key(&file_path) else {
+        let Some(key) = key(environment_id.as_deref(), &file_path) else {
             continue;
         };
         let known = files.get(&key).and_then(|(content, _)| content.as_deref());

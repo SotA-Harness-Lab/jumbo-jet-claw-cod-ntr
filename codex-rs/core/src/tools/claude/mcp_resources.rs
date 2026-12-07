@@ -17,6 +17,9 @@ use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
+use codex_utils_output_truncation::TruncationPolicy;
+use codex_utils_output_truncation::truncate_text;
+use codex_utils_output_truncation::with_serialization_allowance;
 use serde_json::Value;
 use serde_json::json;
 
@@ -185,21 +188,31 @@ impl ToolExecutor<ToolInvocation> for ReadHandler {
                 PermissionInput::Tool,
             )
             .await?;
+            let payload = ToolPayload::Function {
+                arguments: json!({ "server": server, "uri": uri }).to_string(),
+            };
             let output = self
                 .codex
-                .handle(delegated(
-                    &invocation,
-                    ToolPayload::Function {
-                        arguments: json!({ "server": server, "uri": uri }).to_string(),
-                    },
-                ))
+                .handle(delegated(&invocation, payload.clone()))
                 .await?;
-            let text = output.log_output();
+            // The resource as the server gave it, not cut to the model's budget, so that its
+            // binary content is saved whole; what the model reads is cut here instead.
+            let whole = match output.post_tool_use_response(&invocation.call_id, &payload) {
+                Some(Value::String(whole)) => whole,
+                _ => output.log_output(),
+            };
             let (text, response) =
-                match mcp_resources::read_contents(&text, &server, save_resource_blob) {
+                match mcp_resources::read_contents(&whole, &server, save_resource_blob) {
                     Some(contents) => (contents.to_string(), contents),
-                    None => (text.clone(), Value::String(text)),
+                    None => (whole.clone(), Value::String(whole)),
                 };
+            let policy: TruncationPolicy = invocation
+                .step_context
+                .settings
+                .model_info
+                .truncation_policy
+                .into();
+            let text = truncate_text(&text, with_serialization_allowance(policy));
             Ok(boxed_tool_output(ClaudeToolOutput::new(text, response)))
         })
     }

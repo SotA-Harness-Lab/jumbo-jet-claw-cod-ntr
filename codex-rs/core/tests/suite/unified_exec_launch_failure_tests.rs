@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Exercises interruption and sibling timeouts while a command completion is waiting to reach history.
 
 use std::collections::HashMap;
@@ -611,3 +616,6 @@ decision = "prompt"
     );
     Ok(())
 }
+
+#[path = "unified_exec_launch_failure_tests_claude_tools.rs"]
+mod claude_tools;

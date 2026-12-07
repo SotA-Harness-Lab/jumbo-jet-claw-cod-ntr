@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: limit how often a Stop hook may keep a turn from ending
+// Modified by Tianyu (Sky) Lu in 2026: limit how often a Stop hook may keep a turn from ending;
+// added tests through Claude Code's tool set
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -6944,3 +6945,6 @@ async fn memory_consolidation_skips_user_model_request_hooks() -> Result<()> {
     }
     Ok(())
 }
+
+#[path = "hooks_claude_tools.rs"]
+mod claude_tools;

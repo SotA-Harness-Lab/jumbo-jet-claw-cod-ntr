@@ -4,6 +4,7 @@
 use pretty_assertions::assert_eq;
 
 use super::add_file_patch;
+use super::in_environment;
 use super::is_patchable_path;
 use super::patched_paths;
 use super::split_lines;
@@ -82,4 +83,21 @@ fn patched_paths_are_the_files_a_patch_leaves_changed() {
         vec!["src/new.rs", "/abs/old.rs", "src/renamed.rs"]
     );
     assert_eq!(patched_paths("no patch"), Vec::<String>::new());
+}
+
+#[test]
+fn a_patch_names_its_environment_after_the_first_line() {
+    assert_eq!(
+        in_environment(&add_file_patch("a.txt", "hello\n"), "remote"),
+        "*** Begin Patch\n*** Environment ID: remote\n*** Add File: a.txt\n+hello\n*** End Patch\n"
+    );
+    let update = update_file_patch("a.txt", "one\n", "two\n").expect("a patch");
+    assert_eq!(
+        in_environment(&update, "remote"),
+        update.replacen(
+            "*** Begin Patch\n",
+            "*** Begin Patch\n*** Environment ID: remote\n",
+            1
+        )
+    );
 }

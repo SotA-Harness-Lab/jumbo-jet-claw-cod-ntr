@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests through
+// Claude Code's tool set
 
 use anyhow::Context;
 use anyhow::Result;
@@ -1141,3 +1142,6 @@ fn signed_bearer_token(shared_secret: &[u8], claims: serde_json::Value) -> Resul
     let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
     Ok(format!("{payload}.{signature}"))
 }
+
+#[path = "connection_handling_websocket_claude_tools.rs"]
+mod claude_tools;

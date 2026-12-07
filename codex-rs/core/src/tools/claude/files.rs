@@ -19,11 +19,13 @@ use futures::StreamExt;
 use serde_json::Value;
 
 use super::delegated;
+use super::environment::EnvironmentSelector;
 use super::failed;
 use super::file_state::ContentDigest;
 use super::file_state::FileRecord;
 use super::file_state::FileStamp;
 use super::file_state::ReadFiles;
+use super::file_state::write_refusal;
 use crate::function_tool::FunctionCallError;
 use crate::session::turn_context::TurnEnvironment;
 use crate::tools::context::ToolInvocation;
@@ -72,9 +74,10 @@ impl<'a> FileTarget<'a> {
         })
     }
 
-    /// Key of the file in the session's [`ReadFiles`].
+    /// Key of the file in the session's [`ReadFiles`]: the file in its environment, so that
+    /// a file read in one environment is not taken as read in another.
     pub(crate) fn key(&self) -> String {
-        self.uri.to_string()
+        super::file_state::key(&self.environment.selection.environment_id, &self.uri)
     }
 
     /// The path as the executor's operating system writes it.
@@ -254,15 +257,77 @@ fn absolute_file_path(invocation: &ToolInvocation, tool_input: &mut Value) {
     tool_input["file_path"] = Value::String(target.native_path());
 }
 
+/// Whether a write of an existing file holds to Claude Code's rule that the session read
+/// the file and the file has not changed since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadFirst {
+    /// A call the model makes.
+    Required,
+    /// A call whose patch is worked out for review and not applied
+    /// (`CoreToolRuntime::delegated_payload`). The rule is about what the session knew when
+    /// the model made the call; the session that prepares a recorded call may never have
+    /// read the file, or has since recorded the file as that very call left it, so what it
+    /// knows says nothing about the call.
+    Waived,
+}
+
+impl ReadFirst {
+    /// Why a write of the existing file `target` is refused, if it is; `metadata` and
+    /// `content` (with `\n` line ends) are the file's now.
+    pub(crate) fn refusal(
+        self,
+        invocation: &ToolInvocation,
+        target: &FileTarget<'_>,
+        metadata: &FileMetadata,
+        content: &str,
+    ) -> Option<&'static str> {
+        match self {
+            Self::Required => {
+                let record = ReadFiles::of(&invocation.session).get(&target.key());
+                write_refusal(record.as_ref(), FileStamp::of(metadata), content)
+            }
+            Self::Waived => None,
+        }
+    }
+}
+
+/// What a file tool answers a request for its patch when the call would leave `path` as it
+/// is: there is no patch to prepare.
+pub(crate) fn nothing_to_patch(tool: &str, path: &str) -> FunctionCallError {
+    failed(format!(
+        "{tool} would leave {path} as it is: the call has no change to review"
+    ))
+}
+
 /// Applies `patch` through Codex's `apply_patch` runtime, under the model's call: the patch
 /// is approved, sandboxed, shown and tracked as any `apply_patch` call.
 pub(crate) async fn apply_patch(
     apply_patch: &Arc<dyn CoreToolRuntime>,
     invocation: &ToolInvocation,
+    environment: EnvironmentSelector,
     patch: String,
 ) -> Result<(), FunctionCallError> {
     apply_patch
-        .handle(delegated(invocation, ToolPayload::Custom { input: patch }))
+        .handle(delegated(
+            invocation,
+            patch_payload(invocation, environment, patch),
+        ))
         .await
         .map(|_| ())
+}
+
+/// What a file tool hands Codex's `apply_patch` runtime for `patch`. Where the call may name
+/// its environment, the patch names the call's.
+pub(crate) fn patch_payload(
+    invocation: &ToolInvocation,
+    environment: EnvironmentSelector,
+    patch: String,
+) -> ToolPayload {
+    let input = match environment.delegated_id(invocation) {
+        Some(environment_id) => {
+            codex_claude_compat::tools::patch::in_environment(&patch, environment_id)
+        }
+        None => patch,
+    };
+    ToolPayload::Custom { input }
 }

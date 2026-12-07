@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Guardian reviews a hosted worker using evidence from its root session.
 use super::*;
 use crate::suite::guardian_host::HostGuardianContext;
@@ -226,3 +231,6 @@ async fn host_guardian_context_is_required_for_review(
     assert!(!score.is_current(&worker).await?);
     Ok(())
 }
+
+#[path = "scenarios_guardian_hosted_claude_tools.rs"]
+mod claude_tools;

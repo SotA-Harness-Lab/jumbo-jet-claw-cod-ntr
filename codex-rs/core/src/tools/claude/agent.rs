@@ -8,7 +8,9 @@
 //! waiting for it, through Codex's agent status subscription that `wait_agent` uses; a
 //! background agent's result reaches the conversation through Codex's completion notice.
 //! Added: Claude Code's parameters, its description listing the agent types, the mapping of
-//! `subagent_type` to a role, and its result texts. The other agent tools stay Codex's.
+//! `subagent_type` to a role or, for `fork`, to Codex's full-history fork, and its result
+//! texts. The tool takes the place `spawn_agent` has in the turn: its exposure to code mode
+//! and its review before dispatch. The other agent tools stay Codex's.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -19,8 +21,11 @@ use codex_claude_compat::HooksModConfig;
 use codex_claude_compat::tools::AGENT;
 use codex_claude_compat::tools::agent;
 use codex_claude_compat::tools::agent::AgentType;
+use codex_claude_compat::tools::agent::DescriptionOptions;
 use codex_claude_compat::tools::agent::ToolList;
+use codex_features::Feature;
 use codex_protocol::ThreadId;
+use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_tools::JsonSchema;
@@ -42,6 +47,7 @@ use super::output::ClaudeToolOutput;
 use super::parse_claude_arguments;
 use super::skill::preloaded_skills;
 use super::subagent_tools::list_entry;
+use super::subagent_tools::role_locked_settings;
 use super::subagent_tools::role_subagent;
 use super::subagent_tools::role_tool_list;
 use crate::agent::LocalAgentControl;
@@ -57,8 +63,11 @@ use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE;
+use crate::tools::handlers::multi_agents_spec::spawn_agent_models_description;
+use crate::tools::handlers::multi_agents_spec::spawn_service_tier_schema;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+use crate::tools::registry::ToolExposure;
 
 /// Offers `Agent` in place of `spawn_agent`, when the turn has the multi-agent tools.
 pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
@@ -73,16 +82,72 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
         // `Agent` waits for: the turn keeps Codex's own tools.
         MultiAgentVersion::Disabled | MultiAgentVersion::V3 => return,
     };
+    // What the turn decided for `spawn_agent` holds for the tool that stands for it.
+    let Some((spawn_exposure, native_review)) = swap
+        .registry
+        .registered_tool(&spawn_agent)
+        .map(|tool| (tool.exposure, tool.native_review))
+    else {
+        return;
+    };
     let Some(spawn_agent) = swap.take_named(spawn_agent) else {
         return;
     };
     let (agent_types, roles) = agent_types(&turn_context.config);
-    swap.add(AgentHandler {
+    let multi_agent_v2 = &turn_context.config.multi_agent_v2;
+    let model_overrides =
+        version != MultiAgentVersion::V2 || multi_agent_v2.expose_spawn_agent_model_overrides;
+    let catalog_in_context = turn_context
+        .config
+        .features
+        .enabled(Feature::ModelCatalogInContext);
+    let handler = AgentHandler {
         spawn_agent,
         version,
         agent_types,
         roles,
-    });
+        model_overrides,
+        service_tier: model_overrides && multi_agent_v2.expose_spawn_agent_service_tier,
+        models: models_listing(
+            model_overrides,
+            catalog_in_context,
+            &turn_context.available_models,
+            version,
+        ),
+        usage_hint: multi_agent_v2.usage_hint_text.clone(),
+    };
+    swap.registry.register_trusted_with_native_review(
+        Arc::new(handler),
+        agent_exposure(version, spawn_exposure),
+        native_review,
+    );
+}
+
+/// The models an agent can run on, as `spawn_agent`'s description lists them and where it
+/// does: in a turn that offers `model`, unless the model catalog is put into the
+/// conversation instead (the feature `ModelCatalogInContext`).
+fn models_listing(
+    model_overrides: bool,
+    catalog_in_context: bool,
+    available_models: &[ModelPreset],
+    version: MultiAgentVersion,
+) -> Option<String> {
+    (model_overrides && !catalog_in_context)
+        .then(|| spawn_agent_models_description(available_models, version))
+}
+
+/// How `Agent` is shown, from how the turn shows `spawn_agent`. Under multi-agent v2 that
+/// follows `multi_agent_v2.non_code_mode_only` (and the model's own setting): the tool is
+/// offered to the model, and to code mode only where `spawn_agent` is. Under v1
+/// `spawn_agent` may be left to tool search, which `Agent`, one of the tools the others
+/// refer to by name, is not.
+fn agent_exposure(version: MultiAgentVersion, spawn_agent: ToolExposure) -> ToolExposure {
+    match (version, spawn_agent) {
+        (MultiAgentVersion::V2, ToolExposure::Direct | ToolExposure::DirectModelOnly) => {
+            spawn_agent
+        }
+        _ => ToolExposure::Direct,
+    }
 }
 
 /// The agent types offered to the model, after Claude Code's list, and the names of every
@@ -102,12 +167,14 @@ fn agent_types(config: &Config) -> (Vec<AgentType>, BTreeSet<String>) {
             name: agent::GENERAL_PURPOSE.to_string(),
             description: agent::GENERAL_PURPOSE_DESCRIPTION.to_string(),
             tools: ToolList::default(),
+            locked: Default::default(),
         });
     }
     agent_types.extend(roles.into_iter().map(|(name, role)| AgentType {
         name: name.to_string(),
         description: role.description.clone().unwrap_or_default(),
         tools: role_tool_list(role).unwrap_or_default(),
+        locked: role_locked_settings(role),
     }));
     (agent_types, names)
 }
@@ -117,6 +184,30 @@ struct AgentHandler {
     version: MultiAgentVersion,
     agent_types: Vec<AgentType>,
     roles: BTreeSet<String>,
+    /// Whether the model is offered `model` and `effort`: always under multi-agent v1,
+    /// under v2 as `multi_agent_v2.expose_spawn_agent_model_overrides` says. Where it is
+    /// not, a call's `model` is ignored; `effort` is still taken, since a `context: fork`
+    /// skill hands its own effort to this tool.
+    model_overrides: bool,
+    /// Whether the model is offered `service_tier`, as `spawn_agent` is: where it is offered
+    /// `model`, and `multi_agent_v2.expose_spawn_agent_service_tier` is set.
+    service_tier: bool,
+    /// The models `model` may name, where the description lists them.
+    models: Option<String>,
+    /// `multi_agent_v2.usage_hint_text`, the user's own guidance on delegating.
+    usage_hint: Option<String>,
+}
+
+impl AgentHandler {
+    /// Whether the call asks for a fork of the caller.
+    fn is_fork(&self, subagent_type: Option<&str>) -> bool {
+        agent::is_fork(subagent_type, |name| self.roles.contains(name))
+    }
+
+    /// Whether agents have names the model may choose (the task names of multi-agent v2).
+    fn names_agents(&self) -> bool {
+        self.version == MultiAgentVersion::V2
+    }
 }
 
 /// Claude Code's input; its team, isolation and permission-mode fields are not offered and
@@ -127,12 +218,19 @@ struct AgentArgs {
     prompt: String,
     subagent_type: Option<String>,
     model: Option<String>,
+    /// Claude Code's name for the agent, used as its task name under multi-agent v2.
+    #[serde(default)]
+    name: Option<String>,
     #[serde(default)]
     run_in_background: bool,
     /// Claude Code's effort level (`low` to `max`), offered to the model and set by a
     /// `context: fork` skill run through this tool.
     #[serde(default)]
     effort: Option<String>,
+    /// Codex's service tier for this agent (`default`, or a tier its model supports), as
+    /// `spawn_agent` takes it.
+    #[serde(default)]
+    service_tier: Option<String>,
 }
 
 impl ToolExecutor<ToolInvocation> for AgentHandler {
@@ -141,7 +239,7 @@ impl ToolExecutor<ToolInvocation> for AgentHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             (
                 "description".to_string(),
                 JsonSchema::string(Some(agent::DESCRIPTION_PARAM_DESCRIPTION.to_string())),
@@ -173,9 +271,30 @@ impl ToolExecutor<ToolInvocation> for AgentHandler {
                 ),
             ),
         ]);
+        // A parameter the turn cannot use is not offered.
+        if !self.model_overrides {
+            properties.remove("model");
+            properties.remove("effort");
+        }
+        if self.service_tier {
+            properties.insert("service_tier".to_string(), spawn_service_tier_schema());
+        }
+        if self.names_agents() {
+            properties.insert(
+                "name".to_string(),
+                JsonSchema::string(Some(agent::NAME_PARAM_DESCRIPTION.to_string())),
+            );
+        }
         ToolSpec::Function(ResponsesApiTool {
             name: AGENT.to_string(),
-            description: agent::description(&self.agent_types),
+            description: agent::description(
+                &self.agent_types,
+                &DescriptionOptions {
+                    fork: !self.roles.contains(agent::FORK),
+                    models: self.models.as_deref(),
+                    usage_hint: self.usage_hint.as_deref(),
+                },
+            ),
             strict: false,
             defer_loading: None,
             parameters: JsonSchema::object(
@@ -193,6 +312,17 @@ impl ToolExecutor<ToolInvocation> for AgentHandler {
 }
 
 impl CoreToolRuntime for AgentHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: &ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolPayload, FunctionCallError> {
+        super::claude_input::<AgentArgs>(AGENT, updated_input.clone())?;
+        crate::tools::registry::with_updated_function_input(invocation, updated_input)
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
@@ -210,9 +340,16 @@ impl AgentHandler {
             PermissionInput::Content(args.subagent_type.as_deref().unwrap_or("general-purpose")),
         )
         .await?;
-        let role = agent::role_for(args.subagent_type.as_deref(), |name| {
-            self.roles.contains(name)
-        });
+        // A fork is the caller over again: it takes no role, as Codex's full-history fork
+        // inherits the caller's agent type.
+        let fork = self.is_fork(args.subagent_type.as_deref());
+        let role = if fork {
+            None
+        } else {
+            agent::role_for(args.subagent_type.as_deref(), |name| {
+                self.roles.contains(name)
+            })
+        };
         if let Some(role) = role
             && !self.roles.contains(role)
         {
@@ -245,13 +382,19 @@ impl AgentHandler {
             .services
             .local_agent_runtime
             .control(invocation.session.session_id());
-        let (agent_id, thread_id) = self.spawn(&invocation, &args, role).await?;
+        let (agent_id, thread_id) = self.spawn(&invocation, &args, role, fork).await?;
         if args.run_in_background {
+            let mut text = agent::async_launched_text(&agent_id);
+            // A finished V1 agent holds one of the session's few agent threads until it is
+            // closed, and nothing in Claude Code's tool set asks the model to close one, so
+            // a background agent is closed once its result has reached the conversation;
+            // the model is told how to give it more work after that.
             if self.version == MultiAgentVersion::V1 {
                 close_when_finished(control, thread_id);
+                text.push_str(agent::ASYNC_LAUNCHED_CLOSED_NOTE);
             }
             return Ok(boxed_tool_output(ClaudeToolOutput::new(
-                agent::async_launched_text(&agent_id),
+                text,
                 json!({
                     "status": "async_launched",
                     "agentId": agent_id,
@@ -298,6 +441,7 @@ impl AgentHandler {
         invocation: &ToolInvocation,
         args: &AgentArgs,
         role: Option<&str>,
+        fork: bool,
     ) -> Result<(String, ThreadId), FunctionCallError> {
         let mut arguments = Map::new();
         let subagent = role
@@ -318,9 +462,14 @@ impl AgentHandler {
         if let Some(role) = role {
             arguments.insert("agent_type".to_string(), json!(role));
         }
+        // A fork runs on the caller's model at the caller's effort, whatever the call says.
+        let requested_model = args
+            .model
+            .as_deref()
+            .filter(|_| self.model_overrides && !fork);
         if let Some(model) = spawn_model(
             &invocation.turn.config.mod_config.hooks,
-            args.model.as_deref(),
+            requested_model,
             subagent
                 .as_ref()
                 .and_then(|subagent| subagent.model.as_deref()),
@@ -330,7 +479,7 @@ impl AgentHandler {
         // The call's effort, else the subagent's own, else `CLAUDE_CODE_SUBAGENT_EFFORT`, the
         // default Claude Code's environment sets for subagents; a Codex role keeps its own.
         let takes_default = match (role, &subagent) {
-            (None, _) => true,
+            (None, _) => !fork,
             (Some(_), Some(subagent)) => subagent.effort.is_none(),
             (Some(_), None) => false,
         };
@@ -346,21 +495,39 @@ impl AgentHandler {
         if let Some(effort) = args
             .effort
             .clone()
+            .filter(|_| !fork)
             .or_else(default_effort)
             .as_deref()
             .and_then(codex_claude_compat::codex_effort)
         {
             arguments.insert("reasoning_effort".to_string(), json!(effort));
         }
+        // Unlike the model, a tier leaves the conversation as it is, so a fork takes it too,
+        // as `spawn_agent` gives it to a full-history fork.
+        if let Some(tier) = args
+            .service_tier
+            .as_deref()
+            .map(str::trim)
+            .filter(|tier| self.service_tier && !tier.is_empty())
+        {
+            arguments.insert("service_tier".to_string(), json!(tier));
+        }
         let source = if self.version == MultiAgentVersion::V2 {
             arguments.insert(
                 "task_name".to_string(),
-                json!(agent::task_name(&args.description, &invocation.call_id)),
+                json!(agent::chosen_task_name(
+                    args.name.as_deref(),
+                    &args.description,
+                    &invocation.call_id
+                )),
             );
-            arguments.insert("fork_turns".to_string(), json!("none"));
+            arguments.insert("fork_turns".to_string(), json!(fork_turns(fork)));
             // The prompt is the model's plain text, not a message encrypted for transport.
             ToolCallSource::DirectPlaintextMessage
         } else {
+            if fork {
+                arguments.insert("fork_context".to_string(), json!(true));
+            }
             invocation.source.clone()
         };
         let payload = ToolPayload::Function {
@@ -395,6 +562,12 @@ impl AgentHandler {
             Ok((agent_id, thread_id))
         }
     }
+}
+
+/// `spawn_agent`'s `fork_turns` under multi-agent v2: the caller's whole history for a fork,
+/// none of it for a fresh agent.
+fn fork_turns(fork: bool) -> &'static str {
+    if fork { "all" } else { "none" }
 }
 
 /// The model to start the agent on, as Claude Code picks it: the call's `model`, then the

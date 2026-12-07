@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests through
+// Claude Code's tool set
 
 //! Exercises remote command hooks, network approval cleanup, and interruption.
 
@@ -1237,3 +1238,6 @@ mode = "full"
     let _ = exec_server.await;
     result
 }
+
+#[path = "network_approval_completion_claude_tools.rs"]
+mod claude_tools;

@@ -17,7 +17,9 @@ use serde_json::json;
 use super::ToolSwap;
 use super::bash::exec_command_arguments_for_test;
 use super::edit;
+use super::environment::EnvironmentSelector;
 use super::files;
+use super::notebook_edit;
 use super::permissions::remove_tools_denied_by;
 use super::read;
 use super::shell_cwd::NextCwd;
@@ -70,9 +72,9 @@ fn file_tools_replace_apply_patch_and_view_image() {
         Arc::new(ViewImageHandler::default()) as Arc<dyn CoreToolRuntime>,
     ]);
     let mut swap = ToolSwap::new(&mut registry);
-    read::install(&mut swap);
-    write::install(&mut swap);
-    edit::install(&mut swap);
+    read::install(&mut swap, EnvironmentSelector::default());
+    write::install(&mut swap, EnvironmentSelector::default());
+    edit::install(&mut swap, EnvironmentSelector::default());
     let names = registry
         .tool_names_for_test()
         .into_iter()
@@ -89,9 +91,9 @@ fn tools_denied_as_a_whole_are_not_offered() {
         Arc::new(ViewImageHandler::default()) as Arc<dyn CoreToolRuntime>,
     ]);
     let mut swap = ToolSwap::new(&mut registry);
-    read::install(&mut swap);
-    write::install(&mut swap);
-    edit::install(&mut swap);
+    read::install(&mut swap, EnvironmentSelector::default());
+    write::install(&mut swap, EnvironmentSelector::default());
+    edit::install(&mut swap, EnvironmentSelector::default());
     let rules = PermissionRules::new(
         &[(
             RuleSource::Local,
@@ -247,4 +249,139 @@ async fn file_tool_hooks_get_an_absolute_file_path() {
         .to_string();
     let payload = files::pre_tool_use_payload(&invocation(&absolute)).expect("payload");
     assert_eq!(payload.tool_input["file_path"], json!(absolute));
+}
+
+fn file_tools() -> ToolRegistry {
+    let mut registry = ToolRegistry::from_tools([
+        Arc::new(ApplyPatchHandler::default()) as Arc<dyn CoreToolRuntime>
+    ]);
+    let mut swap = ToolSwap::new(&mut registry);
+    write::install(&mut swap, EnvironmentSelector::default());
+    edit::install(&mut swap, EnvironmentSelector::default());
+    notebook_edit::install(&mut swap, EnvironmentSelector::default());
+    registry
+}
+
+fn file_tool(registry: &ToolRegistry, tool: &str) -> Arc<dyn CoreToolRuntime> {
+    registry
+        .tool(&ToolName::plain(tool))
+        .unwrap_or_else(|| panic!("{tool} is registered"))
+}
+
+/// A call of `tool` with `arguments`, in a session that has read no file.
+async fn file_call(tool: &str, arguments: serde_json::Value) -> ToolInvocation {
+    let (session, turn) = make_session_and_context().await;
+    let turn = Arc::new(turn);
+    ToolInvocation {
+        session: Arc::new(session),
+        step_context: StepContext::for_test(Arc::clone(&turn)),
+        turn,
+        cancellation_token: tokio_util::sync::CancellationToken::new(),
+        tracker: Arc::new(tokio::sync::Mutex::new(
+            crate::turn_diff_tracker::TurnDiffTracker::new(),
+        )),
+        call_id: "call-file".into(),
+        tool_name: ToolName::plain(tool),
+        source: crate::tools::context::ToolCallSource::Direct,
+        payload: ToolPayload::Function {
+            arguments: arguments.to_string(),
+        },
+        native_call: None,
+        environments: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn the_patch_of_a_file_tool_is_worked_out_without_running_the_call() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "one\ntwo\n").expect("write file");
+    let native = path.to_string_lossy().to_string();
+    let registry = file_tools();
+
+    // The session never read the file, so the call itself is refused; the patch it would
+    // hand `apply_patch` is worked out all the same, from the file as it is.
+    let call = file_call(
+        "Edit",
+        json!({ "file_path": native, "old_string": "two", "new_string": "2" }),
+    )
+    .await;
+    let target = files::FileTarget::resolve(&call, &native).expect("file");
+    let payload = file_tool(&registry, "Edit")
+        .delegated_payload(&call)
+        .await
+        .expect("the patch is worked out");
+    assert_eq!(
+        payload,
+        Some(ToolPayload::Custom {
+            input: update_file_patch(&target.native_path(), "one\ntwo\n", "one\n2\n")
+                .expect("a change"),
+        })
+    );
+    // Nothing was written, and the file does not count as read.
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read file"),
+        "one\ntwo\n"
+    );
+    assert!(
+        super::file_state::ReadFiles::of(&call.session)
+            .get(&target.key())
+            .is_none()
+    );
+
+    // An edit the file does not allow has no patch.
+    let call = file_call(
+        "Edit",
+        json!({ "file_path": native, "old_string": "three", "new_string": "3" }),
+    )
+    .await;
+    assert!(
+        file_tool(&registry, "Edit")
+            .delegated_payload(&call)
+            .await
+            .is_err()
+    );
+
+    // `Write` gives the patch that creates a file, and none for content the file has.
+    let new = dir.path().join("new.txt").to_string_lossy().to_string();
+    let call = file_call("Write", json!({ "file_path": new, "content": "a\n" })).await;
+    let target = files::FileTarget::resolve(&call, &new).expect("file");
+    assert_eq!(
+        file_tool(&registry, "Write")
+            .delegated_payload(&call)
+            .await
+            .expect("the patch is worked out"),
+        Some(ToolPayload::Custom {
+            input: add_file_patch(&target.native_path(), "a\n"),
+        })
+    );
+    assert!(!std::path::Path::new(&new).exists());
+    let call = file_call(
+        "Write",
+        json!({ "file_path": native, "content": "one\ntwo\n" }),
+    )
+    .await;
+    let target = files::FileTarget::resolve(&call, &native).expect("file");
+    assert_eq!(
+        file_tool(&registry, "Write").delegated_payload(&call).await,
+        Err(files::nothing_to_patch("Write", &target.native_path()))
+    );
+
+    // A notebook that does not exist has no patch either.
+    let missing = dir
+        .path()
+        .join("missing.ipynb")
+        .to_string_lossy()
+        .to_string();
+    let call = file_call(
+        "NotebookEdit",
+        json!({ "notebook_path": missing, "new_source": "x = 1" }),
+    )
+    .await;
+    assert!(
+        file_tool(&registry, "NotebookEdit")
+            .delegated_payload(&call)
+            .await
+            .is_err()
+    );
 }

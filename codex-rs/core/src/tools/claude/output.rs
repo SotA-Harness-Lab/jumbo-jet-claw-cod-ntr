@@ -24,6 +24,8 @@ pub(crate) struct ClaudeToolOutput {
     content: Option<Vec<FunctionCallOutputContentItem>>,
     /// The modification time and size of a file `Read` showed only some lines of.
     partial_read: Option<(i64, u64)>,
+    /// What a code mode script receives in place of `text`.
+    code_mode_result: Option<Value>,
 }
 
 impl ClaudeToolOutput {
@@ -35,6 +37,7 @@ impl ClaudeToolOutput {
             external_context: false,
             content: None,
             partial_read: None,
+            code_mode_result: None,
         }
     }
 
@@ -54,13 +57,16 @@ impl ClaudeToolOutput {
     /// non-zero code: the model sees `text`, `PostToolUseFailure` hooks run with it.
     pub(crate) fn error(text: String, tool_response: Value) -> Self {
         Self {
-            text,
             is_error: true,
-            tool_response,
-            external_context: false,
-            content: None,
-            partial_read: None,
+            ..Self::new(text, tool_response)
         }
+    }
+
+    /// Gives a code mode script `result`, when there is one, in place of the text the model
+    /// reads.
+    pub(crate) fn with_code_mode_result(mut self, result: Option<Value>) -> Self {
+        self.code_mode_result = result;
+        self
     }
 
     /// Marks the result as content from outside the session (a web page, search results),
@@ -114,7 +120,11 @@ impl ToolOutput for ClaudeToolOutput {
     }
 
     fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
-        CodeModeToolResult::from(Value::String(self.text.clone()))
+        CodeModeToolResult::from(
+            self.code_mode_result
+                .clone()
+                .unwrap_or_else(|| Value::String(self.text.clone())),
+        )
     }
 
     fn partial_read_stamp(&self) -> Option<(i64, u64)> {

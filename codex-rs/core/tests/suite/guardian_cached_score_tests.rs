@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests through
+// Claude Code's tool set
 
 //! Exercises async Guardian and observational probe flags through real tool calls and approvals.
 
@@ -1548,3 +1549,6 @@ async fn probe_flags_keep_async_scoring(
     );
     Ok(())
 }
+
+#[path = "guardian_cached_score_tests_claude_tools.rs"]
+mod claude_tools;

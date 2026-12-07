@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: report a cancelled command as aborted
+
 //! One-shot execution over the shared unified-exec lifecycle.
 //!
 //! The caller never receives a resumable process. Timeout and cancellation
@@ -95,10 +100,9 @@ impl UnifiedExecProcessManager {
                             drop(execution);
                             manager.release_process_id(process_id).await;
                         }
-                        return (
-                            Err(UnifiedExecError::process_failed("command cancelled".into())),
-                            "cancelled",
-                        );
+                        // Reported as `Cancelled`, which the caller turns into the aborted
+                        // output, as when the command is stopped during startup.
+                        return (Err(UnifiedExecError::Cancelled), "cancelled");
                     }
                     result = &mut execution => result,
                 }

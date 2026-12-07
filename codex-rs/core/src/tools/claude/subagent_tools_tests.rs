@@ -34,9 +34,18 @@ fn claude_registry() -> ToolRegistry {
         }) as Arc<dyn CoreToolRuntime>,
     ]);
     let mut swap = ToolSwap::new(&mut registry);
-    read::install(&mut swap);
-    write::install(&mut swap);
-    edit::install(&mut swap);
+    read::install(
+        &mut swap,
+        super::super::environment::EnvironmentSelector::default(),
+    );
+    write::install(
+        &mut swap,
+        super::super::environment::EnvironmentSelector::default(),
+    );
+    edit::install(
+        &mut swap,
+        super::super::environment::EnvironmentSelector::default(),
+    );
     todo_write::install(&mut swap);
     ask_user_question::install(&mut swap);
     registry

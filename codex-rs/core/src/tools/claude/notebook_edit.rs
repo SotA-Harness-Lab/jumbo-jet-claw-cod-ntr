@@ -18,24 +18,23 @@ use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use serde_json::Value;
+use futures::future::BoxFuture;
 use serde_json::json;
 
 use super::PermissionInput;
 use super::ToolSwap;
 use super::check_permission;
+use super::environment::EnvironmentSelector;
 use super::failed;
-use super::file_state::FileStamp;
-use super::file_state::ReadFiles;
-use super::file_state::write_refusal;
 use super::files;
 use super::files::FileTarget;
+use super::files::ReadFirst;
 use super::files::apply_patch;
 use super::output::ClaudeToolOutput;
-use super::parse_claude_arguments;
 use super::rejected;
 use super::write::patch_runtime;
 use crate::function_tool::FunctionCallError;
+use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -46,14 +45,19 @@ use crate::tools::registry::PreToolUsePayload;
 use crate::tools::registry::ToolExecutor;
 
 /// Offers `NotebookEdit`, over the same patch runtime as `Write` and `Edit`.
-pub(super) fn install(swap: &mut ToolSwap<'_>) {
+pub(super) fn install(swap: &mut ToolSwap<'_>, environment: EnvironmentSelector) {
     if let Some(apply_patch) = patch_runtime(swap) {
-        swap.add(NotebookEditHandler { apply_patch });
+        swap.add(NotebookEditHandler {
+            apply_patch,
+            environment,
+        });
     }
 }
 
 struct NotebookEditHandler {
     apply_patch: Arc<dyn CoreToolRuntime>,
+    /// Whether a call may name its environment.
+    environment: EnvironmentSelector,
 }
 
 impl ToolExecutor<ToolInvocation> for NotebookEditHandler {
@@ -69,7 +73,7 @@ impl ToolExecutor<ToolInvocation> for NotebookEditHandler {
                 Some(description.to_string()),
             )
         };
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             (
                 "notebook_path".to_string(),
                 string(notebook_edit::NOTEBOOK_PATH_PARAM_DESCRIPTION),
@@ -97,6 +101,7 @@ impl ToolExecutor<ToolInvocation> for NotebookEditHandler {
                 ),
             ),
         ]);
+        self.environment.add_parameter(&mut properties);
         ToolSpec::Function(ResponsesApiTool {
             name: NOTEBOOK_EDIT.to_string(),
             description: notebook_edit::DESCRIPTION.to_string(),
@@ -117,6 +122,45 @@ impl ToolExecutor<ToolInvocation> for NotebookEditHandler {
 }
 
 impl CoreToolRuntime for NotebookEditHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: &ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolPayload, FunctionCallError> {
+        super::with_validated_hook_input(self.environment, invocation, updated_input, checked_input)
+    }
+
+    /// The patch the call would hand `apply_patch`, worked out from the file as it is and
+    /// without changing anything: no permission is asked and nothing is recorded as read
+    /// or written. See [`ReadFirst::Waived`] for the rule it leaves out.
+    fn delegated_payload<'a>(
+        &'a self,
+        invocation: &'a ToolInvocation,
+    ) -> BoxFuture<'a, Result<Option<ToolPayload>, FunctionCallError>> {
+        Box::pin(async move {
+            let call = NotebookEditCall::parse(self, invocation)?;
+            let planned = call.plan(invocation, ReadFirst::Waived).await?;
+            match planned.patch {
+                Some(patch) => Ok(Some(files::patch_payload(
+                    invocation,
+                    self.environment,
+                    patch,
+                ))),
+                None => Err(files::nothing_to_patch(NOTEBOOK_EDIT, &call.path)),
+            }
+        })
+    }
+
+    fn environments_for_input(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<ToolEnvironments, FunctionCallError> {
+        self.environment
+            .environments_for_input(NOTEBOOK_EDIT, invocation)
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
@@ -134,36 +178,94 @@ impl CoreToolRuntime for NotebookEditHandler {
     }
 }
 
+/// A call's input without `environment_id`, read and checked as Claude Code checks it.
+fn checked_input(
+    arguments: serde_json::Value,
+) -> Result<notebook_edit::NotebookEditInput, FunctionCallError> {
+    let args =
+        notebook_edit::NotebookEditInput::parse(arguments).map_err(|message| rejected(&message))?;
+    args.validate().map_err(|message| rejected(&message))?;
+    Ok(args)
+}
+
+/// A `NotebookEdit` call's input and the notebook it names.
+struct NotebookEditCall<'a> {
+    args: notebook_edit::NotebookEditInput,
+    target: FileTarget<'a>,
+    /// The notebook's path as the executor's operating system writes it.
+    path: String,
+}
+
+/// What a `NotebookEdit` call does to its notebook.
+struct PlannedNotebookEdit {
+    /// The patch that makes the edit; `None` when the edit leaves the file as it is.
+    patch: Option<String>,
+    /// The notebook's content before the call.
+    current: String,
+    edited: notebook_edit::EditedNotebook,
+}
+
+impl<'a> NotebookEditCall<'a> {
+    /// Reads the call and finds its notebook, changing nothing.
+    fn parse(
+        handler: &NotebookEditHandler,
+        invocation: &'a ToolInvocation,
+    ) -> Result<Self, FunctionCallError> {
+        let args = checked_input(handler.environment.arguments(NOTEBOOK_EDIT, invocation)?)?;
+        let target = FileTarget::resolve(invocation, &args.notebook_path)?;
+        let path = target.native_path();
+        Ok(Self { args, target, path })
+    }
+
+    /// Works out the edit and its patch from the notebook as it is, changing nothing.
+    async fn plan(
+        &self,
+        invocation: &ToolInvocation,
+        read_first: ReadFirst,
+    ) -> Result<PlannedNotebookEdit, FunctionCallError> {
+        let Some(metadata) = self.target.metadata().await? else {
+            return Err(rejected(notebook_edit::NOT_FOUND_MESSAGE));
+        };
+        let current = self.target.read_text().await?;
+        if let Some(message) = read_first.refusal(
+            invocation,
+            &self.target,
+            &metadata,
+            &current.replace("\r\n", "\n"),
+        ) {
+            return Err(rejected(message));
+        }
+        let edited =
+            notebook_edit::edit_notebook(&current, &self.args, new_cell_id).map_err(failed)?;
+        Ok(PlannedNotebookEdit {
+            patch: patch::update_file_patch(&self.path, &current, &edited.content),
+            current,
+            edited,
+        })
+    }
+}
+
 impl NotebookEditHandler {
     async fn handle_call(
         &self,
         invocation: ToolInvocation,
     ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
-        let arguments: Value = parse_claude_arguments(NOTEBOOK_EDIT, &invocation)?;
-        let args = notebook_edit::NotebookEditInput::parse(arguments)
-            .map_err(|message| rejected(&message))?;
-        args.validate().map_err(|message| rejected(&message))?;
-        let target = FileTarget::resolve(&invocation, &args.notebook_path)?;
-        let path = target.native_path();
-        let _permission =
-            check_permission(&invocation, NOTEBOOK_EDIT, PermissionInput::EditPath(&path)).await?;
-
-        let Some(metadata) = target.metadata().await? else {
-            return Err(rejected(notebook_edit::NOT_FOUND_MESSAGE));
-        };
-        let current = target.read_text().await?;
-        let record = ReadFiles::of(&invocation.session).get(&target.key());
-        if let Some(message) = write_refusal(
-            record.as_ref(),
-            FileStamp::of(&metadata),
-            &current.replace("\r\n", "\n"),
-        ) {
-            return Err(rejected(message));
+        let call = NotebookEditCall::parse(self, &invocation)?;
+        let _permission = check_permission(
+            &invocation,
+            NOTEBOOK_EDIT,
+            PermissionInput::EditPath(&call.path),
+        )
+        .await?;
+        let PlannedNotebookEdit {
+            patch: patch_text,
+            current,
+            edited,
+        } = call.plan(&invocation, ReadFirst::Required).await?;
+        if let Some(patch_text) = patch_text {
+            apply_patch(&self.apply_patch, &invocation, self.environment, patch_text).await?;
         }
-        let edited = notebook_edit::edit_notebook(&current, &args, new_cell_id).map_err(failed)?;
-        if let Some(patch_text) = patch::update_file_patch(&path, &current, &edited.content) {
-            apply_patch(&self.apply_patch, &invocation, patch_text).await?;
-        }
+        let NotebookEditCall { args, target, path } = call;
         target.record_written(&invocation).await;
 
         let tool_response = json!({

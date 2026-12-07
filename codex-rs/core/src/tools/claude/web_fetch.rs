@@ -46,6 +46,7 @@ use super::PermissionInput;
 use super::ToolSwap;
 use super::check_permission;
 use super::delegated;
+use super::environment::EnvironmentSelector;
 use super::failed;
 use super::output::ClaudeToolOutput;
 use super::parse_claude_arguments;
@@ -58,6 +59,7 @@ use crate::responses_metadata::CodexResponsesRequestKind;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnEnvironment;
 use crate::shell::ShellType;
+use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -70,18 +72,21 @@ use crate::tools::registry::ToolExecutor;
 
 /// Offers `WebFetch` when the model may run commands (`Bash` is offered), since the request
 /// is one.
-pub(super) fn install(swap: &mut ToolSwap<'_>) {
+pub(super) fn install(swap: &mut ToolSwap<'_>, environment: EnvironmentSelector) {
     if !swap.has(BASH) {
         return;
     }
     swap.add(WebFetchHandler {
         exec: ExecCommandHandler::one_shot(ExecCommandHandlerOptions::default()),
+        environment,
     });
 }
 
 struct WebFetchHandler {
     /// Runs the request command to completion.
     exec: ExecCommandHandler,
+    /// Whether a call may name its environment.
+    environment: EnvironmentSelector,
 }
 
 #[derive(Deserialize)]
@@ -145,7 +150,7 @@ impl ToolExecutor<ToolInvocation> for WebFetchHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             (
                 "url".to_string(),
                 JsonSchema::string(Some(web_fetch::URL_PARAM_DESCRIPTION.to_string())),
@@ -155,6 +160,7 @@ impl ToolExecutor<ToolInvocation> for WebFetchHandler {
                 JsonSchema::string(Some(web_fetch::PROMPT_PARAM_DESCRIPTION.to_string())),
             ),
         ]);
+        self.environment.add_parameter(&mut properties);
         ToolSpec::Function(ResponsesApiTool {
             name: WEB_FETCH.to_string(),
             description: web_fetch::description(OFFERED_TOOLS),
@@ -179,9 +185,42 @@ impl ToolExecutor<ToolInvocation> for WebFetchHandler {
 }
 
 impl CoreToolRuntime for WebFetchHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: &ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolPayload, FunctionCallError> {
+        super::with_validated_hook_input(self.environment, invocation, updated_input, |arguments| {
+            let args: WebFetchArgs = serde_json::from_value(arguments).map_err(|err| {
+                rejected(&format!(
+                    "InputValidationError: {WEB_FETCH} failed due to the following issue: {err}"
+                ))
+            })?;
+            checked_url(args)
+        })
+    }
+
+    fn environments_for_input(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<ToolEnvironments, FunctionCallError> {
+        self.environment
+            .environments_for_input(WEB_FETCH, invocation)
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
+}
+
+/// The input of a call, once its `url` is seen to be one.
+fn checked_url(args: WebFetchArgs) -> Result<WebFetchArgs, FunctionCallError> {
+    if Url::parse(&args.url).is_err() {
+        return Err(rejected(&web_fetch::invalid_url_message(&args.url)));
+    }
+    Ok(args)
 }
 
 impl WebFetchHandler {
@@ -190,18 +229,20 @@ impl WebFetchHandler {
         invocation: ToolInvocation,
     ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
         let start = Instant::now();
-        let args: WebFetchArgs = parse_claude_arguments(WEB_FETCH, &invocation)?;
-        if Url::parse(&args.url).is_err() {
-            return Err(rejected(&web_fetch::invalid_url_message(&args.url)));
-        }
+        let args = checked_url(parse_claude_arguments(WEB_FETCH, &invocation)?)?;
         let Some(url) = web_fetch::validate_url(&args.url) else {
             return Err(failed("Invalid URL"));
         };
         let _permission =
             check_permission(&invocation, WEB_FETCH, PermissionInput::Url(&args.url)).await?;
 
+        // A page fetched from one environment is not the answer another would get.
+        let cache_key = match self.environment.delegated_id(&invocation) {
+            Some(environment_id) => format!("{environment_id}\n{}", args.url),
+            None => args.url.clone(),
+        };
         let cache = WebFetchCache::of(&invocation.session);
-        let page = match cache.get(&args.url) {
+        let page = match cache.get(&cache_key) {
             Some(page) => page,
             None => match {
                 let deadline_ms = web_fetch::deadline_ms(&crate::claude_env::claude_env_lookup(
@@ -215,7 +256,7 @@ impl WebFetchHandler {
                 .map_err(|_| failed(web_fetch::deadline_message(deadline_ms)))??
             } {
                 Fetched::Content(page) => {
-                    cache.insert(args.url.clone(), page.clone());
+                    cache.insert(cache_key, page.clone());
                     page
                 }
                 Fetched::Redirect {
@@ -414,6 +455,7 @@ impl WebFetchHandler {
             arguments["sandbox_permissions"] = json!("require_escalated");
             arguments["justification"] = json!(format!("{WEB_FETCH}: fetch {target}"));
         }
+        self.environment.pass_on(invocation, &mut arguments);
         let payload = ToolPayload::Function {
             arguments: arguments.to_string(),
         };

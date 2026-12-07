@@ -69,7 +69,7 @@ pub(crate) enum FileRecord {
     Part(FileStamp),
 }
 
-/// Files read or written in a session, by path URI, the ones used last.
+/// Files read or written in a session, by [`key`], the ones used last.
 #[derive(Default)]
 pub(crate) struct ReadFiles(Mutex<Records>);
 
@@ -78,6 +78,12 @@ struct Records {
     /// Each record with the moment it was last used.
     by_key: HashMap<String, (FileRecord, u64)>,
     clock: u64,
+}
+
+/// The key of the file `uri` of the environment `environment_id`. The same path in two
+/// environments is two files: reading one does not make the other read.
+pub(crate) fn key(environment_id: &str, uri: &PathUri) -> String {
+    format!("{environment_id}\n{uri}")
 }
 
 impl Records {
@@ -131,7 +137,9 @@ impl ReadFiles {
 /// conversation of a resumed or forked session, as Claude Code rebuilds it from the
 /// transcript: each file the model knew whole there is known by that content, so that it may
 /// be edited without a new read while its content is unchanged, and a file it last read in
-/// part is known by the modification time and size kept with that read.
+/// part is known by the modification time and size kept with that read. A call is taken in
+/// the environment its `environment_id` names, or the turn's only one; a call in an environment
+/// the session does not have now restores nothing.
 pub(crate) fn restore<'a>(
     session: &Session,
     turn_context: &TurnContext,
@@ -140,16 +148,23 @@ pub(crate) fn restore<'a>(
     if !super::enabled(turn_context) {
         return;
     }
-    let Some(environment) = turn_context.initial_environments.turn_environments().next() else {
-        return;
+    let environments = &turn_context.initial_environments;
+    let environment_of = |environment_id: Option<&str>| {
+        let environment = environments.resolve_env(environment_id).ok()?;
+        Some((
+            environment.selection.environment_id.clone(),
+            environment.cwd().clone(),
+        ))
     };
-    restore_into(&ReadFiles::of(session), environment.cwd(), history);
+    restore_into(&ReadFiles::of(session), environment_of, history);
 }
 
-/// [`restore`] into `files`, with relative paths resolved against `cwd`.
+/// [`restore`] into `files`. `environment_of` gives the id and the working directory, which
+/// relative paths are resolved against, of the environment a call names (`None` for a call
+/// that names none), or `None` when there is no such environment.
 fn restore_into<'a>(
     files: &ReadFiles,
-    cwd: &PathUri,
+    environment_of: impl Fn(Option<&str>) -> Option<(String, PathUri)>,
     history: impl IntoIterator<Item = &'a ResponseItemEnvelope>,
 ) {
     let mut calls: HashMap<&str, (&str, &str)> = HashMap::new();
@@ -193,14 +208,22 @@ fn restore_into<'a>(
             _ => {}
         }
     }
-    let key_of = |file_path: &str| cwd.join(file_path).ok().map(|uri| uri.to_string());
+    let key_of = |environment_id: Option<&str>, file_path: &str| {
+        let (environment_id, cwd) = environment_of(environment_id)?;
+        cwd.join(file_path)
+            .ok()
+            .map(|uri| key(&environment_id, &uri))
+    };
     // The call that used each file last: a read of some lines counts only when it was the last.
     let key_of_call = |call: &PastCall<'_>| {
         if ![READ, WRITE, EDIT].contains(&call.tool) {
             return None;
         }
         let arguments = serde_json::from_str::<serde_json::Value>(call.arguments).ok()?;
-        key_of(arguments.get("file_path")?.as_str()?)
+        key_of(
+            arguments.get("environment_id").and_then(|id| id.as_str()),
+            arguments.get("file_path")?.as_str()?,
+        )
     };
     let mut last_use = HashMap::new();
     for (index, call) in past.iter().enumerate() {

@@ -19,23 +19,22 @@ use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use serde_json::Value;
+use futures::future::BoxFuture;
 use serde_json::json;
 
 use super::PermissionInput;
 use super::ToolSwap;
 use super::check_permission;
-use super::file_state::FileStamp;
-use super::file_state::ReadFiles;
-use super::file_state::write_refusal;
+use super::environment::EnvironmentSelector;
 use super::files;
 use super::files::FileTarget;
+use super::files::ReadFirst;
 use super::files::apply_patch;
 use super::output::ClaudeToolOutput;
-use super::parse_claude_arguments;
 use super::rejected;
 use super::write::patch_runtime;
 use crate::function_tool::FunctionCallError;
+use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -46,14 +45,19 @@ use crate::tools::registry::PreToolUsePayload;
 use crate::tools::registry::ToolExecutor;
 
 /// Offers `Edit` in place of `apply_patch`.
-pub(super) fn install(swap: &mut ToolSwap<'_>) {
+pub(super) fn install(swap: &mut ToolSwap<'_>, environment: EnvironmentSelector) {
     if let Some(apply_patch) = patch_runtime(swap) {
-        swap.add(EditHandler { apply_patch });
+        swap.add(EditHandler {
+            apply_patch,
+            environment,
+        });
     }
 }
 
 struct EditHandler {
     apply_patch: Arc<dyn CoreToolRuntime>,
+    /// Whether a call may name its environment.
+    environment: EnvironmentSelector,
 }
 
 impl ToolExecutor<ToolInvocation> for EditHandler {
@@ -62,7 +66,7 @@ impl ToolExecutor<ToolInvocation> for EditHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             (
                 "file_path".to_string(),
                 JsonSchema::string(Some(edit::FILE_PATH_PARAM_DESCRIPTION.to_string())),
@@ -80,6 +84,7 @@ impl ToolExecutor<ToolInvocation> for EditHandler {
                 JsonSchema::boolean(Some(edit::REPLACE_ALL_PARAM_DESCRIPTION.to_string())),
             ),
         ]);
+        self.environment.add_parameter(&mut properties);
         ToolSpec::Function(ResponsesApiTool {
             name: EDIT.to_string(),
             description: edit::description(),
@@ -104,6 +109,46 @@ impl ToolExecutor<ToolInvocation> for EditHandler {
 }
 
 impl CoreToolRuntime for EditHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: &ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolPayload, FunctionCallError> {
+        super::with_validated_hook_input(self.environment, invocation, updated_input, |arguments| {
+            edit::EditInput::parse(arguments).map_err(|message| rejected(&message))
+        })
+    }
+
+    /// The patch the call would hand `apply_patch`, worked out from the file as it is and
+    /// without changing anything: no permission is asked and nothing is recorded as read
+    /// or written. See [`ReadFirst::Waived`] for the rule it leaves out.
+    fn delegated_payload<'a>(
+        &'a self,
+        invocation: &'a ToolInvocation,
+    ) -> BoxFuture<'a, Result<Option<ToolPayload>, FunctionCallError>> {
+        Box::pin(async move {
+            let call = EditCall::parse(self, invocation)?;
+            let planned = call.plan(invocation, ReadFirst::Waived).await?;
+            match planned.patch {
+                Some(patch) => Ok(Some(files::patch_payload(
+                    invocation,
+                    self.environment,
+                    patch,
+                ))),
+                None => Err(files::nothing_to_patch(EDIT, &call.path)),
+            }
+        })
+    }
+
+    fn environments_for_input(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<ToolEnvironments, FunctionCallError> {
+        self.environment.environments_for_input(EDIT, invocation)
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
@@ -121,18 +166,39 @@ impl CoreToolRuntime for EditHandler {
     }
 }
 
-impl EditHandler {
-    async fn handle_call(
-        &self,
-        invocation: ToolInvocation,
-    ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
-        let arguments: Value = parse_claude_arguments(EDIT, &invocation)?;
+/// An `Edit` call's input and the file it names.
+struct EditCall<'a> {
+    args: edit::EditInput,
+    replace_all: bool,
+    target: FileTarget<'a>,
+    /// The file's path as the executor's operating system writes it.
+    path: String,
+}
+
+/// What an `Edit` call does to its file.
+struct PlannedEdit {
+    /// The patch that makes the edit; `None` when the edit leaves the file as it is.
+    patch: Option<String>,
+    /// The file's content before the call, as it is and with `\n` line ends; `None` for a
+    /// file the call creates.
+    current: Option<(String, String)>,
+    /// The file's content after the call, with `\n` line ends.
+    updated: String,
+}
+
+impl<'a> EditCall<'a> {
+    /// Reads the call and finds its file, changing nothing.
+    fn parse(
+        handler: &EditHandler,
+        invocation: &'a ToolInvocation,
+    ) -> Result<Self, FunctionCallError> {
+        let arguments = handler.environment.arguments(EDIT, invocation)?;
         let args = edit::EditInput::parse(arguments).map_err(|message| rejected(&message))?;
         let replace_all = args.replace_all.unwrap_or(false);
         if args.old_string == args.new_string {
             return Err(rejected(&EditError::NoChange.message()));
         }
-        let target = FileTarget::resolve(&invocation, &args.file_path)?;
+        let target = FileTarget::resolve(invocation, &args.file_path)?;
         let path = target.native_path();
         if !patch::is_patchable_path(&path) {
             return Err(rejected(&format!(
@@ -140,20 +206,31 @@ impl EditHandler {
                 args.file_path
             )));
         }
-        let _permission =
-            check_permission(&invocation, EDIT, PermissionInput::EditPath(&path)).await?;
+        Ok(Self {
+            args,
+            replace_all,
+            target,
+            path,
+        })
+    }
 
-        let current = match target.metadata().await? {
+    /// Works out the edit and its patch from the file as it is, changing nothing.
+    async fn plan(
+        &self,
+        invocation: &ToolInvocation,
+        read_first: ReadFirst,
+    ) -> Result<PlannedEdit, FunctionCallError> {
+        let args = &self.args;
+        let current = match self.target.metadata().await? {
             None => None,
             Some(metadata) if metadata.is_directory => {
                 return Err(rejected(&edit::directory_message(&args.file_path)));
             }
             Some(metadata) => {
-                let raw = target.read_text().await?;
+                let raw = self.target.read_text().await?;
                 let normalized = raw.replace("\r\n", "\n");
-                let record = ReadFiles::of(&invocation.session).get(&target.key());
                 if let Some(message) =
-                    write_refusal(record.as_ref(), FileStamp::of(&metadata), &normalized)
+                    read_first.refusal(invocation, &self.target, &metadata, &normalized)
                 {
                     return Err(rejected(message));
                 }
@@ -172,19 +249,46 @@ impl EditHandler {
             current.as_ref().map(|(_, normalized)| normalized.as_str()),
             &args.old_string,
             &args.new_string,
-            replace_all,
+            self.replace_all,
         )
         .map_err(|error| match error {
-            EditError::FileMissing => rejected(&target.file_not_found_message()),
+            EditError::FileMissing => rejected(&self.target.file_not_found_message()),
             error => rejected(&error.message()),
         })?;
-        let patch_text = match &current {
-            Some((raw, _)) => patch::update_file_patch(&path, raw, &updated),
-            None => Some(patch::add_file_patch(&path, &updated)),
+        let patch = match &current {
+            Some((raw, _)) => patch::update_file_patch(&self.path, raw, &updated),
+            None => Some(patch::add_file_patch(&self.path, &updated)),
         };
+        Ok(PlannedEdit {
+            patch,
+            current,
+            updated,
+        })
+    }
+}
+
+impl EditHandler {
+    async fn handle_call(
+        &self,
+        invocation: ToolInvocation,
+    ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
+        let call = EditCall::parse(self, &invocation)?;
+        let _permission =
+            check_permission(&invocation, EDIT, PermissionInput::EditPath(&call.path)).await?;
+        let PlannedEdit {
+            patch: patch_text,
+            current,
+            updated,
+        } = call.plan(&invocation, ReadFirst::Required).await?;
         if let Some(patch_text) = patch_text {
-            apply_patch(&self.apply_patch, &invocation, patch_text).await?;
+            apply_patch(&self.apply_patch, &invocation, self.environment, patch_text).await?;
         }
+        let EditCall {
+            args,
+            replace_all,
+            target,
+            ..
+        } = call;
         target.record_written(&invocation).await;
 
         let tool_response = json!({

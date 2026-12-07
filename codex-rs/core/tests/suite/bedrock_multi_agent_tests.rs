@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Exercises collaboration tools with Bedrock model catalogs.
 
 use codex_features::Feature;
@@ -87,3 +92,6 @@ async fn bedrock_catalog_selects_v2_and_rejects_unadvertised_flex(
     );
     Ok(())
 }
+
+#[path = "bedrock_multi_agent_tests_claude_tools.rs"]
+mod claude_tools;

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests through
+// Claude Code's tool set
 
 #[path = "remote_env_capability_roots_tests.rs"]
 mod capability_roots;
@@ -5070,3 +5071,6 @@ async fn remote_test_env_copy_preserves_symlink_source() -> Result<()> {
 
 #[path = "remote_env_failure_tests.rs"]
 mod failure_tests;
+
+#[path = "remote_env_claude_tools.rs"]
+mod claude_tools;

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Checks opt-in signatures and the legacy catalog through Code Mode.
 
 use super::super::code_mode::custom_tool_output_last_non_empty_text;
@@ -154,3 +159,6 @@ text({echo: (await tools[echo.name]({message: "catalog works"})).structuredConte
     assert_eq!(exec.contains("{ name, description }"), !structured);
     Ok(())
 }
+
+#[path = "scenarios_code_mode_all_tools_tests_claude_tools.rs"]
+mod claude_tools;

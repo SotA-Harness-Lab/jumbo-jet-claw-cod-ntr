@@ -31,13 +31,50 @@ pub struct BashInput {
     pub description: Option<String>,
     pub run_in_background: Option<bool>,
     pub dangerously_disable_sandbox: Option<bool>,
+    /// Whether the command runs in a terminal that takes input while it runs.
+    pub interactive: Option<bool>,
+    /// The leading words of the command that the model proposes as a rule: later commands
+    /// that start with them need no approval.
+    pub prefix_rule: Option<Vec<String>>,
+    /// Access the command asks for beyond the sandbox's while it stays sandboxed, as the
+    /// model wrote it (`network`, `file_system`); the exec runtime reads and checks it.
+    pub additional_permissions: Option<Value>,
 }
 
 impl BashInput {
     /// Reads the model's arguments: numbers and booleans may come as strings (`"60000"`,
     /// `"true"`), and `command_description` stands for `description`; `Err` is Claude
     /// Code's input validation message.
-    pub fn parse(arguments: Value) -> Result<Self, String> {
+    pub fn parse(mut arguments: Value) -> Result<Self, String> {
+        // The two parameters that are not scalars are read here; `Input` reads the rest.
+        let mut structured_issues = Vec::new();
+        let prefix_rule = take_parameter(&mut arguments, "prefix_rule").and_then(|value| {
+            let words = value.as_array().and_then(|words| {
+                words
+                    .iter()
+                    .map(|word| word.as_str().map(str::to_string))
+                    .collect::<Option<Vec<String>>>()
+            });
+            if words.is_none() {
+                structured_issues.push(
+                    "The parameter `prefix_rule` type is expected as `array` of `string`"
+                        .to_string(),
+                );
+            }
+            words
+        });
+        let additional_permissions = take_parameter(&mut arguments, "additional_permissions")
+            .and_then(|value| {
+                if value.is_object() {
+                    Some(value)
+                } else {
+                    structured_issues.push(
+                        "The parameter `additional_permissions` type is expected as `object`"
+                            .to_string(),
+                    );
+                    None
+                }
+            });
         let mut input =
             Input::ignoring_unknown(BASH, arguments, &[("command_description", "description")]);
         let command = input.required_string("command");
@@ -45,15 +82,48 @@ impl BashInput {
         let description = input.string("description");
         let run_in_background = input.boolean("run_in_background");
         let dangerously_disable_sandbox = input.boolean("dangerouslyDisableSandbox");
-        input.finish()?;
+        let interactive = input.boolean("interactive");
+        match (input.finish(), structured_issues.is_empty()) {
+            (Ok(()), true) => {}
+            (Ok(()), false) => {
+                let plural = if structured_issues.len() > 1 {
+                    "issues"
+                } else {
+                    "issue"
+                };
+                return Err(format!(
+                    "InputValidationError: {BASH} failed due to the following {plural}:\n{}",
+                    structured_issues.join("\n")
+                ));
+            }
+            // `Input` has written the heading; the other issues follow its own.
+            (Err(message), _) => {
+                return Err(std::iter::once(message)
+                    .chain(structured_issues)
+                    .collect::<Vec<_>>()
+                    .join("\n"));
+            }
+        }
         Ok(Self {
             command,
             timeout,
             description,
             run_in_background,
             dangerously_disable_sandbox,
+            interactive,
+            prefix_rule,
+            additional_permissions,
         })
     }
+}
+
+/// Takes the parameter `name` out of a tool's `arguments`; `None` when it is absent or
+/// `null`.
+fn take_parameter(arguments: &mut Value, name: &str) -> Option<Value> {
+    arguments
+        .as_object_mut()
+        .and_then(|object| object.remove(name))
+        .filter(|value| !value.is_null())
 }
 
 pub const DESCRIPTION_PARAM_DESCRIPTION: &str = r#"Clear, concise description of what this command does in active voice. Never use words like "complex" or "risk" in the description - just describe what it does.
@@ -72,6 +142,23 @@ pub const RUN_IN_BACKGROUND_PARAM_DESCRIPTION: &str = "Set to true to run this c
 
 pub const DISABLE_SANDBOX_PARAM_DESCRIPTION: &str =
     "Set this to true to dangerously override sandbox mode and run commands without sandboxing.";
+
+/// Description of `interactive`, offered where a command can be started in a terminal and
+/// `write_stdin` can type into it.
+pub const INTERACTIVE_PARAM_DESCRIPTION: &str = "Set to true to run this command in a terminal that stays open for input, for a program that reads input while it runs (a REPL, a debugger, a command that asks a question). The call returns after about a second with the output so far and the command's ID; type into the program with write_stdin, passing that ID as session_id and your input as chars.";
+
+/// Description of `prefix_rule`, after `exec_command`'s.
+pub const PREFIX_RULE_PARAM_DESCRIPTION: &str = "Reusable approval prefix for `command`, only with `dangerouslyDisableSandbox: true`: the leading words of the command, proposed as a rule so that later commands starting with them need no approval; for example [\"git\", \"pull\"].";
+
+/// Description of `additional_permissions`, offered where a command may ask for access
+/// beyond the sandbox's without leaving it.
+pub const ADDITIONAL_PERMISSIONS_PARAM_DESCRIPTION: &str = "Filesystem or network access this command needs beyond the sandbox's, while it stays sandboxed: a narrower request than `dangerouslyDisableSandbox`, which it cannot be combined with.";
+
+/// The refusal of a call that asks for a terminal in a session that has none to give.
+pub const INTERACTIVE_UNAVAILABLE_MESSAGE: &str = "`interactive` is not available in this session: commands cannot be started in a terminal here. Run the command without it.";
+
+/// The refusal of a call that asks both to leave the sandbox and for access inside it.
+pub const SANDBOX_REQUESTS_CONFLICT_MESSAGE: &str = "`dangerouslyDisableSandbox` and `additional_permissions` cannot be combined: ask for additional permissions to stay in the sandbox with wider access, or disable the sandbox, not both.";
 
 /// Description of the `timeout` parameter.
 pub fn timeout_param_description() -> String {
@@ -229,6 +316,39 @@ pub fn description(available: &[&str], background: bool) -> String {
     )
 }
 
+/// Which ways of leaving a command running the description tells the model about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackgroundRuns {
+    /// `run_in_background`.
+    pub offered: bool,
+    /// `interactive`: a command in a terminal, typed into with `write_stdin`. Only with
+    /// `offered`.
+    pub interactive: bool,
+}
+
+/// The instruction on `run_in_background` in the description.
+const RUN_IN_BACKGROUND_INSTRUCTION: &str = "You can use the `run_in_background` parameter to run the command in the background. Only use this if you don't need the result immediately. The result gives the command's ID: read its output later with write_stdin, passing that ID as session_id and empty chars. You do not need to use '&' at the end of the command when using this parameter.";
+
+/// The instruction on `interactive` in the description, after the one on `run_in_background`.
+const INTERACTIVE_INSTRUCTION: &str = "You can use the `interactive` parameter to run a program that reads input while it runs (a REPL, a debugger, a command that asks a question). It runs in a terminal and keeps running after the call returns: the result gives its ID and the output so far. Type into it with write_stdin, passing that ID as session_id and your input as chars (end a line with \\n). A command started without `interactive` cannot be given input.";
+
+/// [`description_with`] for a turn that offers the runs of `runs`: the instruction on
+/// `interactive` follows the one on `run_in_background`.
+pub fn description_for(
+    available: &[&str],
+    runs: BackgroundRuns,
+    limits: &BashLimits,
+    git: &GitInstructions,
+) -> String {
+    let text = description_with(available, runs.offered, limits, git);
+    if !(runs.offered && runs.interactive) {
+        return text;
+    }
+    let background = format!(" - {RUN_IN_BACKGROUND_INSTRUCTION}\n");
+    let interactive = format!(" - {INTERACTIVE_INSTRUCTION}\n");
+    text.replacen(&background, &format!("{background}{interactive}"), 1)
+}
+
 /// [`description`] with the timeouts of `limits` and the Git instructions of `git`.
 pub fn description_with(
     available: &[&str],
@@ -288,9 +408,7 @@ pub fn description_with(
         ),
     ];
     if background {
-        instructions.push(
-            "You can use the `run_in_background` parameter to run the command in the background. Only use this if you don't need the result immediately. The result gives the command's ID: read its output later with write_stdin, passing that ID as session_id and empty chars. You do not need to use '&' at the end of the command when using this parameter.".to_string(),
-        );
+        instructions.push(RUN_IN_BACKGROUND_INSTRUCTION.to_string());
     }
     for instruction in instructions {
         text.push_str(&format!(" - {instruction}\n"));
@@ -563,6 +681,18 @@ pub fn background_message(id: &str) -> String {
     format!(
         "Command running in background with ID: {id}. Read its output with write_stdin, passing session_id {id} and empty chars."
     )
+}
+
+/// The result of a command started with `run_in_background` or `interactive` that is still
+/// running, with what it wrote while the call watched it.
+pub fn background_message_with_output(id: &str, output: &str) -> String {
+    let output = strip_empty_lines(output);
+    let mut text = background_message(id);
+    if !output.is_empty() {
+        text.push_str("\nOutput so far:\n");
+        text.push_str(&output);
+    }
+    text
 }
 
 /// Whether `command` changes its directory (`cd`, `pushd`, `popd`, `chdir`), which does not

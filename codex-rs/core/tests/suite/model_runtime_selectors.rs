@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 use anyhow::Result;
 use codex_config::CONFIG_TOML_FILE;
 use codex_config::LoaderOverrides;
@@ -629,3 +634,6 @@ async fn remote_multi_agent_selector_uses_model_selected_before_first_turn(
 
     Ok(())
 }
+
+#[path = "model_runtime_selectors_claude_tools.rs"]
+mod claude_tools;

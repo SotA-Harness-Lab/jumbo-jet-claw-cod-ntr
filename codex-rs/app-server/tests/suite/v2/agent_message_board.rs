@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Board tools share namespace metadata; SQLite and in-memory MCP servers deliver native agent mail.
 
 use super::connection_handling_websocket as websocket;
@@ -385,3 +390,6 @@ async fn board_tools_share_multi_agent_namespace(
     app_process.kill().await?;
     Ok(())
 }
+
+#[path = "agent_message_board_claude_tools.rs"]
+mod claude_tools;

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Exercise native approvals and recorded reviews with the Guardian board extension.
 use super::super::mcp_tool::wait_for_mcp_tool_call_completed;
 use super::sync_sessions::sync_config;
@@ -1247,3 +1252,6 @@ fn normalize_recorded_review_request(
     }
     Ok(body)
 }
+
+#[path = "guardian_v3_sync_tests_claude_tools.rs"]
+mod claude_tools;

@@ -24,6 +24,44 @@ pub const OFFSET_PARAM_DESCRIPTION: &str =
 pub const LIMIT_PARAM_DESCRIPTION: &str =
     "The number of lines to read. Only provide if the file is too large to read at once.";
 pub const ALLOW_LARGE_PARAM_DESCRIPTION: &str = "Set to true to read a text file, or a line range of one, that is over the usual size limits, up to what still fits in your context. Only use this when you genuinely need all of it or the user asked for the whole file; otherwise read it in parts with offset and limit, or search it.";
+pub const DETAIL_PARAM_DESCRIPTION: &str = "The detail level of an image file. Defaults to `high`; use `original` to keep the image's exact resolution. Only provide when reading an image";
+
+/// What stands for a model that takes no images, when it reads an image file.
+pub const IMAGES_UNSUPPORTED_MESSAGE: &str =
+    "Read cannot show image files because you do not support image inputs";
+/// What stands for a session whose image viewing is turned off, when an image file is read.
+pub const IMAGES_OFF_MESSAGE: &str =
+    "This session cannot show images: viewing images is turned off.";
+/// The name of the Codex tool that shows an image file for `Read`.
+const VIEW_IMAGE: &str = "view_image";
+
+/// A message of Codex's image runtime, for the model: the runtime names its own tool, which
+/// the model is not offered, where the model called `Read`.
+pub fn image_message(runtime_message: &str) -> String {
+    runtime_message.replace(VIEW_IMAGE, READ)
+}
+
+/// How much of an image file's resolution a read asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageDetail {
+    /// Resized to what the model takes by default.
+    High,
+    /// The file's own resolution, where the model takes it.
+    Original,
+}
+
+impl ImageDetail {
+    /// The values of the `detail` parameter.
+    pub const VALUES: &'static [&'static str] = &["high", "original"];
+
+    /// The value as the parameter spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Original => "original",
+        }
+    }
+}
 
 /// The most pages a read of a PDF returns (Claude Code's `PDF_MAX_PAGES_PER_READ`).
 pub const PDF_MAX_PAGES_PER_READ: u32 = 20;
@@ -34,7 +72,7 @@ pub const PDF_MAX_EXTRACT_SIZE: u64 = 100 * 1024 * 1024;
 
 pub fn pages_param_description() -> String {
     format!(
-        "Page range for PDF files (e.g., \"1-5\", \"3\", \"10-20\"). Only applicable to PDF files. Maximum {PDF_MAX_PAGES_PER_READ} pages per request."
+        r#"Page range for PDF files (e.g., "1-5", "3", "10-20"). Only applicable to PDF files. Maximum {PDF_MAX_PAGES_PER_READ} pages per request."#,
     )
 }
 
@@ -67,6 +105,8 @@ pub struct ReadInput {
     pub pages: Option<String>,
     /// Read past the usual limits, up to what still fits in the context (newer versions).
     pub allow_large: bool,
+    /// The resolution asked for an image file; `None` leaves it to the default.
+    pub detail: Option<ImageDetail>,
 }
 
 impl ReadInput {
@@ -79,6 +119,13 @@ impl ReadInput {
         let limit = input.count("limit");
         let pages = input.string("pages");
         let allow_large = input.boolean("allow_large").unwrap_or(false);
+        let detail =
+            input
+                .one_of("detail", ImageDetail::VALUES)
+                .map(|detail| match detail.as_str() {
+                    "original" => ImageDetail::Original,
+                    _ => ImageDetail::High,
+                });
         input.finish()?;
         Ok(Self {
             file_path,
@@ -86,6 +133,7 @@ impl ReadInput {
             limit,
             pages,
             allow_large,
+            detail,
         })
     }
 }
@@ -94,26 +142,29 @@ impl ReadInput {
 /// to the model.
 pub fn description(images: bool) -> String {
     let mut text = format!(
-        "Reads a file from the local filesystem. You can access any file directly by using this tool.
+        r#"Reads a file from the local filesystem. You can access any file directly by using this tool.
 Assume this tool is able to read all files on the machine. If the User provides a path to a file assume that path is valid. It is okay to read a file that does not exist; an error will be returned.
 
 Usage:
 - The file_path parameter must be an absolute path, not a relative path
 - By default, it reads up to {MAX_LINES_TO_READ} lines starting from the beginning of the file
 - You can optionally specify a line offset and limit (especially handy for long files), but it's recommended to read the whole file by not providing these parameters
-- Results are returned using cat -n format, with line numbers starting at 1"
+- Results are returned using cat -n format, with line numbers starting at 1"#,
     );
     if images {
-        text.push_str("\n- This tool allows you to read images (eg PNG, JPG, etc). When reading an image file the contents are presented visually.");
+        text.push_str(r#"
+- This tool allows you to read images (eg PNG, JPG, etc). When reading an image file the contents are presented visually."#);
     }
     text.push_str(&format!(
-        "\n- This tool can read PDF files (.pdf). For large PDFs (more than {PDF_INLINE_MAX_PAGES} pages), you MUST provide the pages parameter to read specific page ranges (e.g., pages: \"1-5\"). Reading a large PDF without the pages parameter will fail. Maximum {PDF_MAX_PAGES_PER_READ} pages per request.
-- This tool can read Jupyter notebooks (.ipynb files) and returns all cells with their outputs, combining code, text, and visualizations."
+        r#"
+- This tool can read PDF files (.pdf). For large PDFs (more than {PDF_INLINE_MAX_PAGES} pages), you MUST provide the pages parameter to read specific page ranges (e.g., pages: "1-5"). Reading a large PDF without the pages parameter will fail. Maximum {PDF_MAX_PAGES_PER_READ} pages per request.
+- This tool can read Jupyter notebooks (.ipynb files) and returns all cells with their outputs, combining code, text, and visualizations."#,
     ));
     text.push_str(&format!(
-        "\n- This tool can only read files, not directories. To read a directory, use an ls command via the {BASH} tool.
+        r#"
+- This tool can only read files, not directories. To read a directory, use an ls command via the {BASH} tool.
 - You will regularly be asked to read screenshots. If the user provides a path to a screenshot, ALWAYS use this tool to view the file at the path. This tool will work with all temporary file paths.
-- If you read a file that exists but has empty contents you will receive a system reminder warning in place of file contents."
+- If you read a file that exists but has empty contents you will receive a system reminder warning in place of file contents."#,
     ));
     text
 }

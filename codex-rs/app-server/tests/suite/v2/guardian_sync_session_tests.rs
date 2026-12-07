@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Exercises reviewer ownership through app-server, including concurrent and inline reviews.
 
 use super::*;
@@ -1197,3 +1202,6 @@ async fn guardian_review_scopes_parent_evidence_to_each_review_of_injected_histo
     app.shutdown_gracefully().await?;
     Ok(())
 }
+
+#[path = "guardian_sync_session_tests_claude_tools.rs"]
+mod claude_tools;

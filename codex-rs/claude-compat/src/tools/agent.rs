@@ -20,6 +20,10 @@ pub const GENERAL_PURPOSE: &str = "general-purpose";
 /// Claude Code's description of its general-purpose agent.
 pub const GENERAL_PURPOSE_DESCRIPTION: &str = "General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks. When you are searching for a keyword or file and are not confident that you will find the right match in the first few tries use this agent to perform the search for you.";
 
+/// The `subagent_type` that forks the caller: the new agent starts with the caller's whole
+/// conversation, as the caller's own agent type on the caller's model.
+pub const FORK: &str = "fork";
+
 pub const DESCRIPTION_PARAM_DESCRIPTION: &str = "A short (3-5 word) description of the task";
 pub const PROMPT_PARAM_DESCRIPTION: &str = "The task for the agent to perform";
 pub const SUBAGENT_TYPE_PARAM_DESCRIPTION: &str =
@@ -28,7 +32,9 @@ pub const MODEL_PARAM_DESCRIPTION: &str = "Optional model override for this agen
 pub const RUN_IN_BACKGROUND_PARAM_DESCRIPTION: &str =
     "Set to true to run this agent in the background. You will be notified when it completes.";
 /// The `effort` parameter of newer versions (2.1.292).
-pub const EFFORT_PARAM_DESCRIPTION: &str = "Reasoning effort for this agent. Set this ONLY when the user, or instructions such as CLAUDE.md or a skill, explicitly ask that this agent or delegated work run at a specific effort level, never on your own judgment; otherwise omit it and the agent runs at its usual effort. Ignored for subagent_type: \"fork\": a fork runs at your own effort.";
+pub const EFFORT_PARAM_DESCRIPTION: &str = r#"Reasoning effort for this agent. Set this ONLY when the user, or instructions such as CLAUDE.md or a skill, explicitly ask that this agent or delegated work run at a specific effort level, never on your own judgment; otherwise omit it and the agent runs at its usual effort. Ignored for subagent_type: "fork": a fork runs at your own effort."#;
+/// The `name` parameter, offered where agents have names (Codex's multi-agent v2).
+pub const NAME_PARAM_DESCRIPTION: &str = "Name for the spawned agent. Makes it addressable by that name, as the `target` of the other agent tools, in place of a name derived from the description. Use lowercase letters, digits, and underscores.";
 /// The values of `effort`.
 pub const EFFORT_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
@@ -41,6 +47,33 @@ pub struct AgentType {
     pub name: String,
     pub description: String,
     pub tools: ToolList,
+    pub locked: LockedSettings,
+}
+
+/// The model and reasoning effort an agent type fixes for its agents: a call's `model` and
+/// `effort` do not change them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LockedSettings {
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+}
+
+impl LockedSettings {
+    /// The sentence that tells the model which settings are fixed; `None` when none is.
+    pub fn note(&self) -> Option<String> {
+        match (self.model.as_deref(), self.reasoning_effort.as_deref()) {
+            (Some(model), Some(reasoning_effort)) => Some(format!(
+                "This role's model is set to `{model}` and its reasoning effort is set to `{reasoning_effort}`. These settings cannot be changed."
+            )),
+            (Some(model), None) => Some(format!(
+                "This role's model is set to `{model}` and cannot be changed."
+            )),
+            (None, Some(reasoning_effort)) => Some(format!(
+                "This role's reasoning effort is set to `{reasoning_effort}` and cannot be changed."
+            )),
+            (None, None) => None,
+        }
+    }
 }
 
 /// The tools a subagent definition gives its agent: `tools` (all when absent) without
@@ -286,7 +319,7 @@ pub fn zero_tools_message(agent_type: &str, entries: &[String]) -> String {
     }
     format!(
         "Agent '{agent_type}' would be spawned with zero tools — refusing. Its tools list resolved to nothing: {}. Fix the agent's tools frontmatter or pass a different subagent_type.",
-        groups.join("; ")
+        groups.join("; "),
     )
 }
 
@@ -347,6 +380,22 @@ const CLAUDE_CODE_TOOLS: &[&str] = &[
     "Write",
 ];
 
+/// Whether `subagent_type` asks for a fork of the caller: Claude Code's `fork`, unless a
+/// role has that name.
+pub fn is_fork(subagent_type: Option<&str>, has_role: impl Fn(&str) -> bool) -> bool {
+    subagent_type.map(str::trim) == Some(FORK) && !has_role(FORK)
+}
+
+/// The name of the agent's task in Codex's agent tree: the `name` the call gives, as it is
+/// (Codex refuses one that is not lower-case letters, digits and underscores, and says so),
+/// else the name [`task_name`] derives.
+pub fn chosen_task_name(name: Option<&str>, description: &str, call_id: &str) -> String {
+    match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => name.to_string(),
+        None => task_name(description, call_id),
+    }
+}
+
 /// A name for the agent's task in Codex's agent tree: the description in lower-case
 /// snake_case, made unique by the end of the call id.
 pub fn task_name(description: &str, call_id: &str) -> String {
@@ -393,25 +442,91 @@ pub fn completed_text(final_message: Option<&str>) -> String {
 /// The text the model receives for an agent started in the background.
 pub fn async_launched_text(agent_id: &str) -> String {
     format!(
-        "Async agent launched successfully.\nagentId: {agent_id} (internal ID - do not mention to user.)\nThe agent is working in the background. Its result is added to the conversation when it completes; to wait for it, use wait_agent. Do not duplicate this agent's work — avoid working with the same files or topics it is using. Work on non-overlapping tasks, or briefly tell the user what you launched."
+        r#"Async agent launched successfully.
+agentId: {agent_id} (internal ID - do not mention to user.)
+The agent is working in the background. Its result is added to the conversation when it completes; to wait for it, use wait_agent. Do not duplicate this agent's work — avoid working with the same files or topics it is using. Work on non-overlapping tasks, or briefly tell the user what you launched."#,
     )
 }
 
+/// What follows [`async_launched_text`] for an agent that is closed once it has finished:
+/// how to give it more work after that.
+pub const ASYNC_LAUNCHED_CLOSED_NOTE: &str = " The agent is closed once it has finished: to give it more work after that, call resume_agent with its id first, then send_input.";
+
+/// Claude Code's section of the description on forks.
+const WHEN_TO_FORK: &str = r#"## When to fork
+
+When you need to delegate work that benefits from full conversation context (e.g., continuing a multi-file refactor where the child needs the same system prompt and history), use `subagent_type: "fork"`. For most tasks, prefer the specialized agent types.
+
+**Don't race.** After launching, you know nothing about what the fork found. Never fabricate or predict fork results. If the user asks a follow-up before the fork's result is in, tell them the fork is still running.
+
+**Writing a fork prompt.** Since the fork inherits your context, the prompt is a *directive* — what to do, not what the situation is. Be specific about scope. Don't re-explain background.
+
+If you are the fork, execute directly — don't re-delegate."#;
+
+/// What the description of a turn says beyond the list of agent types.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DescriptionOptions<'a> {
+    /// Whether `subagent_type: "fork"` forks the caller in this turn.
+    pub fork: bool,
+    /// The models `model` may name, as Codex lists them for a turn that offers `model` and
+    /// does not put the model catalog into the conversation instead.
+    pub models: Option<&'a str>,
+    /// The user's own guidance on delegating (`multi_agent_v2.usage_hint_text`), added at
+    /// the end.
+    pub usage_hint: Option<&'a str>,
+}
+
 /// The tool description, after Claude Code's, listing the agent types.
-pub fn description(agent_types: &[AgentType]) -> String {
+pub fn description(agent_types: &[AgentType], options: &DescriptionOptions<'_>) -> String {
     let agent_list = agent_types
         .iter()
         .map(|agent_type| {
+            // An agent type that fixes its model or effort says so after its description.
+            let description = [
+                Some(agent_type.description.clone()),
+                agent_type.locked.note(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
             format!(
                 "- {}: {} (Tools: {})",
                 agent_type.name,
-                agent_type.description,
+                description,
                 agent_type.tools.summary()
             )
         })
         .collect::<Vec<_>>()
         .join("\n");
-    format!(
+    let (selection, fresh_note, when_to_fork) = if options.fork {
+        (
+            format!(
+                r#"When using the {AGENT} tool, specify a subagent_type to select an agent: `"fork"` forks yourself (the fork inherits your full conversation context and always runs on your model — a `model` override is ignored); any other type — or omitting it — starts a fresh agent ({GENERAL_PURPOSE} by default)."#,
+            ),
+            format!(
+                "Each non-fork {AGENT} invocation starts without context — provide a complete task description."
+            ),
+            format!("\n\n{WHEN_TO_FORK}"),
+        )
+    } else {
+        (
+            format!(
+                "When using the {AGENT} tool, specify a subagent_type parameter to select which agent type to use. If omitted, the {GENERAL_PURPOSE} agent is used."
+            ),
+            format!("Each {AGENT} invocation starts fresh — provide a complete task description.",),
+            String::new(),
+        )
+    };
+    // The list of models is a paragraph of its own after the one on agent types.
+    let models = options
+        .models
+        .map(str::trim)
+        .filter(|models| !models.is_empty())
+        .map(|models| format!("\n\n{models}"))
+        .unwrap_or_default();
+    let description = format!(
         r#"Launch a new agent to handle complex, multi-step tasks autonomously.
 
 The {AGENT} tool launches specialized agents (subprocesses) that autonomously handle complex tasks. Each agent type has specific capabilities and tools available to it.
@@ -419,7 +534,7 @@ The {AGENT} tool launches specialized agents (subprocesses) that autonomously ha
 Available agent types and the tools they have access to:
 {agent_list}
 
-When using the {AGENT} tool, specify a subagent_type parameter to select which agent type to use. If omitted, the {GENERAL_PURPOSE} agent is used.
+{selection}{models}
 
 When NOT to use the {AGENT} tool:
 - If you want to read a specific file path, use the {READ} tool or the {GLOB} tool instead of the {AGENT} tool, to find the match more quickly
@@ -434,11 +549,11 @@ Usage notes:
 - When the agent is done, it will return a single message back to you. The result returned by the agent is not visible to the user. To show the user the result, you should send a text message back to the user with a concise summary of the result.
 - You can optionally run agents in the background using the run_in_background parameter. When an agent runs in the background, its result is added to the conversation when it completes — do NOT sleep, poll, or proactively check on its progress. Continue with other work or respond to the user instead.
 - **Foreground vs background**: Use foreground (default) when you need the agent's results before you can proceed — e.g., research agents whose findings inform your next steps. Use background when you have genuinely independent work to do in parallel.
-- Each {AGENT} invocation starts fresh — provide a complete task description.
+- {fresh_note}
 - The agent's outputs should generally be trusted
 - Clearly tell the agent whether you expect it to write code or just to do research (search, file reads, web fetches, etc.), since it is not aware of the user's intent
 - If the agent description mentions that it should be used proactively, then you should try your best to use it without the user having to ask for it first. Use your judgement.
-- If the user specifies that they want you to run agents "in parallel", you MUST send a single message with multiple {AGENT} tool use content blocks. For example, if you need to launch both a build-validator agent and a test-runner agent in parallel, send a single message with both tool calls.
+- If the user specifies that they want you to run agents "in parallel", you MUST send a single message with multiple {AGENT} tool use content blocks. For example, if you need to launch both a build-validator agent and a test-runner agent in parallel, send a single message with both tool calls.{when_to_fork}
 
 ## Writing the prompt
 
@@ -450,8 +565,16 @@ Brief the agent like a smart colleague who just walked into the room — it hasn
 Terse command-style prompts produce shallow, generic work.
 
 **Never delegate understanding.** Don't write "based on your findings, fix the bug" or "based on the research, implement it." Write prompts that prove you understood: include file paths, line numbers, what specifically to change.
-"#
-    )
+"#,
+    );
+    match options
+        .usage_hint
+        .map(str::trim)
+        .filter(|hint| !hint.is_empty())
+    {
+        Some(usage_hint) => format!("{description}\n{usage_hint}"),
+        None => description,
+    }
 }
 
 #[cfg(test)]

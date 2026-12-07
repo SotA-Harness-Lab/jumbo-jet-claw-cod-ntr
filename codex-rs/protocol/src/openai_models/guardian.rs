@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: classify a Claude Code tool call by the Codex tool it stands for
+
 //! Model-owned Guardian coverage. Missing policy preserves legacy behavior;
 //! unknown modes retain synchronous review and never enable the fast path.
 
@@ -8,6 +13,7 @@ use ts_rs::TS;
 
 use super::ModelInfo;
 use crate::ToolName;
+use crate::claude_tools;
 use crate::mcp::is_node_repl_backed_connector;
 use crate::mcp::is_node_repl_backed_tool;
 
@@ -140,7 +146,12 @@ impl GuardianScope {
 
     /// Classifies state-changing multi-agent calls in the configured namespace.
     /// An absent namespace accepts the default namespace spellings; callers gate this lookup.
+    /// `Agent`, which starts an agent as `spawn_agent` does, is a plain tool whatever the
+    /// configured namespace is.
     pub fn for_multi_agent_tool(tool: &ToolName, namespace: Option<&str>) -> Option<Self> {
+        if tool.is_default_namespace() && tool.name == claude_tools::AGENT {
+            return Some(Self::NativeTool);
+        }
         let matches_namespace = match namespace {
             Some(namespace) => tool.namespace.as_deref() == Some(namespace),
             None => tool.is_default_namespace(),
@@ -172,7 +183,9 @@ impl GuardianScope {
         if !tool.is_default_namespace() {
             return None;
         }
-        match tool.name.as_str() {
+        // The model's call carries the name of a Claude Code tool; the scope is that of the
+        // Codex tool doing its work.
+        match claude_tools::codex_name(tool) {
             "shell" | "shell_command" | "exec_command" | "write_stdin" | "execve" => {
                 Some(Self::Shell)
             }

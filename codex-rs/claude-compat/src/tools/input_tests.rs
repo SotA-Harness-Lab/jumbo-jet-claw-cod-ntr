@@ -19,6 +19,7 @@ fn read_takes_numbers_sent_as_strings() {
             limit: Some(50),
             pages: None,
             allow_large: false,
+            detail: None,
         })
     );
 }
@@ -33,6 +34,7 @@ fn read_takes_path_for_file_path_and_ignores_null_and_unknown_parameters() {
             limit: None,
             pages: None,
             allow_large: false,
+            detail: None,
         })
     );
 }
@@ -99,6 +101,9 @@ fn bash_takes_strings_for_numbers_and_booleans_and_command_description() {
             description: Some("List".to_string()),
             run_in_background: Some(false),
             dangerously_disable_sandbox: Some(true),
+            interactive: None,
+            prefix_rule: None,
+            additional_permissions: None,
         })
     );
 }

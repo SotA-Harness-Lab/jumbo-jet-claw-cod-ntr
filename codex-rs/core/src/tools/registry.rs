@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks;
-// follow more of Claude Code's behaviour
+// follow more of Claude Code's behaviour; let a Claude Code tool give the payload it delegates
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -192,6 +192,18 @@ pub(crate) trait CoreToolRuntime: ToolExecutor<ToolInvocation> {
     /// Creates an optional consumer for streamed tool argument diffs.
     fn create_diff_consumer(&self) -> Option<Box<dyn ToolArgumentDiffConsumer>> {
         None
+    }
+
+    /// The payload this tool would hand to the Codex runtime it delegates `invocation` to,
+    /// worked out without running the call or changing anything: function arguments for
+    /// `exec_command`, a custom input for `apply_patch`. A Claude Code tool that delegates
+    /// all of its work answers with it, so that a recorded call can be reviewed as that
+    /// runtime prepares its own calls. `None` for a tool that does its own work.
+    fn delegated_payload<'a>(
+        &'a self,
+        _invocation: &'a ToolInvocation,
+    ) -> BoxFuture<'a, Result<Option<ToolPayload>, FunctionCallError>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

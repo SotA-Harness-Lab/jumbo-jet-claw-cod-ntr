@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Managed policies and explicit user goals reach Guardian through their distinct trusted sources.
 
 use anyhow::Context;
@@ -236,3 +241,6 @@ guardian_extra_policy = "Ask before drafting reminders."
     );
     Ok(())
 }
+
+#[path = "scenarios_guardian_extra_policy_claude_tools.rs"]
+mod claude_tools;

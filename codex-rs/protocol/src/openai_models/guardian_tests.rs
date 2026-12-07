@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test the scope of Claude Code tool calls
+
 use super::super::tests::test_model;
 use super::*;
 use pretty_assertions::assert_eq;
@@ -45,4 +50,52 @@ fn guardian_policy_overrides_the_legacy_cua_bit_only_when_present() {
     assert!(!model.computer_use_review_required());
     model.guardian.as_mut().expect("policy").computer_use = Some(GuardianReviewMode::Synchronous);
     assert!(model.computer_use_review_required());
+}
+
+#[test]
+fn a_claude_tool_has_the_scope_of_the_codex_tool_it_stands_for() {
+    let scope = |name: &str| GuardianScope::for_tool(&ToolName::plain(name));
+    assert_eq!(scope("Bash"), Some(GuardianScope::Shell));
+    assert_eq!(scope("exec_command"), Some(GuardianScope::Shell));
+    assert_eq!(scope("write_stdin"), Some(GuardianScope::Shell));
+    assert_eq!(scope("Write"), Some(GuardianScope::FileChanges));
+    assert_eq!(scope("Edit"), Some(GuardianScope::FileChanges));
+    assert_eq!(scope("NotebookEdit"), Some(GuardianScope::FileChanges));
+    assert_eq!(scope("apply_patch"), Some(GuardianScope::FileChanges));
+    assert_eq!(
+        scope("request_permissions"),
+        Some(GuardianScope::Permissions)
+    );
+    assert_eq!(scope("Read"), None);
+    assert_eq!(scope("TodoWrite"), None);
+    assert_eq!(
+        GuardianScope::for_tool(&ToolName::namespaced("mcp__files", "Write")),
+        Some(GuardianScope::Mcp)
+    );
+    assert_eq!(
+        GuardianScope::for_tool(&ToolName::namespaced("other", "Bash")),
+        None
+    );
+}
+
+#[test]
+fn agent_is_a_multi_agent_call_in_any_configured_namespace() {
+    let agent = ToolName::plain("Agent");
+    for namespace in [None, Some("collaboration")] {
+        assert_eq!(
+            GuardianScope::for_multi_agent_tool(&agent, namespace),
+            Some(GuardianScope::NativeTool)
+        );
+    }
+    assert_eq!(
+        GuardianScope::for_multi_agent_tool(
+            &ToolName::namespaced("collaboration", "send_message"),
+            Some("collaboration")
+        ),
+        Some(GuardianScope::NativeTool)
+    );
+    assert_eq!(
+        GuardianScope::for_multi_agent_tool(&ToolName::plain("Bash"), /*namespace*/ None),
+        None
+    );
 }

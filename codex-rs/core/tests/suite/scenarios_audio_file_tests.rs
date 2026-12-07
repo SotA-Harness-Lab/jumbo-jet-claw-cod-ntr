@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! File-backed audio and its transcript evidence across model requests and history.
 
 use super::super::audio_duration_store::TestAudioDurationStore;
@@ -2107,3 +2112,6 @@ async fn interrupt_during_audio_lookup_preserves_steered_batch_on_follow_up_and_
     }
     Ok(())
 }
+
+#[path = "scenarios_audio_file_tests_claude_tools.rs"]
+mod claude_tools;

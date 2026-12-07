@@ -1,0 +1,148 @@
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+
+//! Upstream's tests of this module, run with Claude Code's tool set on.
+
+use super::*;
+use core_test_support::claude_tools::claude_tools_on;
+use core_test_support::claude_tools::ev_bash_call;
+use pretty_assertions::assert_eq;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn managed_checkpoint_requires_fresh_human_decisions() -> Result<()> {
+    core_test_support::skip_if_claude_compat_off!(Ok(()));
+    skip_if_no_network!(Ok(()));
+    skip_if_wine_exec!(Ok(()), "command approval requires host-native paths");
+    let server = start_mock_server().await;
+    let builder = test_codex().with_config(claude_tools_on);
+    // WINDOWS-REMNANT
+    #[cfg(not(target_os = "windows"))]
+    let builder = builder.with_pre_build_hook(|home| {
+        install_allow_permission_request_hook(home).expect("allow permission request hook");
+    });
+    let test = builder
+        .with_cloud_config_bundle(
+            CloudConfigBundleFixture::loader_with_enterprise_requirement(
+                r#"
+allowed_approvals_reviewers = ["auto_review", "user"]
+[[rules.prefix_rules]]
+pattern = [{ token = "echo" }]
+decision = "prompt-user"
+justification = "A person must approve this command."
+"#,
+            ),
+        )
+        .with_config(|config| {
+            configure_scenario_catalog(config);
+            // WINDOWS-REMNANT
+            #[cfg(not(target_os = "windows"))]
+            trust_discovered_hooks(config);
+            config
+                .features
+                .enable(Feature::UnifiedExec)
+                .expect("unified exec");
+            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
+            config
+                .permissions
+                .set_permission_profile(PermissionProfile::Disabled)
+                .expect("permissions");
+            config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+            fs::create_dir_all(config.codex_home.join("rules")).expect("rules directory");
+            fs::write(
+                config.codex_home.join("rules/allow.rules"),
+                r#"prefix_rule(pattern=["echo"], decision="allow")"#,
+            )
+            .expect("saved allowance");
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let mut requests = Vec::new();
+    let mut approval_ids = HashSet::<String>::new();
+    for (index, decision) in [
+        ReviewDecision::ApprovedForSession,
+        ReviewDecision::Approved,
+        ReviewDecision::Approved,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let call_id = format!("command-{index}");
+        let command = mount_sse_once(
+            &server,
+            sse(vec![
+                ev_response_created(&call_id),
+                ev_bash_call(&call_id, "echo checkpoint-ok"),
+                ev_completed(&call_id),
+            ]),
+        )
+        .await;
+        let continuation = mount_sse_once(
+            &server,
+            sse(vec![
+                ev_assistant_message("done", "Done."),
+                ev_completed("done"),
+            ]),
+        )
+        .await;
+        test.codex
+            .start_or_steer_turn(TurnInputRequest::user_input(vec![text("Run the command.")]))
+            .await?;
+        let approval = wait_for_event_match(&test.codex, |event| match event {
+            EventMsg::ExecApprovalRequest(approval) => Some(approval.clone()),
+            _ => None,
+        })
+        .await;
+        // WINDOWS-REMNANT
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(
+            read_permission_request_hook_inputs(test.codex_home_path())?.len(),
+            index + 1,
+        );
+        let id = approval
+            .approval_id
+            .context("human approval has a unique id")?;
+        assert!(approval_ids.insert(id.clone()));
+        test.codex
+            .submit(Op::ExecApproval {
+                id,
+                turn_id: None,
+                decision,
+            })
+            .await?;
+        requests.push(command.single_request());
+        wait_for_event(&test.codex, |event| {
+            matches!(event, EventMsg::TurnComplete(_))
+        })
+        .await;
+        let result = continuation.single_request();
+        let output = result
+            .function_call_output_text(&call_id)
+            .context("command result")?;
+        if index == 0 {
+            assert!(output.contains("one-time human approval"), "{output}");
+        } else {
+            assert!(output.contains("checkpoint-ok"), "{output}");
+        }
+        requests.push(result);
+    }
+    // Direct Guardian review cannot substitute for the managed human checkpoint either.
+    let tool_call: codex_protocol::models::ResponseItem = serde_json::from_value(json!({
+        "type": "function_call", "name": "Bash", "call_id": "direct-review",
+        "arguments": r#"{"command":"echo checkpoint-ok"}"#,
+    }))?;
+    let error = assess_with_transcript_reviewer(&test.codex, &tool_call)
+        .await
+        .expect_err("managed checkpoint requires a human");
+    assert!(matches!(
+        error.details(),
+        codex_protocol::error::CodexErrorDetails::InvalidRequest(message)
+            if message == "Managed command policy requires human approval."
+    ));
+    let snapshot = context_snapshot::format_request_history_snapshot(
+        "Managed command checkpoints override saved allow rules and automatic review. Reusable decisions are rejected, and each successful execution requires a fresh human decision.",
+        &requests,
+        &ContextSnapshotOptions::default().rewrite_known_segments(),
+    );
+    insta::assert_snapshot!(snapshot);
+    Ok(())
+}

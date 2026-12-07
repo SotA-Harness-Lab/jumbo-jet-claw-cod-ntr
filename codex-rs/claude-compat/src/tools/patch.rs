@@ -104,6 +104,13 @@ pub fn update_file_patch(path: &str, old: &str, new: &str) -> Option<String> {
     Some(patch)
 }
 
+/// `patch` (one this module made) with the line that names the environment `apply_patch`
+/// applies it in, for a turn with several environments.
+pub fn in_environment(patch: &str, environment_id: &str) -> String {
+    let body = patch.strip_prefix(BEGIN).unwrap_or(patch);
+    format!("{BEGIN}*** Environment ID: {environment_id}\n{body}")
+}
+
 /// The files an `apply_patch` patch adds, updates or moves a file to, as the patch names
 /// them (relative paths are the working directory's), each once, in the patch's order.
 /// Deleted files are left out.

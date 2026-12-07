@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: add the names of Claude Code's tools
+
 pub mod account;
 mod agent_path;
 pub mod auth;
@@ -28,6 +33,7 @@ pub use tool_name::DEFAULT_FUNCTION_NAMESPACE;
 pub use tool_name::ToolName;
 pub mod approvals;
 pub mod capabilities;
+pub mod claude_tools;
 mod codex_error_info;
 pub mod config_types;
 mod guardian_transcript;

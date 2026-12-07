@@ -29,7 +29,6 @@ use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -37,6 +36,7 @@ use super::PermissionInput;
 use super::ToolSwap;
 use super::check_permission;
 use super::delegated;
+use super::environment::EnvironmentSelector;
 use super::failed;
 use super::file_state::ContentDigest;
 use super::file_state::FileRecord;
@@ -45,9 +45,9 @@ use super::file_state::ReadFiles;
 use super::files;
 use super::files::FileTarget;
 use super::output::ClaudeToolOutput;
-use super::parse_claude_arguments;
 use super::rejected;
 use crate::function_tool::FunctionCallError;
+use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -57,14 +57,62 @@ use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::PreToolUsePayload;
 use crate::tools::registry::ToolExecutor;
 
+/// The parameter by which a call asks for an image's resolution, `view_image`'s and `Read`'s.
+const DETAIL: &str = "detail";
+
 /// Offers `Read` in place of `view_image`, whose runtime shows image files.
-pub(super) fn install(swap: &mut ToolSwap<'_>) {
+pub(super) fn install(swap: &mut ToolSwap<'_>, environment: EnvironmentSelector) {
     let view_image = swap.take("view_image");
-    swap.add(ReadHandler { view_image });
+    let detail_offered = view_image
+        .as_deref()
+        .is_some_and(|view_image| takes_parameter(&view_image.spec(), DETAIL));
+    swap.add(ReadHandler {
+        view_image,
+        detail_offered,
+        environment,
+    });
 }
 
 struct ReadHandler {
     view_image: Option<Arc<dyn CoreToolRuntime>>,
+    /// Whether the turn's `view_image` offers `detail`: the model takes images at their
+    /// original resolution, and the images of the turn are not all sent that way already
+    /// (the unified image budget). `Read` then offers it too.
+    detail_offered: bool,
+    /// Whether a call may name its environment.
+    environment: EnvironmentSelector,
+}
+
+/// Whether the schema of a function tool has the parameter `name`.
+fn takes_parameter(spec: &ToolSpec, name: &str) -> bool {
+    match spec {
+        ToolSpec::Function(tool) => tool
+            .parameters
+            .properties
+            .as_ref()
+            .is_some_and(|properties| properties.contains_key(name)),
+        _ => false,
+    }
+}
+
+/// What a call hands to `view_image` for the image at `path`: `detail` as the call gave it,
+/// which the runtime follows where the model takes the original resolution.
+fn view_image_arguments(path: &str, detail: Option<read::ImageDetail>) -> serde_json::Value {
+    let mut arguments = json!({ "path": path });
+    if let Some(detail) = detail {
+        arguments[DETAIL] = json!(detail.as_str());
+    }
+    arguments
+}
+
+/// An error of the `view_image` runtime as the model reads it, which called `Read`.
+fn image_error(error: FunctionCallError) -> FunctionCallError {
+    match error {
+        FunctionCallError::RespondToModel(message) => {
+            FunctionCallError::RespondToModel(read::image_message(&message))
+        }
+        other => other,
+    }
 }
 
 mod pdf;
@@ -97,7 +145,7 @@ impl ToolExecutor<ToolInvocation> for ReadHandler {
     }
 
     fn spec(&self) -> ToolSpec {
-        let properties = BTreeMap::from([
+        let mut properties = BTreeMap::from([
             (
                 "file_path".to_string(),
                 JsonSchema::string(Some(read::FILE_PATH_PARAM_DESCRIPTION.to_string())),
@@ -119,6 +167,19 @@ impl ToolExecutor<ToolInvocation> for ReadHandler {
                 JsonSchema::boolean(Some(read::ALLOW_LARGE_PARAM_DESCRIPTION.to_string())),
             ),
         ]);
+        if self.detail_offered {
+            properties.insert(
+                DETAIL.to_string(),
+                JsonSchema::string_enum(
+                    read::ImageDetail::VALUES
+                        .iter()
+                        .map(|value| json!(value))
+                        .collect(),
+                    Some(read::DETAIL_PARAM_DESCRIPTION.to_string()),
+                ),
+            );
+        }
+        self.environment.add_parameter(&mut properties);
         ToolSpec::Function(ResponsesApiTool {
             name: READ.to_string(),
             description: read::description(self.view_image.is_some()),
@@ -143,6 +204,25 @@ impl ToolExecutor<ToolInvocation> for ReadHandler {
 }
 
 impl CoreToolRuntime for ReadHandler {
+    /// Takes a `PreToolUse` hook's input only when the tool can read it, so that a rewrite it
+    /// cannot take stops the call before the tool is said to have started.
+    fn with_updated_hook_input(
+        &self,
+        invocation: &ToolInvocation,
+        updated_input: serde_json::Value,
+    ) -> Result<ToolPayload, FunctionCallError> {
+        super::with_validated_hook_input(self.environment, invocation, updated_input, |arguments| {
+            read::ReadInput::parse(arguments).map_err(|message| rejected(&message))
+        })
+    }
+
+    fn environments_for_input(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<ToolEnvironments, FunctionCallError> {
+        self.environment.environments_for_input(READ, invocation)
+    }
+
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Function { .. })
     }
@@ -165,7 +245,7 @@ impl ReadHandler {
         &self,
         invocation: ToolInvocation,
     ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
-        let arguments: Value = parse_claude_arguments(READ, &invocation)?;
+        let arguments = self.environment.arguments(READ, &invocation)?;
         let args = read::ReadInput::parse(arguments).map_err(|message| rejected(&message))?;
         // An empty `pages` is taken as left out, as Claude Code takes it.
         let pages = args
@@ -185,14 +265,18 @@ impl ReadHandler {
 
         if read::is_image(&args.file_path) {
             let Some(view_image) = &self.view_image else {
-                return Err(rejected(
-                    "This session cannot show images: Codex's view_image tool is off.",
-                ));
+                return Err(rejected(read::IMAGES_OFF_MESSAGE));
             };
-            let arguments = json!({ "path": target.native_path() }).to_string();
+            if !model_takes_images(&invocation) {
+                return Err(failed(read::IMAGES_UNSUPPORTED_MESSAGE));
+            }
+            let mut arguments = view_image_arguments(&target.native_path(), args.detail);
+            self.environment.pass_on(&invocation, &mut arguments);
+            let arguments = arguments.to_string();
             return view_image
                 .handle(delegated(&invocation, ToolPayload::Function { arguments }))
-                .await;
+                .await
+                .map_err(image_error);
         }
         if read::is_pdf(&args.file_path) {
             return pdf::read(&invocation, &target, &args.file_path, pages).await;
@@ -354,3 +438,7 @@ fn read_notebook(
         tool_response,
     )))
 }
+
+#[cfg(test)]
+#[path = "read_tests.rs"]
+mod tests;

@@ -1289,7 +1289,19 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
     add_mcp_resource_tools(context, registry);
     add_core_utility_tools(context, registry, id_only_context);
     add_collaboration_tools(context, registry);
-    crate::tools::claude::replace_codex_tools(context.turn_context, registry);
+    // Claude Code's file tools take an environment where `apply_patch` and `view_image` do.
+    let file_environment_id_description =
+        context.executor_environment_id_description().filter(|_| {
+            matches!(
+                tool_environment_mode(context.environments),
+                ToolEnvironmentMode::Multiple
+            )
+        });
+    crate::tools::claude::replace_codex_tools(
+        context.turn_context,
+        registry,
+        file_environment_id_description,
+    );
 }
 
 fn standalone_web_search_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> bool {

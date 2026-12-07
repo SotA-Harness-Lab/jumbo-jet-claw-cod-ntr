@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! V1 tool ownership across live threads and saved rollouts.
 
 use anyhow::Result;
@@ -98,3 +103,6 @@ async fn v1_session_ownership() -> Result<()> {
     assert_eq!(session_id, test.session_configured.session_id);
     Ok(())
 }
+
+#[path = "multi_agent_v1_ownership_tests_claude_tools.rs"]
+mod claude_tools;

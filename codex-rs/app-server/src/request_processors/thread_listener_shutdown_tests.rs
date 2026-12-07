@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 #![cfg(test)]
 
 //! Checks runtime release and notification delivery across listener shutdown and reconnect.
@@ -898,3 +903,6 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
     collector.abort();
     Ok(())
 }
+
+#[path = "thread_listener_shutdown_tests_claude_tools.rs"]
+mod claude_tools;
