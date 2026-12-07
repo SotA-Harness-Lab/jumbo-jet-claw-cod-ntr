@@ -76,7 +76,7 @@ path = "claude-compat/tools/agent/description.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/agent.rs"
 item = "description"
-synced = "4dd466a4d3a95774"
+synced = "274c742999be3ce6"
 
 [[text]]
 path = "claude-compat/tools/agent/effort_param_description.md"
@@ -460,7 +460,7 @@ synced = "9683b17a8c5e3c6d"
 path = "claude-compat/tools/bash/description/you_can_use_the_run.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
-item = "description_with"
+item = "RUN_IN_BACKGROUND_INSTRUCTION"
 synced = "b4cf05fcdaa09785"
 
 [[text]]

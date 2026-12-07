@@ -466,6 +466,26 @@ async fn a_hook_s_rewrite_is_taken_only_when_bash_can_run_it() {
 }
 
 #[tokio::test]
+async fn a_rewrite_of_a_call_in_the_only_environment_does_not_name_it() {
+    let handler = handler(ExecCommandHandlerOptions::default());
+    let mut call = invocation(json!({ "command": "ls" })).await;
+    // The registry selects the turn's only environment before the hooks run.
+    call.environments = handler
+        .environments_for_input(&call)
+        .expect("the only environment");
+    assert!(call.environments.single_id().is_some());
+    let Ok(updated) = handler.with_updated_hook_input(&call, json!({ "command": "pwd" })) else {
+        panic!("the rewrite is taken");
+    };
+    assert_eq!(
+        updated,
+        ToolPayload::Function {
+            arguments: json!({ "command": "pwd" }).to_string(),
+        }
+    );
+}
+
+#[tokio::test]
 async fn hooks_before_a_command_get_the_directory_it_runs_in() {
     let handler = handler(ExecCommandHandlerOptions::default());
     let call = invocation(json!({ "command": "ls" })).await;
