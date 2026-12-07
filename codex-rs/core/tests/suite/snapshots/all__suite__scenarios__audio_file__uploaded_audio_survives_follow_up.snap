@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_audio_file_tests.rs
+assertion_line: 364
 expression: "context_snapshot::format_request_history_snapshot(\"An uploaded audio file ID is forwarded to Responses and retained across follow-up and resume.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: An uploaded audio file ID is forwarded to Responses and retained across follow-up and resume.

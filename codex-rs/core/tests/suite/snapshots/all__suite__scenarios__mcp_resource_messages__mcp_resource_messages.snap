@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_mcp_resource_messages.rs
+assertion_line: 236
 expression: "context_snapshot::format_request_history_snapshot(\"Broad discovery names the dormant server. Calling it by name returns its resources and templates through Code Mode.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Broad discovery names the dormant server. Calling it by name returns its resources and templates through Code Mode.
@@ -15,7 +16,7 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (7; hash=9074562e9e6b1900):
+  tools (7; hash=979ed67b67e94198):
     - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=92202e1b572be2e1
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=6692d8f6c55be489
     - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
@@ -27,7 +28,7 @@ Settings:
       - function/send_message
       - function/wait_agent
     - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=16f6df409fd1c72a
-    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, name, prompt, run_in_background, subagent_type]; hash=35d3e348d82fff64
+    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, name, prompt, run_in_background, subagent_type]; hash=6522b48fa69e1308
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:
@@ -39,7 +40,7 @@ Settings:
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 168 LINES; ~5238 TOKENS; hash=5a3dbc2861272188>
+    <OMITTED 164 LINES; ~5177 TOKENS; hash=b64ab2c5f973aea2>
     - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
     - `update_plan`: `TodoWrite`.
     - `view_image`: `Read`, which shows images too.
@@ -48,28 +49,12 @@ Settings:
 
     Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
 
-01:message/developer[3]:
+01:message/developer[2]:
     [01] <permissions instructions>
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
         </permissions instructions>
-    [02] <collaboration_mode># Collaboration Mode: Default
-
-        You are now in Default mode. Any previous instructions for other modes (e.g. Plan mode) are no longer active.
-
-        Your active mode changes only when new developer instructions with a different `<collaboration_mode>...<...by themselves. Known mode names are Default and Plan. [hash=e75f6b12fc52d812]
-
-        ## request_user_input availability
-
-        Use the `request_user_input` tool only when it is listed in the available tools for this turn.
-
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
-
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
-
-        Never use the `request_user_input` tool for permission requests or permission-related escalations.
-        </collaboration_mode>
-    [03] <tools>
+    [02] <tools>
         Deferred tool namespaces:
         - mcp__resources: Use these tools to exercise the rmcp test server.
         </tools>

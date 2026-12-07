@@ -1,0 +1,1 @@
+- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.

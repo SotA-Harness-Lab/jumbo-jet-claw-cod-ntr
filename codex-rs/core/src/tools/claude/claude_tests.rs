@@ -219,7 +219,8 @@ fn bash_takes_an_environment_only_in_a_turn_with_several() {
     let has_environment_id = |include_environment_id: bool| {
         let (_, parameters) =
             description_and_parameters(&bash::spec_for_test(ExecCommandHandlerOptions {
-                include_environment_id,
+                environment_id_description: include_environment_id
+                    .then_some(crate::tools::handlers::LEGACY_ENVIRONMENT_ID_DESCRIPTION),
                 ..Default::default()
             }));
         parameters.iter().any(|name| name == "environment_id")
@@ -302,7 +303,7 @@ async fn file_tool_hooks_get_an_absolute_file_path() {
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
         )),
-        call_id: "call-read".to_string(),
+        call_id: "call-read".into(),
         tool_name: ToolName::plain("Read"),
         source: crate::tools::context::ToolCallSource::Direct,
         payload: ToolPayload::Function {
@@ -363,7 +364,7 @@ async fn file_call(tool: &str, arguments: serde_json::Value) -> ToolInvocation {
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
         )),
-        call_id: "call-file".to_string(),
+        call_id: "call-file".into(),
         tool_name: ToolName::plain(tool),
         source: crate::tools::context::ToolCallSource::Direct,
         payload: ToolPayload::Function {
@@ -478,15 +479,15 @@ async fn a_hook_s_rewrite_is_taken_only_when_the_tool_can_read_it() {
     let primary = call
         .step_context
         .environments
-        .primary()
-        .expect("primary environment")
+        .resolve_env(/*target*/ None)
+        .expect("the only environment")
         .selection
         .environment_id
         .clone();
 
     // An input the tool cannot read stops the call.
     let Err(crate::function_tool::FunctionCallError::RespondToModel(message)) =
-        edit.with_updated_hook_input(call.clone(), json!({ "file_path": "a.txt" }))
+        edit.with_updated_hook_input(&call, json!({ "file_path": "a.txt" }))
     else {
         panic!("an input without the strings is refused");
     };
@@ -496,7 +497,7 @@ async fn a_hook_s_rewrite_is_taken_only_when_the_tool_can_read_it() {
     let mut elsewhere = input.clone();
     elsewhere["environment_id"] = json!("elsewhere");
     assert_eq!(
-        edit.with_updated_hook_input(call.clone(), elsewhere).err(),
+        edit.with_updated_hook_input(&call, elsewhere).err(),
         Some(crate::function_tool::FunctionCallError::RespondToModel(
             "PreToolUse hook cannot change the tool environment (environment_id)".to_string()
         ))
@@ -507,11 +508,11 @@ async fn a_hook_s_rewrite_is_taken_only_when_the_tool_can_read_it() {
     let mut named = own.clone();
     named["environment_id"] = json!(primary);
     for rewritten in [own, named] {
-        let Ok(updated) = edit.with_updated_hook_input(call.clone(), rewritten.clone()) else {
+        let Ok(updated) = edit.with_updated_hook_input(&call, rewritten.clone()) else {
             panic!("{rewritten} is taken");
         };
         assert_eq!(
-            updated.payload,
+            updated,
             ToolPayload::Function {
                 arguments: rewritten.to_string(),
             }
@@ -528,7 +529,7 @@ async fn a_hook_s_rewrite_is_taken_only_when_the_tool_can_read_it() {
     assert!(
         notebook
             .with_updated_hook_input(
-                call,
+                &call,
                 json!({ "notebook_path": "a.ipynb", "new_source": "x", "edit_mode": "shred" }),
             )
             .is_err()
@@ -542,17 +543,17 @@ async fn a_tool_without_an_environment_checks_a_rewrite_with_its_own_parser() {
     let check = |input| super::claude_input::<Input>("Skill", input);
 
     let rewritten = json!({ "skill": "b" });
-    let updated = super::with_validated_hook_input(None, call.clone(), rewritten.clone(), check)
+    let updated = super::with_validated_hook_input(None, &call, rewritten.clone(), check)
         .expect("the rewrite is taken");
     assert_eq!(
-        updated.payload,
+        updated,
         ToolPayload::Function {
             arguments: rewritten.to_string(),
         }
     );
 
     let Err(crate::function_tool::FunctionCallError::RespondToModel(message)) =
-        super::with_validated_hook_input(None, call, json!({ "skill": 1 }), check)
+        super::with_validated_hook_input(None, &call, json!({ "skill": 1 }), check)
     else {
         panic!("a skill that is not a string is refused");
     };

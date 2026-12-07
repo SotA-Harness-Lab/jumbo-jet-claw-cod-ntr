@@ -1,6 +1,7 @@
 ---
 source: core/tests/suite/scenarios_skill_catalog_dedup.rs
-expression: "context_snapshot::format_request_history_snapshot(\"Cloud skills replace duplicate executor listings before budgeting; unique executor skills retain their descriptions and e1 aliases across turns.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
+assertion_line: 166
+expression: "context_snapshot::format_request_history_snapshot(if omit_descriptions\n{\n    \"Cloud and executor skill catalogs retain names and aliases across turns with descriptions omitted.\"\n} else\n{\n    \"Cloud skills replace duplicate executor listings before budgeting; unique executor skills retain their descriptions and e1 aliases across turns.\"\n}, &requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Cloud skills replace duplicate executor listings before budgeting; unique executor skills retain their descriptions and e1 aliases across turns.
 
@@ -16,8 +17,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=0ec99c84286587e5):
-        - namespace/functions; hash=03ef37e01e8285bc
+00:additional_tools/developer (3; hash=8055f4233514a4e9):
+        - namespace/functions; hash=2615dfba57c29bd4
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -40,7 +41,7 @@ Settings:
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 168 LINES; ~5238 TOKENS; hash=5a3dbc2861272188>
+    <OMITTED 164 LINES; ~5177 TOKENS; hash=b64ab2c5f973aea2>
     - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
     - `update_plan`: `TodoWrite`.
     - `view_image`: `Read`, which shows images too.
@@ -49,28 +50,12 @@ Settings:
 
     Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
 
-02:message/developer[4]:
+02:message/developer[3]:
     [01] <permissions instructions>
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
         </permissions instructions>
-    [02] <collaboration_mode># Collaboration Mode: Default
-
-        You are now in Default mode. Any previous instructions for other modes (e.g. Plan mode) are no longer active.
-
-        Your active mode changes only when new developer instructions with a different `<collaboration_mode>...<...by themselves. Known mode names are Default and Plan. [hash=e75f6b12fc52d812]
-
-        ## request_user_input availability
-
-        Use the `request_user_input` tool only when it is listed in the available tools for this turn.
-
-        Use the `request_user_input` tool only for optional questions where the answer would materially improve the quality of the work.
-
-        If `request_user_input` returns no answers, continue with best judgment instead of asking again or treating the turn as blocked.
-
-        Never use the `request_user_input` tool for permission requests or permission-related escalations.
-        </collaboration_mode>
-    [03] <skills_instructions>
+    [02] <skills_instructions>
         ## Skills
         A skill is a set of instructions provided through a `SKILL.md` source. Below is the list of skills that ...locators can be expanded using the skill roots table. [hash=f00d6a4d3e192f06]
         ### Skill roots
@@ -81,7 +66,7 @@ Settings:
         - other:s1: Skill guidance. Skill guidance. Skill guidance. Skill guidance. Skill guidance. Skill guidan...ce.  UNIQUE_DESCRIPTION_END (executor package: e1/s1) [hash=d8432891813affeb]
         - other:s2: Skill guidance. Skill guidance. Skill guidance. Skill guidance. Skill guidance. Skill guidan...ce.  UNIQUE_DESCRIPTION_END (executor package: e1/s2) [hash=1c05fa218dd21e8f]
         </skills_instructions>
-    [04] <skills_instructions>
+    [03] <skills_instructions>
         ## Skills
         A skill is a set of instructions provided through a `SKILL.md` source. Below is the list of skills that ...urce` locators use their provider's access mechanism. [hash=b6782e3abdba03b2]
         Read a skill package directly with `skills.read({"package":"<package>"})` to read its `SKILL.md`; root a...ackage is not provided, use `skills.list` to find it. [hash=25bf84ea2123d647]

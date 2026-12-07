@@ -79,7 +79,7 @@ async fn invocation(arguments: Value) -> ToolInvocation {
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
         )),
-        call_id: "call-bash".to_string(),
+        call_id: "call-bash".into(),
         tool_name: ToolName::plain("Bash"),
         source: crate::tools::context::ToolCallSource::Direct,
         payload: ToolPayload::Function {
@@ -420,14 +420,14 @@ async fn a_hook_s_rewrite_is_taken_only_when_bash_can_run_it() {
     let primary = call
         .step_context
         .environments
-        .primary()
-        .expect("primary environment")
+        .resolve_env(/*target*/ None)
+        .expect("the only environment")
         .selection
         .environment_id
         .clone();
 
     let Err(FunctionCallError::RespondToModel(message)) =
-        handler.with_updated_hook_input(call.clone(), json!({ "command": 123 }))
+        handler.with_updated_hook_input(&call, json!({ "command": 123 }))
     else {
         panic!("a command that is not a string is refused");
     };
@@ -437,7 +437,7 @@ async fn a_hook_s_rewrite_is_taken_only_when_bash_can_run_it() {
     );
 
     let Err(error) = handler.with_updated_hook_input(
-        call.clone(),
+        &call,
         json!({ "command": "ls", "environment_id": "elsewhere" }),
     ) else {
         panic!("a hook cannot move the call to another environment");
@@ -453,11 +453,11 @@ async fn a_hook_s_rewrite_is_taken_only_when_bash_can_run_it() {
         json!({ "command": "pwd", "timeout": 5_000 }),
         json!({ "command": "pwd", "environment_id": primary }),
     ] {
-        let Ok(updated) = handler.with_updated_hook_input(call.clone(), rewritten.clone()) else {
+        let Ok(updated) = handler.with_updated_hook_input(&call, rewritten.clone()) else {
             panic!("{rewritten} is taken");
         };
         assert_eq!(
-            updated.payload,
+            updated,
             ToolPayload::Function {
                 arguments: rewritten.to_string(),
             }
@@ -472,8 +472,8 @@ async fn hooks_before_a_command_get_the_directory_it_runs_in() {
     let project = call
         .step_context
         .environments
-        .primary()
-        .expect("primary environment")
+        .resolve_env(/*target*/ None)
+        .expect("the only environment")
         .cwd()
         .clone();
     assert_eq!(handler.pre_tool_use_cwd(&call), Ok(Some(project)));

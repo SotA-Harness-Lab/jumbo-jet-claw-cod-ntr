@@ -1,13 +1,14 @@
 ---
 source: core/tests/suite/scenarios_budget_context.rs
+assertion_line: 300
 expression: snapshot
 ---
 Scenario: Core renders the host's roster with native World State cadence. Compaction rebuilds it from current membership, and the next sampling step refreshes the budget after compaction spending.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=676c32263fe2e162):
-        - namespace/functions; hash=5848f8b1e414d119
+00:additional_tools/developer (3; hash=3c8264f4aabf68b6):
+        - namespace/functions; hash=108a51cc719d1e4d
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -23,9 +24,8 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
+02:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:
@@ -63,8 +63,8 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
 
 ## Window 2 (after request 4: input diverged at item 02)
 -- request 5 (turn) --
-00:additional_tools/developer (3; hash=676c32263fe2e162):
-        - namespace/functions; hash=5848f8b1e414d119
+00:additional_tools/developer (3; hash=3c8264f4aabf68b6):
+        - namespace/functions; hash=108a51cc719d1e4d
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -84,9 +84,8 @@ Scenario: Core renders the host's roster with native World State cadence. Compac
     Start planning the release.
 03:message/user:
     Continue planning.
-04:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
+04:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
 05:message/developer:
     <MULTI_AGENT_ROLE>
 06:message/developer:

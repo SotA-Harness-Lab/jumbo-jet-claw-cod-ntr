@@ -24,7 +24,6 @@ use crate::function_tool::FunctionCallError;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
-use crate::tools::handlers::resolve_tool_environment;
 use crate::tools::handlers::shell_spec::ENVIRONMENT_ID_PARAM_DESCRIPTION;
 
 /// The parameter's name, the one Codex's tools use.
@@ -89,7 +88,8 @@ impl EnvironmentSelector {
         let only = invocation
             .step_context
             .environments
-            .primary()
+            .resolve_env(/*target*/ None)
+            .ok()
             .map(|environment| environment.selection.environment_id.as_str());
         match environment_id {
             Some(environment_id) if only != Some(environment_id.as_str()) => {
@@ -113,7 +113,7 @@ impl EnvironmentSelector {
     }
 
     /// The environment a call of `tool` works in. Where the parameter is offered, that is
-    /// the environment the call names, or the primary one, resolved as Codex's tools resolve
+    /// the environment the call names, or the turn's only one, resolved as Codex's tools resolve
     /// theirs: an id the turn does not have is an error for the model. Elsewhere the call is
     /// left to the turn's only environment, which it may name.
     pub(crate) fn environments_for_input(
@@ -129,14 +129,16 @@ impl EnvironmentSelector {
             },
             _ => None,
         };
+        let environments = &invocation.step_context.environments;
         if !self.offered {
-            return Ok(ToolEnvironments::All);
+            // The turn's only environment, as Codex's tools select it, so that hooks see
+            // where the call runs; a turn without one leaves the call to all of them.
+            return Ok(environments
+                .resolve_env(environment_id.as_deref())
+                .map_or(ToolEnvironments::All, ToolEnvironments::single_executor));
         }
-        resolve_tool_environment(
-            &invocation.step_context.environments,
-            environment_id.as_deref(),
-        )
-        .map(ToolEnvironments::single_executor)
+        let environment = environments.resolve_env(environment_id.as_deref())?;
+        Ok(ToolEnvironments::single_executor(environment))
     }
 
     /// The input a `PreToolUse` hook rewrote a call's to, without the selector, for the
@@ -157,7 +159,8 @@ impl EnvironmentSelector {
                 invocation
                     .step_context
                     .environments
-                    .primary()
+                    .resolve_env(/*target*/ None)
+                    .ok()
                     .map(|environment| environment.selection.environment_id.as_str())
             });
             if rewritten_environment.as_str() != call_environment {

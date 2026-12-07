@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: OTLP is the only exporter
+mod exporters;
 
 use crate::config::OtelExporter;
 use crate::config::OtelHttpProtocol;
@@ -9,8 +10,16 @@ use crate::config::OtelSettings;
 use crate::headers_helper::HeadersHelper;
 use crate::metrics::MetricsClient;
 use crate::metrics::MetricsConfig;
+use crate::network_policy::PolicyExporter;
+use crate::otlp::HttpExporterTransport;
 use crate::targets::is_log_export_target;
 use crate::targets::is_trace_safe_target;
+pub(crate) use exporters::AllExporters;
+pub use exporters::BlockingHttpService;
+pub use exporters::BlockingMetricsDestination;
+pub(crate) use exporters::ExporterScope;
+use exporters::HttpMetrics;
+use exporters::HttpTraces;
 use gethostname::gethostname;
 use opentelemetry::Context;
 use opentelemetry::KeyValue;
@@ -204,15 +213,52 @@ impl OtelProvider {
     }
 
     pub fn try_new(settings: &OtelSettings) -> Result<Option<Self>, Box<dyn Error>> {
-        let log_enabled = !matches!(settings.exporter, OtelExporter::None);
-        let trace_enabled = !matches!(settings.trace_exporter, OtelExporter::None);
-        let metrics_enabled = !matches!(settings.metrics_exporter, OtelExporter::None);
+        Self::try_new_with_exporters::<AllExporters>(settings)
+    }
+
+    /// Apply the process owner's settings. A disabled configuration discards buffered startup
+    /// operations. Constructing a secondary provider with `try_new` leaves that decision to its host.
+    pub fn try_new_for_process(settings: &OtelSettings) -> Result<Option<Self>, Box<dyn Error>> {
+        let provider = Self::try_new(settings)?;
+        if provider.as_ref().and_then(Self::metrics).is_none() {
+            crate::metrics::buffered::GLOBAL.disable(/*owner*/ None);
+        }
+        Ok(provider)
+    }
+
+    /// Builds a provider for traces over OTLP/HTTP.
+    /// Returns an error if any other signal or transport is configured.
+    pub fn try_new_http_traces(settings: &OtelSettings) -> Result<Option<Self>, Box<dyn Error>> {
+        Self::try_new_with_exporters::<HttpTraces>(settings)
+    }
+
+    /// Builds a provider for metrics over OTLP/HTTP.
+    /// Returns an error if any other signal or transport is configured.
+    pub fn try_new_http_metrics(settings: &OtelSettings) -> Result<Option<Self>, Box<dyn Error>> {
+        Self::try_new_with_exporters::<HttpMetrics>(settings)
+    }
+
+    fn try_new_with_exporters<E: ExporterScope>(
+        settings: &OtelSettings,
+    ) -> Result<Option<Self>, Box<dyn Error>> {
+        let log_configured = !matches!(settings.exporter, OtelExporter::None);
+        let trace_configured = !matches!(settings.trace_exporter, OtelExporter::None);
+        if (!E::ALL && log_configured)
+            || (!E::TRACES && trace_configured)
+            || (!E::METRICS && !matches!(settings.metrics_exporter, OtelExporter::None))
+        {
+            return Err("configured exporter is not supported by this provider".into());
+        }
+
+        let log_enabled = E::ALL && log_configured;
+        let trace_enabled = E::TRACES && trace_configured;
+        let metrics_enabled =
+            E::METRICS && !matches!(settings.metrics_exporter, OtelExporter::None);
 
         if !log_enabled && !trace_enabled && !metrics_enabled {
             // Tracestate propagation is process-global; clear it when these
             // settings do not install an active provider.
             crate::trace_context::set_tracestate_entries(BTreeMap::new())?;
-            crate::metrics::buffered::GLOBAL.disable();
             install_global_tracer_provider(/*tracer_provider*/ None);
             debug!("No OTEL exporter enabled in settings.");
             return Ok(None);
@@ -227,9 +273,11 @@ impl OtelProvider {
         }
         crate::trace_context::validate_tracestate_entries(&settings.tracestate)?;
 
-        let (helper_for_logs, helper_for_traces, helper_for_metrics) = settings
+        let helper_config = settings
             .headers_helper
             .as_ref()
+            .filter(|_| E::CONFIGURE_HTTP_CLIENT);
+        let (helper_for_logs, helper_for_traces, helper_for_metrics) = helper_config
             .map(|helper| {
                 (
                     helper.apply_to_logs
@@ -241,22 +289,17 @@ impl OtelProvider {
                 )
             })
             .unwrap_or_default();
-        let headers_helper = settings
-            .headers_helper
-            .as_ref()
+        let headers_helper = helper_config
             .filter(|_| helper_for_logs || helper_for_traces || helper_for_metrics)
             .map(|config| {
                 HeadersHelper::start(
                     config,
-                    &settings.codex_home,
                     settings.http_client_factory.network_policy().clone(),
                 )
             })
             .transpose()?;
 
-        let metrics = if !metrics_enabled {
-            None
-        } else {
+        let metrics = if metrics_enabled {
             let mut config = MetricsConfig::otlp(
                 settings.environment.clone(),
                 settings.service_name.clone(),
@@ -270,7 +313,9 @@ impl OtelProvider {
             if settings.runtime_metrics {
                 config = config.with_runtime_reader();
             }
-            Some(MetricsClient::new(config)?)
+            Some(MetricsClient::new_with_exporters::<E>(config)?)
+        } else {
+            None
         };
 
         let log_resource = make_resource(settings, ResourceKind::Logs);
@@ -288,7 +333,7 @@ impl OtelProvider {
 
         let tracer_provider = trace_enabled
             .then(|| {
-                build_tracer_provider(
+                build_tracer_provider::<E>(
                     &trace_resource,
                     &settings.trace_exporter,
                     settings.span_attributes.clone(),
@@ -317,8 +362,6 @@ impl OtelProvider {
         install_global_tracer_provider(provider.tracer_provider.clone());
         if let Some(metrics) = provider.metrics.as_mut() {
             *metrics = crate::metrics::install_global(metrics.clone());
-        } else {
-            crate::metrics::buffered::GLOBAL.disable();
         }
         Ok(Some(provider))
     }
@@ -525,9 +568,9 @@ fn build_logger(
                 .with_tls_config(tls_config)
                 .build()?;
 
-            builder = builder.with_batch_exporter(crate::network_policy::PolicyExporter {
+            builder = builder.with_batch_exporter(PolicyExporter {
                 exporter,
-                policy: factory.network_policy().clone(),
+                unsupported_sdk_policy: Some(factory.network_policy().clone()),
             });
         }
         OtelExporter::OtlpHttp {
@@ -543,30 +586,21 @@ fn build_logger(
                 OtelHttpProtocol::Json => Protocol::HttpJson,
             };
 
-            let mut exporter_builder = LogExporter::builder()
-                .with_http()
-                .with_endpoint(endpoint)
-                .with_protocol(protocol)
-                .with_headers(headers);
-
-            if headers_helper.is_some() || factory.network_policy().is_managed() {
-                let client = crate::otlp::build_async_http_client(
-                    factory,
-                    tls.as_ref(),
-                    OTEL_EXPORTER_OTLP_LOGS_TIMEOUT,
-                    headers_helper,
-                )?;
-                exporter_builder = exporter_builder.with_http_client(client);
-            } else if let Some(tls) = tls.as_ref() {
-                let client = crate::otlp::build_http_client(tls, OTEL_EXPORTER_OTLP_LOGS_TIMEOUT)?;
-                exporter_builder = exporter_builder.with_http_client(client);
-            }
-
-            let exporter = exporter_builder.build()?;
-
-            builder = builder.with_batch_exporter(crate::network_policy::PolicyExporter {
-                exporter,
-                policy: factory.network_policy().clone(),
+            let (exporter_builder, unsupported_sdk_policy) = crate::otlp::configure_http_exporter(
+                LogExporter::builder()
+                    .with_http()
+                    .with_endpoint(endpoint)
+                    .with_protocol(protocol)
+                    .with_headers(headers),
+                factory,
+                tls.as_ref(),
+                OTEL_EXPORTER_OTLP_LOGS_TIMEOUT,
+                headers_helper,
+                HttpExporterTransport::PreferBlocking,
+            )?;
+            builder = builder.with_batch_exporter(PolicyExporter {
+                exporter: exporter_builder.build()?,
+                unsupported_sdk_policy,
             });
         }
     }
@@ -574,7 +608,7 @@ fn build_logger(
     Ok(builder.build())
 }
 
-fn build_tracer_provider(
+fn build_tracer_provider<E: ExporterScope>(
     resource: &Resource,
     exporter: &OtelExporter,
     span_attributes: HashMap<String, String>,
@@ -585,6 +619,9 @@ fn build_tracer_provider(
         headers_helper.filter(|_| matches!(exporter, OtelExporter::OtlpHttp { .. }));
     let span_exporter = match exporter.clone() {
         OtelExporter::None => return Ok(tracer_provider_builder(resource, span_attributes).build()),
+        OtelExporter::OtlpGrpc { .. } if !E::ALL => {
+            return Err("this provider requires OTLP/HTTP for traces".into());
+        }
         OtelExporter::OtlpGrpc {
             endpoint,
             headers,
@@ -603,12 +640,15 @@ fn build_tracer_provider(
                 None => base_tls_config,
             };
 
-            SpanExporter::builder()
-                .with_tonic()
-                .with_endpoint(endpoint)
-                .with_metadata(MetadataMap::from_headers(header_map))
-                .with_tls_config(tls_config)
-                .build()?
+            PolicyExporter {
+                exporter: SpanExporter::builder()
+                    .with_tonic()
+                    .with_endpoint(endpoint)
+                    .with_metadata(MetadataMap::from_headers(header_map))
+                    .with_tls_config(tls_config)
+                    .build()?,
+                unsupported_sdk_policy: Some(factory.network_policy().clone()),
+            }
         }
         OtelExporter::OtlpHttp {
             endpoint,
@@ -618,74 +658,49 @@ fn build_tracer_provider(
         } => {
             debug!("Using OTLP Http exporter for traces: {endpoint}");
 
-            if crate::otlp::current_tokio_runtime_is_multi_thread() {
-                let protocol = match protocol {
-                    OtelHttpProtocol::Binary => Protocol::HttpBinary,
-                    OtelHttpProtocol::Json => Protocol::HttpJson,
-                };
-
-                let mut exporter_builder = SpanExporter::builder()
-                    .with_http()
-                    .with_endpoint(endpoint)
-                    .with_protocol(protocol)
-                    .with_headers(headers);
-
-                let client = crate::otlp::build_async_http_client(
-                    factory,
-                    tls.as_ref(),
-                    OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
-                    headers_helper,
-                )?;
-                exporter_builder = exporter_builder.with_http_client(client);
-
-                let processor = TokioBatchSpanProcessor::builder(
-                    crate::network_policy::PolicyExporter {
-                        exporter: exporter_builder.build()?,
-                        policy: factory.network_policy().clone(),
-                    },
-                    runtime::Tokio,
-                )
-                .build();
-
-                return Ok(tracer_provider_builder(resource, span_attributes)
-                    .with_span_processor(processor)
-                    .build());
-            }
-
             let protocol = match protocol {
                 OtelHttpProtocol::Binary => Protocol::HttpBinary,
                 OtelHttpProtocol::Json => Protocol::HttpJson,
             };
-
-            let mut exporter_builder = SpanExporter::builder()
+            let exporter_builder = SpanExporter::builder()
                 .with_http()
                 .with_endpoint(endpoint)
                 .with_protocol(protocol)
                 .with_headers(headers);
-
-            if headers_helper.is_some() || factory.network_policy().is_managed() {
-                let client = crate::otlp::build_async_http_client(
+            let use_tokio_processor =
+                E::CONFIGURE_HTTP_CLIENT && crate::otlp::current_tokio_runtime_is_multi_thread();
+            let (exporter_builder, unsupported_sdk_policy) = if E::CONFIGURE_HTTP_CLIENT {
+                let transport = if use_tokio_processor {
+                    HttpExporterTransport::Async
+                } else {
+                    HttpExporterTransport::PreferBlocking
+                };
+                crate::otlp::configure_http_exporter(
+                    exporter_builder,
                     factory,
                     tls.as_ref(),
                     OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
                     headers_helper,
-                )?;
-                exporter_builder = exporter_builder.with_http_client(client);
-            } else if let Some(tls) = tls.as_ref() {
-                let client =
-                    crate::otlp::build_http_client(tls, OTEL_EXPORTER_OTLP_TRACES_TIMEOUT)?;
-                exporter_builder = exporter_builder.with_http_client(client);
+                    transport,
+                )?
+            } else {
+                (exporter_builder, Some(factory.network_policy().clone()))
+            };
+            let exporter = PolicyExporter {
+                exporter: exporter_builder.build()?,
+                unsupported_sdk_policy,
+            };
+            if use_tokio_processor {
+                let processor = TokioBatchSpanProcessor::builder(exporter, runtime::Tokio).build();
+                return Ok(tracer_provider_builder(resource, span_attributes)
+                    .with_span_processor(processor)
+                    .build());
             }
-
-            exporter_builder.build()?
+            exporter
         }
     };
 
-    let processor = BatchSpanProcessor::builder(crate::network_policy::PolicyExporter {
-        exporter: span_exporter,
-        policy: factory.network_policy().clone(),
-    })
-    .build();
+    let processor = BatchSpanProcessor::builder(span_exporter).build();
 
     Ok(tracer_provider_builder(resource, span_attributes)
         .with_span_processor(processor)
@@ -704,7 +719,6 @@ mod tests {
     use opentelemetry::trace::Tracer as _;
     use opentelemetry_sdk::metrics::InMemoryMetricExporter;
     use pretty_assertions::assert_eq;
-    use std::path::PathBuf;
 
     #[test]
     fn resource_attributes_include_host_name_when_present() {
@@ -799,6 +813,14 @@ mod tests {
                 InMemoryMetricExporter::default(),
             ))?);
         let cached = crate::metrics::global().expect("initial global metrics client");
+        initial.disable_global_recording();
+        let custom = crate::metrics::install_global(MetricsClient::new(MetricsConfig::in_memory(
+            "test",
+            "custom",
+            env!("CARGO_PKG_VERSION"),
+            InMemoryMetricExporter::default(),
+        ))?);
+        custom.shutdown()?;
 
         let exporter = InMemoryMetricExporter::default();
         let replacement =
@@ -826,6 +848,39 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn restricted_providers_reject_unsupported_signals() {
+        let http = OtelExporter::OtlpHttp {
+            endpoint: "http://127.0.0.1:4318".to_string(),
+            headers: HashMap::new(),
+            protocol: OtelHttpProtocol::Json,
+            tls: None,
+        };
+        let mut settings = test_otel_settings();
+        settings.metrics_exporter = http.clone();
+        assert!(OtelProvider::try_new_http_traces(&settings).is_err());
+
+        settings = test_otel_settings();
+        settings.trace_exporter = http;
+        assert!(OtelProvider::try_new_http_metrics(&settings).is_err());
+    }
+
+    #[test]
+    fn http_providers_reject_grpc_for_their_supported_signal() {
+        let grpc = OtelExporter::OtlpGrpc {
+            endpoint: "http://127.0.0.1:4317".to_string(),
+            headers: HashMap::new(),
+            tls: None,
+        };
+        let mut settings = test_otel_settings();
+        settings.trace_exporter = grpc.clone();
+        assert!(OtelProvider::try_new_http_traces(&settings).is_err());
+
+        settings = test_otel_settings();
+        settings.metrics_exporter = grpc;
+        assert!(OtelProvider::try_new_http_metrics(&settings).is_err());
+    }
+
     fn test_otel_settings() -> OtelSettings {
         OtelSettings {
             headers_helper: None,
@@ -833,7 +888,6 @@ mod tests {
             environment: "test".to_string(),
             service_name: "codex-test".to_string(),
             service_version: "0.0.0".to_string(),
-            codex_home: PathBuf::from("."),
             exporter: OtelExporter::None,
             trace_exporter: OtelExporter::None,
             metrics_exporter: OtelExporter::None,

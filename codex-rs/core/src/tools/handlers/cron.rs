@@ -119,10 +119,7 @@ impl ToolExecutor<ToolInvocation> for CronCreateHandler {
         )
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let args: CronCreateArgs =
                 parse_arguments(&arguments(invocation.payload, CRON_CREATE)?)?;
@@ -184,10 +181,7 @@ impl ToolExecutor<ToolInvocation> for CronListHandler {
         )
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let jobs = CronJobs::of(&invocation.session).list().await;
             if jobs.is_empty() {
@@ -238,10 +232,7 @@ impl ToolExecutor<ToolInvocation> for CronDeleteHandler {
         )
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let args: CronDeleteArgs =
                 parse_arguments(&arguments(invocation.payload, CRON_DELETE)?)?;

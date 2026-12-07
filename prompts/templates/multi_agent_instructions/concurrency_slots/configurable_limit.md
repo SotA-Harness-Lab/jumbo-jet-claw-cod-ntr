@@ -1,0 +1,1 @@
+ This limit is configurable. If the user’s request suggests or the task could benefit from increasing the limit, consult the match-settings-to-the-task skill.

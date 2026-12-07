@@ -181,10 +181,7 @@ impl ToolExecutor<ToolInvocation> for WebFetchHandler {
         true
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -194,9 +191,9 @@ impl CoreToolRuntime for WebFetchHandler {
     /// cannot take stops the call before the tool is said to have started.
     fn with_updated_hook_input(
         &self,
-        invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: serde_json::Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         super::with_validated_hook_input(
             Some(self.environment),
             invocation,
@@ -339,7 +336,10 @@ impl WebFetchHandler {
         // the network policy and asks for unknown hosts; escalating would bypass it. Without
         // one, a sandbox without network can only be left with the user's approval.
         let escalate = !invocation.turn.network_sandbox_policy().is_enabled()
-            && invocation.turn.network.is_none();
+            && invocation
+                .turn
+                .network_for(&invocation.turn.permission_profile())
+                .is_none();
 
         // The body goes to a file of its own in the executor's temporary directory, since
         // command output reaches the tool cut to its first and last 512 KiB. Where the file
@@ -470,7 +470,7 @@ impl WebFetchHandler {
             Some(file) => Some(scratch_file::take(environment, file).await),
             None => None,
         };
-        let result = output?.code_mode_result(&payload);
+        let result = output?.code_mode_result(&payload).into_json();
         let text = result
             .get("output")
             .and_then(Value::as_str)

@@ -20,7 +20,6 @@ use codex_api::AuthProvider;
 use codex_config::types::ApprovalsReviewer;
 use codex_core::CodexThreadSettingsOverrides;
 use codex_core::EnvironmentConfig;
-use codex_core::EnvironmentNetworkPolicy;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
@@ -31,6 +30,7 @@ use codex_core::config::Constrained;
 use codex_core::windows_sandbox::WindowsSandboxLevelExt;
 use codex_exec_server::CopyOptions;
 use codex_exec_server::CreateDirectoryOptions;
+use codex_exec_server::EnvironmentObservedStatus;
 use codex_exec_server::EnvironmentReadyInfo;
 use codex_exec_server::ExecServerError;
 use codex_exec_server::ExecServerRuntimeOptions;
@@ -56,8 +56,8 @@ use codex_history::RolloutItem;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 use codex_network_proxy::NetworkProxyConfig;
+use codex_network_proxy::environment_policy_from_config;
 use codex_protocol::approvals::GuardianAssessmentStatus;
-use codex_protocol::approvals::GuardianReviewReason;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::config_types::CollaborationMode;
@@ -158,6 +158,7 @@ use tempfile::TempDir;
 use test_case::test_case;
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
+use tokio::sync::Notify;
 use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::accept_async;
@@ -650,6 +651,7 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
                         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: None,
+                        plugins: Default::default(),
                         mcp_policy: None,
                         network_policy: None,
                         selected_capability_roots: Vec::new(),
@@ -1162,7 +1164,7 @@ async fn active_environment_update_waits_for_a_configured_executor_to_connect(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deferred_executor_promotes_primary_environment_when_startup_completes() -> Result<()> {
+async fn deferred_executor_updates_only_its_own_context_when_startup_completes() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server = start_mock_server().await;
     let apps = core_test_support::apps_test_server::AppsTestServer::mount(&server).await?;
@@ -1177,6 +1179,11 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
             ]),
             sse(vec![
                 ev_response_created("before-promotion"),
+                ev_bash_call("ambiguous-command", "echo wrong-executor"),
+                ev_bash_call_with_args(
+                    "unavailable-command",
+                    &json!({"command": "echo wrong-executor", "environment_id": "remote"}),
+                ),
                 pause_question_call(
                     "pause-for-environment",
                     "Continue after the environment starts?",
@@ -1208,6 +1215,10 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
                 )]))
                 .expect("set MCP server");
             config.project_doc_max_bytes = 0;
+            config
+                .features
+                .enable(Feature::PerEnvironmentContext)
+                .unwrap();
             assert!(config.features.enable(Feature::DeferredExecutor).is_ok());
             assert!(
                 config
@@ -1234,7 +1245,7 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
     test.codex
         .start_or_steer_turn(
             TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "wait for the primary environment".into(),
+                text: "wait for the remote environment".into(),
                 text_elements: Vec::new(),
             }])
             .with_thread_settings(ThreadSettingsOverrides {
@@ -1261,8 +1272,8 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
         .into_iter()
         .rfind(|text| text.contains("<environment_context>"))
         .context("starting environment context")?;
-    assert!(initial_context.contains("<environment id=\"local\" primary=\"true\">"));
-    assert!(initial_context.contains("<environment id=\"remote\" primary=\"false\">"));
+    assert!(initial_context.contains("<environment id=\"local\">"));
+    assert!(initial_context.contains("<environment id=\"remote\">"));
     assert!(initial_context.contains("<status>starting</status>"));
     assert!(
         requests[1]
@@ -1331,13 +1342,29 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
             .tool_by_name("mcp__deferred", "calendar_list_events")
             .is_some()
     );
+    // `Bash` keeps `exec_command`'s environment selection and its errors.
+    for (id, expected) in [
+        (
+            "ambiguous-command",
+            "environment_id is required when multiple environments are selected.",
+        ),
+        (
+            "unavailable-command",
+            "Selected environment `remote` is unavailable.",
+        ),
+    ] {
+        let (output, _) = requests[2]
+            .function_call_output_content_and_success(id)
+            .unwrap();
+        assert_eq!(output.as_deref(), Some(expected));
+    }
     let updated_context = requests[2]
         .message_input_texts("user")
         .into_iter()
         .rfind(|text| text.contains("<environment_context>"))
-        .context("updated primary environment context")?;
-    assert!(updated_context.contains("<environment id=\"local\" primary=\"false\">"));
-    assert!(updated_context.contains("<environment id=\"remote\" primary=\"true\">"));
+        .context("updated remote environment context")?;
+    assert!(!updated_context.contains("<environment id=\"local\""));
+    assert!(updated_context.contains("<environment id=\"remote\">"));
     assert!(updated_context.contains("<shell>zsh</shell>"));
 
     test.codex.ensure_rollout_materialized().await;
@@ -1353,12 +1380,12 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
             _ => None,
         })
         .find(|patch| {
-            patch.pointer("/environments/environments/remote/is_primary") == Some(&json!(true))
+            patch.pointer("/environments/environments/remote/status") == Some(&json!("available"))
         })
-        .context("primary environment World State patch")?;
+        .context("environment readiness patch")?;
     assert_eq!(
-        world_state_patch.pointer("/environments/environments/local/is_primary"),
-        Some(&Value::Null)
+        world_state_patch.pointer("/environments/environments/local"),
+        None
     );
 
     executor.abort();
@@ -1449,13 +1476,14 @@ async fn serve_environment_with_instruction_files(
     let mut websocket = accept_initialized_exec_server(listener).await;
     attach.await.expect("attach signal");
     send_environment_info(&mut websocket).await;
-    serve_instruction_file_requests(websocket, contents, skill, shutdown).await
+    serve_instruction_file_requests(websocket, contents, skill, /*file*/ None, shutdown).await
 }
 
-async fn serve_instruction_file_requests(
+pub(super) async fn serve_instruction_file_requests(
     mut websocket: WebSocketStream<TcpStream>,
     contents: &str,
     skill: Option<&str>,
+    file: Option<(&str, &[u8])>,
     mut shutdown: tokio::sync::oneshot::Receiver<()>,
 ) -> usize {
     let mut agents_md_reads = 0;
@@ -1528,6 +1556,14 @@ async fn serve_instruction_file_requests(
                 "id": request["id"],
                 "result": { "entries": [] }
             }),
+            Some("fs/readFile")
+                if file.is_some_and(|(path, _)| request["params"]["path"] == path) =>
+            {
+                json!({
+                    "id": request["id"],
+                    "result": { "dataBase64": BASE64_STANDARD.encode(file.expect("file contents").1) }
+                })
+            }
             Some("fs/readFile") if is_agents_md => {
                 agents_md_reads += 1;
                 json!({
@@ -1556,6 +1592,7 @@ fn tool_names(body: &Value) -> Vec<String> {
 #[derive(Default)]
 struct FailingNoiseConnectProvider {
     calls: AtomicUsize,
+    called: Notify,
 }
 
 impl NoiseRendezvousConnectProvider for FailingNoiseConnectProvider {
@@ -1564,6 +1601,7 @@ impl NoiseRendezvousConnectProvider for FailingNoiseConnectProvider {
         _: NoiseChannelPublicKey,
     ) -> BoxFuture<'_, std::result::Result<NoiseRendezvousConnectBundle, ExecServerError>> {
         self.calls.fetch_add(1, Ordering::Relaxed);
+        self.called.notify_one();
         Box::pin(async {
             Err(ExecServerError::Protocol(
                 "test Noise connection failed".to_string(),
@@ -1593,6 +1631,7 @@ impl NoiseRendezvousConnectProvider for OfflineThenReadyNoiseConnectProvider {
             });
         }
         let bundle = NoiseRendezvousConnectBundle {
+            http_headers: Default::default(),
             websocket_url: self.websocket_url.clone(),
             environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
             executor_registration_id: "ready-first-registration".to_string(),
@@ -1657,6 +1696,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
             windows_sandbox_type: test.config.permissions.windows_sandbox_type,
             use_legacy_landlock: test.config.features.use_legacy_landlock(),
             exec_policy: None,
+            plugins: Default::default(),
             mcp_policy: None,
             network_policy: None,
             selected_capability_roots: vec![root("duplicate"), root("duplicate")],
@@ -1700,6 +1740,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                     windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                     use_legacy_landlock: test.config.features.use_legacy_landlock(),
                     exec_policy: None,
+                    plugins: Default::default(),
                     mcp_policy: None,
                     network_policy: None,
                     selected_capability_roots: vec![root("startup-root"), root("second-root")],
@@ -1727,6 +1768,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: None,
+                        plugins: Default::default(),
                         mcp_policy: None,
                         network_policy: None,
                         selected_capability_roots: vec![root("first-root")],
@@ -1789,6 +1831,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                             windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                             use_legacy_landlock: test.config.features.use_legacy_landlock(),
                             exec_policy: None,
+                            plugins: Default::default(),
                             mcp_policy: None,
                             network_policy: None,
                             selected_capability_roots: vec![root("first-updated-root")],
@@ -1850,8 +1893,9 @@ async fn owner_network_policy_rejects_unsupported_environment_authority() -> Res
         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
+        plugins: Default::default(),
         mcp_policy: None,
-        network_policy: Some(EnvironmentNetworkPolicy::from_config(
+        network_policy: Some(environment_policy_from_config(
             &NetworkProxyConfig::default(),
             /*managed_allowed_domains_only*/ true,
         )),
@@ -1901,7 +1945,6 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
     const READY_EXEC_CALL_ID: &str = "exec-after-owner-configuration";
     const UNKNOWN_ENV_CALL_ID: &str = "permissions-unknown-environment";
     const SELECTED_ENV_CALL_ID: &str = "permissions-selected-environment";
-    const WAIT_MESSAGE: &str = "No usable execution environment is available. Wait for an environment to become available before using this tool.";
 
     let server = start_mock_server().await;
     let mut extensions = ExtensionRegistryBuilder::new();
@@ -1952,6 +1995,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
+        plugins: Default::default(),
         mcp_policy: None,
         network_policy: None,
         selected_capability_roots: vec![root(id)],
@@ -2099,7 +2143,10 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         let (output, _) = empty_requests[1]
             .function_call_output_content_and_success(call_id)
             .context("tool output should be model visible without an environment")?;
-        assert_eq!(output.as_deref(), Some(WAIT_MESSAGE));
+        assert_eq!(
+            output.as_deref(),
+            Some("No execution environment is selected for this turn.")
+        );
     }
     waiting
         .thread
@@ -2109,6 +2156,10 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         }]))
         .await?;
     wait_for_response_request_count(&response_mock, /*expected_count*/ 4).await;
+    let unavailable = format!(
+        "Selected environment `{}` is unavailable.",
+        pending_selection.environment_id
+    );
     let pending_requests = response_mock.requests();
     assert_eq!(
         tool_names(&pending_requests[2].body_json()),
@@ -2119,7 +2170,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         let (output, _) = pending_requests[3]
             .function_call_output_content_and_success(call_id)
             .context("premature tool output should be model visible")?;
-        assert_eq!(output.as_deref(), Some(WAIT_MESSAGE));
+        assert_eq!(output.as_deref(), Some(unavailable.as_str()));
     }
 
     independent
@@ -2139,7 +2190,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         (&failed.thread, false),
     ] {
         let snapshot = thread.config_snapshot().await;
-        assert_eq!(snapshot.is_primary_environment_configured(), configured);
+        assert_eq!(snapshot.are_environments_configured(), configured);
     }
     assert_eq!(
         failed.thread.environment_selections().await,
@@ -2229,7 +2280,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         .function_call_output_content_and_success(READY_EXEC_CALL_ID)
         .context("command output should be model visible once the environment is ready")?;
     assert_ne!(ready_succeeded, Some(false), "{ready_output:?}");
-    assert_ne!(ready_output.as_deref(), Some(WAIT_MESSAGE));
+    assert_ne!(ready_output.as_deref(), Some(unavailable.as_str()));
     assert_eq!(
         ready_request
             .message_input_texts("user")
@@ -2265,7 +2316,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         let (output, _) = failed_requests[7]
             .function_call_output_content_and_success(call_id)
             .context("tool output should be model visible after startup failed")?;
-        assert_eq!(output.as_deref(), Some(WAIT_MESSAGE));
+        assert_eq!(output.as_deref(), Some(unavailable.as_str()));
     }
     for request in [
         &empty_requests[1],
@@ -2382,6 +2433,7 @@ async fn future_pending_environment_can_finish_without_retargeting_the_active_tu
         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
+        plugins: Default::default(),
         mcp_policy: None,
         network_policy: None,
         selected_capability_roots: vec![SelectedCapabilityRoot {
@@ -2643,7 +2695,7 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
         .await;
 
     let runtime_paths = ExecServerRuntimeOptions::new(
-        std::env::current_exe()?,
+        core_test_support::exec_server_helper_exe()?,
         /*codex_linux_sandbox_exe*/ None,
     )?;
     let remote_config = RemoteEnvironmentConfig::new(
@@ -2901,27 +2953,42 @@ async fn deferred_executor_stays_pending_after_materialization() -> Result<()> {
     let wait_call_id = "wait-for-startup";
     let response_mock = mount_sse_sequence(
         &server,
-        vec![sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                wait_call_id,
-                "wait_for_environment",
-                &json!({
-                    "environment_id": REMOTE_ENVIRONMENT_ID,
-                })
-                .to_string(),
-            ),
-            ev_completed("resp-1"),
-        ])],
+        vec![
+            sse(vec![
+                ev_response_created("lookup"),
+                ev_function_call(
+                    "status",
+                    "environment_info",
+                    &json!({ "environment_id": REMOTE_ENVIRONMENT_ID }).to_string(),
+                ),
+                ev_completed("lookup"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_function_call(
+                    wait_call_id,
+                    "wait_for_environment",
+                    &json!({
+                        "environment_id": REMOTE_ENVIRONMENT_ID,
+                    })
+                    .to_string(),
+                ),
+                ev_completed("resp-1"),
+            ]),
+        ],
     )
     .await;
     let mut builder = test_codex_with_wait_for_environment().with_config(|config| {
-        assert!(config.features.enable(Feature::DeferredExecutor).is_ok());
+        config.features.enable(Feature::DeferredExecutor).unwrap();
+        config
+            .features
+            .enable(Feature::DeferEnvironmentContext)
+            .unwrap();
     });
     let test = expect_startup(builder.build(&server)).await;
     let environment_manager = test.thread_manager.environment_manager();
     let provider = Arc::new(FailingNoiseConnectProvider::default());
-    environment_manager.materialize_pending_noise_environment(
+    let environment = environment_manager.materialize_pending_noise_environment(
         REMOTE_ENVIRONMENT_ID.to_string(),
         provider.clone(),
     )?;
@@ -2946,11 +3013,27 @@ async fn deferred_executor_stays_pending_after_materialization() -> Result<()> {
             }),
         )
         .await?;
-    wait_for_response_request_count(&response_mock, /*expected_count*/ 1).await;
-    assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
+    wait_for_response_request_count(&response_mock, /*expected_count*/ 2).await;
+    provider.called.notified().await;
+    assert_eq!(
+        environment.status().await,
+        EnvironmentObservedStatus::Pending
+    );
 
     let requests = response_mock.requests();
-    assert_eq!(requests.len(), 1);
+    assert_eq!(requests.len(), 2);
+    let (output, success) = requests[1]
+        .function_call_output_content_and_success("status")
+        .context("info must be callable before the executor connects")?;
+    assert_ne!(success, Some(false));
+    assert_eq!(
+        serde_json::from_str::<Value>(&output.context("expected status JSON")?)?,
+        json!({
+            "id": REMOTE_ENVIRONMENT_ID,
+            "cwd": PathUri::from_abs_path(&test.config.cwd).inferred_native_path_string(),
+            "status": "starting",
+        })
+    );
     let starting_request_body = requests[0].body_json();
     let starting_tools = tool_names(&starting_request_body);
     assert!(starting_tools.contains(&"wait_for_environment".to_string()));
@@ -2968,7 +3051,7 @@ async fn deferred_executor_stays_pending_after_materialization() -> Result<()> {
     );
     assert_eq!(
         wait_tool["parameters"]["properties"]["environment_id"]["description"].as_str(),
-        Some(WAIT_FOR_ENVIRONMENT_TEST_ENVIRONMENT_ID_DESCRIPTION)
+        Some("The ID of an environment whose status is `starting`.")
     );
 
     test.codex.submit(Op::Interrupt).await?;
@@ -3076,20 +3159,21 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
             workspace_roots: vec![PathUri::from_abs_path(&test.config.cwd)],
             permission_profile: PermissionProfileSnapshot::active_with_profile_workspace_roots(
                 PermissionProfile::read_only(),
-                owner_active_profile.clone(),
-                vec![owner_profile_workspace_root.clone().into()],
+                owner_active_profile,
+                vec![owner_profile_workspace_root.into()],
             ),
             shell_environment_policy: Default::default(),
             windows_sandbox_level: WindowsSandboxLevel::from_config(&test.config),
             windows_sandbox_type: test.config.permissions.windows_sandbox_type,
             use_legacy_landlock: test.config.features.use_legacy_landlock(),
             exec_policy: None,
+            plugins: Default::default(),
             mcp_policy: None,
             network_policy: None,
             selected_capability_roots: Vec::new(),
         }),
     };
-    let expected_environments = vec![remote_selection, local(test.config.cwd.clone())];
+    let mut expected_environments = vec![remote_selection, local(test.config.cwd.clone())];
     let mut created_threads = test.thread_manager.subscribe_thread_created();
 
     test.codex
@@ -3124,16 +3208,13 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
     })
     .await;
     wait_for_response_request_count(&response_mock, /*expected_count*/ 4).await;
+    expected_environments.sort_by(|a, b| a.environment_id.cmp(&b.environment_id));
     assert_eq!(
         child_thread.environment_selections().await,
         expected_environments
     );
     let child_snapshot = child_thread.config_snapshot().await;
-    let child_settings = child_thread.thread_settings_snapshot().await;
-    assert_ne!(
-        child_settings.permission_profile,
-        child_snapshot.permission_profile
-    );
+    let parent_snapshot = test.codex.config_snapshot().await;
     assert_eq!(
         (
             child_snapshot.permission_profile,
@@ -3141,9 +3222,9 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
             child_snapshot.profile_workspace_roots,
         ),
         (
-            PermissionProfile::read_only(),
-            Some(owner_active_profile),
-            vec![owner_profile_workspace_root.into()],
+            parent_snapshot.permission_profile,
+            parent_snapshot.active_permission_profile,
+            parent_snapshot.profile_workspace_roots,
         )
     );
     assert!(
@@ -3181,6 +3262,24 @@ async fn deferred_executor_guardian_uses_newly_ready_step_environment(
     let server = start_mock_server().await;
     let completed_response =
         |id: &str, item| sse(vec![ev_response_created(id), item, ev_completed(id)]);
+    if tool == "mcp_elicitation" {
+        // Probe flags are observational, so the async scorer still runs. Keep its
+        // responses separate from the parent and synchronous Guardian review.
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::body_partial_json(json!({
+                "model": "gpt-5.6-luna",
+                "tool_choice": "none",
+            })))
+            .respond_with(core_test_support::responses::sse_response(
+                completed_response(
+                    "resp-guardian-score",
+                    ev_assistant_message("msg-guardian-score", "high"),
+                ),
+            ))
+            .with_priority(/*p*/ 1)
+            .mount(&server)
+            .await;
+    }
     let responses = mount_sse_sequence(
         &server,
         vec![
@@ -3331,17 +3430,18 @@ async fn deferred_executor_guardian_uses_newly_ready_step_environment(
         .await?;
     wait_for_response_request_count(&responses, /*expected_count*/ 1).await;
     attach_tx.send(()).expect("attach remote environment");
-    let mut denial_reason = None;
+    let mut was_denied = false;
     wait_for_event(&test.codex, |event| {
         if let EventMsg::GuardianAssessment(assessment) = event
             && assessment.status == GuardianAssessmentStatus::Denied
             && assessment.target_item_id.as_deref() == Some(EXEC_CALL_ID)
         {
-            denial_reason = assessment.review_reason;
+            was_denied = true;
         }
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
+    assert!(was_denied, "Guardian should deny the action");
 
     let requests = responses.requests();
     assert!(
@@ -3357,16 +3457,14 @@ async fn deferred_executor_guardian_uses_newly_ready_step_environment(
         })
         .context("expected Guardian review request")?;
     let guardian_context = guardian_request.message_input_texts("user").join("\n");
-    // Both actions start in the remote-primary step, but the MCP server runs locally.
+    // Both actions start after the remote becomes ready, but the MCP server runs locally.
     let (owner_denied_path, other_denied_path) = if tool == "mcp_elicitation" {
-        // The low score is labeled local, but the model saw the remote primary's rules.
-        assert_eq!(denial_reason, Some(GuardianReviewReason::FreshRequired));
         (&local_denied_path, &remote_denied_path)
     } else {
         (&remote_denied_path, &local_denied_path)
     };
     for expected in [
-        "<environment id=\"remote\" primary=\"true\">".to_string(),
+        "<environment id=\"remote\" primary=\"false\">".to_string(),
         format!("<cwd>{}</cwd>", remote_cwd.display()),
         format!("- path `{}`", owner_denied_path.display()),
     ] {
@@ -3550,6 +3648,7 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
         websocket,
         "",
         /*skill*/ None,
+        /*file*/ None,
         shutdown_rx,
     ));
     test.codex

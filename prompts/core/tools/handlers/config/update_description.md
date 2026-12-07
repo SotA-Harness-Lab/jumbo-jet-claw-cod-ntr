@@ -1,0 +1,1 @@
+Propose one or more settings together. The user chooses whether to keep current settings, apply for this session, or also save as defaults. Yield the cell to keep working. Check the result before relying on the changes.

@@ -1,0 +1,1 @@
+For a new channel, choose a concise name that identifies the topic and its project or target. Aim for 256 UTF-8 bytes or fewer.

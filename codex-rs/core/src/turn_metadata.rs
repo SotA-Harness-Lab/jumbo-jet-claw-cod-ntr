@@ -4,6 +4,7 @@
 // Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::RwLock;
 
@@ -100,6 +101,7 @@ pub(crate) struct TurnMetadataState {
     subagent_kind: Option<String>,
     turn_trigger: OnceLock<String>,
     turn_id: String,
+    pub(crate) turn_model: String,
     // TODO(anp): Derive this cached tag from TurnEnvironment::sandbox_context
     // so metadata reflects the selected environment's backend.
     pub(crate) sandbox_tags: SandboxTags,
@@ -149,6 +151,7 @@ impl TurnMetadataState {
             subagent_kind: subagent_metadata_kind(session_source),
             turn_trigger: OnceLock::new(),
             turn_id,
+            turn_model: model_info.slug.clone(),
             sandbox_tags,
             auto_review_enabled,
             node_repl_auto_review_required: model_info.computer_use_review_required(),
@@ -304,6 +307,22 @@ impl TurnMetadataState {
         update: ResponsesApiClientMetadataUpdate,
     ) {
         self.update_responsesapi_client_metadata(update);
+    }
+
+    /// Capture client attribution without carrying the parent's review or routing intent.
+    pub(crate) fn client_metadata_for_child(&self) -> HashMap<String, String> {
+        self.responsesapi_client_metadata
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(key, _)| {
+                !matches!(
+                    key.as_str(),
+                    "misalignment_override" | "parent_response_id" | "mcp_request_meta"
+                )
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
     }
 
     pub(crate) fn update_responsesapi_client_metadata(

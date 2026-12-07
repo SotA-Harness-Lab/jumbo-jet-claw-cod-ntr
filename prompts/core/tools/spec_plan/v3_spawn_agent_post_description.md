@@ -1,0 +1,1 @@
+Spawn a worker. Its canonical path is your path followed by its task name. Subscribe to a channel and tell the worker to post results there. Use fork_turns to choose how much history it inherits.

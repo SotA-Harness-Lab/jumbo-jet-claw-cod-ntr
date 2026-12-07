@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; no connector result passthrough
 
 use std::fs;
 use std::path::Path;
@@ -25,6 +25,8 @@ use codex_extension_api::ToolLifecycleContributor;
 use codex_extension_api::ToolLifecycleFuture;
 use codex_extension_api::ToolStartInput;
 use codex_features::Feature;
+use codex_login::AuthHeaders;
+use codex_login::CodexAuth;
 use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_protocol::mcp::CallToolResult;
 use codex_protocol::models::ContentItem;
@@ -96,10 +98,10 @@ impl McpServerContributor<Config> for ExtensionOwnedAppsServer {
         Box::pin(async move {
             let config = serde_json::from_value(json!({ "url": self.url }))
                 .expect("test Apps MCP server config should be valid");
-            vec![McpServerContribution::Set {
-                name: CODEX_APPS_MCP_SERVER_NAME.to_string(),
-                config: Box::new(config),
-            }]
+            vec![McpServerContribution::set(
+                CODEX_APPS_MCP_SERVER_NAME.to_string(),
+                Box::new(config),
+            )]
         })
     }
 }
@@ -368,12 +370,19 @@ async fn mcp_result_processing_precedes_completion(
 
     let server = responses::start_mock_server().await;
     let apps_server = AppsTestServer::mount(&server).await?;
-    let server_result: CallToolResult = serde_json::from_value(json!({
+    let mut server_result: CallToolResult = serde_json::from_value(json!({
         "content": [{"type": "text", "text": "server result"}],
         "structuredContent": {"text": "server result"},
         "isError": false,
         "_meta": {"private-mcp-metadata": "server"},
     }))?;
+    let unsupported_audio = matches!(processing, McpResultProcessing::Unchanged);
+    if unsupported_audio {
+        server_result.structured_content = None;
+        server_result
+            .content
+            .push(json!({"type": "audio", "data": "YQ==", "mimeType": "audio/wav"}));
+    }
     let response_result = server_result.clone();
     Mock::given(body_partial_json(json!({"method": "tools/call"})))
         .respond_with(move |request: &Request| {
@@ -399,7 +408,12 @@ async fn mcp_result_processing_precedes_completion(
             }))?)
         }
     };
-    let expected_result = replacement.clone().unwrap_or_else(|| server_result.clone());
+    let mut expected_result = replacement.clone().unwrap_or_else(|| server_result.clone());
+    if unsupported_audio {
+        expected_result.content[1] = json!({
+            "type": "text", "text": "<audio content omitted because you do not support audio input>",
+        });
+    }
     let (entered_tx, entered_rx) = oneshot::channel();
     let contributor = Arc::new(BlockingMcpResultContributor {
         entered: Mutex::new(Some(entered_tx)),
@@ -408,11 +422,17 @@ async fn mcp_result_processing_precedes_completion(
     });
     let mut extensions = ExtensionRegistryBuilder::<Config>::new();
     extensions.tool_lifecycle_contributor(contributor.clone());
+    let mut headers = http::HeaderMap::new();
+    headers.insert("authorization", "Bearer session-token".parse()?);
+    headers.insert("chatgpt-account-id", "account_id".parse()?);
     let test = apps_enabled_builder(apps_server.chatgpt_base_url)
+        .with_auth(CodexAuth::Headers(AuthHeaders::new(headers)))
         .with_extensions(Arc::new(extensions.build()))
         .with_config(move |config| {
             if matches!(mode, McpCallMode::CodeMode) {
                 let _ = config.features.enable(Feature::CodeMode);
+            } else {
+                config.model_provider.requires_openai_auth = true;
             }
         })
         .build_with_auto_env(&server)
@@ -490,10 +510,28 @@ async fn mcp_result_processing_precedes_completion(
         McpCallMode::Direct => request.function_call_output(call_id),
         McpCallMode::CodeMode => request.custom_tool_call_output(call_id),
     };
+    // The connector's result and its metadata go to the model only as the tool's output.
+    // Only the turn stamps every history item carries (turn_id, create_time) may accompany it;
+    // no record of the call, its result or the result's `_meta` does.
+    let call_metadata: Vec<&str> = output
+        .get("internal_chat_message_metadata_passthrough")
+        .and_then(serde_json::Value::as_object)
+        .map(|metadata| {
+            metadata
+                .keys()
+                .map(String::as_str)
+                .filter(|key| !matches!(*key, "turn_id" | "create_time"))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(call_metadata.is_empty(), "{output}");
     let output = output["output"].to_string();
     assert!(
         output.contains(
-            expected_result.content[0]["text"]
+            expected_result
+                .content
+                .last()
+                .context("fixture should contain content")?["text"]
                 .as_str()
                 .expect("fixture should contain text")
         )

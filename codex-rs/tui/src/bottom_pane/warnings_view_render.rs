@@ -112,7 +112,7 @@ impl Renderable for WarningsView {
                 tr!("copy"),
             ),
             (
-                (!navigation.is_empty()).then_some(navigation),
+                (self.entries.len() > 1 && !navigation.is_empty()).then_some(navigation),
                 tr!("warning"),
             ),
             (

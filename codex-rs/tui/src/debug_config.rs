@@ -292,6 +292,14 @@ fn render_debug_config_lines(
         ));
     }
 
+    if let Some(allow_local) = requirements.allow_local.as_ref() {
+        requirement_lines.push(requirement_line(
+            "allow_local",
+            allow_local.value.to_string(),
+            Some(&allow_local.source),
+        ));
+    }
+
     if requirements_toml.guardian_policy_config.is_some() {
         requirement_lines.push(requirement_line(
             "guardian_policy_config",
@@ -903,6 +911,12 @@ interrupt_message = false
                 /*value*/ false,
                 RequirementSource::LegacyManagedConfigTomlFromMdm,
             )),
+            allow_local: Some(Sourced::new(
+                /*value*/ false,
+                RequirementSource::SystemRequirementsToml {
+                    file: requirements_file.clone(),
+                },
+            )),
             feature_requirements: Some(Sourced::new(
                 FeatureRequirementsToml {
                     entries: BTreeMap::from([("guardian_approval".to_string(), true)]),
@@ -947,6 +961,7 @@ interrupt_message = false
         };
 
         let requirements_toml = ConfigRequirementsToml {
+            gateway: None,
             config_server: None,
             application: None,
             allowed_login_methods: None,
@@ -958,6 +973,7 @@ interrupt_message = false
             log_dir: Some(log_dir),
             model_catalog_json: Some(model_catalog_json),
             model_provider: None,
+            allowed_model_providers: None,
             model_providers: None,
             check_for_update_on_startup: Some(false),
             allow_login_shell: Some(false),
@@ -971,6 +987,7 @@ interrupt_message = false
             allow_managed_hooks_only: Some(true),
             allow_appshots: Some(false),
             allow_remote_control: Some(false),
+            allow_local: Some(false),
             allow_browser_and_computer_use: None,
             computer_use: None,
             browser_use: None,
@@ -1052,6 +1069,10 @@ interrupt_message = false
         )));
         assert!(rendered.contains(&format!(
             "allow_remote_control: false (source: {requirements_source})"
+        )));
+        assert!(rendered.contains(&format!(
+            "allow_local: false (source: {})",
+            requirements_file.as_path().display()
         )));
         assert!(rendered.contains(&format!(
             "guardian_policy_config: configured (source: {requirements_source})"
@@ -1428,6 +1449,7 @@ approval_policy = "never"
                                 timeout_sec: Some(10),
                                 r#async: false,
                                 status_message: Some("checking".to_string()),
+                                on_failure: None,
                                 additional_context_limit: None,
                             }],
                         }],

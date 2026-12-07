@@ -284,13 +284,13 @@ fn invalid_input(tool: &str, err: &serde_json::Error) -> FunctionCallError {
 /// gets the input without `environment_id`.
 pub(crate) fn with_validated_hook_input<T>(
     environment: Option<EnvironmentSelector>,
-    invocation: ToolInvocation,
+    invocation: &ToolInvocation,
     updated_input: Value,
     validate: impl FnOnce(Value) -> Result<T, FunctionCallError>,
-) -> Result<ToolInvocation, FunctionCallError> {
+) -> Result<ToolPayload, FunctionCallError> {
     let arguments = match environment {
         Some(environment) => {
-            environment.hook_rewrite_arguments(&invocation, updated_input.clone())?
+            environment.hook_rewrite_arguments(invocation, updated_input.clone())?
         }
         None => updated_input.clone(),
     };

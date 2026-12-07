@@ -1,13 +1,14 @@
 ---
 source: core/tests/suite/scenarios_exec_tools.rs
+assertion_line: 440
 expression: snapshot
 ---
 Scenario: Configured exec updates and removals use the catalog wording. Empty overrides omit that wording while retaining the changed definitions and removal keys. Compaction restores the current catalog.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=b8dac6286e2dd18a):
-        - namespace/functions; hash=e82ab213250e4e90
+00:additional_tools/developer (1; hash=7d2e08dabdde8e51):
+        - namespace/functions; hash=e7d2a346dac46455
           - custom/exec
           - function/wait
           - function/AskUserQuestion
@@ -55,8 +56,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 2 (after request 4: settings changed (model))
 -- request 5 (turn) --
-00:additional_tools/developer (1; hash=b8dac6286e2dd18a):
-        - namespace/functions; hash=e82ab213250e4e90
+00:additional_tools/developer (1; hash=7d2e08dabdde8e51):
+        - namespace/functions; hash=e7d2a346dac46455
           - custom/exec
           - function/wait
           - function/AskUserQuestion
@@ -171,8 +172,8 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 
 ## Window 3 (after request 10: settings changed (model))
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=b8dac6286e2dd18a):
-        - namespace/functions; hash=e82ab213250e4e90
+00:additional_tools/developer (1; hash=7d2e08dabdde8e51):
+        - namespace/functions; hash=e7d2a346dac46455
           - custom/exec
           - function/wait
           - function/AskUserQuestion
@@ -280,25 +281,21 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 24:message/user:
     Re-enable echo service entries: echo and cwd.
 25:message/developer:
-    ## Namespace: functions
-    ### `list_mcp_resource_templates`
-    List the resource templates of a selected revision.
-
-    exec tool declaration:
-    ```ts
-    declare const tools: { list_mcp_resource_templates(args: { cursor?: string; revision?: number; server?: string; }): Promise<unknown>; };
-    ```
-26:message/developer:
+    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
+26:additional_tools/developer (1; hash=eeb37dde19e191c5):
+        - namespace/functions; hash=48d3b31bbba34575
+          - custom/exec
+27:message/developer:
     <model_instructions>
     The current model is catalog-updated.
     </model_instructions>
-27:message/user:
+28:message/user:
     Combined redefinition: resource revision, common instructions, and shared types.
 
 ## Window 4 (after request 11: settings changed (model))
 -- request 12 (turn) --
-00:additional_tools/developer (1; hash=b8dac6286e2dd18a):
-        - namespace/functions; hash=e82ab213250e4e90
+00:additional_tools/developer (1; hash=7d2e08dabdde8e51):
+        - namespace/functions; hash=e7d2a346dac46455
           - custom/exec
           - function/wait
           - function/AskUserQuestion
@@ -406,33 +403,29 @@ Scenario: Configured exec updates and removals use the catalog wording. Empty ov
 24:message/user:
     Re-enable echo service entries: echo and cwd.
 25:message/developer:
-    ## Namespace: functions
-    ### `list_mcp_resource_templates`
-    List the resource templates of a selected revision.
-
-    exec tool declaration:
-    ```ts
-    declare const tools: { list_mcp_resource_templates(args: { cursor?: string; revision?: number; server?: string; }): Promise<unknown>; };
-    ```
-26:message/developer:
+    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
+26:additional_tools/developer (1; hash=eeb37dde19e191c5):
+        - namespace/functions; hash=48d3b31bbba34575
+          - custom/exec
+27:message/developer:
     <model_instructions>
     The current model is catalog-updated.
     </model_instructions>
-27:message/user:
+28:message/user:
     Combined redefinition: resource revision, common instructions, and shared types.
-28:message/developer:
+29:message/developer:
     <model_instructions>
     The current model is catalog-compacted.
     </model_instructions>
-29:message/user:
+30:message/user:
     Only common instructions and shared types change: wait for compaction.
 -- request 13 (compaction) --
-30:compaction_trigger
+31:compaction_trigger
 
 ## Window 5 (after request 13: input diverged at item 00)
 -- request 14 (turn) --
-00:additional_tools/developer (1; hash=5e91574596538a3b):
-        - namespace/functions; hash=f776eb551eed1aab
+00:additional_tools/developer (1; hash=04117600e3d56160):
+        - namespace/functions; hash=f6310b81395ba1fa
           - custom/exec
           - function/wait
           - function/AskUserQuestion

@@ -139,8 +139,13 @@ impl BottomPane {
     }
 
     pub(crate) fn set_sparkle_terminal_focus(&mut self, focused: bool) {
-        if self.composer.sparkle.terminal_focused != focused {
-            self.composer.sparkle.terminal_focused = focused;
+        let sparkle = &mut self.composer.sparkle;
+        if sparkle.terminal_focused == focused {
+            return;
+        }
+        sparkle.terminal_focused = focused;
+        // Focus gain already draws. Focus loss needs a frame when stars may need clearing.
+        if !focused && matches!(sparkle.phase.get(), Phase::Visible(_)) {
             self.request_redraw();
         }
     }
@@ -379,7 +384,7 @@ impl ChatComposer {
             || self.is_task_running
             || self.voice_strip.is_some()
             || self.popup_active()
-            || self.footer_mode() == FooterMode::ShortcutOverlay
+            || matches!(self.footer_mode(), FooterMode::ShortcutOverlay(_))
             || area.height < 3
             || textarea.is_empty()
             || effective_stdout_color_level() != StdoutColorLevel::TrueColor

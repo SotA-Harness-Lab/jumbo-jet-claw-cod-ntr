@@ -7,6 +7,8 @@ use codex_protocol::protocol::SessionSource;
 use http::HeaderMap;
 use http::HeaderValue;
 
+pub const X_CODEX_TURN_METADATA_HEADER: &str = "x-codex-turn-metadata";
+
 /// Correlate both the media call and its observer with the same thread and session tree.
 pub fn build_realtime_thread_headers(session_id: String, thread_id: String) -> HeaderMap {
     build_session_headers(Some(session_id), Some(thread_id))

@@ -107,7 +107,7 @@ async fn invocation(tool: &str, arguments: Value) -> ToolInvocation {
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
         )),
-        call_id: "call-resource".to_string(),
+        call_id: "call-resource".into(),
         tool_name: ToolName::plain(tool),
         source: crate::tools::context::ToolCallSource::Direct,
         payload: ToolPayload::Function {
@@ -118,9 +118,9 @@ async fn invocation(tool: &str, arguments: Value) -> ToolInvocation {
     }
 }
 
-/// The arguments of a call handed to a Codex tool.
-fn arguments_of(call: &ToolInvocation) -> Value {
-    let ToolPayload::Function { arguments } = &call.payload else {
+/// The arguments of a call payload handed to a Codex tool.
+fn arguments_of(payload: &ToolPayload) -> Value {
+    let ToolPayload::Function { arguments } = payload else {
         panic!("a Codex resource tool takes function arguments");
     };
     serde_json::from_str(arguments).expect("arguments are JSON")
@@ -130,6 +130,11 @@ fn refusal(result: Result<ToolEnvironments, FunctionCallError>) -> String {
     match result {
         Err(FunctionCallError::RespondToModel(message)) => message,
         Err(FunctionCallError::Fatal(message)) => panic!("fatal: {message}"),
+        Err(
+            FunctionCallError::FailedBeforeExecution(message) | FunctionCallError::Blocked(message),
+        ) => {
+            panic!("not a refusal to the model: {message}")
+        }
         Ok(_) => panic!("the call is refused"),
     }
 }
@@ -188,10 +193,10 @@ async fn a_call_is_handed_on_with_its_cursor_and_environment() {
     .await;
     let (_input, codex_call) = list.codex_call(&call).expect("list call");
     assert_eq!(
-        arguments_of(&codex_call),
+        arguments_of(&codex_call.payload),
         json!({ "server": "docs", "cursor": "next", "environment_id": "remote" })
     );
-    assert_eq!(codex_call.call_id, "call-resource");
+    assert_eq!(codex_call.call_id.as_str(), "call-resource");
 
     let read = read_handler(/*environment_qualified*/ true);
     let call = invocation(
@@ -202,7 +207,7 @@ async fn a_call_is_handed_on_with_its_cursor_and_environment() {
     let (input, codex_call) = read.codex_call(&call).expect("read call");
     assert_eq!(input.uri, "file:///a");
     assert_eq!(
-        arguments_of(&codex_call),
+        arguments_of(&codex_call.payload),
         json!({ "server": "docs", "uri": "file:///a", "environment_id": "remote" })
     );
 
@@ -210,7 +215,7 @@ async fn a_call_is_handed_on_with_its_cursor_and_environment() {
     let call = invocation(READ, json!({ "server": "docs", "uri": "file:///a" })).await;
     let (_input, codex_call) = read.codex_call(&call).expect("read call");
     assert_eq!(
-        arguments_of(&codex_call),
+        arguments_of(&codex_call.payload),
         json!({ "server": "docs", "uri": "file:///a" })
     );
 }
@@ -321,7 +326,7 @@ async fn a_hook_s_rewrite_of_a_resource_call_is_read_as_a_call_is() {
     let read = read_handler(/*environment_qualified*/ false);
     let call = invocation(READ, json!({ "server": "docs", "uri": "file:///a" })).await;
     let Err(FunctionCallError::RespondToModel(message)) =
-        read.with_updated_hook_input(call.clone(), json!({ "server": "docs" }))
+        read.with_updated_hook_input(&call, json!({ "server": "docs" }))
     else {
         panic!("a rewrite without a uri is refused");
     };
@@ -331,19 +336,19 @@ async fn a_hook_s_rewrite_of_a_resource_call_is_read_as_a_call_is() {
     );
     let rewritten = json!({ "server": "docs", "uri": "file:///b" });
     let updated = read
-        .with_updated_hook_input(call, rewritten.clone())
+        .with_updated_hook_input(&call, rewritten.clone())
         .expect("the rewrite is taken");
     assert_eq!(arguments_of(&updated), rewritten);
 
     let list = list_handler(/*environment_qualified*/ false);
     let call = invocation(LIST, json!({})).await;
     assert!(
-        list.with_updated_hook_input(call.clone(), json!({ "server": 7 }))
+        list.with_updated_hook_input(&call, json!({ "server": 7 }))
             .is_err()
     );
     let rewritten = json!({ "server": "docs" });
     let updated = list
-        .with_updated_hook_input(call, rewritten.clone())
+        .with_updated_hook_input(&call, rewritten.clone())
         .expect("the rewrite is taken");
     assert_eq!(arguments_of(&updated), rewritten);
 }

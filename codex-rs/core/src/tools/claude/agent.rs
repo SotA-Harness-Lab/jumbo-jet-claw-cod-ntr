@@ -64,6 +64,7 @@ use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE;
 use crate::tools::handlers::multi_agents_spec::spawn_agent_models_description;
+use crate::tools::handlers::multi_agents_spec::spawn_service_tier_schema;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::registry::ToolExposure;
@@ -77,7 +78,9 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
             turn_context.config.multi_agent_v2.tool_namespace.clone(),
             "spawn_agent",
         ),
-        MultiAgentVersion::Disabled => return,
+        // V3 workers report through their own tool and cannot end with a final answer, which
+        // `Agent` waits for: the turn keeps Codex's own tools.
+        MultiAgentVersion::Disabled | MultiAgentVersion::V3 => return,
     };
     // What the turn decided for `spawn_agent` holds for the tool that stands for it.
     let Some((spawn_exposure, native_review)) = swap
@@ -104,6 +107,7 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
         agent_types,
         roles,
         model_overrides,
+        service_tier: model_overrides && multi_agent_v2.expose_spawn_agent_service_tier,
         models: models_listing(
             model_overrides,
             catalog_in_context,
@@ -185,6 +189,9 @@ struct AgentHandler {
     /// not, a call's `model` is ignored; `effort` is still taken, since a `context: fork`
     /// skill hands its own effort to this tool.
     model_overrides: bool,
+    /// Whether the model is offered `service_tier`, as `spawn_agent` is: where it is offered
+    /// `model`, and `multi_agent_v2.expose_spawn_agent_service_tier` is set.
+    service_tier: bool,
     /// The models `model` may name, where the description lists them.
     models: Option<String>,
     /// `multi_agent_v2.usage_hint_text`, the user's own guidance on delegating.
@@ -220,6 +227,10 @@ struct AgentArgs {
     /// `context: fork` skill run through this tool.
     #[serde(default)]
     effort: Option<String>,
+    /// Codex's service tier for this agent (`default`, or a tier its model supports), as
+    /// `spawn_agent` takes it.
+    #[serde(default)]
+    service_tier: Option<String>,
 }
 
 impl ToolExecutor<ToolInvocation> for AgentHandler {
@@ -265,6 +276,9 @@ impl ToolExecutor<ToolInvocation> for AgentHandler {
             properties.remove("model");
             properties.remove("effort");
         }
+        if self.service_tier {
+            properties.insert("service_tier".to_string(), spawn_service_tier_schema());
+        }
         if self.names_agents() {
             properties.insert(
                 "name".to_string(),
@@ -292,10 +306,7 @@ impl ToolExecutor<ToolInvocation> for AgentHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -305,9 +316,9 @@ impl CoreToolRuntime for AgentHandler {
     /// cannot take stops the call before the tool is said to have started.
     fn with_updated_hook_input(
         &self,
-        invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: serde_json::Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         super::with_validated_hook_input(None, invocation, updated_input, |arguments| {
             super::claude_input::<AgentArgs>(AGENT, arguments)
         })
@@ -491,6 +502,16 @@ impl AgentHandler {
             .and_then(codex_claude_compat::codex_effort)
         {
             arguments.insert("reasoning_effort".to_string(), json!(effort));
+        }
+        // Unlike the model, a tier leaves the conversation as it is, so a fork takes it too,
+        // as `spawn_agent` gives it to a full-history fork.
+        if let Some(tier) = args
+            .service_tier
+            .as_deref()
+            .map(str::trim)
+            .filter(|tier| self.service_tier && !tier.is_empty())
+        {
+            arguments.insert("service_tier".to_string(), json!(tier));
         }
         let source = if self.version == MultiAgentVersion::V2 {
             arguments.insert(

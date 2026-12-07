@@ -130,10 +130,7 @@ impl ToolExecutor<ToolInvocation> for MonitorHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -192,7 +189,7 @@ impl MonitorHandler {
                 payload.clone(),
             ))
             .await?;
-        let result = output.code_mode_result(&payload);
+        let result = output.code_mode_result(&payload).into_json();
         let first_output = result
             .get("output")
             .and_then(Value::as_str)

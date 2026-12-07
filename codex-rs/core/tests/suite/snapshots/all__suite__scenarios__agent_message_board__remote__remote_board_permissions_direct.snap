@@ -1,13 +1,14 @@
 ---
 source: core/tests/suite/scenarios_agent_message_board_remote.rs
+assertion_line: 376
 expression: "context_snapshot::format_context_snapshot(\"Permission discovery preserves legacy output, exposes reply-only access, and returns a denied post before an allowed reply.\",\n&bodies.iter().map(SnapshotEntry::body).collect::<Vec<_>>(),\n&ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Permission discovery preserves legacy output, exposes reply-only access, and returns a denied post before an allowed reply.
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (3; hash=54e04f5137ffcc29):
-        - namespace/functions; hash=0652eb5e2e61a437
+00:additional_tools/developer (3; hash=feb99598312f0554):
+        - namespace/functions; hash=e2c82768ea163fc3
           - function/Bash
           - function/write_stdin
           - function/request_user_input_async
@@ -25,7 +26,7 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
         - namespace/clock: Tools for reading and waiting on time.; hash=a80435c7a3a3943f
           - function/curr_time
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=7936a5eea3caaaa1
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=dc6698209beb2678
           - function/create_channel
           - function/followup_task
           - function/get_channels
@@ -42,9 +43,8 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
+02:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:

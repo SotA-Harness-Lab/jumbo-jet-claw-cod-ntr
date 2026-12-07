@@ -22,7 +22,8 @@ codex-model-provider = { workspace = true }
 codex-prompt-texts = { workspace = true }
 codex-runtime-agent-instance = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["rt", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

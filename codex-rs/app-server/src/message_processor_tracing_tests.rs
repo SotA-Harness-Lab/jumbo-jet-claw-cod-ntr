@@ -274,6 +274,7 @@ pub(super) async fn build_test_processor(
             &auth_manager,
         ))),
         auth_manager,
+        launched_over_stdio: false,
         runtime_auth_slot: None,
         installation_id: "11111111-1111-4111-8111-111111111111".to_string(),
         code_mode_session_provider: None,

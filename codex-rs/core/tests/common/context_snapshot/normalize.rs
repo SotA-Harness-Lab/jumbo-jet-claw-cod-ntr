@@ -7,6 +7,7 @@
 //! Request grouping stays independent of these display rules.
 
 use super::ContextSnapshotOptions;
+use codex_utils_cached_str::CodexCachedStr;
 use regex_lite::Regex;
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -65,7 +66,15 @@ impl Normalizer {
             Some("ENVIRONMENT_CONTEXT") => self.environment(&text),
             _ => text,
         };
-        let text = self.normalize_values(&text);
+        let mut text = self.normalize_values(&text);
+        if let Some(id) = &options.environment_id {
+            text = text
+                .replace(&format!("\"{id}\""), "\"<ENVIRONMENT>\"")
+                .replace(
+                    &format!("*** Environment ID: {id}\n"),
+                    "*** Environment ID: <ENVIRONMENT>\n",
+                );
+        }
         if options.rewrite_known_segments
             && let Some(segment) = segment
             && !(options.preserve_environment_context && segment == "ENVIRONMENT_CONTEXT")
@@ -548,7 +557,7 @@ pub(super) fn portable_tool_schema(tool: &Value) -> Value {
 }
 
 pub(super) fn is_bundled_model_instructions(text: &str) -> bool {
-    static PROMPTS: OnceLock<Vec<String>> = OnceLock::new();
+    static PROMPTS: OnceLock<Vec<CodexCachedStr>> = OnceLock::new();
     // The session appends its note on tool names to a model's instructions.
     let text = text
         .rfind("\n\n## The tools of this harness\n")
@@ -565,7 +574,7 @@ pub(super) fn is_bundled_model_instructions(text: &str) -> bool {
                     .collect()
             })
             .iter()
-            .any(|prompt| prompt == text || prompt.trim_end() == text)
+            .any(|prompt| prompt.as_str() == text || prompt.as_str().trim_end() == text)
 }
 
 // Only complete, balanced wrappers identify guidance. Adjacent or malformed wrappers remain text.

@@ -89,12 +89,13 @@ impl App {
     async fn running_work(&self) -> RunningWork {
         let displayed = self.current_displayed_thread_id();
         let sessions = self
-            .agents_overview
+            .threads
+            .overview
             .threads
             .iter()
             .filter(|(id, thread)| {
                 Some(**id) != displayed
-                    && !self.side_threads.contains_key(*id)
+                    && !self.threads.side_threads.contains_key(*id)
                     && matches!(
                         thread.as_ref().map(|thread| &thread.status),
                         Some(ThreadStatus::Active { .. })
@@ -102,7 +103,7 @@ impl App {
             })
             .count();
         let mut side_conversations = 0;
-        for thread_id in self.side_threads.keys().copied() {
+        for thread_id in self.threads.side_threads.keys().copied() {
             if self.active_turn_id_for_thread(thread_id).await.is_some() {
                 side_conversations += 1;
             }

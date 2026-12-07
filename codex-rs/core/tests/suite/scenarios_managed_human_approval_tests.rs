@@ -13,6 +13,7 @@ use super::super::hooks::install_allow_permission_request_hook;
 // WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
 use super::super::hooks::read_permission_request_hook_inputs;
+use super::guardian_direct_review::assess_with_transcript_reviewer;
 use super::*;
 use anyhow::Context;
 use codex_config::test_support::CloudConfigBundleFixture;
@@ -29,7 +30,6 @@ use core_test_support::responses::mount_sse_once;
 // WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
 use pretty_assertions::assert_eq;
-use tokio_util::sync::CancellationToken;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn managed_checkpoint_requires_fresh_human_decisions() -> Result<()> {
@@ -148,15 +148,11 @@ justification = "A person must approve this command."
         requests.push(result);
     }
     // Direct Guardian review cannot substitute for the managed human checkpoint either.
-    test.codex
-        .inject_response_items(vec![serde_json::from_value(json!({
-            "type": "function_call", "name": "Bash", "call_id": "direct-review",
-            "arguments": r#"{"command":"echo checkpoint-ok"}"#,
-        }))?])
-        .await?;
-    let error = test
-        .codex
-        .guardian_review(&CancellationToken::new())
+    let tool_call: codex_protocol::models::ResponseItem = serde_json::from_value(json!({
+        "type": "function_call", "name": "Bash", "call_id": "direct-review",
+        "arguments": r#"{"command":"echo checkpoint-ok"}"#,
+    }))?;
+    let error = assess_with_transcript_reviewer(&test.codex, &tool_call)
         .await
         .expect_err("managed checkpoint requires a human");
     assert!(matches!(

@@ -1,0 +1,1 @@
+Service tier override for this agent. Use `default` or a tier supported by its model. Omit unless explicitly requested.

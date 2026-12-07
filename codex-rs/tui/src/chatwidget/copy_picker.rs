@@ -13,9 +13,7 @@ use crate::text_formatting::truncate_text;
 
 impl ChatWidget {
     pub(super) fn show_copy_picker(&mut self) {
-        if self.local_settings.transcript_mode.is_owned()
-            && self.transcript.last_status_copy_targets.is_none()
-        {
+        if self.local_settings.transcript_mode.is_owned() {
             let guard = Arc::new(crate::copy_input_guard::CopyInputGuard(
                 self.app_event_tx.clone(),
             ));
@@ -25,20 +23,7 @@ impl ChatWidget {
             return;
         }
         let mut choices = Vec::new();
-        if let Some(status_targets) = &self.transcript.last_status_copy_targets {
-            choices.push((
-                tr!("Whole status").to_string(),
-                Arc::<str>::from(status_targets.handle.copy_text()),
-                CopyFormat::PlainText,
-            ));
-            choices.extend(
-                status_targets
-                    .fields
-                    .iter()
-                    .cloned()
-                    .map(|(label, text)| (label, text, CopyFormat::PlainText)),
-            );
-        } else if let Some(markdown) = self
+        if let Some(markdown) = self
             .transcript
             .last_agent_markdown
             .as_deref()
@@ -104,6 +89,7 @@ impl ChatWidget {
                             text: Arc::clone(&text),
                             label: label.clone(),
                             format: format.clone(),
+                            feedback: None,
                         });
                     })],
                     dismiss_on_select: true,

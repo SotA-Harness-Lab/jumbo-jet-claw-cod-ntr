@@ -38,7 +38,7 @@ async fn quits_at_once_when_nothing_runs() {
 async fn asks_first_while_another_session_runs() {
     let (mut app, mut rx, _op_rx) = make_test_app_with_channels().await;
     let id = ThreadId::from_u128(/*value*/ 7);
-    app.agents_overview.threads.insert(
+    app.threads.overview.threads.insert(
         id,
         Some(overview_thread(
             id,
@@ -54,8 +54,8 @@ async fn asks_first_while_another_session_runs() {
     assert!(!app.chat_widget.no_modal_or_popup_active());
 
     let idle = ThreadId::from_u128(/*value*/ 8);
-    app.agents_overview.threads.clear();
-    app.agents_overview.threads.insert(
+    app.threads.overview.threads.clear();
+    app.threads.overview.threads.insert(
         idle,
         Some(overview_thread(
             idle,

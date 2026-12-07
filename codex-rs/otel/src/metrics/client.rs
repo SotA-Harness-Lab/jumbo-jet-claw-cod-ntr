@@ -3,11 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: OTLP is the only metrics exporter
 
+use super::ActiveMetrics;
 use crate::config::OtelExporter;
 use crate::config::OtelHttpProtocol;
 use crate::headers_helper::HeadersHelper;
 use crate::metrics::MetricsError;
 use crate::metrics::Result;
+use crate::metrics::catalog_lookups::CatalogLookups;
 use crate::metrics::config::MetricsConfig;
 use crate::metrics::config::MetricsExporter;
 use crate::metrics::names::TURN_CRITICAL_PATH_COMPONENT_METRIC;
@@ -17,6 +19,10 @@ use crate::metrics::validation::validate_metric_name;
 use crate::metrics::validation::validate_tag_key;
 use crate::metrics::validation::validate_tag_value;
 use crate::metrics::validation::validate_tags;
+use crate::network_policy::PolicyExporter;
+use crate::otlp::HttpExporterTransport;
+use crate::provider::AllExporters;
+use crate::provider::ExporterScope;
 use codex_utils_string::sanitize_metric_tag_value;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
@@ -46,7 +52,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::Mutex;
-use std::sync::RwLock;
 use std::sync::Weak;
 use std::time::Duration;
 use tracing::debug;
@@ -123,6 +128,7 @@ impl MetricReader for SharedManualReader {
 
 #[derive(Debug)]
 pub(super) struct MetricsClientInner {
+    pub(super) catalog_lookups: Option<Arc<CatalogLookups>>,
     meter_provider: SdkMeterProvider,
     meter: Meter,
     counters: Mutex<HashMap<InstrumentKey, Counter<u64>>>,
@@ -317,12 +323,16 @@ pub struct MetricsClient {
     // Keep the original provider so its owner only shuts down its own exporter.
     pub(super) inner: Arc<MetricsClientInner>,
     // Installed clients share this slot, so existing clones follow account changes.
-    pub(super) active: Option<Arc<RwLock<Arc<MetricsClientInner>>>>,
+    pub(super) active: Option<ActiveMetrics>,
 }
 
 impl MetricsClient {
     /// Build a metrics client from configuration and validate defaults.
     pub fn new(config: MetricsConfig) -> Result<Self> {
+        Self::new_with_exporters::<AllExporters>(config)
+    }
+
+    pub(crate) fn new_with_exporters<E: ExporterScope>(config: MetricsConfig) -> Result<Self> {
         let MetricsConfig {
             headers_helper,
             http_client_factory,
@@ -369,21 +379,21 @@ impl MetricsClient {
                         .ok()
                         .as_deref(),
                 );
-                let exporter = crate::network_policy::PolicyExporter {
-                    exporter: build_otlp_metric_exporter(
-                        exporter,
-                        temporality,
-                        &http_client_factory,
-                        headers_helper,
-                    )?,
-                    policy: http_client_factory.network_policy().clone(),
-                };
+                let exporter = build_otlp_metric_exporter::<E>(
+                    exporter,
+                    temporality,
+                    &http_client_factory,
+                    headers_helper,
+                )?;
                 build_provider(resource, exporter, export_interval, runtime_reader.clone())
             }
         };
 
+        let catalog_lookups = Some(CatalogLookups::register(&meter, &default_tags));
+
         Ok(Self {
             inner: Arc::new(MetricsClientInner {
+                catalog_lookups,
                 meter_provider,
                 meter,
                 counters: Mutex::new(HashMap::new()),
@@ -397,20 +407,23 @@ impl MetricsClient {
         })
     }
 
-    pub(super) fn active_inner(&self) -> Arc<MetricsClientInner> {
+    fn active_inner(&self) -> Option<Arc<MetricsClientInner>> {
         match &self.active {
-            Some(active) => active
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone(),
-            None => Arc::clone(&self.inner),
+            Some(active) => active.load_full(),
+            None => Some(Arc::clone(&self.inner)),
         }
+    }
+
+    fn record_if_active(
+        &self,
+        record: impl FnOnce(&MetricsClientInner) -> Result<()>,
+    ) -> Result<()> {
+        self.active_inner().map_or(Ok(()), |inner| record(&inner))
     }
 
     /// Send a single counter increment.
     pub fn counter(&self, name: &str, inc: i64, tags: &[(&str, &str)]) -> Result<()> {
-        self.active_inner()
-            .counter(name, /*description*/ None, inc, tags)
+        self.record_if_active(|inner| inner.counter(name, /*description*/ None, inc, tags))
     }
 
     /// Send a single counter increment with an instrument description.
@@ -421,14 +434,12 @@ impl MetricsClient {
         inc: i64,
         tags: &[(&str, &str)],
     ) -> Result<()> {
-        self.active_inner()
-            .counter(name, Some(description), inc, tags)
+        self.record_if_active(|inner| inner.counter(name, Some(description), inc, tags))
     }
 
     /// Send a single histogram sample.
     pub fn histogram(&self, name: &str, value: i64, tags: &[(&str, &str)]) -> Result<()> {
-        self.active_inner()
-            .histogram(name, value, /*boundaries*/ None, tags)
+        self.record_if_active(|inner| inner.histogram(name, value, /*boundaries*/ None, tags))
     }
 
     /// Send a single histogram sample using explicit bucket boundaries.
@@ -439,14 +450,12 @@ impl MetricsClient {
         boundaries: &[f64],
         tags: &[(&str, &str)],
     ) -> Result<()> {
-        self.active_inner()
-            .histogram(name, value, Some(boundaries), tags)
+        self.record_if_active(|inner| inner.histogram(name, value, Some(boundaries), tags))
     }
 
     /// Send a single gauge measurement.
     pub fn gauge(&self, name: &str, value: i64, tags: &[(&str, &str)]) -> Result<()> {
-        self.active_inner()
-            .gauge(name, /*description*/ None, value, tags)
+        self.record_if_active(|inner| inner.gauge(name, /*description*/ None, value, tags))
     }
 
     /// Send a single gauge measurement with an instrument description.
@@ -457,8 +466,7 @@ impl MetricsClient {
         value: i64,
         tags: &[(&str, &str)],
     ) -> Result<()> {
-        self.active_inner()
-            .gauge(name, Some(description), value, tags)
+        self.record_if_active(|inner| inner.gauge(name, Some(description), value, tags))
     }
 
     /// Register a gauge callback that reports the current value on every collection.
@@ -469,8 +477,9 @@ impl MetricsClient {
         observe: impl Fn() -> i64 + Send + Sync + 'static,
         tags: &[(&str, &str)],
     ) -> Result<()> {
-        self.active_inner()
-            .register_observable_gauge(name, description, observe, tags)
+        self.record_if_active(|inner| {
+            inner.register_observable_gauge(name, description, observe, tags)
+        })
     }
 
     /// Record a duration in milliseconds using a histogram.
@@ -480,19 +489,21 @@ impl MetricsClient {
         duration: Duration,
         tags: &[(&str, &str)],
     ) -> Result<()> {
-        self.active_inner().duration_histogram(
-            name,
-            duration.as_millis().min(i64::MAX as u128) as f64,
-            MILLISECOND_DURATION_UNIT,
-            MILLISECOND_DURATION_DESCRIPTION,
-            match name {
-                TURN_CRITICAL_PATH_DURATION_METRIC | TURN_CRITICAL_PATH_COMPONENT_METRIC => {
-                    &TURN_CRITICAL_PATH_DURATION_BOUNDARIES
-                }
-                _ => MILLISECOND_DURATION_BOUNDARIES,
-            },
-            tags,
-        )
+        self.record_if_active(|inner| {
+            inner.duration_histogram(
+                name,
+                duration.as_millis().min(i64::MAX as u128) as f64,
+                MILLISECOND_DURATION_UNIT,
+                MILLISECOND_DURATION_DESCRIPTION,
+                match name {
+                    TURN_CRITICAL_PATH_DURATION_METRIC | TURN_CRITICAL_PATH_COMPONENT_METRIC => {
+                        &TURN_CRITICAL_PATH_DURATION_BOUNDARIES
+                    }
+                    _ => MILLISECOND_DURATION_BOUNDARIES,
+                },
+                tags,
+            )
+        })
     }
 
     /// Record a duration supplied as fractional milliseconds using a histogram.
@@ -502,14 +513,16 @@ impl MetricsClient {
         duration_ms: f64,
         tags: &[(&str, &str)],
     ) -> Result<()> {
-        self.active_inner().duration_histogram(
-            name,
-            duration_ms,
-            MILLISECOND_DURATION_UNIT,
-            MILLISECOND_DURATION_DESCRIPTION,
-            MILLISECOND_DURATION_BOUNDARIES,
-            tags,
-        )
+        self.record_if_active(|inner| {
+            inner.duration_histogram(
+                name,
+                duration_ms,
+                MILLISECOND_DURATION_UNIT,
+                MILLISECOND_DURATION_DESCRIPTION,
+                MILLISECOND_DURATION_BOUNDARIES,
+                tags,
+            )
+        })
     }
 
     /// Record a duration in seconds using a histogram with an instrument description.
@@ -520,14 +533,16 @@ impl MetricsClient {
         duration: Duration,
         tags: &[(&str, &str)],
     ) -> Result<()> {
-        self.active_inner().duration_histogram(
-            name,
-            duration.as_secs_f64(),
-            SECOND_DURATION_UNIT,
-            description,
-            SECOND_DURATION_BOUNDARIES,
-            tags,
-        )
+        self.record_if_active(|inner| {
+            inner.duration_histogram(
+                name,
+                duration.as_secs_f64(),
+                SECOND_DURATION_UNIT,
+                description,
+                SECOND_DURATION_BOUNDARIES,
+                tags,
+            )
+        })
     }
 
     pub fn start_timer(
@@ -540,7 +555,9 @@ impl MetricsClient {
 
     /// Collect a runtime metrics snapshot without shutting down the provider.
     pub fn snapshot(&self) -> Result<ResourceMetrics> {
-        let inner = self.active_inner();
+        let inner = self
+            .active_inner()
+            .ok_or(MetricsError::RuntimeSnapshotUnavailable)?;
         let Some(reader) = &inner.runtime_reader else {
             return Err(MetricsError::RuntimeSnapshotUnavailable);
         };
@@ -549,6 +566,12 @@ impl MetricsClient {
             .collect(&mut snapshot)
             .map_err(|source| MetricsError::RuntimeSnapshotCollect { source })?;
         Ok(snapshot)
+    }
+
+    /// Stop recording into this installation immediately when its owner reloads with metrics disabled.
+    /// A newer installation, including an externally managed host exporter, keeps recording.
+    pub fn disable_global_recording(&self) {
+        super::buffered::GLOBAL.disable(Some(self));
     }
 
     /// Flush metrics and stop the underlying OTEL meter provider.
@@ -611,14 +634,17 @@ fn otlp_metrics_temporality(exporter: &OtelExporter, preference: Option<&str>) -
     }
 }
 
-fn build_otlp_metric_exporter(
+fn build_otlp_metric_exporter<E: ExporterScope>(
     exporter: OtelExporter,
     temporality: Temporality,
     factory: &codex_http_client::HttpClientFactory,
     headers_helper: Option<Arc<HeadersHelper>>,
-) -> Result<opentelemetry_otlp::MetricExporter> {
+) -> Result<PolicyExporter<opentelemetry_otlp::MetricExporter>> {
     match exporter {
         OtelExporter::None => Err(MetricsError::ExporterDisabled),
+        OtelExporter::OtlpGrpc { .. } if !E::ALL => Err(MetricsError::InvalidConfig {
+            message: "this provider requires OTLP/HTTP for metrics".into(),
+        }),
         OtelExporter::OtlpGrpc {
             endpoint,
             headers,
@@ -647,6 +673,10 @@ fn build_otlp_metric_exporter(
                 .with_metadata(MetadataMap::from_headers(header_map))
                 .with_tls_config(tls_config)
                 .build()
+                .map(|exporter| PolicyExporter {
+                    exporter,
+                    unsupported_sdk_policy: Some(factory.network_policy().clone()),
+                })
                 .map_err(|source| MetricsError::ExporterBuild { source })
         }
         OtelExporter::OtlpHttp {
@@ -662,35 +692,35 @@ fn build_otlp_metric_exporter(
                 OtelHttpProtocol::Json => Protocol::HttpJson,
             };
 
-            let mut exporter_builder = opentelemetry_otlp::MetricExporter::builder()
+            let exporter_builder = opentelemetry_otlp::MetricExporter::builder()
                 .with_http()
                 .with_endpoint(endpoint)
                 .with_temporality(temporality)
                 .with_protocol(protocol)
                 .with_headers(headers);
 
-            if headers_helper.is_some() || factory.network_policy().is_managed() {
-                let client = crate::otlp::build_async_http_client(
+            let (exporter_builder, unsupported_sdk_policy) = if E::CONFIGURE_HTTP_CLIENT {
+                crate::otlp::configure_http_exporter(
+                    exporter_builder,
                     factory,
                     tls.as_ref(),
                     OTEL_EXPORTER_OTLP_METRICS_TIMEOUT,
                     headers_helper,
+                    HttpExporterTransport::PreferBlocking,
                 )
                 .map_err(|err| MetricsError::InvalidConfig {
                     message: err.to_string(),
-                })?;
-                exporter_builder = exporter_builder.with_http_client(client);
-            } else if let Some(tls) = tls.as_ref() {
-                let client =
-                    crate::otlp::build_http_client(tls, OTEL_EXPORTER_OTLP_METRICS_TIMEOUT)
-                        .map_err(|err| MetricsError::InvalidConfig {
-                            message: err.to_string(),
-                        })?;
-                exporter_builder = exporter_builder.with_http_client(client);
-            }
+                })?
+            } else {
+                (exporter_builder, Some(factory.network_policy().clone()))
+            };
 
             exporter_builder
                 .build()
+                .map(|exporter| PolicyExporter {
+                    exporter,
+                    unsupported_sdk_policy,
+                })
                 .map_err(|source| MetricsError::ExporterBuild { source })
         }
     }

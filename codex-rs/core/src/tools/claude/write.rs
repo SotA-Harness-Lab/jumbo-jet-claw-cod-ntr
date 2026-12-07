@@ -99,10 +99,7 @@ impl ToolExecutor<ToolInvocation> for WriteHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -112,9 +109,9 @@ impl CoreToolRuntime for WriteHandler {
     /// cannot take stops the call before the tool is said to have started.
     fn with_updated_hook_input(
         &self,
-        invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: serde_json::Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         super::with_validated_hook_input(
             Some(self.environment),
             invocation,

@@ -16,16 +16,20 @@ use codex_protocol::items::AgentMessageDelivery;
 use codex_protocol::items::AgentMessageItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::MessagePhase;
+use codex_protocol::openai_models::ToolMessage;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
+use codex_tools::with_catalog_tool_message;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 const TOOL_NAME: &str = "send_message_to_user_async";
 
-pub struct SendMessageToUserAsyncHandler;
+pub struct SendMessageToUserAsyncHandler {
+    spec: ToolSpec,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,12 +37,8 @@ struct SendMessageToUserAsyncArgs {
     message: String,
 }
 
-impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
-    fn tool_name(&self) -> ToolName {
-        ToolName::plain(TOOL_NAME)
-    }
-
-    fn spec(&self) -> ToolSpec {
+impl SendMessageToUserAsyncHandler {
+    pub(crate) fn new(messages: Option<&ToolMessage>) -> Self {
         let properties = BTreeMap::from([(
             "message".to_string(),
             JsonSchema::string(Some(
@@ -46,7 +46,7 @@ impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
             )),
         )]);
 
-        ToolSpec::Function(ResponsesApiTool {
+        let tool = ResponsesApiTool {
             name: TOOL_NAME.to_string(),
             description: codex_prompt_texts::text!(
                 "core/tools/handlers/send_message_to_user_async/description.md"
@@ -60,13 +60,23 @@ impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
                 /*additional_properties*/ Some(false.into()),
             ),
             output_schema: None,
-        })
+        };
+        Self {
+            spec: ToolSpec::Function(with_catalog_tool_message(tool, messages)),
+        }
+    }
+}
+
+impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
+    fn tool_name(&self) -> ToolName {
+        ToolName::plain(TOOL_NAME)
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn spec(&self) -> ToolSpec {
+        self.spec.clone()
+    }
+
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let ToolInvocation {
                 session,
@@ -90,7 +100,7 @@ impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
 
             let item = TurnItem::AgentMessage(AgentMessageItem {
                 moderation: None,
-                id: call_id,
+                id: call_id.into(),
                 content: vec![AgentMessageContent::Text {
                     text: message.to_string(),
                 }],

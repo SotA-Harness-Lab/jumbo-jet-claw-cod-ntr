@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no installation ID is sent
+
 //! Exercise harness-owned auth through real sessions, subagents, and delegated review.
 
 use anyhow::Context;
@@ -41,6 +46,9 @@ use wiremock::matchers::body_string_contains;
 use wiremock::matchers::header_regex;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
+
+/// The header and client-metadata key upstream Codex sends an installation ID under.
+const INSTALLATION_HEADER: &str = "x-codex-installation-id";
 
 const TEST_NAME: &str = "suite::runtime_auth::harness_shares_runtime_and_honors_thread_auth_config";
 
@@ -206,6 +214,14 @@ async fn harness_shares_runtime_and_honors_thread_auth_config() -> Result<()> {
                 Some(label)
             );
         }
+        // jjcn sends no installation ID, neither as a header nor in the client metadata.
+        assert_eq!(request.header(INSTALLATION_HEADER), None, "{label:?}");
+        assert!(
+            request.body_json()["client_metadata"]
+                .get(INSTALLATION_HEADER)
+                .is_none(),
+            "{label:?}"
+        );
         let auth = request.header("authorization").unwrap();
         let proof = if expected_auth == "AgentAssertion " {
             assert!(request.header("x-openai-agent-assertion").is_none());
@@ -434,6 +450,7 @@ async fn exercise_harness(server_uri: String) -> Result<()> {
                 ..StartThreadOptions::new(child_config.clone())
             },
             prepared,
+            codex_thread_store::InheritedHistoryVisibility::Full,
         )
         .await?;
     turn(&child.thread, "child-assertion").await?;

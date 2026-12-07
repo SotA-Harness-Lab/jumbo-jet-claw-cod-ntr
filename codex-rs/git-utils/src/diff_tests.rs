@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read HEAD with Git itself
 
 //! Verifies patch compatibility and bounded, independent untracked-diff collections.
 
@@ -18,6 +18,53 @@ fn git(cwd: &Path, args: &[&str]) {
         .output()
         .expect("run Git");
     assert!(output.status.success(), "Git {args:?} failed: {output:?}");
+}
+
+fn head_sha(cwd: &Path) -> String {
+    let output = background_command("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(cwd)
+        .output()
+        .expect("run Git");
+    assert!(output.status.success(), "Git rev-parse failed: {output:?}");
+    String::from_utf8(output.stdout)
+        .expect("SHA is UTF-8")
+        .trim()
+        .to_string()
+}
+
+#[tokio::test]
+async fn remote_diff_preserves_slashes_in_the_default_branch_name() {
+    let repo = tempfile::tempdir().expect("create repository");
+    let cwd = repo.path();
+    git(cwd, &["init", "-b", "feature"]);
+    git(cwd, &["config", "user.name", "Codex Tests"]);
+    git(cwd, &["config", "user.email", "codex-tests@example.com"]);
+    git(cwd, &["config", "commit.gpgsign", "false"]);
+    git(
+        cwd,
+        &["config", "core.hooksPath", super::DISABLED_HOOKS_PATH],
+    );
+    git(cwd, &["remote", "add", "origin", "."]);
+    git(cwd, &["commit", "--allow-empty", "-m", "initial"]);
+    git(cwd, &["update-ref", "refs/remotes/origin/stable", "HEAD"]);
+    std::fs::write(cwd.join("release.txt"), "released\n").expect("write released file");
+    git(cwd, &["add", "release.txt"]);
+    git(cwd, &["commit", "-m", "release"]);
+    git(
+        cwd,
+        &["update-ref", "refs/remotes/origin/release/stable", "HEAD"],
+    );
+    git(cwd, &["remote", "set-head", "origin", "release/stable"]);
+    let release = head_sha(cwd);
+    std::fs::write(cwd.join("feature.txt"), "feature\n").expect("write feature file");
+    git(cwd, &["add", "feature.txt"]);
+    git(cwd, &["commit", "-m", "unpushed"]);
+
+    let diff = super::git_diff_to_remote(cwd).await.expect("remote diff");
+    assert_eq!(diff.sha.0, release);
+    assert!(diff.diff.contains("feature.txt"));
+    assert!(!diff.diff.contains("release.txt"));
 }
 
 #[tokio::test]

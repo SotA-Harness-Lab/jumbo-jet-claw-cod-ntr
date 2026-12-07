@@ -21,7 +21,6 @@ async fn terminal_size_telemetry_follows_the_reloaded_otlp_exporter() -> Result<
     ] {
         std::fs::write(app.config.codex_home.join("config.toml"), config)?;
         let (config, local_settings) = Box::pin(app.rebuild_config_for_resume_or_fallback(
-            &cwd,
             cwd.clone(),
             (&app.config, &app.local_settings),
             &app.app_server_target,

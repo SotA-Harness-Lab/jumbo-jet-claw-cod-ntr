@@ -33,7 +33,10 @@ fn a_failed_result_is_logged_as_one() {
 fn a_result_carries_what_its_tool_gives_hooks_scripts_and_the_history() {
     let plain = ClaudeToolOutput::new("text".to_string(), json!({ "stdout": "text" }));
     assert_eq!(plain.post_tool_use_cwd(), None);
-    assert_eq!(plain.code_mode_result(&payload()), json!("text"));
+    assert_eq!(
+        plain.code_mode_result(&payload()).into_json(),
+        json!("text")
+    );
     assert_eq!(plain.fallback_token_limit_override(), None);
 
     let cwd = PathUri::parse("file:///w/project/sub").expect("cwd");
@@ -43,7 +46,7 @@ fn a_result_carries_what_its_tool_gives_hooks_scripts_and_the_history() {
         .with_history_token_limit(Some(9_000));
     assert_eq!(result.post_tool_use_cwd(), Some(cwd));
     assert_eq!(
-        result.code_mode_result(&payload()),
+        result.code_mode_result(&payload()).into_json(),
         json!({ "stdout": "all of it", "exit_code": 0 })
     );
     assert_eq!(result.fallback_token_limit_override(), Some(9_000));

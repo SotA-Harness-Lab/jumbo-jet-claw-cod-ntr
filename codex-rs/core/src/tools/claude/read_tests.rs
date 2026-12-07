@@ -43,7 +43,7 @@ fn options(
     Some(ViewImageToolOptions {
         can_request_original_image_detail,
         unified_image_budget,
-        include_environment_id: false,
+        environment_id_description: None,
     })
 }
 

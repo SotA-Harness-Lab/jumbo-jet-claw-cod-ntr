@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_audio_file_tests.rs
+assertion_line: 1093
 expression: "context_snapshot::format_request_history_snapshot(\"A rejected uploaded recording is omitted only from request projections on follow-up and after resume, preserving surrounding text and aligned annotations without inventing user content.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: A rejected uploaded recording is omitted only from request projections on follow-up and after resume, preserving surrounding text and aligned annotations without inventing user content.

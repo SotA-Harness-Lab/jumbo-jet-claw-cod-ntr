@@ -204,10 +204,7 @@ impl ToolExecutor<ToolInvocation> for ListHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let (_input, call) = self.codex_call(&invocation)?;
             let _permission =
@@ -232,9 +229,9 @@ impl CoreToolRuntime for ListHandler {
     /// its environment are the call's own: the registry holds a rewrite to them.
     fn with_updated_hook_input(
         &self,
-        invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         super::with_validated_hook_input(
             /*environment*/ None,
             invocation,
@@ -307,10 +304,7 @@ impl ToolExecutor<ToolInvocation> for ReadHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let (input, call) = self.codex_call(&invocation)?;
             let _permission =
@@ -351,9 +345,9 @@ impl CoreToolRuntime for ReadHandler {
     /// its environment are the call's own: the registry holds a rewrite to them.
     fn with_updated_hook_input(
         &self,
-        invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         super::with_validated_hook_input(
             /*environment*/ None,
             invocation,

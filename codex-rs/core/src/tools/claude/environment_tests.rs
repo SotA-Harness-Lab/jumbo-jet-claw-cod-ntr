@@ -21,7 +21,6 @@ use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
 use crate::tools::claude::file_state;
 use crate::tools::claude::files::FileTarget;
-use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::handlers::shell_spec::ENVIRONMENT_ID_PARAM_DESCRIPTION;
@@ -96,8 +95,8 @@ async fn a_call_works_in_the_environment_it_names() {
     let (session, mut turn) = make_session_and_context().await;
     let primary = turn
         .initial_environments
-        .primary()
-        .expect("primary environment")
+        .resolve_env(/*target*/ None)
+        .expect("the only environment")
         .selection
         .environment_id
         .clone();
@@ -119,7 +118,7 @@ async fn a_call_works_in_the_environment_it_names() {
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
         )),
-        call_id: "call-read".to_string(),
+        call_id: "call-read".into(),
         tool_name: ToolName::plain("Read"),
         source: crate::tools::context::ToolCallSource::Direct,
         payload: ToolPayload::Function {
@@ -154,15 +153,15 @@ async fn a_call_works_in_the_environment_it_names() {
         file_state::key("other", &other_cwd.join("notes.txt").expect("path"))
     );
 
-    // Without the parameter the call works in the primary environment, where the same
-    // relative path is another file.
-    let mut unnamed = invocation(json!({ "file_path": "notes.txt" }));
-    unnamed.environments = offered
-        .environments_for_input("Read", &unnamed)
-        .expect("the primary environment");
-    assert_eq!(unnamed.environments.single_id(), Some(primary.as_str()));
-    let primary_target = FileTarget::resolve(&unnamed, "notes.txt").expect("primary file");
-    assert_ne!(primary_target.key(), named_target.key());
+    // Without the parameter a call in a turn with several environments names none, and is
+    // refused as Codex's tools refuse it.
+    let unnamed = invocation(json!({ "file_path": "notes.txt" }));
+    assert_eq!(
+        offered.environments_for_input("Read", &unnamed).err(),
+        Some(respond(
+            "environment_id is required when multiple environments are selected."
+        ))
+    );
 
     let missing = invocation(json!({ "file_path": "notes.txt", "environment_id": "missing" }));
     assert_eq!(
@@ -172,35 +171,47 @@ async fn a_call_works_in_the_environment_it_names() {
 
     // A turn that does not offer the parameter leaves the call to its only environment,
     // which the call may name; another one is refused, by the tool's own name.
+    let (single_session, single_turn) = make_session_and_context().await;
+    let single_session = Arc::new(single_session);
+    let single_turn = Arc::new(single_turn);
+    let single_invocation = |arguments: Value| ToolInvocation {
+        session: Arc::clone(&single_session),
+        step_context: StepContext::for_test(Arc::clone(&single_turn)),
+        turn: Arc::clone(&single_turn),
+        ..invocation(arguments)
+    };
     let single = EnvironmentSelector::new(/*offered*/ false);
+    let single_named =
+        single_invocation(json!({ "file_path": "notes.txt", "environment_id": "other" }));
     for tool in ["Bash", "Read"] {
         assert_eq!(
-            single.environments_for_input(tool, &named).err(),
+            single.environments_for_input(tool, &single_named).err(),
             Some(respond(&format!(
                 "{tool} environment selection is unavailable for this turn"
             )))
         );
         assert_eq!(
-            single.arguments(tool, &named).err(),
+            single.arguments(tool, &single_named).err(),
             Some(respond(&format!(
                 "{tool} environment selection is unavailable for this turn"
             )))
         );
     }
-    let mut only = invocation(json!({ "file_path": "notes.txt", "environment_id": primary }));
+    let mut only =
+        single_invocation(json!({ "file_path": "notes.txt", "environment_id": primary }));
     only.environments = single
         .environments_for_input("Read", &only)
         .expect("the turn's only environment");
-    assert!(matches!(only.environments, ToolEnvironments::All));
+    assert_eq!(only.environments.single_id(), Some(primary.as_str()));
     assert_eq!(
         single.arguments("Read", &only),
         Ok(json!({ "file_path": "notes.txt" }))
     );
     assert_eq!(single.delegated_id(&only), None);
-    let mut plain = invocation(json!({ "file_path": "notes.txt" }));
+    let mut plain = single_invocation(json!({ "file_path": "notes.txt" }));
     plain.environments = single
         .environments_for_input("Read", &plain)
-        .expect("no selection");
-    assert!(matches!(plain.environments, ToolEnvironments::All));
+        .expect("the turn's only environment, unnamed");
+    assert_eq!(plain.environments.single_id(), Some(primary.as_str()));
     assert_eq!(single.delegated_id(&plain), None);
 }

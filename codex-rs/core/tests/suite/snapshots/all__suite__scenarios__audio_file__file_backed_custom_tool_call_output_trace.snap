@@ -1,6 +1,7 @@
 ---
 source: core/tests/suite/scenarios_audio_file_tests.rs
-expression: "context_snapshot::format_request_history_snapshot(\"The tool returns file-backed audio. Follow-up and cold resume omit the expired clip, then use the original file again when it is available.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
+assertion_line: 715
+expression: "context_snapshot::format_request_history_snapshot(\"The tool returns file-backed audio. Follow-up and cold resume omit the expired clip, then use the original file again when it is available.\",\nrequests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: The tool returns file-backed audio. Follow-up and cold resume omit the expired clip, then use the original file again when it is available.
 
@@ -16,8 +17,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=64ec4cd25aa206fa):
-        - namespace/functions; hash=9b3bb6236b9bffd4
+00:additional_tools/developer (2; hash=393722ad281d3306):
+        - namespace/functions; hash=adb8da678631ec40
           - custom/exec
           - function/wait
           - function/Bash
@@ -57,8 +58,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 06)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (2; hash=64ec4cd25aa206fa):
-        - namespace/functions; hash=9b3bb6236b9bffd4
+00:additional_tools/developer (2; hash=393722ad281d3306):
+        - namespace/functions; hash=adb8da678631ec40
           - custom/exec
           - function/wait
           - function/Bash
@@ -100,16 +101,18 @@ Settings: same as window 1
 -- request 4 (turn) --
 09:message/assistant:
     The recording is unavailable.
-10:message/user:
-    <ENVIRONMENT_CONTEXT>
+10:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
 11:message/user:
+    <ENVIRONMENT_CONTEXT>
+12:message/user:
     Listen after restart.
 
 ## Window 3 (after request 4: input diverged at item 06)
 Settings: same as window 1
 -- request 5 (turn) --
-00:additional_tools/developer (2; hash=64ec4cd25aa206fa):
-        - namespace/functions; hash=9b3bb6236b9bffd4
+00:additional_tools/developer (2; hash=393722ad281d3306):
+        - namespace/functions; hash=adb8da678631ec40
           - custom/exec
           - function/wait
           - function/Bash
@@ -150,11 +153,13 @@ Settings: same as window 1
     Check the recording again.
 09:message/assistant:
     The recording is unavailable.
-10:message/user:
-    <ENVIRONMENT_CONTEXT>
+10:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
 11:message/user:
+    <ENVIRONMENT_CONTEXT>
+12:message/user:
     Listen after restart.
-12:message/assistant:
+13:message/assistant:
     The recording is still unavailable.
-13:message/user:
+14:message/user:
     Listen after the file is restored.

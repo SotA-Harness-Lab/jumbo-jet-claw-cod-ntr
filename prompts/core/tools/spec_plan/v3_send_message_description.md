@@ -1,0 +1,1 @@
+Send a message to an agent. An idle worker starts a new turn in its existing conversation. Messages to /root follow its wake policy.

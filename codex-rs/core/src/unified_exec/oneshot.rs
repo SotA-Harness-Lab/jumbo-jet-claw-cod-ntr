@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: report a command under the name of the tool the model called
+// Modified by Tianyu (Sky) Lu in 2026: report a command under the name of the tool the model called; report a cancelled command as aborted
 
 //! One-shot execution over the shared unified-exec lifecycle.
 //!
@@ -26,7 +26,14 @@ use crate::tools::context::ExecCommandToolOutput;
 pub(super) struct Completion<'a> {
     pub timeout: Duration,
     pub timed_out: bool,
-    pub process: &'a OnceLock<Arc<UnifiedExecProcess>>,
+    process: &'a OnceLock<Arc<UnifiedExecProcess>>,
+}
+
+impl Completion<'_> {
+    pub(super) fn publish_process(&self, process: &Arc<UnifiedExecProcess>) {
+        let _ = self.process.set(Arc::clone(process));
+        process.mark_managed();
+    }
 }
 
 impl UnifiedExecProcessManager {
@@ -94,10 +101,9 @@ impl UnifiedExecProcessManager {
                             drop(execution);
                             manager.release_process_id(process_id).await;
                         }
-                        return (
-                            Err(UnifiedExecError::process_failed("command cancelled".into())),
-                            "cancelled",
-                        );
+                        // Reported as `Cancelled`, which the caller turns into the aborted
+                        // output, as when the command is stopped during startup.
+                        return (Err(UnifiedExecError::Cancelled), "cancelled");
                     }
                     result = &mut execution => result,
                 }
@@ -129,3 +135,7 @@ impl UnifiedExecProcessManager {
         result
     }
 }
+
+#[cfg(test)]
+#[path = "oneshot_tests.rs"]
+mod tests;

@@ -188,7 +188,7 @@ const SESSION_REFINEMENTS_OFF: &str =
 
 /// Writes [`SESSION_REFINEMENTS_OFF`] to the codex home, unless the test wrote the settings
 /// file itself.
-fn write_session_refinements_off(codex_home: &Path) -> std::io::Result<()> {
+pub fn write_session_refinements_off(codex_home: &Path) -> std::io::Result<()> {
     let path = codex_home.join(MOD_CONFIG_FILE);
     if path.exists() {
         return Ok(());
@@ -279,6 +279,11 @@ impl TestAppServer {
             cwd: selection.cwd.clone().into(),
             runtime_workspace_roots: None,
         })
+    }
+
+    /// Waits for a substring in the child's captured stderr, including plain-text warnings.
+    pub async fn wait_for_stderr_line(&self, text: &str, timeout: Duration) -> anyhow::Result<()> {
+        self.json_logs.wait_for_stderr_line(text, timeout).await
     }
 
     /// Waits up to `timeout` for a JSON stderr event whose structured `event.name` field matches.

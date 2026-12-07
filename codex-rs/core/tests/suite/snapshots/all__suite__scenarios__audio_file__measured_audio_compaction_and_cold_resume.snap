@@ -1,7 +1,7 @@
 ---
 source: core/tests/suite/scenarios_audio_file_tests.rs
-assertion_line: 170
-expression: "context_snapshot::format_request_history_snapshot(if measured\n{\n    \"Two measured clips and five unmeasured files fit in the retained budget. All seven audio file IDs survive compaction and cold resume.\"\n} else\n{\n    \"The uploaded audio file ID survives remote compaction and a cold resume in canonical message content.\"\n}, &requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
+assertion_line: 887
+expression: "context_snapshot::format_request_history_snapshot(description, &requests,\n&ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Two measured clips and five unmeasured files fit in the retained budget. All seven audio file IDs survive compaction and cold resume.
 

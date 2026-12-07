@@ -83,6 +83,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::EnvironmentDisconnected(_)
         | ServerNotification::ThreadSettingsUpdated(_)
         | ServerNotification::ThreadTokenUsageUpdated(_)
+        | ServerNotification::ThreadSampleTextDelta(_)
         | ServerNotification::TurnStarted(_)
         | ServerNotification::HookStarted(_)
         | ServerNotification::TurnCompleted(_)
@@ -145,6 +146,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::WindowsWorldWritableWarning(_)
         | ServerNotification::WindowsSandboxSetupCompleted(_)
         | ServerNotification::AccountLoginCompleted(_)
+        | ServerNotification::ThreadSearchPartial(_)
         | ServerNotification::GatewayOAuthChanged(_) => notification,
     }
 }

@@ -4,6 +4,7 @@
 //! The result of a Claude tool: Claude Code's text for the model and Claude Code's
 //! `tool_response` for hooks.
 
+use codex_code_mode::CodeModeToolResult;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::FunctionCallOutputPayload;
@@ -149,10 +150,12 @@ impl ToolOutput for ClaudeToolOutput {
         self.is_error.then(|| self.text.clone())
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> Value {
-        self.code_mode_result
-            .clone()
-            .unwrap_or_else(|| Value::String(self.text.clone()))
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
+        CodeModeToolResult::from(
+            self.code_mode_result
+                .clone()
+                .unwrap_or_else(|| Value::String(self.text.clone())),
+        )
     }
 
     fn partial_read_stamp(&self) -> Option<(i64, u64)> {

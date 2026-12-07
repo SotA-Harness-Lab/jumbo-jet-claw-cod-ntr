@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 1128
 expression: "context_snapshot::format_request_history_snapshot(\"Code Mode forwards MCP text and image blocks to the model in their original order.\",\n&core_test_support::responses::received_responses_requests(&server).await,\n&ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Code Mode forwards MCP text and image blocks to the model in their original order.

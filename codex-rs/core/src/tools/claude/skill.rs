@@ -87,10 +87,7 @@ impl ToolExecutor<ToolInvocation> for SkillHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(handle_call(invocation))
     }
 }
@@ -100,9 +97,9 @@ impl CoreToolRuntime for SkillHandler {
     /// cannot take stops the call before the tool is said to have started.
     fn with_updated_hook_input(
         &self,
-        invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: serde_json::Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         super::with_validated_hook_input(None, invocation, updated_input, |arguments| {
             super::claude_input::<SkillArgs>(SKILL, arguments)
         })
@@ -315,7 +312,7 @@ async fn run_forked(
             ..invocation.clone()
         })
         .await?;
-    let result = match output.code_mode_result(&payload) {
+    let result = match output.code_mode_result(&payload).into_json() {
         Value::String(text) => text,
         other => other.to_string(),
     };

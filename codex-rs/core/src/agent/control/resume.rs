@@ -31,7 +31,11 @@ impl LocalAgentControl {
         child_id: ThreadId,
     ) -> CodexResult<LoadedSuspendedAgent> {
         let root_id = root.startup_metadata().thread_id;
-        if child_id == root_id || root.multi_agent_version() != Some(MultiAgentVersion::V2) {
+        if child_id == root_id
+            || !root
+                .multi_agent_version()
+                .is_some_and(MultiAgentVersion::uses_v2_runtime)
+        {
             return Err(CodexErr::InvalidRequest(
                 "expected a named V2 descendant".to_owned(),
             ));
@@ -112,16 +116,17 @@ impl LocalAgentControl {
     ) -> CodexResult<(LiveAgent, ThreadConfigSnapshot)> {
         let manager = self.runtime.upgrade()?;
         let thread = match manager.get_thread(thread_id).await {
-            Ok(thread) => thread,
+            Ok(thread) if thread.session.session_id() == self.session_id() => thread,
+            Ok(_) => return Err(CodexErr::ThreadNotFound(thread_id)),
             Err(err) if matches!(err.details(), CodexErrorDetails::ThreadNotFound(_)) => {
-                Box::pin(self.resume_agent_from_rollout_for_turn(
+                Box::pin(self.resume_agent_tree_from_rollout_for_turn(
                     config,
                     thread_id,
                     source,
+                    self.session_id(),
                     parent_turn_id,
                 ))
-                .await?;
-                manager.get_thread(thread_id).await?
+                .await?
             }
             Err(err) => return Err(err),
         };

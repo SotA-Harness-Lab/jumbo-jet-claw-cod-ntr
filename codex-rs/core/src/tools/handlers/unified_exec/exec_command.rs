@@ -9,9 +9,12 @@ use std::sync::Arc;
 
 use crate::function_tool::FunctionCallError;
 use crate::maybe_emit_implicit_skill_invocation;
+use crate::session::session::Session;
+use crate::tools::context::AbortedToolOutput;
 use crate::tools::context::ExecCommandToolOutput;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
+use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::ToolEnvironmentArgs;
@@ -33,15 +36,20 @@ use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcessManager;
 use crate::unified_exec::generate_chunk_id;
 use crate::unified_exec::output::CapturedStream;
+use codex_code_mode::CodeModeToolResult;
 use codex_features::Feature;
+use codex_otel::EXEC_COMMAND_INITIAL_OUTPUT_COLLECTION_COUNT_METRIC;
+use codex_otel::EXEC_COMMAND_INITIAL_OUTPUT_COLLECTION_TOTAL_METRIC;
 use codex_otel::SessionTelemetry;
 use codex_otel::TOOL_CALL_UNIFIED_EXEC_METRIC;
+use codex_protocol::models::ResponseInputItem;
 use codex_tools::JsonSchema;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use codex_utils_output_truncation::approx_token_count;
 use codex_utils_path_uri::PathUri;
 use codex_utils_string::truncate_middle_chars;
+use serde_json::Value;
 
 use super::super::shell_spec::create_exec_command_tool;
 use super::ExecCommandArgs;
@@ -57,7 +65,7 @@ const EXEC_COMMAND_REJECTION_MAX_BYTES: usize = 900;
 pub(crate) struct ExecCommandHandlerOptions {
     pub(crate) allow_tty: bool,
     pub(crate) exec_permission_approvals_enabled: bool,
-    pub(crate) include_environment_id: bool,
+    pub(crate) environment_id_description: Option<&'static str>,
     pub(crate) include_windows_shell_guidance: bool,
     pub(crate) has_powershell: bool,
 }
@@ -65,6 +73,59 @@ pub(crate) struct ExecCommandHandlerOptions {
 pub struct ExecCommandHandler {
     options: ExecCommandHandlerOptions,
     lifetime: ExecCommandLifetime,
+}
+
+/// What [`ExecCommandHandler::run`] gives its caller.
+pub(crate) enum ExecCommandRun {
+    /// The command's result as collected.
+    Collected(ExecCommandToolOutput),
+    /// A patch the command would have written, applied as `apply_patch` instead.
+    Patch(InterceptedApplyPatchOutput),
+    /// The call was interrupted.
+    Aborted(AbortedToolOutput),
+}
+
+pub(crate) struct InterceptedApplyPatchOutput {
+    pub(crate) output: ExecCommandToolOutput,
+    hook_use_id: String,
+}
+
+impl ToolOutput for InterceptedApplyPatchOutput {
+    fn log_output(&self) -> String {
+        self.output.log_output()
+    }
+
+    fn success_for_logging(&self) -> bool {
+        self.output.success_for_logging()
+    }
+
+    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
+        self.output.to_response_item(call_id, payload)
+    }
+
+    fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
+        self.output.code_mode_result(payload)
+    }
+
+    fn committed_tool_name(&self) -> Option<&str> {
+        Some("apply_patch")
+    }
+
+    fn post_tool_use_id(&self, _call_id: &str) -> String {
+        self.hook_use_id.clone()
+    }
+
+    fn post_tool_use_cwd(&self) -> Option<PathUri> {
+        self.output.post_tool_use_cwd()
+    }
+
+    fn post_tool_use_input(&self, payload: &ToolPayload) -> Option<Value> {
+        self.output.post_tool_use_input(payload)
+    }
+
+    fn post_tool_use_response(&self, _call_id: &str, _payload: &ToolPayload) -> Option<Value> {
+        Some(Value::String(self.output.raw_output.text.clone()))
+    }
 }
 
 impl Default for ExecCommandHandler {
@@ -125,10 +186,7 @@ impl ToolExecutor<ToolInvocation> for ExecCommandHandler {
         true
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -138,7 +196,11 @@ impl ExecCommandHandler {
         &self,
         invocation: ToolInvocation,
     ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
-        self.run(invocation).await.map(boxed_tool_output)
+        Ok(match self.run(invocation).await? {
+            ExecCommandRun::Collected(output) => boxed_tool_output(output),
+            ExecCommandRun::Patch(output) => boxed_tool_output(output),
+            ExecCommandRun::Aborted(output) => boxed_tool_output(output),
+        })
     }
 
     /// Runs the command of `invocation` and returns its result as collected, for a caller
@@ -146,7 +208,8 @@ impl ExecCommandHandler {
     pub(crate) async fn run(
         &self,
         invocation: ToolInvocation,
-    ) -> Result<ExecCommandToolOutput, FunctionCallError> {
+    ) -> Result<ExecCommandRun, FunctionCallError> {
+        let started = std::time::Instant::now();
         let ToolInvocation {
             environments,
             session,
@@ -173,7 +236,7 @@ impl ExecCommandHandler {
             session.clone(),
             step_context.clone(),
             cancellation_token,
-            call_id.clone(),
+            call_id.to_string(),
         )
         .with_tool_name(tool_name.clone());
         let turn_environment = selected_executor(&environments, &step_context.environments)?;
@@ -195,10 +258,14 @@ impl ExecCommandHandler {
         prepared.zsh_prelude = crate::tools::claude::take_zsh_prelude(&session, &call_id);
         let max_output_tokens = prepared.max_output_tokens;
         let fs = prepared.turn_environment.environment().get_filesystem();
+        let aborted = || {
+            ExecCommandRun::Aborted(AbortedToolOutput::exec_command(
+                started.elapsed().as_secs_f32().max(0.1),
+            ))
+        };
         let intercepted_patch = intercept_apply_patch(
             &prepared.resolved.command,
             &prepared.cwd,
-            fs.as_ref(),
             &prepared.turn_environment,
             context.session.clone(),
             Arc::clone(&context.step_context),
@@ -208,23 +275,32 @@ impl ExecCommandHandler {
             "exec_command",
         )
         .await;
-        if let Some(output) = intercepted_patch? {
-            return Ok(ExecCommandToolOutput {
-                event_call_id: String::new(),
-                chunk_id: String::new(),
-                wall_time: std::time::Duration::ZERO,
-                raw_output: CapturedStream {
-                    text: output.into_text(),
-                    omitted_bytes: 0,
+        let intercepted_patch = match intercepted_patch {
+            Err(FunctionCallError::Blocked(_)) if context.cancellation_token.is_cancelled() => {
+                return Ok(aborted());
+            }
+            result => result?,
+        };
+        if let Some(output) = intercepted_patch {
+            return Ok(ExecCommandRun::Patch(InterceptedApplyPatchOutput {
+                hook_use_id: output.hook_use_id,
+                output: ExecCommandToolOutput {
+                    event_call_id: String::new(),
+                    chunk_id: String::new(),
+                    wall_time: std::time::Duration::ZERO,
+                    raw_output: CapturedStream {
+                        text: output.content,
+                        omitted_bytes: 0,
+                    },
+                    truncation_policy: step_context.settings.model_info.truncation_policy.into(),
+                    max_output_tokens,
+                    process_id: None,
+                    exit_code: None,
+                    original_token_count: None,
+                    hook_command: Some(output.patch),
+                    tool_cwd: Some(output.cwd),
                 },
-                truncation_policy: step_context.settings.model_info.truncation_policy.into(),
-                max_output_tokens,
-                process_id: None,
-                exit_code: None,
-                original_token_count: None,
-                hook_command: None,
-                tool_cwd: None,
-            });
+            }));
         }
 
         emit_unified_exec_tty_metric(&step_context.session_telemetry, prepared.tty);
@@ -238,14 +314,21 @@ impl ExecCommandHandler {
         )
         .await;
         // Preparation can be cancelled. Reserve a process only once it is done.
+        if prepared.completion_timeout.is_none() && context.cancellation_token.is_cancelled() {
+            return Ok(aborted());
+        }
         let process_id = manager.allocate_process_id().await;
         let hook_command = prepared.hook_command.clone();
         let tool_cwd =
             (!prepared.turn_environment.environment().is_remote()).then(|| prepared.cwd.clone());
         let request = ExecCommandRequest {
+            network: context
+                .step_context
+                .turn
+                .network_for(prepared.turn_environment.permission_profile())
+                .cloned(),
             prepared,
             process_id,
-            network: context.step_context.turn.network.clone(),
         };
         let result = match request.prepared.completion_timeout {
             Some(timeout) => {
@@ -255,7 +338,21 @@ impl ExecCommandHandler {
             None => manager.exec_command(request, &context).await,
         };
         match result {
-            Ok(response) => Ok(response),
+            Ok(response) => {
+                let tags = [shell_snapshot_mode_tag(&session)];
+                step_context.session_telemetry.counter(
+                    EXEC_COMMAND_INITIAL_OUTPUT_COLLECTION_TOTAL_METRIC,
+                    response.wall_time.as_millis().min(i64::MAX as u128) as i64,
+                    &tags,
+                );
+                step_context.session_telemetry.counter(
+                    EXEC_COMMAND_INITIAL_OUTPUT_COLLECTION_COUNT_METRIC,
+                    /*inc*/ 1,
+                    &tags,
+                );
+                Ok(ExecCommandRun::Collected(response))
+            }
+            Err(UnifiedExecError::Cancelled) => Ok(aborted()),
             Err(UnifiedExecError::SandboxDenied {
                 output,
                 original_token_count,
@@ -265,7 +362,7 @@ impl ExecCommandHandler {
                 let output_text = output.aggregated_output.text;
                 let original_token_count =
                     original_token_count.unwrap_or_else(|| approx_token_count(&output_text));
-                Ok(ExecCommandToolOutput {
+                Ok(ExecCommandRun::Collected(ExecCommandToolOutput {
                     event_call_id: context.call_id.clone(),
                     chunk_id: generate_chunk_id(),
                     wall_time: output.duration,
@@ -282,7 +379,7 @@ impl ExecCommandHandler {
                     original_token_count: Some(original_token_count),
                     hook_command: Some(hook_command),
                     tool_cwd,
-                })
+                }))
             }
             Err(err) => {
                 // Names the tool the model called, which may be `Bash`.
@@ -331,16 +428,8 @@ fn one_shot_exec_command_spec(spec: ToolSpec) -> ToolSpec {
 
 impl CoreToolRuntime for ExecCommandHandler {
     fn telemetry_tags(&self, invocation: &ToolInvocation) -> ToolTelemetryTags {
-        // Record the configured mode so fallback calls remain in their rollout cohort.
-        // This does not indicate whether the command actually used a snapshot.
-        let mode = if invocation.session.enabled(Feature::ShellSnapshotV2) {
-            "v2"
-        } else if invocation.session.enabled(Feature::ShellSnapshot) {
-            "v1"
-        } else {
-            "disabled"
-        };
-        vec![("shell_snapshot_mode", mode.to_string())]
+        let (key, mode) = shell_snapshot_mode_tag(&invocation.session);
+        vec![(key, mode.to_string())]
     }
 
     fn environments_for_input(
@@ -387,23 +476,22 @@ impl CoreToolRuntime for ExecCommandHandler {
 
     fn with_updated_hook_input(
         &self,
-        mut invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: serde_json::Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
-        let ToolPayload::Function { arguments } = invocation.payload else {
+    ) -> Result<ToolPayload, FunctionCallError> {
+        let ToolPayload::Function { arguments } = &invocation.payload else {
             return Err(FunctionCallError::RespondToModel(
                 "hook input rewrite received unsupported exec_command payload".to_string(),
             ));
         };
-        invocation.payload = ToolPayload::Function {
+        Ok(ToolPayload::Function {
             arguments: rewrite_function_string_argument(
-                &arguments,
+                arguments,
                 "exec_command",
                 "cmd",
                 updated_hook_command(&updated_input)?,
             )?,
-        };
-        Ok(invocation)
+        })
     }
 
     fn post_tool_use_payload(
@@ -413,6 +501,19 @@ impl CoreToolRuntime for ExecCommandHandler {
     ) -> Option<PostToolUsePayload> {
         post_unified_exec_tool_use_payload(invocation, result)
     }
+}
+
+fn shell_snapshot_mode_tag(session: &Session) -> (&'static str, &'static str) {
+    // Record the configured mode so fallback calls remain in their rollout cohort.
+    // This does not indicate whether the command actually used a snapshot.
+    let mode = if session.enabled(Feature::ShellSnapshotV2) {
+        "v2"
+    } else if session.enabled(Feature::ShellSnapshot) {
+        "v1"
+    } else {
+        "disabled"
+    };
+    ("shell_snapshot_mode", mode)
 }
 
 fn emit_unified_exec_tty_metric(session_telemetry: &SessionTelemetry, tty: bool) {

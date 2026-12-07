@@ -146,7 +146,7 @@ pub(crate) fn serialize_tiered_input(
             | RolloutItem::SecurityRiskScore(_)
             | RolloutItem::TokenUsageRecord(_)
             | RolloutItem::RetainedContext(_)
-            | RolloutItem::EventMsg(_) => None,
+            | RolloutItem::EventMsg { .. } => None,
         };
         let Some(mut item) = item else { continue };
         if let ResponseItem::Message { content, .. } = &mut item {
@@ -175,7 +175,8 @@ pub(crate) fn serialize_tiered_input(
                 ..
             } if codex_protocol::claude_tools::codex_tool_for(name).unwrap_or(name)
                 == "request_user_input"
-                && ToolName::new(namespace.clone(), name).is_default_namespace() =>
+                && (namespace.as_deref() == Some("message_user")
+                    || ToolName::new(namespace.clone(), name).is_default_namespace()) =>
             {
                 user_input_calls.insert(call_id.clone(), arguments.clone());
                 None

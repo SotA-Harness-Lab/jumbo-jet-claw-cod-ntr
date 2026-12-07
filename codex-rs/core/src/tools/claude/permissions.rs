@@ -539,8 +539,8 @@ async fn ask_user(
         .request_command_approval(
             &invocation.step_context.turn,
             ExecApprovalKind::Command,
-            invocation.call_id.clone(),
-            Some(&invocation.call_id),
+            invocation.call_id.to_string(),
+            Some(invocation.call_id.as_str()),
             /*approval_id*/ None,
             environment_id,
             shown,
@@ -554,7 +554,8 @@ async fn ask_user(
                 ReviewDecision::denied("rejected by user"),
                 ReviewDecision::Abort,
             ]),
-            /*plugin_attribution_override*/ None,
+            /*command_environment*/ None,
+            /*command_approval*/ None,
         )
         .await;
     match decision {

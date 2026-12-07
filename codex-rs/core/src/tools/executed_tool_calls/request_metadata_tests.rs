@@ -9,6 +9,7 @@ use codex_protocol::models::ResponseInputItem;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::ThreadHistoryMode;
+use codex_thread_context_ids_test_support::thread_context_ids;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -72,7 +73,7 @@ fn record_nested_call(
     let call = ExecutedToolCall::new("nested_tool".to_string(), json!({}));
     recorder.record_nested_tool_call(
         cell.clone(),
-        call_id.to_string(),
+        call_id.into(),
         call.clone(),
         /*original_bytes*/ 2,
     );
@@ -91,7 +92,7 @@ fn record_truncated_call(
     );
     recorder.record_nested_tool_call(
         cell.clone(),
-        call_id.to_string(),
+        call_id.into(),
         call.clone(),
         /*original_bytes*/ 9_000,
     );
@@ -110,7 +111,7 @@ fn selected_exec_result_uses_only_the_retained_wrapper_inventory() {
     recorder.start_cell(&cell, "exec");
     recorder.record_nested_tool_call(
         cell.clone(),
-        "inner".to_owned(),
+        "inner".into(),
         ExecutedToolCall::new("normalized-alias__lookup".to_owned(), json!({})),
         /*original_bytes*/ 2,
     );
@@ -174,7 +175,7 @@ fn failed_compaction_preserves_observations_absent_from_trimmed_retries() {
     recorder.attach_direct_call_to_output(
         &mut direct,
         Some((direct_call, recorder.reserve_direct_call().unwrap())),
-        &codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
+        &thread_context_ids(),
     );
     assert!(direct.executed_tool_call_metadata().is_none());
     let mut history = vec![direct.clone()];
@@ -218,7 +219,7 @@ fn compaction_keeps_direct_outputs_in_code_mode_binding_validation() {
     recorder.attach_direct_call_to_output(
         &mut direct,
         Some((call.clone(), recorder.reserve_direct_call().unwrap())),
-        &codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
+        &thread_context_ids(),
     );
     let mut compact = vec![exec_input("exec"), exec_output("exec"), direct.clone()];
     recorder.attach_to_compaction_prompt(&mut compact);
@@ -236,7 +237,7 @@ fn direct_retained_metadata_budget_sheds_calls_across_refresh() {
     recorder.attach_direct_call_to_output(
         &mut first,
         Some((call.clone(), recorder.reserve_direct_call().unwrap())),
-        &codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
+        &thread_context_ids(),
     );
     let mut expected_first = output("first");
     expected_first.set_id(first.id().cloned());
@@ -262,7 +263,7 @@ fn direct_retained_metadata_budget_sheds_calls_across_refresh() {
     recorder.clone().attach_direct_call_to_output(
         &mut second,
         Some((call.clone(), recorder.reserve_direct_call().unwrap())),
-        &codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
+        &thread_context_ids(),
     );
     let mut expected_second = output("second");
     expected_second.set_id(second.id().cloned());
@@ -286,7 +287,7 @@ fn direct_retained_metadata_budget_sheds_calls_across_refresh() {
     recorder.attach_direct_call_to_output(
         &mut third,
         Some((call, recorder.reserve_direct_call().unwrap())),
-        &codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
+        &thread_context_ids(),
     );
     assert!(third.executed_tool_call_metadata().is_none());
     assert_eq!(
@@ -355,7 +356,7 @@ async fn recorder_refreshes_without_changing_execution_features_or_claiming_miss
 
         let call = ToolCall {
             tool_name: codex_tools::ToolName::plain("test_tool"),
-            call_id: format!("call-{index}"),
+            call_id: format!("call-{index}").into(),
             payload: ToolPayload::Function {
                 arguments: r#"{"value":7}"#.to_string(),
             },
@@ -374,18 +375,14 @@ async fn recorder_refreshes_without_changing_execution_features_or_claiming_miss
                 calls.attach_direct_call_to_output(
                     &mut stale_output,
                     Some(stale),
-                    &session.item_id_generator,
+                    &session.context_ids,
                 );
                 assert!(stale_output.executed_tool_call_metadata().is_none());
             }
             prior_generation = calls.prepare_direct_call(&call, &ToolCallSource::Direct, &step);
         }
         let mut direct_output = output(&call.call_id);
-        calls.attach_direct_call_to_output(
-            &mut direct_output,
-            prepared,
-            &session.item_id_generator,
-        );
+        calls.attach_direct_call_to_output(&mut direct_output, prepared, &session.context_ids);
         assert_eq!(
             direct_output
                 .executed_tool_call_metadata()
@@ -407,7 +404,7 @@ async fn recorder_refreshes_without_changing_execution_features_or_claiming_miss
             let mut replay = output(&call.call_id);
             // Replay the same history item across the configuration refresh.
             replay.set_id(direct_output.id().cloned());
-            calls.attach_direct_call_to_output(&mut replay, prepared, &session.item_id_generator);
+            calls.attach_direct_call_to_output(&mut replay, prepared, &session.context_ids);
             assert_eq!(
                 replay.executed_tool_call_metadata(),
                 direct_output.executed_tool_call_metadata()
@@ -449,7 +446,7 @@ fn executed_tool_call_recorder_bounds_pending_calls_and_preserves_overflow() {
         recorder.record_call(
             &ToolCall {
                 tool_name: codex_tools::ToolName::plain(crate::tools::code_mode::PUBLIC_TOOL_NAME),
-                call_id: format!("failed-wrapper-{index}"),
+                call_id: format!("failed-wrapper-{index}").into(),
                 payload: ToolPayload::Custom {
                     input: "".to_string(),
                 },
@@ -466,7 +463,7 @@ fn executed_tool_call_recorder_bounds_pending_calls_and_preserves_overflow() {
     for index in 0..MAX_PENDING_EXECUTED_TOOL_CALLS + 2 {
         recorder.record_nested_tool_call(
             cell_id.clone(),
-            format!("nested-{index}"),
+            format!("nested-{index}").into(),
             ExecutedToolCall::new("nested_tool".to_string(), json!({})),
             /*original_bytes*/ 2,
         );
@@ -570,7 +567,7 @@ fn tool_call_completeness_requires_finished_lossless_recording() {
         if scenario != "unfinished" {
             recorder.record_nested_tool_call(
                 cell_id.clone(),
-                "nested-call".to_string(),
+                "nested-call".into(),
                 ExecutedToolCall::new("nested_tool".to_string(), json!({})),
                 /*original_bytes*/ 2,
             );
@@ -719,7 +716,7 @@ fn tool_call_completeness_survives_waits_without_changing_deltas() {
                         tool_name: codex_tools::ToolName::plain(
                             crate::tools::code_mode::WAIT_TOOL_NAME,
                         ),
-                        call_id: call_id.to_string(),
+                        call_id: call_id.into(),
                         payload: ToolPayload::Function {
                             arguments: json!({"cell_id": cell_id.as_str()}).to_string(),
                         },
@@ -758,7 +755,7 @@ fn tool_call_completeness_survives_waits_without_changing_deltas() {
                 };
                 recorder.record_nested_tool_call(
                     cell_id.clone(),
-                    format!("nested-{index}"),
+                    format!("nested-{index}").into(),
                     call.clone(),
                     original_bytes,
                 );
@@ -964,7 +961,7 @@ fn completeness_rejects_direct_id_collision_and_late_calls() {
     recorder.record_call(
         &ToolCall {
             tool_name: codex_tools::ToolName::plain("direct_tool"),
-            call_id: "exec-collision".to_string(),
+            call_id: "exec-collision".into(),
             payload: ToolPayload::Function {
                 arguments: "{}".to_string(),
             },
@@ -1005,14 +1002,14 @@ fn large_wrapped_arguments_preserve_later_wait_completeness() {
     });
     let (call, original_bytes) = recorded_call(&ToolCall {
         tool_name: codex_tools::ToolName::plain("nested_tool"),
-        call_id: "nested".to_string(),
+        call_id: "nested".into(),
         payload: ToolPayload::Function {
             arguments: arguments.to_string(),
         },
         encrypted_function_args: None,
         native_call: None,
     });
-    recorder.record_nested_tool_call(cell.clone(), "nested".to_string(), call, original_bytes);
+    recorder.record_nested_tool_call(cell.clone(), "nested".into(), call, original_bytes);
     let mut initial = [exec_input("exec"), exec_output("exec")];
     recorder.attach_to_prompt(&mut initial, &mut HashMap::new());
     assert_eq!(
@@ -1158,7 +1155,7 @@ fn finished_cells_without_more_waits_do_not_block_new_calls() {
         recorder.start_cell(&cell, cell.as_str());
         recorder.record_nested_tool_call(
             cell.clone(),
-            format!("nested-{index}"),
+            format!("nested-{index}").into(),
             call.clone(),
             /*original_bytes*/ 2,
         );
@@ -1172,7 +1169,7 @@ fn finished_cells_without_more_waits_do_not_block_new_calls() {
     recorder.start_cell(&fresh, "fresh-output");
     recorder.record_nested_tool_call(
         fresh.clone(),
-        "fresh-call".to_string(),
+        "fresh-call".into(),
         call.clone(),
         /*original_bytes*/ 2,
     );

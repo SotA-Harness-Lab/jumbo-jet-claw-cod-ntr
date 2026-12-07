@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; recorded the reported version in
+// test homes
 
 #![allow(clippy::expect_used)]
 
@@ -11,6 +12,7 @@ mod json_logging;
 mod local_websocket_exec_server;
 mod mock_model_server;
 mod models_cache;
+mod reported_version;
 mod responses;
 mod rollout;
 mod rpc_delay;
@@ -36,11 +38,14 @@ pub use core_test_support::test_path_buf_with_windows;
 pub use core_test_support::test_tmp_path;
 pub use core_test_support::test_tmp_path_buf;
 pub use json_logging::app_server_json_shutdown_event;
+pub use local_websocket_exec_server::LocalWebsocketExecServer;
 pub use mock_model_server::create_mock_responses_server_repeating_assistant;
 pub use mock_model_server::create_mock_responses_server_sequence;
 pub use mock_model_server::create_mock_responses_server_sequence_unchecked;
 pub use models_cache::write_models_cache;
 pub use models_cache::write_models_cache_with_models;
+pub use reported_version::TEST_REPORTED_VERSION;
+pub use reported_version::write_reported_version;
 pub use responses::create_command_execution_sse_response;
 pub use responses::create_escalated_command_execution_sse_response;
 pub use responses::create_exec_command_sse_response;
@@ -61,6 +66,37 @@ pub use test_app_server::DEFAULT_CLIENT_NAME;
 pub use test_app_server::MOD_CONFIG_FILE;
 pub use test_app_server::TestAppServer;
 pub use test_app_server::TestAppServerBuilder;
+pub use test_app_server::write_session_refinements_off;
+
+pub const CLEARED_OPENAI_AUTH_ENV: &[(&str, Option<&str>)] = &[
+    (codex_login::OPENAI_API_KEY_ENV_VAR, None),
+    (codex_login::CODEX_API_KEY_ENV_VAR, None),
+    (codex_login::CODEX_ACCESS_TOKEN_ENV_VAR, None),
+    (
+        codex_protocol::shell_environment::OPENAI_FEDERATION_RULE_ID_ENV_VAR,
+        None,
+    ),
+    (
+        codex_protocol::shell_environment::OPENAI_IDENTITY_TOKEN_FILE_ENV_VAR,
+        None,
+    ),
+    (
+        codex_protocol::shell_environment::OPENAI_IDENTITY_TOKEN_SOURCE_ENV_VAR,
+        None,
+    ),
+    (
+        codex_protocol::shell_environment::OPENAI_SPIFFE_AUDIENCE_ENV_VAR,
+        None,
+    ),
+    (
+        codex_protocol::shell_environment::OPENAI_SPIFFE_ID_ENV_VAR,
+        None,
+    ),
+    (
+        codex_protocol::shell_environment::OPENAI_WORKLOAD_IDENTITY_CONTEXT_ENV_VAR,
+        None,
+    ),
+];
 
 pub fn to_response<T: DeserializeOwned>(response: JSONRPCResponse) -> anyhow::Result<T> {
     let value = serde_json::to_value(response.result)?;

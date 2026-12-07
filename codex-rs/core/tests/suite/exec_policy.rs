@@ -115,8 +115,12 @@ fn assert_no_matched_rules_invariant(output_item: &Value) {
     );
 }
 
+// `Bash` takes no working directory, so there is no case where the approved command fails to
+// launch in a missing one.
+#[test_case::test_case(ReviewDecision::denied("git status was not approved"); "decline")]
+#[test_case::test_case(ReviewDecision::Approved; "approve")]
 #[tokio::test]
-async fn git_status_requires_approval_under_unless_trusted() -> Result<()> {
+async fn git_status_requires_approval_under_unless_trusted(decision: ReviewDecision) -> Result<()> {
     skip_if_wine_exec!(Ok(()), "command approval requires host-native paths");
 
     let server = start_mock_server().await;
@@ -159,31 +163,47 @@ async fn git_status_requires_approval_under_unless_trusted() -> Result<()> {
             text_elements: Vec::new(),
         }]))
         .await?;
-    let event = wait_for_event(&test.codex, |event| {
-        matches!(
-            event,
-            EventMsg::ExecApprovalRequest(_) | EventMsg::TurnComplete(_)
-        )
-    })
-    .await;
-    let EventMsg::ExecApprovalRequest(approval) = event else {
-        let output = results_mock.function_call_output_text(call_id);
-        panic!(
-            "expected git status to request approval before turn completion; output: {output:?}"
-        );
-    };
-    assert_eq!(approval.call_id, call_id);
-    test.codex
-        .submit(Op::ExecApproval {
-            id: approval.effective_approval_id(),
-            turn_id: None,
-            decision: ReviewDecision::denied("git status was not approved"),
-        })
-        .await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    let mut events = Vec::new();
+    let mut process_id = None;
+    let mut turn_complete = false;
+    let mut awaiting_exit = decision == ReviewDecision::Approved;
+    // A yielded process can publish its exit after the model finishes the turn.
+    while !turn_complete || awaiting_exit {
+        match test.codex.next_event().await?.msg {
+            EventMsg::ItemStarted(event) if event.item.id() == call_id => {
+                events.push("start");
+            }
+            EventMsg::ExecApprovalRequest(approval) => {
+                events.push("prompt");
+                assert_eq!(approval.call_id, call_id);
+                test.codex
+                    .submit(Op::ExecApproval {
+                        id: approval.effective_approval_id(),
+                        turn_id: Some(approval.turn_id),
+                        decision: decision.clone(),
+                    })
+                    .await?;
+            }
+            EventMsg::ExecCommandBegin(event) if event.call_id == call_id => {
+                events.push("launch");
+                process_id = event.process_id;
+                assert!(process_id.is_some());
+            }
+            EventMsg::ExecCommandEnd(event) if event.call_id == call_id => {
+                events.push("exit");
+                awaiting_exit = false;
+            }
+            EventMsg::ItemCompleted(event) => {
+                if let codex_protocol::items::TurnItem::CommandExecution(item) = event.item {
+                    assert_eq!(item.id, call_id);
+                    assert_eq!(item.process_id, process_id);
+                    events.push("finish");
+                }
+            }
+            EventMsg::TurnComplete(_) => turn_complete = true,
+            _ => {}
+        }
+    }
     assert!(
         initial_mock
             .single_request()
@@ -195,7 +215,12 @@ async fn git_status_requires_approval_under_unless_trusted() -> Result<()> {
         .single_request()
         .function_call_output_text(call_id)
         .expect("shell command output");
-    assert!(output.contains("git status was not approved"), "{output}");
+    if decision == ReviewDecision::Approved {
+        assert_eq!(events, ["start", "prompt", "launch", "finish", "exit"]);
+    } else {
+        assert_eq!(events, ["start", "prompt", "finish"]);
+        assert!(output.contains("git status was not approved"), "{output}");
+    }
 
     Ok(())
 }
@@ -912,6 +937,7 @@ async fn environment_command_restrictions_override_saved_prefix_approvals() -> R
                 windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                 use_legacy_landlock: test.config.features.use_legacy_landlock(),
                 exec_policy: Some(RequirementsExecPolicy::new(invalid_policy)),
+                plugins: Default::default(),
                 mcp_policy: None,
                 network_policy: None,
                 selected_capability_roots: Vec::new(),
@@ -940,6 +966,7 @@ async fn environment_command_restrictions_override_saved_prefix_approvals() -> R
                 windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                 use_legacy_landlock: test.config.features.use_legacy_landlock(),
                 exec_policy: Some(RequirementsExecPolicy::new(environment_policy)),
+                plugins: Default::default(),
                 mcp_policy: None,
                 network_policy: None,
                 selected_capability_roots: Vec::new(),
@@ -1046,6 +1073,7 @@ async fn environment_command_policy_changes_invalidate_session_approvals() -> Re
                         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: Some(RequirementsExecPolicy::new(policy)),
+                        plugins: Default::default(),
                         mcp_policy: None,
                         network_policy: None,
                         selected_capability_roots: Vec::new(),

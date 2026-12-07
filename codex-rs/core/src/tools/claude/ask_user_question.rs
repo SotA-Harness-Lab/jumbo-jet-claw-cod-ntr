@@ -41,7 +41,15 @@ use crate::tools::registry::ToolExecutor;
 
 /// Offers `AskUserQuestion` in place of `request_user_input`, when the turn has it.
 pub(super) fn install(swap: &mut ToolSwap<'_>) {
-    if swap.take("request_user_input").is_some() {
+    // A turn that can discover the tool lists it in the `message_user` namespace.
+    let taken = swap.take("request_user_input").is_some()
+        || swap
+            .take_named(ToolName::namespaced(
+                crate::tools::handlers::request_user_input_spec::MESSAGE_USER_NAMESPACE,
+                "request_user_input",
+            ))
+            .is_some();
+    if taken {
         // Claude Code asks in every permission mode, where Codex's tool asks only in Plan
         // mode unless a feature lets it in Default mode too: Claude Code's tool may ask in
         // every mode the user can pick.
@@ -164,10 +172,7 @@ impl ToolExecutor<ToolInvocation> for AskUserQuestionHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -177,9 +182,9 @@ impl CoreToolRuntime for AskUserQuestionHandler {
     /// cannot take stops the call before the tool is said to have started.
     fn with_updated_hook_input(
         &self,
-        invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: serde_json::Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         super::with_validated_hook_input(None, invocation, updated_input, |arguments| {
             checked_questions(super::claude_input(ASK_USER_QUESTION, arguments)?)
         })
@@ -265,7 +270,7 @@ impl AskUserQuestionHandler {
 
 /// The JSON result of a delegated Codex tool, whether it gives it as a value or as text.
 pub(super) fn output_json(output: &dyn ToolOutput, payload: &ToolPayload) -> Option<Value> {
-    match output.code_mode_result(payload) {
+    match output.code_mode_result(payload).into_json() {
         Value::String(text) => serde_json::from_str(&text).ok(),
         Value::Null => None,
         value => Some(value),

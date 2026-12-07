@@ -41,6 +41,7 @@ pub struct SpawnAgentToolOptions {
     pub expose_agent_type: bool,
     pub hide_agent_type_model_reasoning: bool,
     pub expose_spawn_agent_model_overrides: bool,
+    pub expose_service_tier: bool,
     pub multi_agent_version: MultiAgentVersion,
     pub model_catalog_in_context: bool,
     pub usage_hint_text: Option<String>,
@@ -54,6 +55,7 @@ impl Default for SpawnAgentToolOptions {
             expose_agent_type: true,
             hide_agent_type_model_reasoning: false,
             expose_spawn_agent_model_overrides: false,
+            expose_service_tier: false,
             multi_agent_version: MultiAgentVersion::Disabled,
             model_catalog_in_context: false,
             usage_hint_text: None,
@@ -94,6 +96,8 @@ pub fn create_spawn_agent_tool_v1(options: SpawnAgentToolOptions) -> ToolSpec {
     }
     if options.hide_agent_type_model_reasoning {
         hide_spawn_agent_metadata_options(&mut properties);
+    } else if options.expose_service_tier {
+        properties.insert("service_tier".to_string(), spawn_service_tier_schema());
     }
 
     ToolSpec::Namespace(ResponsesApiNamespace {
@@ -140,6 +144,8 @@ pub fn create_spawn_agent_tool_v2(
     if !options.expose_spawn_agent_model_overrides {
         properties.remove("model");
         properties.remove("reasoning_effort");
+    } else if options.expose_service_tier {
+        properties.insert("service_tier".to_string(), spawn_service_tier_schema());
     }
     properties.insert(
         "task_name".to_string(),
@@ -391,6 +397,31 @@ pub fn create_close_agent_tool_v1() -> ToolSpec {
                 .into(),
             ),
         })],
+    })
+}
+
+pub fn create_stop_agent_tool() -> ToolSpec {
+    let properties = BTreeMap::from([(
+        "target".to_string(),
+        JsonSchema::string(Some(
+            "Relative or canonical task name of the worker to stop.".to_string(),
+        )),
+    )]);
+
+    ToolSpec::Function(ResponsesApiTool {
+        name: "stop_agent".to_string(),
+        description: codex_prompt_texts::text!(
+            "core/tools/handlers/multi_agents_spec/stop_agent_description_v3.md"
+        )
+        .to_string(),
+        strict: false,
+        defer_loading: None,
+        parameters: JsonSchema::object(
+            properties,
+            Some(vec!["target".to_string()]),
+            Some(false.into()),
+        ),
+        output_schema: None,
     })
 }
 
@@ -652,6 +683,15 @@ fn create_collab_input_items_schema() -> JsonSchema {
             "Structured input items. Use this to pass explicit mentions (for example app:// connector paths)."
                 .to_string(),
         ))
+}
+
+pub(crate) fn spawn_service_tier_schema() -> JsonSchema {
+    JsonSchema::string(Some(
+        codex_prompt_texts::text!(
+            "core/tools/handlers/multi_agents_spec/service_tier_param_description.md"
+        )
+        .to_string(),
+    ))
 }
 
 fn spawn_agent_common_properties_v1(agent_type_description: &str) -> BTreeMap<String, JsonSchema> {

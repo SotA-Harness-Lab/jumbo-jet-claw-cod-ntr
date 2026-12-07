@@ -54,6 +54,7 @@ pub fn reviewer_tool_policy() -> ToolPolicy {
             [
                 "exec_command",
                 "write_stdin",
+                "environment_info",
                 "view_image",
                 "Bash",
                 "Read",

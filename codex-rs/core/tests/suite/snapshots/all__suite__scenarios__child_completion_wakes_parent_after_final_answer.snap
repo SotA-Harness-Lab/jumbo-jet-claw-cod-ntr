@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 2249
 expression: "format!(\"{history}\\n\\nWoken parent mailbox:\\n{}\",\nserde_json::to_string_pretty(&mailbox)?,)"
 ---
 Scenario: The parent finishes at medium reasoning without persistent mode. A real child then completes its release check and wakes a new parent turn. Complete model streams are grouped as parent, then worker.
@@ -16,8 +17,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=e93046d65295dd4a):
-        - namespace/functions; hash=3ef22d2fd3c911a5
+00:additional_tools/developer (3; hash=1339f26796a0d24e):
+        - namespace/functions; hash=e5ac0d9d371b4799
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -33,9 +34,8 @@ Settings:
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
+02:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:
@@ -56,8 +56,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (3; hash=b7653e13300db4cb):
-        - namespace/functions; hash=cb919a2108fd2ec0
+00:additional_tools/developer (3; hash=f196be0476e8b1fb):
+        - namespace/functions; hash=b2f6b0afdf721c98
           - custom/exec
           - function/wait
           - function/AskUserQuestion
@@ -72,9 +72,8 @@ Settings: same as window 1
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
+02:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:

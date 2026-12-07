@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set;
+// scaled the catalog tests' context windows to ccn's skill budget
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -269,14 +270,18 @@ impl SkillProvider for CatalogSkillProvider {
     }
 }
 
-// The skills list gets 5% of the context window: these windows give budgets of 2,000, 240,
-// 40, 40, 40 and 120 tokens.
+/// The window that gives ccn's skill catalog the budget upstream's 2% of `upstream_window` gives:
+/// ccn gives the catalog 5% of the context window, so the tests' windows are scaled by 2/5.
+const fn ccn_window(upstream_window: i64) -> i64 {
+    upstream_window * 2 / 5
+}
+
 const FULL_CATALOG_CONTEXT_WINDOW: i64 = 40_000;
-const SHORTENING_CONTEXT_WINDOW: i64 = 4_800;
-const EXECUTOR_OMITTING_CONTEXT_WINDOW: i64 = 800;
-const HOST_OMITTING_CONTEXT_WINDOW: i64 = 800;
-const MIXED_EXECUTOR_OMITTING_CONTEXT_WINDOW: i64 = 800;
-const MIXED_HOST_OMITTING_CONTEXT_WINDOW: i64 = 2_400;
+const SHORTENING_CONTEXT_WINDOW: i64 = 12_000;
+const EXECUTOR_OMITTING_CONTEXT_WINDOW: i64 = 2_000;
+const HOST_OMITTING_CONTEXT_WINDOW: i64 = 2_000;
+const MIXED_EXECUTOR_OMITTING_CONTEXT_WINDOW: i64 = 2_000;
+const MIXED_HOST_OMITTING_CONTEXT_WINDOW: i64 = 6_000;
 const HOST_CATALOG: [(&str, &str); 4] = [
     (
         "host-alpha",
@@ -379,7 +384,6 @@ fn catalog_extensions(
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         }
     });
     (Arc::new(extensions.build()), event_rx)
@@ -531,7 +535,7 @@ async fn rendered_catalogs_for_turns(
         .with_home(Arc::clone(&codex_home))
         .with_extensions(extensions)
         .with_model_info_override("gpt-5.5", move |model_info| {
-            model_info.context_window = Some(context_window);
+            model_info.context_window = Some(ccn_window(context_window));
             model_info.max_context_window = None;
         })
         .with_config(configure_catalog_test);
@@ -650,7 +654,6 @@ async fn capability_sections_render_in_order_with_host_repo_and_plugin_skills(
         max_context_tokens: config.skill_max_context_tokens,
         bundled_skills_enabled: config.bundled_skills_enabled(),
         cloud_skill_enabled: config.cloud_skill_enabled,
-        shadow_selection_enabled: config.features.enabled(Feature::SkillSearch),
     });
     let mut builder = test_codex()
         .with_home(Arc::clone(&codex_home))
@@ -868,7 +871,6 @@ async fn repository_skill_cache_cannot_read_inaccessible_files(
         omit_descriptions: false,
         bundled_skills_enabled: false,
         cloud_skill_enabled: false,
-        shadow_selection_enabled: false,
     });
     let builder = test_codex()
         .with_extensions(Arc::new(extensions.build()))
@@ -1158,7 +1160,7 @@ pub(super) async fn repository_skill_grant_history(
     let (extensions, _events) =
         catalog_extensions(SkillCatalog::default(), /*include_host_provider*/ true);
     let harness = TestCodexHarness::with_auto_env_builder(
-        test_codex()
+        super::current_time_reminder::test_codex_with_fixed_clock()
             .with_extensions(extensions)
             .with_model_info_override("gpt-5.5", |model| {
                 model.include_skills_usage_instructions = false
@@ -1593,7 +1595,6 @@ async fn opted_in_executor_provider_skips_host_discovery_but_injects_discovered_
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         },
     );
     let mut builder = test_codex()
@@ -1821,7 +1822,6 @@ async fn executor_only_provider_preserves_structured_repo_skill_without_discover
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         },
     );
     let mut builder = test_codex()
@@ -1969,7 +1969,6 @@ async fn executor_skill_tool_reads_references_under_current_permissions(
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         },
     );
     let mut builder = test_codex()
@@ -2401,7 +2400,6 @@ async fn explicit_executor_skill_prompt_rejects_oversized_resource() -> Result<(
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         },
     );
     let mut builder = test_codex()
@@ -2622,7 +2620,6 @@ async fn production_turn_aliases_catalogs_with_separate_cloud_budget() -> Result
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: true,
-            shadow_selection_enabled: false,
         },
     );
     let mut builder = test_codex()
@@ -2714,7 +2711,6 @@ async fn assert_catalog_model_switch(max_context_tokens: Option<usize>) -> Resul
         environment: "test".to_string(),
         service_name: "skills-model-switch".to_string(),
         service_version: env!("CARGO_PKG_VERSION").to_string(),
-        codex_home: codex_home.path().to_path_buf(),
         exporter: OtelExporter::None,
         trace_exporter: OtelExporter::None,
         metrics_exporter: OtelExporter::OtlpHttp {
@@ -2767,7 +2763,6 @@ async fn assert_catalog_model_switch(max_context_tokens: Option<usize>) -> Resul
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         },
     );
     let mut builder = test_codex()
@@ -2788,12 +2783,11 @@ async fn assert_catalog_model_switch(max_context_tokens: Option<usize>) -> Resul
                 .into_iter()
                 .find(|model| model.slug == "gpt-5.5")
                 .expect("gpt-5.5");
-            // The default budget is 5% of the resolved window: 200 and 8,000 tokens. A
-            // configured budget does not follow the window, and needs room in the smaller one.
+            // A configured budget does not follow the window, and needs room in the smaller one.
             let (window_a, window_b) = if max_context_tokens.is_some() {
                 (10_000, 400_000)
             } else {
-                (4_000, 160_000)
+                (ccn_window(10_000), ccn_window(400_000))
             };
             config.model_catalog = Some(ModelsResponse {
                 models: [
@@ -3215,7 +3209,6 @@ async fn production_turn_uses_provider_host_catalog_and_core_snapshot_injection(
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         },
     );
     let mut builder = apps_enabled_builder(apps_server.chatgpt_base_url)
@@ -3327,7 +3320,6 @@ async fn production_turn_suppresses_only_the_superseded_host_skill_prompt() -> R
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         },
     );
     let mut builder = test_codex()
@@ -3583,7 +3575,6 @@ async fn production_turn_keeps_rebalanced_catalogs_stable_after_compaction_and_r
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: config.cloud_skill_enabled,
-            shadow_selection_enabled: false,
         },
     );
     let mut builder = test_codex()
@@ -3595,9 +3586,7 @@ async fn production_turn_keeps_rebalanced_catalogs_stable_after_compaction_and_r
         })
         .with_config(|config| {
             configure_catalog_test(config);
-            // The budget that makes the cloud catalog give way to the executor's. It is set
-            // here, not left to the window's share, so that the window keeps its room
-            // before compaction.
+            // Upstream's 2% of the window: the window itself also sets when compaction runs.
             config.skill_max_context_tokens = std::num::NonZeroUsize::new(240);
             config.cloud_skill_enabled = true;
             config.model_provider.name = "Skills compaction test".to_string();
@@ -3619,7 +3608,7 @@ async fn production_turn_keeps_rebalanced_catalogs_stable_after_compaction_and_r
     let executor_url = format!("ws://{executor_address}");
     drop(listener);
     let runtime_paths = codex_exec_server::ExecServerRuntimeOptions::new(
-        std::env::current_exe()?,
+        core_test_support::exec_server_helper_exe()?,
         /*codex_linux_sandbox_exe*/ None,
     )?;
     let http_client_factory = test.config.http_client_factory();
@@ -3940,7 +3929,7 @@ async fn production_turn_preserves_empty_core_compatible_host_fragment() -> Resu
         "Host-only skill.",
     )];
     let (developer_texts, warning_messages) =
-        rendered_catalogs(&host_skills, &[], /*context_window*/ 400).await?;
+        rendered_catalogs(&host_skills, &[], /*context_window*/ 1_000).await?;
     let host_fragment = developer_texts
         .iter()
         .find(|text| text.contains("## Skills"))
@@ -4101,13 +4090,12 @@ async fn production_turn_fairly_shortens_extension_catalog_descriptions() -> Res
             max_context_tokens: config.skill_max_context_tokens,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         },
     );
     let mut builder = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_model_info_override("gpt-5.5", |model_info| {
-            model_info.context_window = Some(40_000);
+            model_info.context_window = Some(ccn_window(100_000));
             model_info.max_context_window = None;
         })
         .with_config(|config| {

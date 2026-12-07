@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set; no installation ID
 
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_config::types::AuthCredentialsStoreMode;
@@ -69,7 +69,7 @@ use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
-use codex_protocol_test_support::uuid_v7_item_id_generator_for_test;
+use codex_thread_context_ids_test_support::thread_context_ids;
 use core_test_support::TestCodexResponsesRequestKind;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::load_default_config_for_test;
@@ -81,6 +81,7 @@ use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_message_item_added;
 use core_test_support::responses::ev_output_text_delta;
+use core_test_support::responses::ev_reasoning_item;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
@@ -261,6 +262,97 @@ async fn responses_request_uses_implicit_default_tier_for_bedrock() -> anyhow::R
             "provider={provider_id}",
         );
     }
+    Ok(())
+}
+
+#[test_case::test_case(AMAZON_BEDROCK_PROVIDER_ID; "mantle")]
+#[test_case::test_case(AMAZON_BEDROCK_RUNTIME_PROVIDER_ID; "runtime")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bedrock_function_continuation_replays_assistant_commentary(
+    provider_id: &'static str,
+) -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let mut commentary = ev_assistant_message("msg_progress", "Checking.");
+    commentary["item"]["phase"] = json!("commentary");
+    commentary["item"]["content"] = json!([
+        {"type": "output_text", "text": "Checking.", "annotations": [], "logprobs": []},
+        {"type": "output_text", "text": "Source", "annotations": [{
+            "type": "url_citation", "url": "https://example.org", "title": "Source",
+            "start_index": 0, "end_index": 6
+        }]}
+    ]);
+    let mut expected_content = commentary["item"]["content"].clone();
+    if provider_id == AMAZON_BEDROCK_PROVIDER_ID {
+        expected_content[0]
+            .as_object_mut()
+            .expect("output text part")
+            .remove("annotations");
+    }
+    let reasoning = ev_reasoning_item("rs_plan", &[], &[]);
+    let mut answer = ev_assistant_message("msg_answer", "Checked.");
+    answer["item"]["phase"] = json!("final_answer");
+    answer["item"]["content"][0]["annotations"] = json!([]);
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                commentary,
+                reasoning.clone(),
+                ev_function_call(
+                    "plan",
+                    "update_plan",
+                    r#"{"plan":[{"step":"Check","status":"completed"}]}"#,
+                ),
+                ev_completed("tool"),
+            ]),
+            sse(vec![answer.clone(), ev_completed("answer")]),
+            sse(vec![ev_completed("next")]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_auth(CodexAuth::BedrockApiKey(BedrockApiKeyAuth {
+            api_key: "dummy".to_string(),
+            region: "us-east-1".to_string(),
+        }))
+        .with_config(move |config| {
+            let base_url = config.model_provider.base_url.clone();
+            config.model_provider_id = provider_id.to_string();
+            config.model_provider = built_in_model_providers(/*openai_base_url*/ None)
+                .remove(provider_id)
+                .expect("built-in Bedrock provider");
+            config.model_provider.base_url = base_url;
+            config.model_provider.supports_websockets = false;
+            config.update_plan_enabled = true;
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    test.submit_text_turn("Check the plan.").await?;
+    test.submit_text_turn("Continue.").await?;
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3);
+    for request in &requests[1..] {
+        let input = request.input();
+        let progress = input
+            .iter()
+            .position(|item| item["id"] == "msg_progress")
+            .expect("replayed commentary");
+        assert_eq!(input[progress]["content"], expected_content);
+        assert_eq!(
+            input[progress + 1]["encrypted_content"],
+            reasoning["item"]["encrypted_content"]
+        );
+        assert_eq!(input[progress + 2]["type"], "function_call");
+        assert_eq!(input[progress + 3]["type"], "function_call_output");
+    }
+    let input = requests[2].input();
+    let replayed_answer = input
+        .iter()
+        .find(|item| item["id"] == "msg_answer")
+        .expect("replayed final answer");
+    assert_eq!(replayed_answer["content"], answer["item"]["content"]);
     Ok(())
 }
 
@@ -1817,6 +1909,7 @@ async fn send_provider_auth_request(server: &MockServer, auth: ModelProviderAuth
         name: "corp".into(),
         base_url: Some(format!("{}/v1", server.uri())),
         model_catalog_url: None,
+        usage_url: None,
         env_key: None,
         env_key_instructions: None,
         experimental_bearer_token: None,
@@ -1879,7 +1972,7 @@ async fn send_request_with_provider(provider: ModelProviderInfo) {
         ),
         AgentIdentityAuthPolicy::JwtOnly,
         thread_id,
-        uuid_v7_item_id_generator_for_test(),
+        thread_context_ids(),
         SessionSource::Exec,
         "test_originator".to_string(),
         config.model_verbosity,
@@ -2049,6 +2142,8 @@ async fn chatgpt_auth_sends_correct_request() {
     assert_eq!(request_originator, originator().value);
     assert_eq!(request_authorization, "Bearer Access Token");
     assert_eq!(request_chatgpt_account_id, "account_id");
+    // jjcn sends no installation ID.
+    assert_eq!(request.header("x-codex-installation-id"), None);
     assert_codex_client_metadata(
         &request_body,
         session_id_string.as_str(),
@@ -2924,9 +3019,6 @@ async fn configured_reasoning_summary_is_sent() -> anyhow::Result<()> {
     let TestCodex { codex, .. } = test_codex()
         .with_config(|config| {
             config.model_reasoning_summary = Some(ReasoningSummary::Concise);
-            let _ = config
-                .features
-                .enable(Feature::ConcurrentReasoningSummaries);
         })
         .build(&server)
         .await?;
@@ -3521,6 +3613,7 @@ async fn azure_responses_request_does_not_store_and_preserves_prefixed_item_ids(
         name: "azure".into(),
         base_url: Some(format!("{}/openai", server.uri())),
         model_catalog_url: None,
+        usage_url: None,
         env_key: None,
         env_key_instructions: None,
         experimental_bearer_token: None,
@@ -3575,7 +3668,7 @@ async fn azure_responses_request_does_not_store_and_preserves_prefixed_item_ids(
         codex_model_provider::create_model_provider(provider.clone(), /*auth_manager*/ None),
         AgentIdentityAuthPolicy::JwtOnly,
         thread_id,
-        uuid_v7_item_id_generator_for_test(),
+        thread_context_ids(),
         SessionSource::Exec,
         "test_originator".to_string(),
         config.model_verbosity,
@@ -4455,6 +4548,7 @@ async fn azure_overrides_assign_properties_used_for_responses_url() {
         name: "custom".to_string(),
         base_url: Some(format!("{}/openai", server.uri())),
         model_catalog_url: None,
+        usage_url: None,
         // Reuse the existing environment variable to avoid using unsafe code
         env_key: Some(EXISTING_ENV_VAR_WITH_NON_EMPTY_VALUE.to_string()),
         experimental_bearer_token: None,
@@ -4545,6 +4639,7 @@ async fn env_var_overrides_loaded_auth() {
         name: ModelProviderInfo::create_openai_provider(/*base_url*/ None).name,
         base_url: Some(format!("{}/openai", server.uri())),
         model_catalog_url: None,
+        usage_url: None,
         // Reuse the existing environment variable to avoid using unsafe code
         env_key: Some(EXISTING_ENV_VAR_WITH_NON_EMPTY_VALUE.to_string()),
         query_params: Some(std::collections::HashMap::from([(
@@ -4561,7 +4656,10 @@ async fn env_var_overrides_loaded_auth() {
             "Custom-Header".to_string(),
             "Value".into(),
         )])),
-        env_http_headers: None,
+        env_http_headers: Some(std::collections::HashMap::from([(
+            "X-Codex-Exclude-Stream-Fields".to_string(),
+            EXISTING_ENV_VAR_WITH_NON_EMPTY_VALUE.to_string(),
+        )])),
         request_max_retries: None,
         stream_max_retries: None,
         stream_idle_timeout_ms: None,
@@ -4605,6 +4703,10 @@ async fn env_var_overrides_loaded_auth() {
         .find(|request| request.url.path() == "/openai/responses")
         .expect("missing provider request");
     assert_eq!(request.headers.get(X_CODEX_ROUTING_HINT_HEADER), None);
+    assert_eq!(
+        request.headers["x-codex-exclude-stream-fields"],
+        std::env::var(EXISTING_ENV_VAR_WITH_NON_EMPTY_VALUE).unwrap()
+    );
 }
 
 fn create_dummy_codex_auth() -> CodexAuth {

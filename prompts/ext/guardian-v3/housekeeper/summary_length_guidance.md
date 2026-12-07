@@ -1,0 +1,1 @@
+Use brief clauses and aim for 800 UTF-8 bytes or fewer (roughly 130 English words).

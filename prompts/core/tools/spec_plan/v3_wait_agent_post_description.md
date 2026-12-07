@@ -1,0 +1,1 @@
+Wait for a notification, new user input or timeout. Read the agreed channel for worker results.

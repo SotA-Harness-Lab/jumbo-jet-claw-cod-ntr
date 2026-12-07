@@ -82,6 +82,7 @@ pub use events::claude_only::PostToolUseFailureOutcome;
 pub use events::claude_only::PostToolUseFailureRequest;
 pub use events::claude_only::StopFailureRequest;
 pub use events::claude_only::stop_failure_error;
+pub use context::HookContextPayload;
 pub use events::compact::PostCompactRequest;
 pub use events::compact::PreCompactOutcome;
 pub use events::compact::PreCompactRequest;

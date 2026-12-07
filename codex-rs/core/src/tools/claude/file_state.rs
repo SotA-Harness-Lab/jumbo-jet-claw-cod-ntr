@@ -138,7 +138,7 @@ impl ReadFiles {
 /// transcript: each file the model knew whole there is known by that content, so that it may
 /// be edited without a new read while its content is unchanged, and a file it last read in
 /// part is known by the modification time and size kept with that read. A call is taken in
-/// the environment its `environment_id` names, or the primary one; a call in an environment
+/// the environment its `environment_id` names, or the turn's only one; a call in an environment
 /// the session does not have now restores nothing.
 pub(crate) fn restore<'a>(
     session: &Session,
@@ -147,12 +147,7 @@ pub(crate) fn restore<'a>(
 ) {
     let environments = &turn_context.initial_environments;
     let environment_of = |environment_id: Option<&str>| {
-        let environment = match environment_id {
-            Some(environment_id) => environments
-                .turn_environments()
-                .find(|environment| environment.selection.environment_id == environment_id),
-            None => environments.primary(),
-        }?;
+        let environment = environments.resolve_env(environment_id).ok()?;
         Some((
             environment.selection.environment_id.clone(),
             environment.cwd().clone(),

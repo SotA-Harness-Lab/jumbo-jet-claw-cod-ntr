@@ -1,0 +1,1 @@
+Read current settings, supported reasoning levels and which fields can change. A null subagent limit means subagents are disabled.

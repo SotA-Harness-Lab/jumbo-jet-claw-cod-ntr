@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_incremental_tools_resume.rs
+assertion_line: 226
 expression: "context_snapshot::format_request_history_snapshot(\"Disabling incremental tools preserves updates in the existing window; after compaction the generated catalog survives resume.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Disabling incremental tools preserves updates in the existing window; after compaction the generated catalog survives resume.
@@ -16,8 +17,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=a4b230b3097d3ac7):
-        - namespace/functions; hash=7c8a9c671791e0c1
+00:additional_tools/developer (2; hash=ab73264f9fb44def):
+        - namespace/functions; hash=3d1558de1f23fd53
           - function/Bash
           - function/write_stdin
           - function/Read
@@ -67,8 +68,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=8f2f25beb602a59b):
-        - namespace/functions; hash=99aab3c7ec33239f
+00:additional_tools/developer (2; hash=0e9cb0c8cd8a258b):
+        - namespace/functions; hash=72eac0a0dda5a215
           - function/request_permissions
           - function/Read
           - function/Write

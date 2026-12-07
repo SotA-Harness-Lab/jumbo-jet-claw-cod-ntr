@@ -66,6 +66,7 @@ pub(crate) async fn run_judge(
         ),
     };
     HandlerRunResult {
+        encrypted_context: Vec::new(),
         structured_content: None,
         context_metadata: ContentItemMetadata::command_hook(),
         started_at,

@@ -53,9 +53,13 @@ const EXPECTED_CATALOG_PARAMETERS: &str = r#"{
     "$defs": {"unused": {"type": "string"}}
 }"#;
 
+const CATALOG_SPAWN_MODEL: &str = r#"{"type":"object","properties":{"message":{"type":"string"},"model":{"type":"string"}},"required":["message"]}"#;
+const CATALOG_SPAWN_TIER: &str = r#"{"type":"object","properties":{"message":{"type":"string"},"model":{"type":"string"},"service_tier":{"type":"string"}},"required":["message","service_tier"]}"#;
+
 #[derive(Clone, Copy)]
 enum Exposure {
     Namespaced,
+    NamespacedWithSpawnTier,
     Plain,
     CodeMode,
     V1,
@@ -108,6 +112,8 @@ fn all_tool_messages(message: Value) -> Value {
     "followup_task": {"parameters": r#"{"type":"object"}"#}
 }}), Exposure::Namespaced, None; "missing_encrypted_parameters_fall_back")]
 #[test_case(json!({"multi_agent": {"send_message": {"parameters": CATALOG_PARAMETERS}}}), Exposure::Namespaced, Some(EXPECTED_CATALOG_PARAMETERS); "sparse_parameters")]
+#[test_case(json!({"multi_agent": {"spawn_agent": {"parameters": CATALOG_SPAWN_MODEL}}}), Exposure::NamespacedWithSpawnTier, Some(CATALOG_SPAWN_MODEL); "catalog_spawn_model_exposes_service_tier_when_enabled")]
+#[test_case(json!({"multi_agent": {"spawn_agent": {"parameters": CATALOG_SPAWN_TIER}}}), Exposure::Namespaced, Some(CATALOG_SPAWN_MODEL); "catalog_spawn_service_tier_is_hidden_by_default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
     tool_messages: Value,
@@ -148,6 +154,8 @@ async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
                         .enable(Feature::MultiAgentV2)
                         .expect("enable V2");
                 }
+                config.multi_agent_v2.expose_spawn_agent_service_tier =
+                    matches!(exposure, Exposure::NamespacedWithSpawnTier);
                 if matches!(exposure, Exposure::CodeMode) {
                     config
                         .features
@@ -180,6 +188,20 @@ async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
     assert_eq!(requests.len(), 2);
     let mut expected = requests[0].body_json()["tools"].clone();
     let actual = requests[1].body_json()["tools"].clone();
+    // `Agent` offers `service_tier` as `spawn_agent` would: only when the setting exposes it,
+    // and whatever the catalog's `spawn_agent` parameters say.
+    for tools in [&expected, &actual] {
+        let agent = find_tool(tools, "Agent").expect("Agent tool");
+        let tier = &agent["parameters"]["properties"]["service_tier"];
+        if matches!(exposure, Exposure::NamespacedWithSpawnTier) {
+            assert!(tier.is_object(), "Agent should offer service_tier: {agent}");
+        } else {
+            assert!(
+                tier.is_null(),
+                "Agent should not offer service_tier: {agent}"
+            );
+        }
+    }
     if !matches!(exposure, Exposure::V1) {
         let tools = if matches!(exposure, Exposure::Plain) {
             expected.as_array_mut().expect("plain tools")
@@ -255,6 +277,17 @@ async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
     }
     assert_eq!(actual, expected);
     Ok(())
+}
+
+/// The tool named `name`, at the top level of `tools` or inside one of its namespaces.
+fn find_tool<'a>(tools: &'a Value, name: &str) -> Option<&'a Value> {
+    tools.as_array()?.iter().find_map(|tool| {
+        if tool["name"] == name {
+            Some(tool)
+        } else {
+            find_tool(&tool["tools"], name)
+        }
+    })
 }
 
 #[test_case(Exposure::Namespaced; "namespaced")]

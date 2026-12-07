@@ -42,6 +42,7 @@ pub use nfs_migration::NfsDbMigrationOutcome;
 pub use runtime::StateRuntime;
 pub use sqlite::SqliteConfig;
 pub use sqlite::SqlitePoolWriteExt;
+pub use sqlite::retry_on_busy as retry_on_sqlite_busy;
 
 pub use audit::ThreadStateAuditRow;
 pub use audit::read_thread_rollout_paths;
@@ -104,6 +105,7 @@ pub use runtime::collect_runtime_db_backups;
 pub use runtime::is_sqlite_corruption_error;
 pub use runtime::model_ids::MemoryModelIdStore;
 pub use runtime::model_ids::ModelIdStoreFuture;
+pub use runtime::model_ids::SessionModelIdMapping;
 pub use runtime::model_ids::SessionModelIdStore;
 pub use runtime::open_thread_history_db;
 pub use runtime::recovery::RuntimeDbBackup;

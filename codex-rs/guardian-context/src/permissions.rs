@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: prompts live in prompts/
+
 //! Shared permission evidence formatting. The host resolves the reviewed environment
 //! and its filesystem policy; this section neither resolves nor relaxes restrictions.
 
@@ -18,6 +23,7 @@ pub struct PermissionContext {
     pub environment_id: Option<String>,
     pub denied_paths: Vec<String>,
     pub denied_globs: Vec<String>,
+    pub reviewing_escalated_exec: bool,
 }
 
 impl ContextualUserFragment for PermissionContext {
@@ -60,10 +66,18 @@ impl ContextualUserFragment for PermissionContext {
         input_text(if entries.is_empty() {
             format!("{scope} has no explicit denied-read paths/globs.\n")
         } else {
+            let after_approval = if self.reviewing_escalated_exec {
+                codex_prompt_texts::text!(
+                    "guardian-context/permissions/escalated_exec_after_approval.md"
+                )
+            } else {
+                ""
+            };
             format!(
                 codex_prompt_texts::text!("guardian-context/permissions/denied_reads_body.md"),
                 entries.join("\n"),
-                scope = scope
+                scope = scope,
+                after_approval = after_approval
             )
         })
     }
@@ -83,20 +97,29 @@ impl SectionContributor for PermissionContextSection {
         let Some(permissions) = input.permissions else {
             return Ok(None);
         };
-        if permissions.environment_id.is_none()
-            && permissions.denied_paths.is_empty()
-            && permissions.denied_globs.is_empty()
+        permissions.section(input.target)
+    }
+}
+
+impl PermissionContext {
+    pub(crate) fn section(
+        &self,
+        target: crate::ContextTarget,
+    ) -> Result<Option<ContextSection>, SectionError> {
+        if self.environment_id.is_none()
+            && self.denied_paths.is_empty()
+            && self.denied_globs.is_empty()
         {
             return Ok(None);
         }
-        let body = permissions.body().into_text().unwrap_or_default();
+        let body = self.body().into_text().unwrap_or_default();
         // Async scoring falls back to synchronous review instead of dropping restrictions.
-        if input.target == crate::ContextTarget::Async && body.len() > MAX_ASYNC_PERMISSION_BYTES {
+        if target == crate::ContextTarget::Async && body.len() > MAX_ASYNC_PERMISSION_BYTES {
             return Err(SectionError::EvidenceLimitExceeded {
                 section: "permissions",
             });
         }
-        let (start, end) = permissions.markers();
+        let (start, end) = self.markers();
         Ok(Some(ContextSection::PermissionContext {
             items: vec![start.into(), body, end.into()],
         }))

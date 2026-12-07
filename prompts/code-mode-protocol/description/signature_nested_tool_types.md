@@ -1,0 +1,1 @@
+- Nested tools take a string or an object. Each tool’s signature shows its argument and return types.

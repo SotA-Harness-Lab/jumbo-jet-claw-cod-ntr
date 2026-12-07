@@ -23,6 +23,8 @@ use std::sync::PoisonError;
 use codex_claude_compat::tools::BASH;
 use codex_claude_compat::tools::bash;
 use codex_claude_compat::tools::bash::BashInput as BashArgs;
+use codex_code_mode::CodeModeToolResult;
+use codex_protocol::models::ResponseInputItem;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
@@ -60,9 +62,14 @@ use crate::tools::handlers::selected_executor;
 use crate::tools::handlers::shell_spec::additional_permissions_schema;
 use crate::tools::handlers::shell_spec::prefix_rule_schema;
 use crate::tools::handlers::shell_spec::windows_shell_guidance;
+use crate::tools::handlers::unified_exec::ExecCommandRun;
+use crate::tools::handlers::unified_exec::InterceptedApplyPatchOutput;
+use crate::tools::handlers::unified_exec::post_unified_exec_tool_use_payload;
 use crate::tools::registry::CoreToolRuntime;
+use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::registry::ToolRegistry;
+use crate::tools::registry::function_post_tool_use_payload;
 
 /// How long a command started with `run_in_background` or `interactive` is watched before
 /// the call returns.
@@ -124,7 +131,7 @@ impl BashHandler {
             background: unified_exec.then(|| ExecCommandHandler::new(options)),
             limits,
             git,
-            environment: EnvironmentSelector::new(options.include_environment_id),
+            environment: EnvironmentSelector::new(options.environment_id_description.is_some()),
             windows_shell_guidance: options.include_windows_shell_guidance,
             interactive: unified_exec && options.allow_tty,
             additional_permissions: options.exec_permission_approvals_enabled,
@@ -216,10 +223,7 @@ impl ToolExecutor<ToolInvocation> for BashHandler {
         true
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -262,15 +266,29 @@ impl CoreToolRuntime for BashHandler {
     /// another one.
     fn with_updated_hook_input(
         &self,
-        invocation: ToolInvocation,
+        invocation: &ToolInvocation,
         updated_input: Value,
-    ) -> Result<ToolInvocation, FunctionCallError> {
+    ) -> Result<ToolPayload, FunctionCallError> {
         with_validated_hook_input(
             Some(self.environment),
             invocation,
             updated_input,
             |arguments| BashArgs::parse(arguments).map_err(|message| rejected(&message)),
         )
+    }
+
+    /// An `apply_patch` the command was intercepted as gets the patch's `PostToolUse`, as
+    /// under `exec_command`, in place of the command's own.
+    fn post_tool_use_payload(
+        &self,
+        invocation: &ToolInvocation,
+        result: &dyn ToolOutput,
+    ) -> Option<PostToolUsePayload> {
+        if result.committed_tool_name().is_some() {
+            post_unified_exec_tool_use_payload(invocation, result)
+        } else {
+            function_post_tool_use_payload(invocation, result)
+        }
     }
 
     /// The `exec_command` arguments the call would run with, from the directory the next
@@ -554,7 +572,13 @@ impl BashHandler {
         // The exec runtime took the request unless the command never ran.
         let _ = super::take_cwd_report(&invocation.session, &invocation.call_id);
         let _ = take_zsh_prelude(&invocation.session, &invocation.call_id);
-        let output = output?;
+        let (output, patch) = match output? {
+            ExecCommandRun::Collected(output) => (output, None),
+            // A patch the command would have written is shown as the command's output; its
+            // hooks after the call are the patch's.
+            ExecCommandRun::Patch(patch) => (patch.output.clone(), Some(patch)),
+            ExecCommandRun::Aborted(aborted) => return Ok(boxed_tool_output(aborted)),
+        };
 
         let exit_code = output.exit_code;
         let timeout_ms = self.limits.timeout_ms(args.timeout);
@@ -668,12 +692,63 @@ impl BashHandler {
             ClaudeToolOutput::new(model_text, tool_response)
         };
         // Hooks after the command get the directory it ran in, as those before it do.
-        Ok(boxed_tool_output(
-            result
-                .with_hook_cwd(output.tool_cwd.clone())
-                .with_history_token_limit(history_token_limit)
-                .with_code_mode_result(script_result),
-        ))
+        let result = result
+            .with_hook_cwd(output.tool_cwd.clone())
+            .with_history_token_limit(history_token_limit)
+            .with_code_mode_result(script_result);
+        Ok(match patch {
+            Some(patch) => boxed_tool_output(InterceptedPatchResult { result, patch }),
+            None => boxed_tool_output(result),
+        })
+    }
+}
+
+/// A `Bash` call whose command was intercepted as an `apply_patch`: the model sees the
+/// call's own result, and the hooks after it see the patch, as under `exec_command`.
+struct InterceptedPatchResult {
+    result: ClaudeToolOutput,
+    patch: InterceptedApplyPatchOutput,
+}
+
+impl ToolOutput for InterceptedPatchResult {
+    fn log_output(&self) -> String {
+        self.result.log_output()
+    }
+
+    fn success_for_logging(&self) -> bool {
+        self.result.success_for_logging()
+    }
+
+    fn fallback_token_limit_override(&self) -> Option<usize> {
+        self.result.fallback_token_limit_override()
+    }
+
+    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
+        self.result.to_response_item(call_id, payload)
+    }
+
+    fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
+        self.result.code_mode_result(payload)
+    }
+
+    fn committed_tool_name(&self) -> Option<&str> {
+        self.patch.committed_tool_name()
+    }
+
+    fn post_tool_use_id(&self, call_id: &str) -> String {
+        self.patch.post_tool_use_id(call_id)
+    }
+
+    fn post_tool_use_cwd(&self) -> Option<PathUri> {
+        self.patch.post_tool_use_cwd()
+    }
+
+    fn post_tool_use_input(&self, payload: &ToolPayload) -> Option<Value> {
+        self.patch.post_tool_use_input(payload)
+    }
+
+    fn post_tool_use_response(&self, call_id: &str, payload: &ToolPayload) -> Option<Value> {
+        self.patch.post_tool_use_response(call_id, payload)
     }
 }
 

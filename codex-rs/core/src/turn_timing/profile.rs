@@ -21,28 +21,40 @@ pub(crate) struct TurnProfile {
     pub(crate) tools_change_count: u32,
 }
 
+/// Reasons a turn's critical path could not be measured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IncompleteReason {
+    CodeModeUnsupported,
+    UnsupportedOperation,
+    MissingTurnStart,
+    UnattributedReview,
+    UnattributedUserWait,
+    ForcedTeardown,
+    Unclassified,
+}
+
 /// Capture coverage for one finalized turn, independent of its completion status.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum TurnCriticalPath {
+pub enum TurnCriticalPath {
     #[default]
     Disabled,
-    Incomplete,
+    Incomplete(Vec<IncompleteReason>),
     Complete(TurnCriticalPathDurations),
 }
 
 impl TurnCriticalPath {
-    pub(crate) fn status(&self) -> &'static str {
+    pub fn status(&self) -> &'static str {
         match self {
             Self::Disabled => "disabled",
-            Self::Incomplete => "incomplete",
+            Self::Incomplete(_) => "incomplete",
             Self::Complete(_) => "complete",
         }
     }
 
-    pub(crate) fn durations(&self) -> Option<&TurnCriticalPathDurations> {
+    pub fn durations(&self) -> Option<&TurnCriticalPathDurations> {
         match self {
             Self::Complete(durations) => Some(durations),
-            Self::Disabled | Self::Incomplete => None,
+            Self::Disabled | Self::Incomplete(_) => None,
         }
     }
 }
@@ -52,16 +64,16 @@ impl TurnCriticalPath {
 /// Independent truncation can leave the seven leaf categories up to six milliseconds
 /// below duration_ms, and sampling_ms + compaction_ms up to one below inference_ms.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TurnCriticalPathDurations {
-    pub(crate) duration_ms: u64,
-    pub(crate) inference_ms: u64,
-    pub(crate) sampling_ms: u64,
-    pub(crate) compaction_ms: u64,
-    pub(crate) auto_review_ms: u64,
+pub struct TurnCriticalPathDurations {
+    pub duration_ms: u64,
+    pub inference_ms: u64,
+    pub sampling_ms: u64,
+    pub compaction_ms: u64,
+    pub auto_review_ms: u64,
     /// Portion of auto_review_ms outside observed Guardian turn execution; not additive.
-    pub(crate) auto_review_overhead_ms: Option<u64>,
-    pub(crate) user_wait_ms: u64,
-    pub(crate) tools_ms: u64,
-    pub(crate) overhead_ms: u64,
-    pub(crate) unknown_ms: u64,
+    pub auto_review_overhead_ms: Option<u64>,
+    pub user_wait_ms: u64,
+    pub tools_ms: u64,
+    pub overhead_ms: u64,
+    pub unknown_ms: u64,
 }

@@ -50,9 +50,8 @@ use std::io::Error as IoError;
 use std::io::ErrorKind;
 use std::io::Result as IoResult;
 use std::sync::Arc;
-use std::sync::RwLock;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use std::sync::OnceLock;
+use std::sync::Weak;
 use std::time::Duration;
 
 use crate::config_manager::ConfigManager;
@@ -82,20 +81,23 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::Result;
 use codex_app_server_protocol::ServerNotification;
-use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_arg0::Arg0DispatchPaths;
 use codex_config::CloudConfigBundleLoader;
 use codex_config::LoaderOverrides;
 use codex_config::ThreadConfigLoader;
+use codex_core::ThreadManager;
 use codex_core::check_execpolicy_for_warnings;
 use codex_core::config::Config;
 use codex_core::resolve_installation_id;
 use codex_exec_server::EnvironmentManager;
 use codex_feedback::CodexFeedback;
+use codex_protocol::ThreadId;
+use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::SessionSource;
 pub use codex_rollout::StateDbHandle;
 pub use codex_state::log_db::LogDbLayer;
+use codex_utils_path_uri::PathUri;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
@@ -119,6 +121,7 @@ fn server_notification_requires_delivery(notification: &ServerNotification) -> b
         notification,
         ServerNotification::ProcessOutputDelta(_)
             | ServerNotification::ProcessExited(_)
+            | ServerNotification::ThreadSampleTextDelta(_)
             | ServerNotification::TurnCompleted(_)
             | ServerNotification::ThreadQueueChanged(_)
             | ServerNotification::ThreadSettingsUpdated(_)
@@ -179,19 +182,7 @@ pub struct InProcessStartArgs {
     pub channel_capacity: usize,
 }
 
-/// Event emitted from the app-server to the in-process client.
-///
-/// [`Lagged`](Self::Lagged) is a transport health marker, not an application
-/// event — it signals that the consumer fell behind and some events were dropped.
-#[derive(Debug, Clone)]
-pub enum InProcessServerEvent {
-    /// Server request that requires client response/rejection.
-    ServerRequest(Box<ServerRequest>),
-    /// App-server notification directed to the embedded client.
-    ServerNotification(Box<ServerNotification>),
-    /// Indicates one or more events were dropped due to backpressure.
-    Lagged { skipped: usize },
-}
+pub use codex_app_server_remote_client::InProcessServerEvent;
 
 /// Internal message sent from [`InProcessClientHandle`] methods to the runtime task.
 ///
@@ -227,6 +218,55 @@ enum ProcessorCommand {
         notification: ClientNotification,
         processed_tx: Option<oneshot::Sender<()>>,
     },
+}
+
+/// Effective permissions and workspace roots reported by a loaded embedded thread.
+pub struct ThreadPermissions {
+    pub profile: PermissionProfile,
+    pub workspace_roots: Vec<PathUri>,
+}
+
+/// Read access to effective permissions in a single embedded app-server runtime.
+#[derive(Clone, Default)]
+pub struct ThreadPermissionsReader {
+    thread_manager: Arc<OnceLock<Weak<ThreadManager>>>,
+}
+
+impl ThreadPermissionsReader {
+    pub async fn read(&self, thread_id: ThreadId) -> IoResult<ThreadPermissions> {
+        let thread_manager = self
+            .thread_manager
+            .get()
+            .and_then(Weak::upgrade)
+            .ok_or_else(|| {
+                IoError::new(
+                    ErrorKind::BrokenPipe,
+                    "in-process app-server runtime is closed",
+                )
+            })?;
+        let thread = thread_manager
+            .get_thread(thread_id)
+            .await
+            .map_err(|err| IoError::new(ErrorKind::NotFound, err))?;
+        let snapshot = thread.config_snapshot().await;
+        let mut seen = HashSet::new();
+        let workspace_roots = snapshot
+            .workspace_roots
+            .iter()
+            .map(PathUri::from_abs_path)
+            .chain(
+                snapshot
+                    .profile_workspace_roots
+                    .iter()
+                    .map(|root| root.as_uri().clone()),
+            )
+            .filter(|root| seen.insert(root.to_string()))
+            .collect();
+        Ok(ThreadPermissions {
+            profile: snapshot.permission_profile,
+            workspace_roots,
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -299,6 +339,7 @@ impl InProcessClientSender {
 /// request/response helpers, and surface-specific startup policy.
 pub struct InProcessClientHandle {
     client: InProcessClientSender,
+    thread_permissions_reader: ThreadPermissionsReader,
     event_rx: mpsc::Receiver<InProcessServerEvent>,
     runtime_handle: tokio::task::JoinHandle<()>,
     #[cfg(test)]
@@ -306,6 +347,10 @@ pub struct InProcessClientHandle {
 }
 
 impl InProcessClientHandle {
+    pub fn thread_permissions_reader(&self) -> ThreadPermissionsReader {
+        self.thread_permissions_reader.clone()
+    }
+
     /// Sends a typed client request into the in-process runtime.
     ///
     /// The returned value is a transport-level `IoResult` containing either a
@@ -487,6 +532,8 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
     let installation_id = resolve_installation_id(&args.config.codex_home).await?;
     let (client_tx, mut client_rx) = mpsc::channel::<InProcessClientMessage>(channel_capacity);
     let (event_tx, event_rx) = mpsc::channel::<InProcessServerEvent>(channel_capacity);
+    let thread_permissions_reader = ThreadPermissionsReader::default();
+    let thread_manager = Arc::clone(&thread_permissions_reader.thread_manager);
 
     let runtime_handle = tokio::spawn(async move {
         let (outgoing_tx, outgoing_rx) = mpsc::channel::<OutgoingEnvelope>(channel_capacity);
@@ -508,21 +555,16 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
         }
 
         let (writer_tx, mut writer_rx) = mpsc::channel::<QueuedOutgoingMessage>(channel_capacity);
-        let outbound_initialized = Arc::new(AtomicBool::new(false));
-        let outbound_experimental_api_enabled = Arc::new(AtomicBool::new(false));
-        let outbound_opted_out_notification_methods = Arc::new(RwLock::new(HashSet::new()));
+        let session = Arc::new(ConnectionSessionState::new(
+            crate::transport::ConnectionOrigin::InProcess,
+        ));
 
-        let mut outbound_connections = HashMap::<ConnectionId, OutboundConnectionState>::new();
-        outbound_connections.insert(
-            IN_PROCESS_CONNECTION_ID,
-            OutboundConnectionState::new(
-                writer_tx,
-                Arc::clone(&outbound_initialized),
-                Arc::clone(&outbound_experimental_api_enabled),
-                Arc::clone(&outbound_opted_out_notification_methods),
-                /*disconnect_sender*/ None,
-            ),
+        let outbound = OutboundConnectionState::new(
+            writer_tx,
+            Arc::clone(&session.routing),
+            /*disconnect_sender*/ None,
         );
+        let outbound_connections = HashMap::from([(IN_PROCESS_CONNECTION_ID, outbound)]);
         let (outbound_shutdown_tx, outbound_shutdown_rx) = oneshot::channel();
         let mut outbound_handle = tokio::spawn(run_outbound_router(
             outgoing_rx,
@@ -551,16 +593,15 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
                     &auth_manager,
                 ))),
                 auth_manager,
+                launched_over_stdio: false,
                 runtime_auth_slot: None,
                 installation_id,
                 code_mode_session_provider: None,
                 remote_control_handle: None,
                 plugin_startup_tasks: Some(PluginStartupConfig::Current),
             }));
+            thread_manager.get_or_init(|| processor.thread_manager());
             let mut thread_created_rx = processor.thread_created_receiver();
-            let session = Arc::new(ConnectionSessionState::new(
-                crate::transport::ConnectionOrigin::InProcess,
-            ));
             let mut listen_for_threads = true;
 
             loop {
@@ -568,36 +609,14 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
                     command = processor_rx.recv() => {
                         match command {
                             Some(ProcessorCommand::Request(request, cancellation)) => {
-                                let was_initialized = session.initialized();
                                 processor
                                     .process_client_request(
                                         IN_PROCESS_CONNECTION_ID,
                                         *request,
                                         Arc::clone(&session),
-                                        &outbound_initialized,
                                         cancellation,
                                     )
                                     .await;
-                                let opted_out_notification_methods_snapshot =
-                                    session.opted_out_notification_methods();
-                                let experimental_api_enabled =
-                                    session.experimental_api_enabled();
-                                let is_initialized = session.initialized();
-                                if let Ok(mut opted_out_notification_methods) =
-                                    outbound_opted_out_notification_methods.write()
-                                {
-                                    *opted_out_notification_methods =
-                                        opted_out_notification_methods_snapshot;
-                                } else {
-                                    warn!("failed to update outbound opted-out notifications");
-                                }
-                                outbound_experimental_api_enabled.store(
-                                    experimental_api_enabled,
-                                    Ordering::Release,
-                                );
-                                if !was_initialized && is_initialized {
-                                    processor.send_initialize_notifications().await;
-                                }
                             }
                             Some(ProcessorCommand::Notification { notification, processed_tx }) => {
                                 processor.process_client_notification(notification).await;
@@ -874,6 +893,7 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
 
     Ok(InProcessClientHandle {
         client: InProcessClientSender { client_tx },
+        thread_permissions_reader,
         event_rx,
         runtime_handle,
         #[cfg(test)]
@@ -904,6 +924,8 @@ mod tests {
     use futures::FutureExt;
     use pretty_assertions::assert_eq;
     use std::path::Path;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering;
     use tempfile::TempDir;
 
     async fn build_test_config(codex_home: &Path) -> Config {
@@ -1129,6 +1151,7 @@ mod tests {
         });
         let client = InProcessClientHandle {
             client: InProcessClientSender { client_tx },
+            thread_permissions_reader: ThreadPermissionsReader::default(),
             event_rx,
             runtime_handle,
             _test_codex_home: None,

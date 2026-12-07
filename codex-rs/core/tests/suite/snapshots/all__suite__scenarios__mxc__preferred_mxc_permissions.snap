@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_mxc.rs
+assertion_line: 57
 expression: "context_snapshot::format_request_history_snapshot(\"Resolved local MXC selection preserves workspace-write permissions in a real agent turn.\",\n&mock.requests(), &ContextSnapshotOptions::default(),)"
 ---
 Scenario: Resolved local MXC selection preserves workspace-write permissions in a real agent turn.

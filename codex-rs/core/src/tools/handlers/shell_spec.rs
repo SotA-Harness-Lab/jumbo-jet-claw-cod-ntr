@@ -4,6 +4,8 @@
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; shared the
 // `environment_id` description and the Windows shell guidance with the Claude tools
 
+use super::ENVIRONMENT_ID_DESCRIPTION;
+use super::LEGACY_ENVIRONMENT_ID_DESCRIPTION;
 use super::unified_exec::ExecCommandHandlerOptions;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
@@ -12,10 +14,9 @@ use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-/// Description of the `environment_id` parameter of a tool that runs in one of the turn's
-/// environments.
-pub(crate) const ENVIRONMENT_ID_PARAM_DESCRIPTION: &str =
-    "Environment id from <environment_context>. Omit to use the primary environment.";
+/// Description of the `environment_id` parameter of a Claude tool that runs in one of the
+/// turn's environments, which it offers only when the turn has several.
+pub(crate) const ENVIRONMENT_ID_PARAM_DESCRIPTION: &str = ENVIRONMENT_ID_DESCRIPTION;
 
 pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> ToolSpec {
     // WINDOWS-REMNANT
@@ -75,10 +76,10 @@ pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> To
             .to_string(),
         )),
     );
-    if options.include_environment_id {
+    if let Some(description) = options.environment_id_description {
         properties.insert(
             "environment_id".to_string(),
-            JsonSchema::string(Some(ENVIRONMENT_ID_PARAM_DESCRIPTION.to_string())),
+            JsonSchema::string(Some(description.to_string())),
         );
     }
     properties.extend(create_approval_parameters(
@@ -151,7 +152,18 @@ pub fn create_write_stdin_tool() -> ToolSpec {
     })
 }
 
-pub fn create_request_permissions_tool(description: String) -> ToolSpec {
+pub(crate) fn create_request_permissions_tool(per_environment_context: bool) -> ToolSpec {
+    let (targeting, id_description) = if per_environment_context {
+        (
+            "`environment_id` is required when more than one environment is attached.",
+            ENVIRONMENT_ID_DESCRIPTION,
+        )
+    } else {
+        (
+            "Use environment_id to target a specific attached environment; omit it to use the primary environment.",
+            LEGACY_ENVIRONMENT_ID_DESCRIPTION,
+        )
+    };
     let properties = BTreeMap::from([
         (
             "reason".to_string(),
@@ -161,17 +173,19 @@ pub fn create_request_permissions_tool(description: String) -> ToolSpec {
         ),
         (
             "environment_id".to_string(),
-            JsonSchema::string(Some(
-                "Environment id from <environment_context>. Omit to use the primary environment."
-                    .to_string(),
-            )),
+            JsonSchema::string(Some(id_description.to_string())),
         ),
         ("permissions".to_string(), permission_profile_schema()),
     ]);
 
     ToolSpec::Function(ResponsesApiTool {
         name: "request_permissions".to_string(),
-        description,
+        description: format!(
+            codex_prompt_texts::text!(
+                "core/tools/handlers/shell_spec/request_permissions_description.md"
+            ),
+            targeting = targeting
+        ),
         strict: false,
         defer_loading: None,
         parameters: JsonSchema::object(
@@ -181,11 +195,6 @@ pub fn create_request_permissions_tool(description: String) -> ToolSpec {
         ),
         output_schema: None,
     })
-}
-
-pub fn request_permissions_tool_description() -> String {
-    codex_prompt_texts::text!("core/tools/handlers/shell_spec/request_permissions_description.md")
-        .to_string()
 }
 
 fn unified_exec_output_schema() -> Value {

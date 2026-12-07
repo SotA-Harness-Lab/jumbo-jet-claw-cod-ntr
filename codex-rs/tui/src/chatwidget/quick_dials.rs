@@ -115,7 +115,7 @@ impl ChatWidget {
     pub(super) fn current_model_quick_dial(&self) -> Result<QuickDial, &'static str> {
         let Some(model) = self
             .model_catalog
-            .models
+            .models()
             .iter()
             .find(|model| model.model == self.current_model() && model.show_in_picker)
             .filter(|_| !self.restrict_model_picker_to_luna_reserve())
@@ -143,11 +143,9 @@ impl ChatWidget {
             .current_service_tier()
             .filter(|tier| *tier != SERVICE_TIER_DEFAULT_REQUEST_VALUE)
             .unwrap_or("standard");
-        if !matches!(speed, "standard" | "flex")
-            && !model
-                .service_tiers
-                .iter()
-                .any(|tier| tier.id == speed && self.config.features.service_tier_enabled(&tier.id))
+        if speed != "standard"
+            && !self.allows_unadvertised_speed(speed)
+            && !self.model_speed_tiers(model).any(|tier| tier.id == speed)
         {
             return Err(tr!("Choose an available speed with /model before saving."));
         }

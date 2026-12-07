@@ -3,9 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: goal changes are reported through thread events and metrics only
 
-use codex_core::ThreadManager;
 use std::sync::Arc;
-use std::sync::Weak;
 
 use codex_extension_api::FunctionCallError;
 use codex_extension_api::JsonToolOutput;
@@ -18,6 +16,14 @@ use codex_protocol::ThreadId;
 use codex_protocol::protocol::ThreadGoal;
 use codex_protocol::protocol::ThreadGoalStatus;
 use codex_protocol::protocol::validate_thread_goal_objective;
+use codex_tools::CREATE_GOAL_TOOL_NAME;
+use codex_tools::GET_GOAL_TOOL_NAME;
+use codex_tools::GOALS_NAMESPACE;
+use codex_tools::ToolExposure;
+use codex_tools::UPDATE_GOAL_TOOL_NAME;
+use codex_tools::create_create_goal_tool;
+use codex_tools::create_get_goal_tool;
+use codex_tools::create_update_goal_tool;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -25,18 +31,14 @@ use crate::accounting::BudgetLimitedGoalDisposition;
 use crate::accounting::GoalAccountingState;
 use crate::events::GoalEventEmitter;
 use crate::metrics::GoalMetrics;
+use crate::runtime::GoalDaybreakSelection;
 use crate::runtime::GoalRuntimeHandle;
-use crate::spec::CREATE_GOAL_TOOL_NAME;
-use crate::spec::GET_GOAL_TOOL_NAME;
-use crate::spec::UPDATE_GOAL_TOOL_NAME;
-use crate::spec::create_create_goal_tool;
-use crate::spec::create_get_goal_tool;
-use crate::spec::create_update_goal_tool;
 use crate::steering::GOAL_OBJECTIVE_CONTEXT;
 
 #[derive(Clone)]
 pub(crate) struct GoalToolExecutor {
     pub(crate) execution_allowed: bool,
+    pub(crate) exposure: ToolExposure,
     kind: GoalToolKind,
     thread_id: ThreadId,
     state_db: Arc<codex_state::StateRuntime>,
@@ -49,7 +51,7 @@ pub(crate) struct GoalToolExecutor {
 #[derive(Clone)]
 enum GoalToolKind {
     Get,
-    Create(Weak<ThreadManager>),
+    Create(GoalRuntimeHandle),
     Update,
 }
 
@@ -90,6 +92,7 @@ impl GoalToolExecutor {
     ) -> Self {
         Self {
             kind: GoalToolKind::Get,
+            exposure: ToolExposure::Direct,
             execution_allowed: true,
             thread_id,
             state_db,
@@ -102,14 +105,14 @@ impl GoalToolExecutor {
 
     pub(crate) fn create(
         runtime: &GoalRuntimeHandle,
-        thread_manager: Weak<ThreadManager>,
         state_db: Arc<codex_state::StateRuntime>,
         event_emitter: GoalEventEmitter,
         metrics: GoalMetrics,
         max_goal_token_budget: Option<i64>,
     ) -> Self {
         Self {
-            kind: GoalToolKind::Create(thread_manager),
+            kind: GoalToolKind::Create(runtime.clone()),
+            exposure: ToolExposure::Direct,
             execution_allowed: true,
             thread_id: runtime.thread_id(),
             state_db,
@@ -129,6 +132,7 @@ impl GoalToolExecutor {
     ) -> Self {
         Self {
             kind: GoalToolKind::Update,
+            exposure: ToolExposure::Direct,
             execution_allowed: true,
             thread_id,
             state_db,
@@ -140,13 +144,18 @@ impl GoalToolExecutor {
     }
 }
 
-impl<'call> ToolExecutor<ToolCall<'call>> for GoalToolExecutor {
+impl ToolExecutor for GoalToolExecutor {
+    fn exposure(&self) -> ToolExposure {
+        self.exposure
+    }
+
     fn tool_name(&self) -> ToolName {
-        ToolName::plain(match self.kind {
+        let name = match self.kind {
             GoalToolKind::Get => GET_GOAL_TOOL_NAME,
             GoalToolKind::Create(_) => CREATE_GOAL_TOOL_NAME,
             GoalToolKind::Update => UPDATE_GOAL_TOOL_NAME,
-        })
+        };
+        ToolName::namespaced(GOALS_NAMESPACE, name)
     }
 
     fn supports_parallel_tool_calls(&self) -> bool {
@@ -163,11 +172,8 @@ impl<'call> ToolExecutor<ToolCall<'call>> for GoalToolExecutor {
 
     fn handle<'a>(
         &'a self,
-        invocation: ToolCall<'call>,
-    ) -> codex_extension_api::ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+        invocation: ToolCall<'a>,
+    ) -> codex_extension_api::ToolExecutorFuture<'a> {
         Box::pin(async move {
             if !self.execution_allowed {
                 return Err(FunctionCallError::RespondToModel(
@@ -176,9 +182,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for GoalToolExecutor {
             }
             match &self.kind {
                 GoalToolKind::Get => self.handle_get(invocation).await,
-                GoalToolKind::Create(thread_manager) => {
-                    self.handle_create(invocation, thread_manager).await
-                }
+                GoalToolKind::Create(runtime) => self.handle_create(invocation, runtime).await,
                 GoalToolKind::Update => self.handle_update(invocation).await,
             }
         })
@@ -206,7 +210,7 @@ impl GoalToolExecutor {
     async fn handle_create(
         &self,
         invocation: ToolCall<'_>,
-        thread_manager: &Weak<ThreadManager>,
+        runtime: &GoalRuntimeHandle,
     ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
         let mut request: CreateGoalRequest = parse_arguments(invocation.function_arguments()?)?;
         request.objective = request.objective.trim().to_string();
@@ -216,6 +220,11 @@ impl GoalToolExecutor {
         validate_goal_budget(request.token_budget, self.max_goal_token_budget)
             .map_err(FunctionCallError::RespondToModel)?;
 
+        let _goal_state_permit = runtime
+            .goal_state_permit()
+            .await
+            .map_err(FunctionCallError::RespondToModel)?;
+        let thread = runtime.live_thread().await;
         let goal = self
             .state_db
             .thread_goals()
@@ -237,9 +246,19 @@ impl GoalToolExecutor {
         let turn_id = self
             .accounting_state
             .mark_current_turn_goal_active(goal.goal_id.clone());
-        if let Some(manager) = thread_manager.upgrade()
-            && let Ok(thread) = manager.get_thread(self.thread_id).await
-        {
+        if let Some(thread) = thread {
+            let snapshot = if let Some(program) = thread
+                .active_turn_continuation_program(&invocation.turn_id)
+                .await
+            {
+                Some(GoalDaybreakSelection::Explicit(program))
+            } else {
+                thread
+                    .capture_originating_saved_goal_daybreak(&invocation.turn_id)
+                    .await
+                    .map(GoalDaybreakSelection::Saved)
+            };
+            runtime.set_daybreak_snapshot(&goal.goal_id, snapshot);
             thread
                 .inject_untrusted_context_for_turn(
                     &invocation.turn_id,
@@ -248,7 +267,8 @@ impl GoalToolExecutor {
                 )
                 .await;
         }
-        self.metrics.record_created();
+        self.metrics
+            .record_tool_created(invocation.codex_turn_metadata.as_deref());
         let goal = protocol_goal_from_state(goal);
         self.emit_goal_updated_from_tool_call(&invocation, turn_id, goal.clone());
         goal_response(Some(goal), CompletionBudgetReport::Omit)

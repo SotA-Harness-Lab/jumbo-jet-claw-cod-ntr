@@ -1,0 +1,1 @@
+- `yield_control()`: yields the accumulated output to the model immediately while the script keeps running.

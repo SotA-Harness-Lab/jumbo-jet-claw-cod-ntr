@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: prompts live in prompts/
+
 //! Assembles multi-agent role instructions from selected text and runtime capabilities.
 //! The segment owns rendering and attribution; consumers select and capture its inputs.
 
@@ -19,14 +24,15 @@ const DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT: &str = codex_prompt_texts::
 /// Multi-agent role text and the captured capabilities used to render its context segment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MultiAgentRoleInstructions {
-    /// Complete configured instructions, emitted verbatim without catalog markers.
+    /// Complete role body.
     Configured(String),
     /// Selected catalog or bundled text, composed with captured runtime guidance.
     Composed {
+        version: codex_protocol::protocol::MultiAgentVersion,
         base: String,
-        marked: bool,
         omit_update_plan_instructions: bool,
         max_concurrency: usize,
+        config_tools_enabled: bool,
         wait_agent_enabled: bool,
         expose_model_overrides: bool,
     },
@@ -35,6 +41,10 @@ pub enum MultiAgentRoleInstructions {
 impl MultiAgentRoleInstructions {
     /// Content classification shared by role producers and inherited-history filtering.
     pub const KIND: &str = "multi_agent.role_instructions";
+
+    pub fn concurrency_only(max_concurrency: usize, config_tools_enabled: bool) -> Self {
+        Self::Configured(concurrency_guidance(max_concurrency, config_tools_enabled))
+    }
 }
 
 impl ContextualUserFragment for MultiAgentRoleInstructions {
@@ -48,8 +58,8 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
 
     fn markers(&self) -> (&'static str, &'static str) {
         match self {
-            Self::Composed { marked: true, .. } => Self::type_markers(),
-            Self::Configured(_) | Self::Composed { marked: false, .. } => ("", ""),
+            Self::Configured(text) if Self::matches_text(text) => ("", ""),
+            Self::Configured(_) | Self::Composed { .. } => Self::type_markers(),
         }
     }
 
@@ -61,12 +71,13 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
         input_text(match self {
             Self::Configured(text) => text.clone(),
             Self::Composed {
+                version,
                 base,
                 omit_update_plan_instructions,
                 max_concurrency,
+                config_tools_enabled,
                 wait_agent_enabled,
                 expose_model_overrides,
-                ..
             } => {
                 let base = if *omit_update_plan_instructions {
                     without_update_plan_instructions(base)
@@ -84,7 +95,14 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
                 } else {
                     String::new()
                 };
-                let shared = DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT;
+                let shared = if *version == codex_protocol::protocol::MultiAgentVersion::V3 {
+                    codex_prompt_texts::text!(
+                        "templates/multi_agent_instructions/concurrency_slots/v3_shared_usage_hint.md"
+                    )
+                } else {
+                    DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT
+                };
+                let concurrency = concurrency_guidance(*max_concurrency, *config_tools_enabled);
                 let mut text = format!(
                     codex_prompt_texts::text!(
                         "templates/multi_agent_instructions/concurrency_slots/base_shared_wait_agent_guidance.md"
@@ -92,7 +110,7 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
                     base = base,
                     shared = shared,
                     wait_agent_guidance = wait_agent_guidance,
-                    max_concurrency = max_concurrency
+                    concurrency = concurrency
                 );
                 if *expose_model_overrides {
                     text.push_str("\n\n");
@@ -102,6 +120,21 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
             }
         })
     }
+}
+
+fn concurrency_guidance(max_concurrency: usize, config_tools_enabled: bool) -> String {
+    let mut text = format!(
+        codex_prompt_texts::text!(
+            "templates/multi_agent_instructions/concurrency_slots/concurrency_slots.md"
+        ),
+        max_concurrency = max_concurrency
+    );
+    if config_tools_enabled {
+        text.push_str(codex_prompt_texts::text!(
+            "templates/multi_agent_instructions/concurrency_slots/configurable_limit.md"
+        ));
+    }
+    text
 }
 
 #[cfg(test)]

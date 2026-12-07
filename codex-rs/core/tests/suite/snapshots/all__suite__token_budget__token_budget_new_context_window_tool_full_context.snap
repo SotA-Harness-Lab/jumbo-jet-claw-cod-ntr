@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/token_budget.rs
+assertion_line: 1776
 expression: snapshot
 ---
 Scenario: New context window tool installs fresh full context before the next follow-up request.

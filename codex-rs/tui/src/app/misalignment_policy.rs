@@ -62,7 +62,7 @@ impl App {
             self.chat_widget.show_misalignment_policy_precaution();
         }
         // The event store can be newer than the widget while UI actions are queued.
-        if let Some(channel) = self.thread_event_channels.get(&review.thread_id) {
+        if let Some(channel) = self.threads.thread_event_channels.get(&review.thread_id) {
             let store = channel.store.lock().await;
             if store.active_turn_id().is_some() {
                 return;
@@ -109,10 +109,7 @@ impl App {
             }
         }
         if self.current_displayed_thread_id() != Some(review.thread_id)
-            || self
-                .active_thread_rx
-                .as_ref()
-                .is_some_and(|rx| !rx.is_empty())
+            || self.active_thread_rx().is_some_and(|rx| !rx.is_empty())
             || !self.chat_widget.is_current_misalignment_review(&review)
         {
             return;
@@ -120,16 +117,9 @@ impl App {
         let Some(message) = review.continuation_message() else {
             return;
         };
-        let enabled = self.chat_widget.daybreak_enabled
-            && !self.chat_widget.side_conversation_active()
-            && !self.side_threads.contains_key(&review.thread_id);
-        let eligible_account = self.chat_widget.daybreak_account_eligible();
-        let cyber_access_program = match crate::daybreak::program_for_turn(
-            &self.chat_widget.model_catalog().models,
-            self.chat_widget.current_model(),
-            eligible_account,
-            enabled,
-        ) {
+        let cyber_access_program = match self
+            .daybreak_program_for_turn(review.thread_id, self.chat_widget.current_model())
+        {
             Ok(program) => program,
             Err(message) => {
                 self.chat_widget.add_error_message(message);
@@ -163,8 +153,9 @@ impl App {
                 explicit_profile
                     .and_then(RuntimePermissionProfileOverride::turn_permission_profile),
             );
+            let cwd = self.chat_widget.session_cwd().to_path_buf();
             let Ok((sandbox_policy, permissions)) =
-                turn_permissions_overrides(permissions_override, config.cwd.as_path())
+                turn_permissions_overrides(permissions_override, &cwd)
             else {
                 self.chat_widget.add_error_message(
                     tr!(
@@ -174,9 +165,6 @@ impl App {
                 );
                 return;
             };
-            params.cwd = Some(config.cwd.to_path_buf());
-            params.runtime_workspace_roots =
-                Some(config.permissions.user_visible_workspace_roots().to_vec());
             params.approval_policy = Some(config.permissions.approval_policy.value().into());
             params.sandbox_policy = sandbox_policy;
             params.permissions = permissions;

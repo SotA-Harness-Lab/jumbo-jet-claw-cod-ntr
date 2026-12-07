@@ -1,0 +1,1 @@
+ Approval can grant read and write access across the rest of the filesystem, including repository metadata. The command stays sandboxed with the same read denials. A command can encounter a blocked read incidentally and still complete its intended operation.

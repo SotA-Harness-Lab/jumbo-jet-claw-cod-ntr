@@ -15,7 +15,6 @@ use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::handlers::parse_arguments;
-use crate::tools::handlers::resolve_tool_environment;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::registry::PostToolUsePayload;
 use codex_protocol::models::AdditionalPermissionProfile;
@@ -31,6 +30,8 @@ mod write_stdin;
 
 pub use exec_command::ExecCommandHandler;
 pub(crate) use exec_command::ExecCommandHandlerOptions;
+pub(crate) use exec_command::ExecCommandRun;
+pub(crate) use exec_command::InterceptedApplyPatchOutput;
 pub use write_stdin::WriteStdinHandler;
 
 /// Terminal tools expose the unified-exec process ID as `session_id`.
@@ -49,23 +50,24 @@ pub(crate) fn terminal_session_for_input(
             ));
         };
         let args: TerminalSessionArgs = parse_arguments(arguments)?;
-        resolve_tool_environment(
-            &invocation.step_context.environments,
-            /*environment_id*/ None,
-        )?;
-        invocation
+        let snapshot = &invocation.step_context.environments;
+        if snapshot.environments.len() <= 1 {
+            snapshot.resolve_env(/*target*/ None)?;
+        }
+        let terminal = invocation
             .session
             .services
             .unified_exec_manager
             .resolve_terminal(args.session_id)
             .await
-            .map(ToolEnvironments::Terminal)
             .map_err(|err| {
                 FunctionCallError::RespondToModel(format!(
                     "{} failed: {err}",
                     invocation.tool_name.name
                 ))
-            })
+            })?;
+        snapshot.resolve_env(Some(&terminal.environment_id))?;
+        Ok(ToolEnvironments::Terminal(terminal))
     })
 }
 
@@ -140,7 +142,7 @@ pub(crate) struct ResolvedCommand {
     pub(crate) shell: ShellInvocation,
 }
 
-fn post_unified_exec_tool_use_payload(
+pub(crate) fn post_unified_exec_tool_use_payload(
     invocation: &ToolInvocation,
     result: &dyn ToolOutput,
 ) -> Option<PostToolUsePayload> {
@@ -151,10 +153,11 @@ fn post_unified_exec_tool_use_payload(
     let tool_input = result.post_tool_use_input(&invocation.payload)?;
     let tool_use_id = result.post_tool_use_id(&invocation.call_id);
     let tool_response = result.post_tool_use_response(&tool_use_id, &invocation.payload)?;
+    let committed_tool = result.committed_tool_name();
     // The command's end is reported in the shape `Bash` reports a command that ran to its
     // end in, so that a hook reads one shape whichever call saw the command finish.
     let tool_response = match tool_response {
-        serde_json::Value::String(output) => serde_json::json!({
+        serde_json::Value::String(output) if committed_tool.is_none() => serde_json::json!({
             "stdout": codex_claude_compat::tools::bash::strip_empty_lines(&output),
             "stderr": "",
             "interrupted": false,
@@ -164,8 +167,13 @@ fn post_unified_exec_tool_use_payload(
     };
     Some(PostToolUsePayload {
         tool_cwd: result.post_tool_use_cwd(),
-        tool_name: HookToolName::bash(),
+        tool_name: match committed_tool {
+            Some("apply_patch") => HookToolName::apply_patch(),
+            Some(name) => HookToolName::new(name),
+            None => HookToolName::bash(),
+        },
         tool_use_id,
+        parent_tool_use_id: committed_tool.map(|_| invocation.call_id.to_string()),
         tool_input,
         tool_response,
     })

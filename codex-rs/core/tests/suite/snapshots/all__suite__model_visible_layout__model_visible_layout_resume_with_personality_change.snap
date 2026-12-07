@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/model_visible_layout.rs
+assertion_line: 667
 expression: "format_labeled_requests_snapshot(\"First post-resume turn where resumed config model differs from rollout and personality changes.\",\n&[(\"Last Request Before Resume\", &initial_request),\n(\"First Request After Resume\", &resumed_request),])"
 ---
 Scenario: First post-resume turn where resumed config model differs from rollout and personality changes.
@@ -20,7 +21,7 @@ Scenario: First post-resume turn where resumed config model differs from rollout
 03:message/user:
     seed resume history
 
-## Window 2 (after request 1: settings changed (model))
+## Window 2 (after request 1: settings changed (model, tools))
 -- request 2 (turn; First Request After Resume) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>

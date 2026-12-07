@@ -79,7 +79,6 @@ fn executor_skill_stores(environments: &[&str]) -> (ExtensionData, ExtensionData
             max_context_tokens: None,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
         },
     });
     (turn_store, step_store)

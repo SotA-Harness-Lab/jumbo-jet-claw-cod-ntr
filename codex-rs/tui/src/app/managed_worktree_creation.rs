@@ -18,6 +18,7 @@ use codex_app_server_protocol::ThreadBackgroundTerminalsListResponse as ListResp
 pub(super) fn background_terminals_blocker(
     result: Result<ListResponse, TypedRequestError>,
     target: &AppServerTarget,
+    features: &codex_features::Features,
 ) -> Option<&'static str> {
     match result {
         Ok(response) if response.data.is_empty() => None,
@@ -29,9 +30,15 @@ pub(super) fn background_terminals_blocker(
                         && (source.message.contains("unknown variant")
                             || source.message.contains("unknown method"))) =>
         {
-            Some(tr!(
-                "The local Codex service cannot check background terminals. Run `jjcn app-server daemon update --from-cli`, then restart Codex."
-            ))
+            Some(if features.enabled(Feature::DaemonUpdates) {
+                tr!(
+                    "The local Codex service cannot check background terminals. Run `jjcn app-server daemon update --from-cli`, then restart Codex."
+                )
+            } else {
+                tr!(
+                    "The local Codex service cannot check background terminals. Contact your administrator to update it."
+                )
+            })
         }
         _ => Some(tr!("Active background terminals block /cd.")),
     }
@@ -40,6 +47,7 @@ pub(super) fn background_terminals_blocker(
 pub(super) async fn check_background_terminals(
     app_server: &mut AppServerSession,
     target: &AppServerTarget,
+    features: &codex_features::Features,
     thread_ids: impl IntoIterator<Item = ThreadId>,
 ) -> Option<&'static str> {
     for thread_id in thread_ids {
@@ -55,7 +63,7 @@ pub(super) async fn check_background_terminals(
             .request_handle()
             .request_typed::<ListResponse>(request)
             .await;
-        if let Some(message) = background_terminals_blocker(result, target) {
+        if let Some(message) = background_terminals_blocker(result, target, features) {
             return Some(message);
         }
     }
@@ -106,19 +114,23 @@ impl App {
                     "Creating a worktree requires an idle primary session without queued input."
                 ));
             };
-            let agents = self.agent_navigation.ordered_threads();
+            let agents = self.threads.agent_navigation.ordered_threads();
             let closed_agents: HashSet<_> = agents
                 .iter()
                 .filter_map(|(id, agent)| agent.is_closed.then_some(*id))
                 .collect();
-            let active = self.thread_event_channels.iter().any(|(id, channel)| {
-                *id != thread_id
-                    && !closed_agents.contains(id)
-                    && !channel
-                        .store
-                        .try_lock()
-                        .is_ok_and(|store| store.active_turn_id().is_none())
-            });
+            let active = self
+                .threads
+                .thread_event_channels
+                .iter()
+                .any(|(id, channel)| {
+                    *id != thread_id
+                        && !closed_agents.contains(id)
+                        && !channel
+                            .store
+                            .try_lock()
+                            .is_ok_and(|store| store.active_turn_id().is_none())
+                });
             if active
                 || agents
                     .iter()
@@ -133,6 +145,7 @@ impl App {
                 && !has_rollout
                 && (!self.chat_widget.token_usage().is_zero()
                     || self
+                        .threads
                         .thread_event_channels
                         .get(&thread_id)
                         .is_some_and(|channel| {
@@ -149,6 +162,7 @@ impl App {
                 return self.working_directory_error(tr!("Conversation history is not saved."));
             }
             let mut ids: HashSet<_> = self
+                .threads
                 .thread_event_channels
                 .keys()
                 .copied()
@@ -159,8 +173,13 @@ impl App {
                     .iter()
                     .filter_map(|(id, agent)| (!agent.is_closed).then_some(*id)),
             );
-            if let Some(message) =
-                check_background_terminals(app_server, &self.app_server_target, ids).await
+            if let Some(message) = check_background_terminals(
+                app_server,
+                &self.app_server_target,
+                &self.config.features,
+                ids,
+            )
+            .await
             {
                 return self.working_directory_error(message);
             }

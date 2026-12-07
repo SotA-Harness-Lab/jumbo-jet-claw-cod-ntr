@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no tool-call metadata sent to the service
+
 //! Enterprise authentication and revocation preserve ordinary tools and accumulated history.
 
 use anyhow::Result;
@@ -316,6 +321,11 @@ http_headers = {{ Authorization = "Bearer ordinary-access" }}
         ))
         .with_config(move |config| {
             super::configure_scenario_catalog(config);
+            if matches!(scenario, EnterpriseLifecycle::Removal) {
+                config.mcp_oauth_credentials_store_mode =
+                    codex_config::types::OAuthCredentialsStoreMode::Disabled;
+            }
+            config.model_provider.requires_openai_auth = true;
             if matches!(scenario, EnterpriseLifecycle::RefreshPermissions) {
                 config.permissions.approval_policy = codex_config::Constrained::allow_any(
                     codex_protocol::protocol::AskForApproval::Never,
@@ -462,6 +472,8 @@ http_headers = {{ Authorization = "Bearer ordinary-access" }}
         // Tool policy changes retain this EMA authority, while replacing its tool view.
         let current = test.codex.config().await;
         let mut next = current.as_ref().clone();
+        next.mcp_oauth_credentials_store_mode =
+            codex_config::types::OAuthCredentialsStoreMode::Disabled;
         let mut servers = next.mcp_servers.get().clone();
         let enterprise = servers.get_mut("enterprise").expect("enterprise server");
         enterprise.disabled_tools = Some(vec!["calendar_create_event".into()]);
@@ -698,6 +710,26 @@ http_headers = {{ Authorization = "Bearer ordinary-access" }}
         .await?;
     let requests = mock.requests();
     assert_eq!(requests.len(), 4);
+    assert_eq!(
+        requests[1].header("authorization").as_deref(),
+        Some("Bearer account-access"),
+    );
+    // The tool's result reaches the model without metadata about the call.
+    let output = requests[1].function_call_output("enterprise-call");
+    // Only the turn stamps every history item carries (turn_id, create_time) may accompany it;
+    // no record of the call, its result or the result's `_meta` does.
+    let call_metadata: Vec<&str> = output
+        .get("internal_chat_message_metadata_passthrough")
+        .and_then(serde_json::Value::as_object)
+        .map(|metadata| {
+            metadata
+                .keys()
+                .map(String::as_str)
+                .filter(|key| !matches!(*key, "turn_id" | "create_time"))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(call_metadata.is_empty(), "{output}");
     let calls = mcp
         .received_requests()
         .await

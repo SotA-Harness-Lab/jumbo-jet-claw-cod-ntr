@@ -1,1 +1,1 @@
-Subscribe yourself to an evidence channel in the captured catalog. This changes future evidence selection, without reading posts or authorizing any action.
+Subscribe yourself to new evidence by exact channel name, even before the channel exists. A new subscription returns the channel's description when available, a cumulative summary of earlier messages. Search or read earlier posts for missing details.

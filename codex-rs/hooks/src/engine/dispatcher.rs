@@ -109,13 +109,27 @@ fn select_matching_handlers(
     matcher_inputs: &[&str],
     tool_call: Option<(&Value, &Path)>,
 ) -> Vec<ConfiguredHandler> {
+    let selected = matching_handlers(handlers, event_name, matcher_inputs)
+        .filter(|handler| condition_covers(handler, matcher_inputs, tool_call))
+        .cloned()
+        .collect::<Vec<_>>();
+    dedup_claude_handlers(selected)
+}
+
+/// The handlers whose event and matcher meet the call, before their `if` conditions are
+/// held against it.
+pub(crate) fn matching_handlers<'a>(
+    handlers: &'a [ConfiguredHandler],
+    event_name: HookEventName,
+    matcher_inputs: &[&str],
+) -> impl Iterator<Item = &'a ConfiguredHandler> {
     // Check each configured handler once, even when several compatibility names
     // match the same regex. A hook like `apply_patch|Write|Edit` should run a
     // single time for one tool call, not once per matching alias.
-    let selected = handlers
+    handlers
         .iter()
-        .filter(|handler| handler.event_name == event_name)
-        .filter(|handler| match event_name {
+        .filter(move |handler| handler.event_name == event_name)
+        .filter(move |handler| match event_name {
             HookEventName::PreToolUse
             | HookEventName::PermissionRequest
             | HookEventName::PostToolUse
@@ -139,10 +153,6 @@ fn select_matching_handlers(
             | HookEventName::Stop
             | HookEventName::Interrupt => true,
         })
-        .filter(|handler| condition_covers(handler, matcher_inputs, tool_call))
-        .cloned()
-        .collect::<Vec<_>>();
-    dedup_claude_handlers(selected)
 }
 
 /// Claude Code runs a hook once when several of its sources name the same one: the same
@@ -285,7 +295,7 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
             executor_handlers.push(handler);
             continue;
         }
-        let event_input = handler.source_path.event_input(input);
+        let event_input = handler.event_input(input);
         if handler.execution_mode() == HookExecutionMode::Async {
             engine.command_runtime.schedule_async_hook(
                 engine.clone(),
@@ -328,7 +338,7 @@ pub(crate) async fn execute_handlers_with_progress<T: 'static>(
     if should_stop || !should_block {
         for handler in executor_handlers {
             let task_engine = engine.clone();
-            let event_input = input.clone();
+            let event_input = handler.event_input(input).into_owned();
             let cwd = cwd.to_path_buf();
             let metadata = metadata.cloned();
             engine.command_runtime.schedule_async_task(async move {
@@ -490,6 +500,7 @@ async fn execute_handler_once(
             server,
             tool,
             input,
+            ..
         } => {
             run_mcp_tool(
                 engine.mcp_executor.as_ref(),
@@ -696,6 +707,7 @@ mod tests {
                 .map(|pattern| crate::engine::HookMatcher::new(pattern).expect("valid matcher")),
             timeout_sec: 5,
             status_message: None,
+            on_failure: Default::default(),
             additional_context_limit: Default::default(),
             source_path: test_path_buf("/tmp/hooks.json").abs().into(),
             source: HookSource::User,
@@ -736,6 +748,7 @@ mod tests {
         handler.source_path = HandlerSourcePath::Environment {
             environment_id: "remote".to_string(),
             cwd: PathUri::from_abs_path(&test_path_buf("/tmp").abs()),
+            tool_cwd: None,
             source_path: PathUri::from_abs_path(&settings_path),
         };
         assert_eq!(

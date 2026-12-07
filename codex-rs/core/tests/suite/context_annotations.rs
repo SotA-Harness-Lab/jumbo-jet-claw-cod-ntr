@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels; no deferred message_user namespace
 
 use anyhow::Result;
 use codex_core::TurnInputRequest;
@@ -215,7 +215,7 @@ async fn first_request_item_types_roles_and_content_annotations() -> Result<()> 
     message developer ["guardian.approved_action"]
     message developer ["generic.developer_instructions","token_budget.context_window_guidance","permissions.instructions","environments.instructions"]
     message developer ["token_budget.context_window","token_budget.context_window","token_budget.context_window"]
-    message developer ["multi_agent.usage_hint"]
+    message developer ["multi_agent.role_instructions"]
     message developer ["multi_agent.mode_instructions"]
     message user ["environments.environment_context"]
     message developer ["additional_content.automation_info"]

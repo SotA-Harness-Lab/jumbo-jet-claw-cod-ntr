@@ -35,6 +35,7 @@ impl Fixture {
         let root = TempDir::new()?;
         let home = root.path().join("home");
         std::fs::create_dir(&home)?;
+        app_test_support::write_reported_version(&home)?;
         // Cargo-built paths deliberately ignore npm provenance. Launch outside
         // target/ so this fixture also exercises the packaged-install checks.
         let program = root

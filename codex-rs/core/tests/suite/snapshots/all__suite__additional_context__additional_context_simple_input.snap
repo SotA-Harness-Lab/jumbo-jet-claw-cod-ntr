@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/additional_context.rs
+assertion_line: 128
 expression: "context_snapshot::format_labeled_requests_snapshot(\"additional context is inserted before the user turn input.\",\n&[(\"Request\", &request)],\n&ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: additional context is inserted before the user turn input.

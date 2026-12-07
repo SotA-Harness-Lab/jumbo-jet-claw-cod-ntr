@@ -1,5 +1,8 @@
 use crate::catalog::SkillSourceKind;
 
+pub(crate) const COMPACT_HOST_PATHS: &str =
+    codex_prompt_texts::text!("ext/skills/catalog_prompt/compact_host_paths.md");
+
 const SKILLS_INTRO_WITH_SOURCE_LOCATORS: &str =
     codex_prompt_texts::text!("ext/skills/catalog_prompt/skills_intro_with_source_locators.md");
 const SKILLS_INTRO_WITH_HOST_ALIASES: &str =
@@ -18,6 +21,7 @@ const SKILLS_HOW_TO_USE_WITH_HOST_ALIASES: &str =
 pub(crate) enum SkillPromptKind {
     Unaliased,
     HostAliases,
+    CompactHostAliases,
     ResourceAliases,
     ResourceAliasesV2,
 }
@@ -35,6 +39,7 @@ impl SkillPromptKind {
         match self {
             Self::Unaliased => SKILLS_INTRO_WITH_SOURCE_LOCATORS,
             Self::HostAliases => SKILLS_INTRO_WITH_HOST_ALIASES,
+            Self::CompactHostAliases => COMPACT_HOST_PATHS,
             Self::ResourceAliases | Self::ResourceAliasesV2 => SKILLS_INTRO_WITH_RESOURCE_ALIASES,
         }
     }
@@ -42,7 +47,7 @@ impl SkillPromptKind {
     pub(crate) fn alias_instructions(self) -> Option<&'static str> {
         match self {
             Self::ResourceAliases | Self::ResourceAliasesV2 => Some(RESOURCE_ALIAS_INSTRUCTIONS),
-            Self::Unaliased | Self::HostAliases => None,
+            Self::Unaliased | Self::HostAliases | Self::CompactHostAliases => None,
         }
     }
 }
@@ -60,7 +65,9 @@ impl SkillPrompt {
             SkillPromptKind::Unaliased
             | SkillPromptKind::ResourceAliases
             | SkillPromptKind::ResourceAliasesV2 => SKILLS_HOW_TO_USE_WITH_SOURCE_LOCATORS,
-            SkillPromptKind::HostAliases => SKILLS_HOW_TO_USE_WITH_HOST_ALIASES,
+            SkillPromptKind::HostAliases | SkillPromptKind::CompactHostAliases => {
+                SKILLS_HOW_TO_USE_WITH_HOST_ALIASES
+            }
         };
         if self.omit_descriptions {
             instructions

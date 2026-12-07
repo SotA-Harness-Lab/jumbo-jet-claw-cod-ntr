@@ -142,6 +142,9 @@ async fn sampling_records_tool_registrations_once_across_stream_retry() -> Resul
     );
     let tools = body["tools"].as_array().expect("request tools");
     assert!(tools.iter().any(|tool| tool["type"] == "web_search"));
+    // `AskUserQuestion` takes the place of `request_user_input`, which a discoverable turn
+    // would defer into `message_user`, and is offered directly.
+    assert!(namespace_child_tool(&body, "message_user", "request_user_input").is_none());
     assert!(tools.iter().any(|tool| tool["name"] == "AskUserQuestion"));
     // The direct-mode request exposes every direct registration, plus the one
     // model-only registration and hosted web search. Namespace children count separately.

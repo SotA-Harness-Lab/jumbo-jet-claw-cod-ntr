@@ -3,13 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
 
-//! Live-updating, thread-scoped billing details embedded in `/status` history cards.
+//! Live-updating, thread-scoped billing details embedded in `/status` reports.
 
 use super::format::FieldFormatter;
+use super::format::ReportRow;
 use super::format::push_label;
 use super::helpers::format_tokens_compact;
-use crate::wrapping::RtOptions;
-use crate::wrapping::word_wrap_lines;
 use codex_app_server_protocol::ThreadUsage;
 use codex_app_server_protocol::ThreadUsageBreakdownGroup;
 use codex_protocol::account::PlanType;
@@ -89,7 +88,7 @@ pub(crate) fn thread_cost_micros(usage: &ThreadUsage, plan_type: Option<PlanType
     }
 }
 
-/// Shared state updates a committed `/status` card when its asynchronous estimate arrives.
+/// Shared state updates the open `/status` report when its asynchronous estimate arrives.
 #[derive(Debug, Default)]
 pub(crate) struct StatusThreadUsage {
     billing: RwLock<CardBilling>,
@@ -113,7 +112,7 @@ impl StatusThreadUsage {
         let mut billing = self
             .billing
             .write()
-            .expect("status history thread-usage state poisoned");
+            .expect("status thread-usage state poisoned");
         *billing = CardBilling { estimate, plan };
     }
 
@@ -127,7 +126,7 @@ impl StatusThreadUsage {
         let billing = self
             .billing
             .read()
-            .expect("status history thread-usage state poisoned");
+            .expect("status thread-usage state poisoned");
         let Some(estimate) = billing.estimate.as_ref() else {
             return;
         };
@@ -146,16 +145,12 @@ impl StatusThreadUsage {
         }
     }
 
-    pub(crate) fn lines(
-        &self,
-        formatter: &FieldFormatter,
-        value_width: usize,
-    ) -> Vec<Line<'static>> {
+    pub(super) fn rows(&self, formatter: &FieldFormatter, value_width: usize) -> Vec<ReportRow> {
         #[expect(clippy::expect_used)]
         let billing = self
             .billing
             .read()
-            .expect("status history thread-usage state poisoned");
+            .expect("status thread-usage state poisoned");
         let Some(estimate) = billing.estimate.as_ref() else {
             return Vec::new();
         };
@@ -164,7 +159,7 @@ impl StatusThreadUsage {
             // Credit-weighted breakdowns do not describe native dollar usage.
             return thread_cost_micros(estimate, billing.plan)
                 .and_then(format_estimated_usd_micros)
-                .map(|cost| vec![formatter.line(THREAD_USAGE_LABEL, vec![cost.into()])])
+                .map(|cost| vec![formatter.row(THREAD_USAGE_LABEL, vec![cost.into()])])
                 .unwrap_or_default();
         }
 
@@ -183,7 +178,7 @@ impl StatusThreadUsage {
             usage.push(tr!(" · ").dim());
             usage.push(cost.into());
         }
-        let mut lines = vec![formatter.line(THREAD_USAGE_LABEL, usage)];
+        let mut rows = vec![formatter.row(THREAD_USAGE_LABEL, usage)];
 
         for (label, dimension) in [
             (MODELS_LABEL, BreakdownDimension::Model),
@@ -193,15 +188,7 @@ impl StatusThreadUsage {
             let Some(value) = grouped_usage(&estimate.groups, dimension) else {
                 continue;
             };
-            let mut wrapped = word_wrap_lines(
-                [Line::from(value)],
-                RtOptions::new(value_width.max(/*other*/ 1)),
-            )
-            .into_iter();
-            if let Some(first) = wrapped.next() {
-                lines.push(formatter.line(label, first.spans));
-                lines.extend(wrapped.map(|line| formatter.continuation(line.spans)));
-            }
+            rows.push(formatter.wrapped_row(label, Line::from(value), value_width));
         }
 
         let sum_tokens = |count: fn(&ThreadUsageBreakdownGroup) -> Option<i64>| {
@@ -238,10 +225,10 @@ impl StatusThreadUsage {
                     tokens = format_tokens_compact(output_tokens)
                 ));
             }
-            lines.push(formatter.line(BILLED_TOKENS_LABEL, vec![tokens.join(" ").into()]));
+            rows.push(formatter.row(BILLED_TOKENS_LABEL, vec![tokens.join(" ").into()]));
         }
 
-        lines
+        rows
     }
 }
 

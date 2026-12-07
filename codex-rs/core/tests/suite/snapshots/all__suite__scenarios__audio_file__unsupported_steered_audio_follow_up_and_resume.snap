@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_audio_file_tests.rs
+assertion_line: 1948
 expression: "context_snapshot::format_context_snapshot(\"Unsupported audio queued during an active turn is never forwarded or persisted; the next turn and resumed thread continue without it.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Unsupported audio queued during an active turn is never forwarded or persisted; the next turn and resumed thread continue without it.

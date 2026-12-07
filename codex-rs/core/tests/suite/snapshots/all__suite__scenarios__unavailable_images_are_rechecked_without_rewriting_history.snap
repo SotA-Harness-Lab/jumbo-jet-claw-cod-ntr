@@ -1,14 +1,14 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 723
+assertion_line: 1104
 expression: "context_snapshot::format_request_history_snapshot(\"Available file references pass through. A later request replaces missing files, preserves references on backend errors, rechecks each distinct ID once, and keeps canonical history intact.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Available file references pass through. A later request replaces missing files, preserves references on backend errors, rechecks each distinct ID once, and keeps canonical history intact.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=676c32263fe2e162):
-        - namespace/functions; hash=5848f8b1e414d119
+00:additional_tools/developer (3; hash=3c8264f4aabf68b6):
+        - namespace/functions; hash=108a51cc719d1e4d
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -24,9 +24,8 @@ Scenario: Available file references pass through. A later request replaces missi
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
+02:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:
@@ -43,8 +42,8 @@ Scenario: Available file references pass through. A later request replaces missi
 
 ## Window 2 (after request 1: input diverged at item 06)
 -- request 2 (turn) --
-00:additional_tools/developer (3; hash=676c32263fe2e162):
-        - namespace/functions; hash=5848f8b1e414d119
+00:additional_tools/developer (3; hash=3c8264f4aabf68b6):
+        - namespace/functions; hash=108a51cc719d1e4d
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -60,9 +59,8 @@ Scenario: Available file references pass through. A later request replaces missi
           - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
+02:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:
