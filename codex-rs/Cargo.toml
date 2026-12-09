@@ -61,6 +61,7 @@ members = [
     "http-headers-helper",
     "secrets",
     "environment-id",
+    "acp",
     "exec",
     "file-system",
     "exec-server-protocol",
@@ -242,6 +243,7 @@ codex-core-plugins = { path = "core-plugins" }
 codex-diagnostics = { path = "diagnostics" }
 codex-direct-tool-timing = { path = "direct-tool-timing" }
 codex-environment-id = { path = "environment-id" }
+codex-acp = { path = "acp" }
 codex-exec = { path = "exec" }
 codex-file-system = { path = "file-system" }
 codex-exec-server-protocol = { path = "exec-server-protocol" }
@@ -358,6 +360,7 @@ codex-workload-identity = { path = "workload-identity" }
 core_test_support = { path = "core/tests/common" }
 
 # External
+agent-client-protocol-schema = { version = "1.23.1", default-features = false }
 age = "0.12.1"
 ansi-to-tui = "8.0.1"
 anyhow = "1"

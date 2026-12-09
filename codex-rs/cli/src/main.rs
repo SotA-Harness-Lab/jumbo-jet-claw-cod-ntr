@@ -148,6 +148,9 @@ enum Subcommand {
     #[clap(hide = true)]
     TcpTunnel(codex_tcp_tunnel::Args),
 
+    /// Run jjcn as an Agent Client Protocol (ACP) agent on stdin and stdout.
+    Acp(codex_acp::Cli),
+
     /// Run Codex non-interactively.
     #[clap(visible_alias = "e")]
     Exec(ExecCli),
@@ -1250,6 +1253,19 @@ async fn dispatch_cli(
             // Keep the exec future out of the shared dispatcher's stack frame.
             if let Err(err) = Box::pin(codex_exec::run_main(exec_cli, arg0_paths.clone())).await {
                 // Dropping the runtime can wait forever for a timed-out filesystem read.
+                let _ = writeln!(std::io::stderr(), "Error: {err:?}");
+                std::process::exit(1);
+            }
+        }
+        Some(Subcommand::Acp(mut acp_cli)) => {
+            reject_remote_mode_for_subcommand(
+                root_remote.as_deref(),
+                root_remote_auth_token_env.as_deref(),
+                "acp",
+            )?;
+            acp_cli.strict_config |= root_strict_config;
+            prepend_config_flags(&mut acp_cli.config_overrides, root_config_overrides.clone());
+            if let Err(err) = Box::pin(codex_acp::run_main(acp_cli, arg0_paths.clone())).await {
                 let _ = writeln!(std::io::stderr(), "Error: {err:?}");
                 std::process::exit(1);
             }
@@ -2399,6 +2415,7 @@ fn reports_client_version(subcommand: &Option<Subcommand>) -> bool {
         None
         | Some(Subcommand::Agents(_))
         | Some(Subcommand::Exec(_))
+        | Some(Subcommand::Acp(_))
         | Some(Subcommand::Review(_))
         | Some(Subcommand::Resume(_))
         | Some(Subcommand::Fork(_))
@@ -2427,6 +2444,7 @@ fn unsupported_subcommand_name_for_strict_config(
         None
         | Some(Subcommand::Agents(_))
         | Some(Subcommand::Exec(_))
+        | Some(Subcommand::Acp(_))
         | Some(Subcommand::Review(_))
         | Some(Subcommand::ExecServer(_))
         | Some(Subcommand::Resume(_))
