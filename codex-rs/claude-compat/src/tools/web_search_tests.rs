@@ -61,8 +61,10 @@ fn results_are_wrapped_like_claude_code() {
 }
 
 #[test]
-fn description_names_the_current_month() {
-    assert!(description("November 2026").contains("The current month is November 2026."));
+fn description_holds_nothing_that_changes_with_the_date() {
+    assert!(description().contains("Today's date is given in the environment context"));
+    assert!(!description().contains("The current month is"));
+    assert!(!description().contains('{'));
 }
 
 #[test]

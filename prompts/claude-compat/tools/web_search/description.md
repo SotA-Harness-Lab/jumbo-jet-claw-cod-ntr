@@ -21,5 +21,5 @@ Usage notes:
   - Domain filtering is supported to include or block specific websites
 
 IMPORTANT - Use the correct year in search queries:
-  - The current month is {month_year}. You MUST use this year when searching for recent information, documentation, or current events.
+  - Today's date is given in the environment context of this conversation. You MUST use its year when searching for recent information, documentation, or current events.
   - Example: If the user asks for "latest React docs", search for "React documentation" with the current year, NOT last year

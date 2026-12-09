@@ -16,7 +16,9 @@ use codex_tools::ToolName;
 
 use crate::config::AgentRoleConfig;
 use crate::config::Config;
+use crate::function_tool::FunctionCallError;
 use crate::session::turn_context::TurnContext;
+use crate::tools::context::ToolInvocation;
 use crate::tools::registry::ToolRegistry;
 
 /// Removes from the registry the tools the turn's Claude subagent definition does not give
@@ -34,19 +36,26 @@ pub(crate) fn restrict_to_subagent_tools(turn_context: &TurnContext, registry: &
     }
 }
 
-/// Removes from the registry the tools the `disallowed-tools` of a skill invoked in this turn
-/// takes away.
-pub(crate) fn restrict_to_skill_tools(turn_context: &TurnContext, registry: &mut ToolRegistry) {
-    let denied = codex_skills_extension::denied_skill_tools(&turn_context.extension_data);
-    if !denied.is_empty() {
-        restrict(
-            registry,
-            &ToolList {
-                allowed: None,
-                disallowed: denied,
-            },
-        );
+/// Refuses a call of a tool the `disallowed-tools` of a skill invoked in this turn takes
+/// away. The tool stays among those the model is offered: taking it out and putting it back
+/// would change the tool definitions twice in a conversation, and a model provider caches a
+/// request only as far as it repeats the one before. `None` when no skill forbids the tool.
+pub(crate) fn refuse_skill_denied_tool(invocation: &ToolInvocation) -> Option<FunctionCallError> {
+    let denied = codex_skills_extension::denied_skill_tools(&invocation.turn.extension_data);
+    if denied.is_empty() {
+        return None;
     }
+    let (model_name, owner) = list_entry(&invocation.tool_name);
+    let tools = ToolList {
+        allowed: None,
+        disallowed: denied,
+    };
+    (!tools.permits(&model_name, owner)).then(|| {
+        super::rejected(&format!(
+            codex_prompt_texts::text!("core/tools/claude/subagent_tools/skill_denied_tool.md"),
+            tool = model_name
+        ))
+    })
 }
 
 /// The tool list of a role read from a Claude Code subagent file (`agents/*.md`); `None`

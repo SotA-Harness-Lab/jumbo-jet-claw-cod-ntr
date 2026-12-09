@@ -19,13 +19,11 @@ pub const BLOCKED_DOMAINS_PARAM_DESCRIPTION: &str =
 /// Shortest query Claude Code accepts.
 pub const MIN_QUERY_LENGTH: usize = 2;
 
-/// The tool description, after Claude Code's. `month_year` is the current month, such as
-/// `November 2026`.
-pub fn description(month_year: &str) -> String {
-    format!(
-        codex_prompt_texts::text!("claude-compat/tools/web_search/description.md"),
-        month_year = month_year
-    )
+/// The tool description, after Claude Code's, without the current month Claude Code writes
+/// into it: a tool definition that changes with the calendar ends the request prefix a
+/// provider has cached, and the date reaches the model in the environment context.
+pub fn description() -> &'static str {
+    codex_prompt_texts::text!("claude-compat/tools/web_search/description.md")
 }
 
 /// Claude Code's checks before searching; the message is its error.

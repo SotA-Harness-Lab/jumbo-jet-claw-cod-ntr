@@ -50,6 +50,10 @@ use crate::session::turn_context::TurnContext;
 /// or `agent` handler again, which would otherwise never end.
 const HOOK_JUDGE: &str = "hook_judge";
 
+/// What the requests of `judge_once` are for, in their cache key: they share no prefix with
+/// the conversation and are kept apart from its cache.
+const SIDE_REQUEST_KIND: &str = "hook-judge";
+
 /// How many tool calls an `agent` hook's verifier may make before it has to have answered.
 /// Claude Code ends its verifier after 50 turns; a turn here shows as the tool calls it
 /// starts, so this is the stricter count.
@@ -264,7 +268,11 @@ async fn judge_once(
     let metadata = session
         .responses_metadata_for_turn(turn, CodexResponsesRequestKind::Turn)
         .await;
-    let mut client = session.services.model_client.new_session();
+    let mut client = session
+        .services
+        .model_client
+        .for_side_requests(SIDE_REQUEST_KIND)
+        .new_session();
     let mut stream = client
         .stream(
             &request,

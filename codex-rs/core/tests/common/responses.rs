@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; usage with cached tokens
 
 #![allow(clippy::unwrap_used)]
 
@@ -846,6 +846,24 @@ pub fn ev_completed_with_tokens(id: &str, total_tokens: i64) -> Value {
                 "output_tokens": 0,
                 "output_tokens_details": null,
                 "total_tokens": total_tokens
+            }
+        }
+    })
+}
+
+/// A completed response whose usage says that `cached_tokens` of its `input_tokens` were
+/// read from the provider's prompt cache.
+pub fn ev_completed_with_cached_tokens(id: &str, input_tokens: i64, cached_tokens: i64) -> Value {
+    serde_json::json!({
+        "type": "response.completed",
+        "response": {
+            "id": id,
+            "usage": {
+                "input_tokens": input_tokens,
+                "input_tokens_details": { "cached_tokens": cached_tokens },
+                "output_tokens": 0,
+                "output_tokens_details": null,
+                "total_tokens": input_tokens
             }
         }
     })

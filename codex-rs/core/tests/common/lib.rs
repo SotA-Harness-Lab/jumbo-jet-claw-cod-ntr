@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added the request prefix
+// helpers
 
 #![allow(clippy::expect_used)]
 
@@ -47,6 +48,7 @@ pub mod hooks;
 pub mod network_policy_mcp;
 pub mod oauth;
 pub mod process;
+pub mod request_prefix;
 pub mod responses;
 pub mod runtime_auth;
 pub mod startup;

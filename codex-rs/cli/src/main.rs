@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration; read Claude Code's configuration in place; renamed the program; settle the version reported to the service at startup; passed --daemon on to resume and fork
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration; read Claude Code's configuration in place; renamed the program; settle the version reported to the service at startup; passed --daemon on to resume and fork; added debug cache-stats
 
 use clap::Args;
 use clap::CommandFactory;
@@ -54,6 +54,7 @@ use std::sync::Arc;
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 mod app_server_proxy;
+mod cache_stats;
 mod config_override_args;
 mod daemon_install;
 mod daemon_telemetry;
@@ -265,6 +266,16 @@ enum DebugSubcommand {
     /// Internal: reset local memory state for a fresh start.
     #[clap(hide = true)]
     ClearMemories,
+
+    /// Show how much of each model request of a recorded session came from the prompt cache.
+    CacheStats(DebugCacheStatsCommand),
+}
+
+#[derive(Debug, Parser)]
+struct DebugCacheStatsCommand {
+    /// The session's rollout file (`rollout-*.jsonl`, compressed or not).
+    #[arg(value_name = "ROLLOUT")]
+    rollout: PathBuf,
 }
 
 #[derive(Debug, Parser)]
@@ -1942,6 +1953,14 @@ async fn dispatch_cli(
                     "debug clear-memories",
                 )?;
                 run_debug_clear_memories_command(&root_config_overrides).await?;
+            }
+            DebugSubcommand::CacheStats(cmd) => {
+                reject_remote_mode_for_subcommand(
+                    root_remote.as_deref(),
+                    root_remote_auth_token_env.as_deref(),
+                    "debug cache-stats",
+                )?;
+                cache_stats::run(&cmd.rollout).await?;
             }
         },
         Some(Subcommand::Execpolicy(ExecpolicyCommand { sub })) => match sub {

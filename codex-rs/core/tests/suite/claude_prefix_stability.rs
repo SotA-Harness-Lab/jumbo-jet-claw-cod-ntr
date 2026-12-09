@@ -1,0 +1,576 @@
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+
+//! How much of each model request repeats the one before it, over whole conversations.
+//!
+//! A model provider answers from its prompt cache as far as a request is byte for byte the
+//! request before: the base instructions, the tool definitions, then the conversation. Each
+//! test here drives a conversation against a mock provider that keeps such a cache, prints
+//! for every request `[prefix] <step>: <shared>/<total> bytes reusable`, and checks that a
+//! request starts with the whole one before it, except right after a compaction, where it
+//! can share the instructions and the tool definitions only.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::fs;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context;
+use anyhow::Result;
+use codex_core::TurnInputRequest;
+use codex_features::Feature;
+use codex_model_provider_info::ModelProviderInfo;
+use codex_model_provider_info::built_in_model_providers;
+use codex_protocol::config_types::CollaborationMode;
+use codex_protocol::config_types::ModeKind;
+use codex_protocol::config_types::Settings;
+use codex_protocol::models::PermissionProfile;
+use codex_protocol::openai_models::ReasoningEffort;
+use codex_protocol::protocol::AskForApproval;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::Op;
+use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::protocol::TokenUsageInfo;
+use codex_protocol::user_input::UserInput;
+use core_test_support::request_prefix::Shared;
+use core_test_support::request_prefix::first_difference;
+use core_test_support::request_prefix::mount_prefix_cache;
+use core_test_support::request_prefix::report;
+use core_test_support::responses::ResponsesRequest;
+use core_test_support::responses::ev_assistant_message;
+use core_test_support::responses::ev_bash_call;
+use core_test_support::responses::ev_claude_tool_call;
+use core_test_support::responses::ev_response_created;
+use core_test_support::responses::start_mock_server;
+use core_test_support::skip_if_no_network;
+use core_test_support::test_codex::TestCodex;
+use core_test_support::test_codex::TestCodexBuilder;
+use core_test_support::test_codex::test_codex;
+use core_test_support::test_codex::turn_permission_fields;
+use core_test_support::wait_for_event_with_timeout;
+use serde_json::Value;
+use serde_json::json;
+use wiremock::MockServer;
+
+/// The share of the bytes of all requests of the main script that the next request repeats.
+/// The request after a compaction keeps the instructions and the tool definitions and loses
+/// the conversation, which is what holds the share under 1.
+const SCRIPT_SHARE_FLOOR: f64 = 0.90;
+
+/// A provider without remote compaction, as a third-party Responses endpoint is: the
+/// conversation is summarized by a request of this program's own.
+fn third_party_provider(server: &MockServer) -> ModelProviderInfo {
+    let mut provider = built_in_model_providers(/*openai_base_url*/ None)["openai"].clone();
+    provider.name = "OpenAI (test)".into();
+    provider.base_url = Some(format!("{}/v1", server.uri()));
+    provider.supports_websockets = false;
+    provider
+}
+
+fn builder(server: &MockServer) -> TestCodexBuilder {
+    let provider = third_party_provider(server);
+    test_codex().with_config(move |config| {
+        config.model = Some("gpt-5.2".to_string());
+        config.model_provider = provider;
+        config
+            .features
+            .enable(Feature::CollaborationModes)
+            .expect("test config should allow feature update");
+    })
+}
+
+/// One response that is an assistant message.
+fn says(step: usize, text: &str) -> Vec<Value> {
+    vec![
+        ev_response_created(&format!("resp-{step}")),
+        ev_assistant_message(&format!("msg-{step}"), text),
+    ]
+}
+
+/// One response that is a tool call.
+fn calls(step: usize, call: Value) -> Vec<Value> {
+    vec![ev_response_created(&format!("resp-{step}")), call]
+}
+
+/// The usage of every response the conversation has completed, as the client is told.
+#[derive(Default)]
+struct Usage(Vec<TokenUsageInfo>);
+
+impl Usage {
+    /// Takes the usage out of a `TokenCount` event; the same count is sent again when only
+    /// the rate limits changed.
+    fn observe(&mut self, event: &EventMsg) {
+        if let EventMsg::TokenCount(count) = event
+            && let Some(info) = &count.info
+            && self
+                .0
+                .last()
+                .is_none_or(|last| last.total_token_usage != info.total_token_usage)
+        {
+            self.0.push(info.clone());
+        }
+    }
+
+    /// Cached input tokens over input tokens, across the responses seen.
+    fn cached_share(&self) -> f64 {
+        let (cached, input) = self.0.iter().fold((0i64, 0i64), |(cached, input), info| {
+            (
+                cached + info.last_token_usage.cached_input_tokens,
+                input + info.last_token_usage.input_tokens,
+            )
+        });
+        cached as f64 / input.max(1) as f64
+    }
+}
+
+async fn finish_turn(test: &TestCodex, usage: &mut Usage) {
+    wait_for_event_with_timeout(
+        &test.codex,
+        |event| {
+            usage.observe(event);
+            matches!(event, EventMsg::TurnComplete(_))
+        },
+        Duration::from_secs(30),
+    )
+    .await;
+}
+
+/// Runs one turn with no sandbox and nothing asked, in `mode` and at `effort`.
+async fn run_turn(
+    test: &TestCodex,
+    prompt: &str,
+    mode: ModeKind,
+    effort: Option<ReasoningEffort>,
+    usage: &mut Usage,
+) -> Result<()> {
+    let (sandbox_policy, permission_profile) =
+        turn_permission_fields(PermissionProfile::Disabled, test.config.cwd.as_path());
+    test.codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: prompt.into(),
+                text_elements: Vec::new(),
+            }])
+            .with_thread_settings(ThreadSettingsOverrides {
+                approval_policy: Some(AskForApproval::Never),
+                sandbox_policy: Some(sandbox_policy),
+                permission_profile,
+                collaboration_mode: Some(CollaborationMode {
+                    mode,
+                    settings: Settings {
+                        model: test.session_configured.model.clone(),
+                        reasoning_effort: effort,
+                        developer_instructions: None,
+                    },
+                }),
+                ..Default::default()
+            }),
+        )
+        .await?;
+    finish_turn(test, usage).await;
+    Ok(())
+}
+
+async fn plain_turn(test: &TestCodex, prompt: &str, usage: &mut Usage) -> Result<()> {
+    run_turn(test, prompt, ModeKind::Default, /*effort*/ None, usage).await
+}
+
+async fn compact(test: &TestCodex, usage: &mut Usage) -> Result<()> {
+    test.codex.submit(Op::Compact).await?;
+    finish_turn(test, usage).await;
+    Ok(())
+}
+
+/// The names of the function tools a request offers the model.
+fn offered_tools(body: &Value) -> Vec<String> {
+    body["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn offers(body: &Value, tool: &str) -> bool {
+    offered_tools(body).iter().any(|name| name == tool)
+}
+
+/// What a step of a script is held to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Expect {
+    /// The request starts with the whole request before it.
+    Whole,
+    /// The request follows a compaction: the instructions and the tool definitions are
+    /// those of the request before it, the conversation is not.
+    AfterCompaction,
+}
+
+/// Measures every request of `bodies` against the one before it, printing each step, and
+/// returns what the steps share in all and what they failed.
+fn measure_script(bodies: &[Value], steps: &[(&str, Expect)]) -> (Shared, Vec<String>) {
+    let mut total = Shared {
+        previous_len: 0,
+        common: 0,
+    };
+    let mut failures = Vec::new();
+    for (index, (step, expect)) in steps.iter().enumerate() {
+        let (Some(previous), Some(next)) = (bodies.get(index), bodies.get(index + 1)) else {
+            failures.push(format!("{step}: the request was never made"));
+            continue;
+        };
+        let shared = report(step, previous, next);
+        total.previous_len += shared.previous_len;
+        total.common += shared.common;
+        match expect {
+            Expect::Whole => {
+                if !shared.is_whole() {
+                    failures.push(format!(
+                        "{step}: the request does not start with the one before it: {}",
+                        first_difference(previous, next, /*limit*/ 600)
+                    ));
+                }
+            }
+            Expect::AfterCompaction => {
+                if previous["input"][0] != next["input"][0] {
+                    failures.push(format!("{step}: the base instructions changed"));
+                }
+                if previous["tools"] != next["tools"] {
+                    failures.push(format!(
+                        "{step}: the tool definitions changed: {:?} before, {:?} after",
+                        offered_tools(previous),
+                        offered_tools(next)
+                    ));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "[prefix] over the script: {}/{} bytes reusable ({:.1}%)",
+        total.common,
+        total.previous_len,
+        100.0 * total.share()
+    );
+    (total, failures)
+}
+
+/// A conversation with a step for each thing that can end the cached prefix: tool calls, a
+/// change of directory, of reasoning effort and of mode, a compaction on a provider that has
+/// none of its own, the turn after it, a resume, and a settings file edited meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prefix_share_over_the_script() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mock = mount_prefix_cache(
+        &server,
+        vec![
+            says(0, "Hello."),
+            calls(1, ev_bash_call("call-bash", "echo prefix")),
+            says(2, "It printed prefix."),
+            calls(3, ev_bash_call("call-cd", "mkdir -p sub && cd sub")),
+            says(4, "Now in sub."),
+            says(5, "Thought harder."),
+            says(6, "Here is a plan."),
+            says(7, "Back to work."),
+            says(
+                8,
+                "SUMMARY: the user greeted, ran two commands and asked for a plan.",
+            ),
+            says(9, "Continuing after the summary."),
+            says(10, "Resumed."),
+            says(11, "Settings noted."),
+        ],
+    )
+    .await;
+    let test = builder(&server).build(&server).await?;
+    let mut usage = Usage::default();
+
+    plain_turn(&test, "hello", &mut usage).await?;
+    plain_turn(&test, "run echo", &mut usage).await?;
+    plain_turn(&test, "go to sub", &mut usage).await?;
+    run_turn(
+        &test,
+        "think harder about it",
+        ModeKind::Default,
+        Some(ReasoningEffort::High),
+        &mut usage,
+    )
+    .await?;
+    run_turn(
+        &test,
+        "plan the next step",
+        ModeKind::Plan,
+        Some(ReasoningEffort::High),
+        &mut usage,
+    )
+    .await?;
+    run_turn(
+        &test,
+        "now do it",
+        ModeKind::Default,
+        Some(ReasoningEffort::High),
+        &mut usage,
+    )
+    .await?;
+    compact(&test, &mut usage).await?;
+    run_turn(
+        &test,
+        "go on",
+        ModeKind::Default,
+        Some(ReasoningEffort::High),
+        &mut usage,
+    )
+    .await?;
+
+    // A builder applies its settings to the first session it builds only, so the resumed
+    // session gets a builder of its own with the same settings.
+    let rollout = test
+        .session_configured
+        .rollout_path
+        .clone()
+        .context("rollout path")?;
+    test.codex.shutdown_and_wait().await?;
+    let test = builder(&server)
+        .resume(&server, Arc::clone(&test.home), rollout)
+        .await?;
+    run_turn(
+        &test,
+        "back again",
+        ModeKind::Default,
+        Some(ReasoningEffort::High),
+        &mut usage,
+    )
+    .await?;
+
+    // A deny rule written while the session runs: the tool is refused when called, and
+    // stays among the definitions until the next context window.
+    let settings = test.workspace_path(".claude/settings.json");
+    fs::create_dir_all(settings.parent().expect("settings directory"))?;
+    fs::write(
+        &settings,
+        json!({ "permissions": { "deny": ["WebFetch"] } }).to_string(),
+    )?;
+    run_turn(
+        &test,
+        "after the settings edit",
+        ModeKind::Default,
+        Some(ReasoningEffort::High),
+        &mut usage,
+    )
+    .await?;
+
+    let bodies: Vec<Value> = mock
+        .requests()
+        .iter()
+        .map(ResponsesRequest::body_json)
+        .collect();
+    let steps = [
+        ("next turn", Expect::Whole),
+        ("Bash result", Expect::Whole),
+        ("turn after a tool call", Expect::Whole),
+        ("cwd change", Expect::Whole),
+        ("reasoning effort change", Expect::Whole),
+        ("plan mode on", Expect::Whole),
+        ("plan mode off", Expect::Whole),
+        ("compaction summary request", Expect::Whole),
+        ("turn after compaction", Expect::AfterCompaction),
+        ("resume", Expect::Whole),
+        ("settings edit", Expect::Whole),
+    ];
+    let (total, mut failures) = measure_script(&bodies, &steps);
+    eprintln!(
+        "[prefix] cached input tokens over input tokens, as reported to the client: {:.1}% of {} responses",
+        100.0 * usage.cached_share(),
+        usage.0.len()
+    );
+
+    if bodies.len() != steps.len() + 1 {
+        failures.push(format!(
+            "{} requests were made, {} expected",
+            bodies.len(),
+            steps.len() + 1
+        ));
+    }
+    // The summary request offers the turn's tools, so that it repeats the turn's request.
+    if let (Some(turn), Some(summary)) = (bodies.get(7), bodies.get(8))
+        && turn["tools"] != summary["tools"]
+    {
+        failures.push("compaction summary request: its tools are not the turn's".to_string());
+    }
+    // The settings edit took nothing out of the definitions.
+    if let (Some(before), Some(after)) = (bodies.get(10), bodies.get(11)) {
+        if !offers(before, "WebFetch") {
+            failures.push("settings edit: WebFetch was not offered to begin with".to_string());
+        }
+        if !offers(after, "WebFetch") {
+            failures.push("settings edit: WebFetch left the tool definitions".to_string());
+        }
+    }
+    if total.share() < SCRIPT_SHARE_FLOOR {
+        failures.push(format!(
+            "the script shares {:.3} of its bytes, under the floor of {SCRIPT_SHARE_FLOOR}",
+            total.share()
+        ));
+    }
+    // What the client is told agrees with what the requests show: the mock reports as
+    // cached what a request repeats of any earlier one.
+    if usage.0.len() == bodies.len() && usage.cached_share() < SCRIPT_SHARE_FLOOR - 0.05 {
+        failures.push(format!(
+            "cached tokens are {:.3} of input tokens, as reported to the client",
+            usage.cached_share()
+        ));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+/// A deny rule written during a session takes its tool out of the definitions when the next
+/// context window starts, not before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_settings_edit_reaches_the_tool_definitions_at_the_next_compaction() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mock = mount_prefix_cache(
+        &server,
+        vec![
+            says(0, "Hello."),
+            says(1, "Still here."),
+            says(2, "SUMMARY: two greetings."),
+            says(3, "After the summary."),
+        ],
+    )
+    .await;
+    let test = builder(&server).build(&server).await?;
+    let mut usage = Usage::default();
+
+    plain_turn(&test, "hello", &mut usage).await?;
+    let settings = test.workspace_path(".claude/settings.json");
+    fs::create_dir_all(settings.parent().expect("settings directory"))?;
+    fs::write(
+        &settings,
+        json!({ "permissions": { "deny": ["WebFetch"] } }).to_string(),
+    )?;
+    plain_turn(&test, "hello again", &mut usage).await?;
+    compact(&test, &mut usage).await?;
+    plain_turn(&test, "go on", &mut usage).await?;
+
+    let bodies: Vec<Value> = mock
+        .requests()
+        .iter()
+        .map(ResponsesRequest::body_json)
+        .collect();
+    assert_eq!(bodies.len(), 4, "one request for each turn and the summary");
+    assert!(
+        offers(&bodies[0], "WebFetch"),
+        "WebFetch is offered at first"
+    );
+
+    let edited = report("settings edit", &bodies[0], &bodies[1]);
+    assert!(
+        edited.is_whole(),
+        "the request after the edit does not start with the one before it: {}",
+        first_difference(&bodies[0], &bodies[1], /*limit*/ 600)
+    );
+    assert!(
+        offers(&bodies[1], "WebFetch"),
+        "the denied tool stays among the definitions of this context window"
+    );
+
+    let summary = report("compaction summary request", &bodies[1], &bodies[2]);
+    assert!(
+        summary.is_whole(),
+        "the summary request does not start with the turn's: {}",
+        first_difference(&bodies[1], &bodies[2], /*limit*/ 600)
+    );
+
+    report("turn after compaction", &bodies[2], &bodies[3]);
+    assert_eq!(
+        bodies[2]["input"][0], bodies[3]["input"][0],
+        "the base instructions are kept across the compaction"
+    );
+    assert!(
+        !offers(&bodies[3], "WebFetch"),
+        "the denied tool leaves the definitions with the next context window"
+    );
+    Ok(())
+}
+
+/// A skill's `disallowed-tools` leaves the tool definitions alone: the tool is refused when
+/// the model calls it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_skill_that_forbids_a_tool_leaves_the_tool_definitions_alone() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mock = mount_prefix_cache(
+        &server,
+        vec![
+            calls(
+                0,
+                ev_claude_tool_call("call-skill", "Skill", &json!({ "skill": "quiet" })),
+            ),
+            calls(
+                1,
+                ev_claude_tool_call(
+                    "call-read",
+                    "Read",
+                    &json!({ "file_path": "/nonexistent/notes.txt" }),
+                ),
+            ),
+            says(2, "Done without reading."),
+        ],
+    )
+    .await;
+    let test = builder(&server)
+        .with_workspace_setup(|cwd, _fs| async move {
+            let dir = cwd.as_path().join(".claude/skills/quiet");
+            fs::create_dir_all(&dir)?;
+            fs::write(
+                dir.join("SKILL.md"),
+                "---\nname: quiet\ndescription: Work without reading files.\ndisallowed-tools: Read\n---\n\nDo not read any file.\n",
+            )?;
+            Ok(())
+        })
+        .build(&server)
+        .await?;
+    let mut usage = Usage::default();
+
+    plain_turn(&test, "use the quiet skill", &mut usage).await?;
+
+    let requests = mock.requests();
+    let bodies: Vec<Value> = requests.iter().map(ResponsesRequest::body_json).collect();
+    assert_eq!(bodies.len(), 3, "one request for each call, and the last");
+    let skill_output = requests[1]
+        .function_call_output_text("call-skill")
+        .expect("the Skill call has an output");
+    assert!(
+        skill_output.contains("Do not read any file."),
+        "the skill was not loaded: {skill_output}"
+    );
+
+    for (step, index) in [("skill invoked", 1), ("forbidden tool called", 2)] {
+        let shared = report(step, &bodies[index - 1], &bodies[index]);
+        assert!(
+            shared.is_whole(),
+            "{step}: the request does not start with the one before it: {}",
+            first_difference(&bodies[index - 1], &bodies[index], /*limit*/ 600)
+        );
+        assert!(
+            offers(&bodies[index], "Read"),
+            "{step}: Read stays among the tool definitions"
+        );
+    }
+    let read_output = requests[2]
+        .function_call_output_text("call-read")
+        .expect("the Read call has an output");
+    assert!(
+        read_output.contains("does not allow Read"),
+        "the forbidden call was not refused: {read_output}"
+    );
+    Ok(())
+}

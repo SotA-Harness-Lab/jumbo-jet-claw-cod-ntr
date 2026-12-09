@@ -102,17 +102,18 @@ Settings:
 -- request 4 (compaction; Compaction request) --
 13:message/assistant:
     Plan updated.
-14:message/user:
-    You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
+14:message/user[2]:
+    [01] You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
 
-    Include:
-    - Current progress and key decisions made
-    - Important context, constraints, or user preferences
-    - What remains to be done (clear next steps)
-    - Any critical data, examples, or references needed to continue
+        Include:
+        - Current progress and key decisions made
+        - Important context, constraints, or user preferences
+        - What remains to be done (clear next steps)
+        - Any critical data, examples, or references needed to continue
 
-    Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
+        Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
 
+    [02] Answer with the summary as plain text only. Do not call any tool: the tools are listed in this request a...of the conversation, but a call made here is not run. [hash=b9df4b8551b87644]
 
 ## Window 2 (after request 4: input diverged at item 02)
 Settings: unavailable (items only)

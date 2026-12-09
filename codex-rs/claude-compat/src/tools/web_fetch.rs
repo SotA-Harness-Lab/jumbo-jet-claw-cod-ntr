@@ -1170,17 +1170,25 @@ pub fn truncate_markdown(content: &str) -> String {
     }
 }
 
-/// Claude Code's prompt for the secondary model.
-pub fn secondary_model_prompt(markdown: &str, prompt: &str, preapproved: bool) -> String {
-    let guidelines = if preapproved {
+/// Claude Code's guidelines for the secondary model, given as the request's instructions.
+/// Claude Code writes them after the page and the prompt; here the text that never changes
+/// comes first, then the page, then the prompt, so that a request repeats as much of the one
+/// before as it can (the guidelines always, the page when it is asked about again) and a
+/// model provider can answer from its cache.
+pub fn secondary_model_instructions(preapproved: bool) -> &'static str {
+    if preapproved {
         codex_prompt_texts::text!(
             "claude-compat/tools/web_fetch/secondary_model_guidelines_preapproved.md"
         )
     } else {
         codex_prompt_texts::text!("claude-compat/tools/web_fetch/secondary_model_guidelines.md")
-    };
+    }
+}
+
+/// The secondary model's input: the page, then what the caller asks about it.
+pub fn secondary_model_prompt(markdown: &str, prompt: &str) -> String {
     format!(
-        "\nWeb page content:\n---\n{}\n---\n\n{prompt}\n\n{guidelines}\n",
+        "\nWeb page content:\n---\n{}\n---\n\n{prompt}\n",
         truncate_markdown(markdown)
     )
 }

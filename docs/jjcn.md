@@ -15,6 +15,9 @@ Each change is described on the page of its subject:
 - [Turns that finish their work](./turns.md): a response cut off at the output token limit is
   continued instead of failing the turn, and a turn that stops with its work half done is sent
   back to finish it.
+- [The prompt cache](./prompt-cache.md): each request repeats the one before it byte for byte
+  as far as it can, so that the model provider reads it from its cache; `jjcn debug cache-stats`
+  shows how much of a session was read from the cache.
 - [Rewinding](./rewind.md): going back to an earlier prompt can put back the files the agent's
   edits changed since.
 - [Permission modes](./permissions.md), with [The sandbox and approvals](./sandbox.md): Full

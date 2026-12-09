@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks;
-// follow more of Claude Code's behaviour; a hook rewrite keeps an unnamed environment unnamed
+// follow more of Claude Code's behaviour; a hook rewrite keeps an unnamed environment unnamed;
+// tool definitions kept for a context window, and a skill's forbidden tool refused when called
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -480,6 +481,8 @@ pub struct ToolRegistry {
     functions_namespace_function_prefixes: FunctionsNamespaceFunctionPrefixes,
     first_collision: Option<ToolName>,
     pub(crate) tool_policy: Arc<ToolPolicy>,
+    /// Definitions shown in place of what their runtimes give now (see [`Self::keep_spec`]).
+    kept_specs: std::collections::HashMap<ToolName, Arc<ToolSpec>>,
 }
 
 impl ToolRegistry {
@@ -516,10 +519,16 @@ impl ToolRegistry {
         .filter(|name| self.tool_policy.allows(name));
         let prefixes =
             FunctionsNamespaceFunctionPrefixes::new(prefixes, registered.chain(wrappers));
-        for tool in self.tools.values_mut() {
+        let kept_specs = &self.kept_specs;
+        for (name, tool) in self.tools.iter_mut() {
+            let kept = kept_specs.get(name);
             tool.model_spec = prefixes
-                .prepare(&tool.runtime.tool_name(), || tool.runtime.spec())
-                .map(Arc::new);
+                .prepare(&tool.runtime.tool_name(), || match kept {
+                    Some(spec) => spec.as_ref().clone(),
+                    None => tool.runtime.spec(),
+                })
+                .map(Arc::new)
+                .or_else(|| kept.cloned());
         }
         self.functions_namespace_function_prefixes = prefixes;
     }
@@ -685,6 +694,23 @@ impl ToolRegistry {
 
     pub(crate) fn first_collision(&self) -> Option<&ToolName> {
         self.first_collision.as_ref()
+    }
+
+    /// Shows the model `spec` as the definition of the registered tool `tool_name`, whatever
+    /// its runtime gives now; a description prefix of the model is still put before it. The
+    /// runtime that executes the tool is not changed. Nothing happens for a tool that is
+    /// not registered.
+    pub(crate) fn keep_spec(&mut self, tool_name: &ToolName, spec: Arc<ToolSpec>) {
+        let tool_name = tool_name.clone().with_default_namespace();
+        let Some(tool) = self.tools.get_mut(&tool_name) else {
+            return;
+        };
+        tool.model_spec = self
+            .functions_namespace_function_prefixes
+            .prepare(&tool_name, || spec.as_ref().clone())
+            .map(Arc::new)
+            .or_else(|| Some(Arc::clone(&spec)));
+        self.kept_specs.insert(tool_name, spec);
     }
 
     pub(crate) fn remove(&mut self, tool_name: &ToolName) -> Option<Arc<dyn CoreToolRuntime>> {
@@ -939,6 +965,10 @@ impl ToolRegistry {
             Ok(environments) => environments,
             Err(err) => return Err(fail_before_execution(dispatch_trace, &invocation, err).await),
         };
+        // A skill in use may forbid the tool, which the model is still offered.
+        if let Some(err) = crate::tools::claude::refuse_skill_denied_tool(&invocation) {
+            return Err(fail_before_execution(dispatch_trace, &invocation, err).await);
+        }
         // A hook's `allow` or `ask` for the call, held until the call is over.
         let _hook_permission = match apply_pre_tool_use(
             tool.as_ref(),

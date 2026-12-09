@@ -55,6 +55,8 @@ pub(crate) async fn forget_shown_files(session: &crate::session::session::Sessio
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
     }
+    // The tool definitions are read again too, for the context window that starts here.
+    crate::tools::claude::forget_tool_text(session);
     if codex_claude_compat::enabled() {
         session.services.agents_md_manager.forget_repository().await;
     }

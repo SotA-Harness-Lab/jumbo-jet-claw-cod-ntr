@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/compact.rs
-assertion_line: 6620
 expression: "format_labeled_requests_snapshot(\"Pre-turn auto-compaction context-window failure: compaction request excludes the incoming user message and the turn errors.\",\n&[(\"Local Compaction Request (Incoming User Excluded)\", &requests[1]),])"
 ---
 Scenario: Pre-turn auto-compaction context-window failure: compaction request excludes the incoming user message and the turn errors.
@@ -21,5 +20,6 @@ Scenario: Pre-turn auto-compaction context-window failure: compaction request ex
     USER_ONE
 04:message/assistant:
     FIRST_REPLY
-05:message/user:
-    <SUMMARIZATION_PROMPT>
+05:message/user[2]:
+    [01] <SUMMARIZATION_PROMPT>
+    [02] Answer with the summary as plain text only. Do not call any tool: the tools are listed in this request a...of the conversation, but a call made here is not run. [hash=b9df4b8551b87644]

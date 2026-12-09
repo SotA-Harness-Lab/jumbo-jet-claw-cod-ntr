@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured; requests carry no installation
-// id, attribution, transport timing or connector result bodies
+// id, attribution, transport timing or connector result bodies; the harness's own requests beside the
+// conversation get a cache key of their own
 
 //! Session- and turn-scoped helpers for talking to model provider APIs.
 //!
@@ -318,6 +319,9 @@ pub struct ModelClient {
     state: Arc<ModelClientState>,
     agent_identity_policy: AgentIdentityAuthPolicy,
     prompt_cache_key_policy: PromptCacheKey,
+    /// Set on a client for the harness's own requests beside the conversation: what they are
+    /// for, put before the cache key (see [`ModelClient::for_side_requests`]).
+    side_request_kind: Option<&'static str>,
     session_id_override: Option<String>,
     codex_responses_headers: Option<Arc<CodexResponsesHeaders>>,
     event_sender: Option<Sender<ProtocolEvent>>,
@@ -664,6 +668,7 @@ impl ModelClient {
             }),
             agent_identity_policy,
             prompt_cache_key_policy: PromptCacheKey::default(),
+            side_request_kind: None,
             session_id_override: None,
             codex_responses_headers: None,
             usage_attribution_policy: UsageAttributionPolicy::default(),
@@ -752,13 +757,30 @@ impl ModelClient {
         self.prompt_cache_key_policy.clone()
     }
 
+    /// A client for the requests the harness makes of a model beside the conversation (a
+    /// hook's question, the digest of a fetched page), `kind` saying what they are for. They
+    /// share no prefix with the conversation, so they get a cache key of their own,
+    /// `<kind>:<the conversation's key>`: a provider that routes by the key then keeps the
+    /// requests of one kind together, away from the conversation's cache. A session that
+    /// sends no key sends none for them either.
+    pub(crate) fn for_side_requests(&self, kind: &'static str) -> Self {
+        Self {
+            side_request_kind: Some(kind),
+            ..self.clone()
+        }
+    }
+
     /// The caller's policy controls the request body independently of the session-id header.
     fn prompt_cache_key(&self, metadata: &CodexResponsesMetadata) -> Option<String> {
-        match &self.prompt_cache_key_policy {
-            PromptCacheKey::SessionDerived => Some(self.session_derived_cache_key(metadata)),
-            PromptCacheKey::Custom(key) => Some(key.clone()),
-            PromptCacheKey::Omit => None,
-        }
+        let key = match &self.prompt_cache_key_policy {
+            PromptCacheKey::SessionDerived => self.session_derived_cache_key(metadata),
+            PromptCacheKey::Custom(key) => key.clone(),
+            PromptCacheKey::Omit => return None,
+        };
+        Some(match self.side_request_kind {
+            Some(kind) => format!("{kind}:{key}"),
+            None => key,
+        })
     }
 
     fn session_derived_cache_key(&self, metadata: &CodexResponsesMetadata) -> String {

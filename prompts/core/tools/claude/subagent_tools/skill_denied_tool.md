@@ -1,0 +1,1 @@
+The skill in use does not allow {tool}: its `disallowed-tools` holds until the next message of the user. Go on without {tool}.

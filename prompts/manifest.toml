@@ -803,14 +803,14 @@ synced = "de2c1ecae4a9249d"
 path = "claude-compat/tools/web_fetch/secondary_model_guidelines.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/web_fetch.rs"
-item = "secondary_model_prompt"
+item = "secondary_model_instructions"
 synced = "9ff921df6794e4ec"
 
 [[text]]
 path = "claude-compat/tools/web_fetch/secondary_model_guidelines_preapproved.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/web_fetch.rs"
-item = "secondary_model_prompt"
+item = "secondary_model_instructions"
 synced = "b1a440d974f0dfd1"
 
 [[text]]
@@ -1068,6 +1068,13 @@ item = "too_large_note"
 synced = "e669591c000845ca"
 
 [[text]]
+path = "core/compact/text_only_note.md"
+origin = "jjcn"
+source = "codex-rs/core/src/compact.rs"
+item = "run_compact_task_inner_impl"
+synced = "a3145b5bc7c5fb12"
+
+[[text]]
 path = "core/context/background_command_notification/body.md"
 origin = "jjcn"
 source = "codex-rs/core/src/context/background_command_notification.rs"
@@ -1303,6 +1310,13 @@ origin = "ccn"
 source = "codex-rs/core/src/tools/claude/permissions.rs"
 item = "REJECT_MESSAGE"
 synced = "8621ef054998d150"
+
+[[text]]
+path = "core/tools/claude/subagent_tools/skill_denied_tool.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/claude/subagent_tools.rs"
+item = "refuse_skill_denied_tool"
+synced = "fc64052cc2ef4c1d"
 
 [[text]]
 path = "core/tools/code_mode/execute_spec/code_mode_freeform_grammar.lark"

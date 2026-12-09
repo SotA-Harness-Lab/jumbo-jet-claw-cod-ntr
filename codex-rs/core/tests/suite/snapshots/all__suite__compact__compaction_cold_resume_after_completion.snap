@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/compact.rs
-assertion_line: 5734
 expression: "format_history_snapshot(\"Real paginated mid-turn compaction and cold resume from the bounded suffix.\",\n&requests,)"
 ---
 Scenario: Real paginated mid-turn compaction and cold resume from the bounded suffix.
@@ -18,26 +17,14 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
     <MULTI_AGENT_MODE>
 04:message/user:
     function call limit push
-
-## Window 2 (after request 1: settings changed (parallel_tool_calls, tools))
 -- request 2 (compaction) --
-00:message/developer:
-    <MODEL_INSTRUCTIONS>
-01:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
-02:message/developer:
-    <MULTI_AGENT_ROLE>
-03:message/developer:
-    <MULTI_AGENT_MODE>
-04:message/user:
-    function call limit push
 05:function_call/AskUserQuestion:{"questions":[{"header":"Next","multiSelect":false,"options":[{"description":"Continue.","label":"Yes"},...ion":"Stop.","label":"No"}],"question":"Continue?"}]} [hash=e97dbe553343eb39]
 06:function_call_output:User has answered your questions: "Continue?"="Yes". You can now continue with the user's answers in mind.
-07:message/user:
-    <SUMMARIZATION_PROMPT>
+07:message/user[2]:
+    [01] <SUMMARIZATION_PROMPT>
+    [02] Answer with the summary as plain text only. Do not call any tool: the tools are listed in this request a...of the conversation, but a call made here is not run. [hash=b9df4b8551b87644]
 
-## Window 3 (after request 2: input diverged at item 05, settings changed (parallel_tool_calls, tools))
+## Window 2 (after request 2: input diverged at item 05)
 -- request 3 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>

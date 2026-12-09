@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour
+// Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour; the summary request
+// repeats the turn's request, and an overflow of it is retried once
 
 use crate::context::UserGoalUpdate;
 use std::collections::HashSet;
@@ -13,6 +14,7 @@ use crate::client::SamplingOptions;
 use crate::client_common::ResponseEvent;
 use crate::client_common::SamplingEvent;
 use crate::compact_pending_input::is_retained_pending_mail;
+use crate::compact_remote_history::trim_function_call_history_to_fit_context_window;
 use crate::compact_remote_v2::retained_client_items;
 use crate::context::BaseInstructionsFragment;
 use crate::context::CompactionSummary;
@@ -36,6 +38,7 @@ use crate::session::FileAudioDurations;
 use crate::session::RequestEffortUsage;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
+use crate::session::turn::build_prompt;
 use crate::session::turn::get_last_assistant_message_from_turn;
 use crate::state::AutoCompactWindowIds;
 use codex_async_utils::OrCancelExt;
@@ -252,6 +255,18 @@ async fn run_compact_task_inner_impl(
         sess.emit_turn_item_started(&turn_context, &compaction_item)
             .await;
     }
+    // The summary request repeats the turn's request as far as it can (the same tools before
+    // the same history), so that the provider reads the conversation from its cache; the
+    // model is told that those tools are not there to be called.
+    let incremental_tools = sess
+        .current_window_uses_incremental_tools(&step_context)
+        .await;
+    let mut input = input;
+    if !step_context.tool_router.model_visible_specs().is_empty() {
+        input.push(ResolvedUserInput::text(
+            codex_prompt_texts::text!("core/compact/text_only_note.md").to_string(),
+        ));
+    }
     let (initial_input_for_turn, _) =
         ResolvedUserInput::into_message(&input, LocalImagePreparation::Process);
 
@@ -272,10 +287,20 @@ async fn run_compact_task_inner_impl(
         fallback_instructions.text.clear();
     }
 
+    // A request over the window loses the newest tool outputs first: what comes before them
+    // stays byte for byte what the provider has cached.
+    trim_function_call_history_to_fit_context_window(
+        &mut history,
+        &turn_context,
+        turn_context.model_context_window(),
+        &fallback_instructions,
+    );
+
     let mut retry_state = ResponsesStreamRetryState::default();
     let mut audio_retries = 0;
     let budget_audio =
         crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
+    let mut dropped_oldest_history = false;
     // Reuse one client session so turn-scoped state (sticky routing and websocket incremental
     // request tracking) survives retries within this compact turn.
     let mut client_session = sess.services.model_client.new_session();
@@ -310,13 +335,14 @@ async fn run_compact_task_inner_impl(
         } else {
             fallback_instructions.clone()
         };
-        let prompt = Prompt {
-            input: turn_input,
+        let mut prompt = build_prompt(
+            turn_input,
+            step_context.as_ref(),
             base_instructions,
-            prompt_cache_ttl: turn_context.prompt_cache_ttl,
-            cyber_access_program: turn_context.cyber_access_program,
-            ..Default::default()
-        };
+            incremental_tools,
+        );
+        // The summary is prose, whatever shape the turn's final answer has to take.
+        prompt.output_schema = None;
         let responses_metadata = sess
             .compaction_responses_metadata(&step_context, compaction_metadata)
             .await;
@@ -353,12 +379,18 @@ async fn run_compact_task_inner_impl(
                 break response;
             }
             Err(e) if matches!(e.details(), CodexErrorDetails::ContextWindowExceeded) => {
-                if turn_input_len > 1 {
-                    // Trim from the beginning to preserve cache (prefix-based) and keep recent messages intact.
-                    error!(
-                        "Context window exceeded while compacting; removing oldest history item. Error: {e}"
+                if turn_input_len > 1 && !dropped_oldest_history {
+                    // Dropping from the front moves every later byte, so the provider reads
+                    // the retry uncached: it is done once, and far enough to fit.
+                    dropped_oldest_history = true;
+                    let removed = drop_oldest_history_for_retry(
+                        &mut history,
+                        turn_context.model_context_window(),
+                        &fallback_instructions,
                     );
-                    history.remove_first_item();
+                    error!(
+                        "Context window exceeded while compacting; removed the {removed} oldest history items for one retry. Error: {e}"
+                    );
                     retry_state = ResponsesStreamRetryState::default();
                     continue;
                 }
@@ -799,6 +831,47 @@ struct CompactionResponse {
     output: Vec<ResponseItem>,
 }
 
+/// Drops the oldest items of `history` after the provider refused the summary request as
+/// too long, and returns how many calls it took. The estimate that let the request through
+/// was too low, and there is one retry only, so it goes down to half the model's window
+/// (half the items where the window is not known); the newest item, the request for the
+/// summary, always stays.
+fn drop_oldest_history_for_retry(
+    history: &mut ContextManager,
+    context_window: Option<i64>,
+    base_instructions: &BaseInstructions,
+) -> usize {
+    let items_before = history.annotated_items().len();
+    let mut removed = 0;
+    while history.annotated_items().len() > 1 {
+        history.remove_first_item();
+        removed += 1;
+        let fits = match context_window {
+            Some(context_window) => history
+                .estimate_token_count_with_base_instructions(base_instructions)
+                .is_none_or(|estimate| estimate <= context_window / 2),
+            None => history.annotated_items().len() <= items_before / 2,
+        };
+        if fits {
+            break;
+        }
+    }
+    removed
+}
+
+/// Whether `item` is a call of a tool. A summary request offers the turn's tools only so
+/// that it repeats the turn's request; a call in its answer is not run, and is not kept,
+/// since nothing would answer it.
+fn is_tool_call(item: &ResponseItem) -> bool {
+    matches!(
+        item,
+        ResponseItem::FunctionCall { .. }
+            | ResponseItem::CustomToolCall { .. }
+            | ResponseItem::LocalShellCall { .. }
+            | ResponseItem::ToolSearchCall { .. }
+    )
+}
+
 async fn drain_to_completed(
     request: &mut crate::hook_runtime::sampling::SamplingRequest,
     sess: &Arc<Session>,
@@ -864,6 +937,9 @@ async fn drain_to_completed(
             }) => {
                 if !matches!(phase, CompactionPhase::PostTurn) {
                     for item in std::mem::take(&mut output) {
+                        if is_tool_call(&item) {
+                            continue;
+                        }
                         sess.record_annotated_conversation_items(
                             turn_context,
                             turn_context.model_info(),

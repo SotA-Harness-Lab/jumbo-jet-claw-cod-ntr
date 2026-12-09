@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/compact.rs
-assertion_line: 6684
 expression: "format_labeled_requests_snapshot(\"Manual /compact with no prior user turn currently still issues a compaction request; follow-up turn carries canonical context and the new user message.\",\n&[(\"Local Compaction Request\", &requests[0]),\n(\"Local Post-Compaction History Layout\", &requests[1]),])"
 ---
 Scenario: Manual /compact with no prior user turn currently still issues a compaction request; follow-up turn carries canonical context and the new user message.
@@ -9,10 +8,11 @@ Scenario: Manual /compact with no prior user turn currently still issues a compa
 -- request 1 (compaction; Local Compaction Request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/user:
-    <SUMMARIZATION_PROMPT>
+01:message/user[2]:
+    [01] <SUMMARIZATION_PROMPT>
+    [02] Answer with the summary as plain text only. Do not call any tool: the tools are listed in this request a...of the conversation, but a call made here is not run. [hash=b9df4b8551b87644]
 
-## Window 2 (after request 1: input diverged at item 01, settings changed (parallel_tool_calls, tools))
+## Window 2 (after request 1: input diverged at item 01)
 -- request 2 (turn; Local Post-Compaction History Layout) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>

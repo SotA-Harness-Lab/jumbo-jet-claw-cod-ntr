@@ -99,10 +99,9 @@ impl ToolExecutor<ToolInvocation> for WebSearchHandler {
                 domains(web_search::BLOCKED_DOMAINS_PARAM_DESCRIPTION),
             ),
         ]);
-        let month_year = chrono::Local::now().format("%B %Y").to_string();
         ToolSpec::Function(ResponsesApiTool {
             name: WEB_SEARCH.to_string(),
-            description: web_search::description(&month_year),
+            description: web_search::description().to_string(),
             strict: false,
             defer_loading: None,
             parameters: JsonSchema::object(

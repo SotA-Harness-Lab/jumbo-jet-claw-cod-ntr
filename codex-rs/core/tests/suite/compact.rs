@@ -94,6 +94,10 @@ use std::path::Path;
 use std::sync::Arc;
 use tempfile::TempDir;
 use wiremock::MockServer;
+
+/// The note the summary request adds when the turn has tools.
+const TEXT_ONLY_NOTE: &str = codex_prompt_texts::text!("core/compact/text_only_note.md");
+
 // --- Test helpers -----------------------------------------------------------
 
 pub(super) const FIRST_REPLY: &str = "FIRST_REPLY";
@@ -2469,6 +2473,10 @@ async fn multiple_auto_compact_per_task_runs_after_token_limit_hit() {
           {
             "text": SUMMARIZATION_PROMPT,
             "type": "input_text"
+          },
+          {
+            "text": TEXT_ONLY_NOTE,
+            "type": "input_text"
           }
         ],
         "role": "user",
@@ -2569,6 +2577,10 @@ async fn multiple_auto_compact_per_task_runs_after_token_limit_hit() {
           {
             "text": SUMMARIZATION_PROMPT,
             "type": "input_text"
+          },
+          {
+            "text": TEXT_ONLY_NOTE,
+            "type": "input_text"
           }
         ],
         "role": "user",
@@ -2668,6 +2680,10 @@ async fn multiple_auto_compact_per_task_runs_after_token_limit_hit() {
         "content": [
           {
             "text": SUMMARIZATION_PROMPT,
+            "type": "input_text"
+          },
+          {
+            "text": TEXT_ONLY_NOTE,
             "type": "input_text"
           }
         ],
@@ -6704,8 +6720,9 @@ async fn snapshot_request_shape_pre_turn_compaction_context_window_exceeded() {
         ev_completed_with_tokens("r1", /*total_tokens*/ 500),
     ]);
     let mut responses = vec![first_turn];
+    // The summary request, then its one retry with the oldest history dropped.
     responses.extend(
-        (0..5).map(|_| {
+        (0..2).map(|_| {
             sse_failed(
                 "compact-failed",
                 "context_length_exceeded",

@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/compact.rs
-assertion_line: 6421
 expression: "format_history_snapshot(\"Pre-turn auto-compaction uses the prior context without the incoming user message; the follow-up carries the cwd override, image, and text.\",\n&requests)"
 ---
 Scenario: Pre-turn auto-compaction uses the prior context without the incoming user message; the follow-up carries the cwd override, image, and text.
@@ -24,31 +23,14 @@ Scenario: Pre-turn auto-compaction uses the prior context without the incoming u
     FIRST_REPLY
 05:message/user:
     USER_TWO
-
-## Window 2 (after request 2: settings changed (parallel_tool_calls, tools))
 -- request 3 (compaction) --
-00:message/developer:
-    <MODEL_INSTRUCTIONS>
-01:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <tools>
-        Deferred tool namespaces:
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
-        </tools>
-02:message/user:
-    <ENVIRONMENT_CONTEXT>
-03:message/user:
-    USER_ONE
-04:message/assistant:
-    FIRST_REPLY
-05:message/user:
-    USER_TWO
 06:message/assistant:
     SECOND_REPLY
-07:message/user:
-    <SUMMARIZATION_PROMPT>
+07:message/user[2]:
+    [01] <SUMMARIZATION_PROMPT>
+    [02] Answer with the summary as plain text only. Do not call any tool: the tools are listed in this request a...of the conversation, but a call made here is not run. [hash=b9df4b8551b87644]
 
-## Window 3 (after request 3: input diverged at item 01, settings changed (parallel_tool_calls, tools))
+## Window 2 (after request 3: input diverged at item 01)
 -- request 4 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>

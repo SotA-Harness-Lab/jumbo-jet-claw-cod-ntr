@@ -160,11 +160,12 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
         let _ = session.refresh_runtime_config(current_config, config).await;
     }
 
+    // One retry after the provider refuses the request as too long: it drops the oldest
+    // history far enough to fit at once.
     let failed = responses::sse_failed("failed", "context_length_exceeded", "Context too long");
     let mock = responses::mount_sse_sequence(
         &server,
         vec![
-            failed.clone(),
             failed,
             responses::sse(vec![
                 responses::ev_assistant_message("summary", "The prior calls finished."),
@@ -198,11 +199,7 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
             .iter()
             .map(|request| request.message_input_texts("developer").into_iter().next())
             .collect::<Vec<_>>(),
-        [
-            Some("Window A".to_string()),
-            Some("Window A".to_string()),
-            Some("Window A".to_string())
-        ],
+        [Some("Window A".to_string()), Some("Window A".to_string())],
     );
     for request in &requests {
         assert!(request.inputs_of_type("compaction_trigger").is_empty());
@@ -221,6 +218,15 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
         }
         let call_id = output["call_id"].as_str().expect("source call id");
         for request in &requests {
+            // The retry no longer carries the oldest calls.
+            let carried = request
+                .inputs_of_type("function_call_output")
+                .iter()
+                .any(|item| item["call_id"] == call_id);
+            if !carried {
+                assert!(!std::ptr::eq(request, &requests[0]), "{call_id} missing");
+                continue;
+            }
             let compact_output = request.function_call_output(call_id);
             assert_eq!(compact_output["output"], json!("Plan updated"));
             assert_eq!(

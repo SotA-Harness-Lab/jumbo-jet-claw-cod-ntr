@@ -450,7 +450,6 @@ pub(super) async fn model_catalog_refresh_requests(
         !listing.contains("hidden-model"),
         "hidden picker model should be omitted from model catalog: {catalog:?}"
     );
-    // Only the opt-in path keeps the tool schema stable across a catalog refresh.
     let manager = test.thread_manager.get_models_manager();
     let mut refreshed = manager
         .raw_model_catalog(RefreshStrategy::Offline, test.config.http_client_factory())
@@ -485,16 +484,9 @@ pub(super) async fn model_catalog_refresh_requests(
         let response = mount_sse_once(&server, sse(vec![ev_completed(turn)])).await;
         test.submit_turn(turn).await?;
         let current = response.single_request();
-        if model_catalog_in_context {
-            assert_eq!(current.body_json()["tools"], body["tools"]);
-        } else {
-            let expected_tools = serde_json::to_string(&body["tools"])?
-                .replace("Fast and capable", "Updated picker copy");
-            assert_eq!(
-                current.body_json()["tools"],
-                serde_json::from_str::<Value>(&expected_tools)?
-            );
-        }
+        // The tool definitions stay as the context window first showed them, the models
+        // `Agent` lists included: a refreshed catalog reaches them at the next window.
+        assert_eq!(current.body_json()["tools"], body["tools"]);
         assert!(
             current
                 .input()

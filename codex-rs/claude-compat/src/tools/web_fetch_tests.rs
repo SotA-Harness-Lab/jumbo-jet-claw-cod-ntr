@@ -26,6 +26,7 @@ use super::parse_fetch_output;
 use super::redirect_message;
 use super::returns_content_unprocessed;
 use super::secondary_model_answer;
+use super::secondary_model_instructions;
 use super::secondary_model_prompt;
 use super::span_attribute;
 use super::to_markdown;
@@ -307,12 +308,22 @@ fn preapproved_markdown_skips_the_secondary_model() {
 }
 
 #[test]
-fn secondary_prompt_carries_content_prompt_and_guidelines() {
-    let prompt = secondary_model_prompt("# Doc", "What is it?", false);
-    assert!(prompt.starts_with("\nWeb page content:\n---\n# Doc\n---\n\nWhat is it?\n\n"));
-    assert!(prompt.contains("125-character maximum"));
-    let preapproved = secondary_model_prompt("# Doc", "What is it?", true);
-    assert!(preapproved.contains("Include relevant details, code examples"));
+fn secondary_request_puts_the_guidelines_first_and_the_prompt_last() {
+    assert_eq!(
+        secondary_model_prompt("# Doc", "What is it?"),
+        "\nWeb page content:\n---\n# Doc\n---\n\nWhat is it?\n"
+    );
+    assert!(secondary_model_instructions(false).contains("125-character maximum"));
+    assert!(secondary_model_instructions(true).contains("Include relevant details, code examples"));
+    // Two questions about one page share everything up to the question.
+    let first = secondary_model_prompt("# Doc", "What is it?");
+    let second = secondary_model_prompt("# Doc", "Who wrote it?");
+    let shared = first
+        .bytes()
+        .zip(second.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    assert_eq!(shared, "\nWeb page content:\n---\n# Doc\n---\n\nWh".len());
 }
 
 #[test]

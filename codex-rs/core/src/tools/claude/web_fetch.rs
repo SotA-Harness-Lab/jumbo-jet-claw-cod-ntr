@@ -28,6 +28,8 @@ use codex_claude_compat::tools::web_fetch::CommandShell;
 use codex_claude_compat::tools::web_fetch::FetchCache;
 use codex_claude_compat::tools::web_fetch::FetchedContent;
 use codex_protocol::error::CodexErr;
+use codex_protocol::models::BaseInstructions;
+use codex_protocol::models::BaseInstructionsProvenance;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -71,6 +73,10 @@ use crate::tools::handlers::ExecCommandHandlerOptions;
 use crate::tools::handlers::selected_executor;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+
+/// What the secondary model's requests are for, in their cache key: they share no prefix
+/// with the conversation and are kept apart from its cache.
+const SIDE_REQUEST_KIND: &str = "web-fetch";
 
 /// Offers `WebFetch` when the model may run commands (`Bash` is offered), since the request
 /// is one.
@@ -293,9 +299,13 @@ impl WebFetchHandler {
         ) {
             page.content.clone()
         } else {
-            let prompt =
-                web_fetch::secondary_model_prompt(&page.content, &args.prompt, preapproved);
-            answer_prompt(&invocation, prompt).await?
+            let prompt = web_fetch::secondary_model_prompt(&page.content, &args.prompt);
+            answer_prompt(
+                &invocation,
+                web_fetch::secondary_model_instructions(preapproved),
+                prompt,
+            )
+            .await?
         };
         let result = match &page.saved {
             Some((path, size)) => {
@@ -534,9 +544,11 @@ fn elapsed_ms(start: Instant) -> u64 {
 }
 
 /// Runs Claude Code's secondary model step: one request without tools to the session's
-/// model, at low reasoning effort where the model has it, with `prompt` as the only input.
+/// model, at low reasoning effort where the model has it, with `instructions` (the text
+/// that is the same for every page) before `prompt`, the only input.
 async fn answer_prompt(
     invocation: &ToolInvocation,
+    instructions: &str,
     prompt: String,
 ) -> Result<String, FunctionCallError> {
     let turn = &invocation.turn;
@@ -551,6 +563,10 @@ async fn answer_prompt(
             phase: None,
             internal_chat_message_metadata_passthrough: None,
         }],
+        base_instructions: BaseInstructions {
+            text: instructions.to_string(),
+            provenance: Some(BaseInstructionsProvenance::Custom),
+        },
         ..Default::default()
     });
     let effort = model_info
@@ -562,7 +578,12 @@ async fn answer_prompt(
         .session
         .responses_metadata(&invocation.step_context, CodexResponsesRequestKind::Turn)
         .await;
-    let mut client = invocation.session.services.model_client.new_session();
+    let mut client = invocation
+        .session
+        .services
+        .model_client
+        .for_side_requests(SIDE_REQUEST_KIND)
+        .new_session();
     let answer = async {
         let mut stream = client
             .stream(

@@ -237,8 +237,8 @@ pub(crate) fn build_tool_router(
     crate::tools::claude::replace_codex_search(&mut registry);
     append_dynamic_tool_runtimes(dynamic_tools, &mut registry);
     crate::tools::claude::restrict_to_subagent_tools(turn_context, &mut registry);
-    crate::tools::claude::restrict_to_skill_tools(turn_context, &mut registry);
     crate::tools::claude::remove_denied_tools(session, turn_context, &mut registry);
+    crate::tools::claude::keep_tool_text(session, &mut registry);
     let hosted_specs = hosted_model_tool_specs(
         turn_context,
         model_info,

@@ -1,1 +1,1 @@
-Provide a concise response based on the content above. Include relevant details, code examples, and documentation excerpts as needed.
+Provide a concise response to the request that follows the web page content, based on that content. Include relevant details, code examples, and documentation excerpts as needed.

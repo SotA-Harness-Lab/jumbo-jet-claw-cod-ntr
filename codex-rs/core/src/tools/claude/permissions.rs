@@ -265,6 +265,10 @@ pub(crate) fn remove_denied_tools(
         turn_context.config.cwd.as_path(),
         turn_context.config.active_project.is_trusted(),
     );
+    // Which tools the model is offered stays as the context window began with: a rule
+    // written since refuses the call (`check_permission`), without changing the tool
+    // definitions the provider has cached.
+    let rules = super::tool_text::deny_rules_of_window(session, rules);
     remove_tools_denied_by(&rules, registry);
 }
 
