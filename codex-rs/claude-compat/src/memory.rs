@@ -89,13 +89,7 @@ pub async fn nested_worktree(
 ) -> io::Result<Option<(PathBuf, PathBuf)>> {
     let mut git_root = None;
     for dir in cwd.ancestors() {
-        let dot_git = dir.join(".git");
-        if source
-            .list(dir)
-            .await?
-            .into_iter()
-            .any(|(path, _)| path == dot_git)
-        {
+        if source.kind(&dir.join(".git")).await?.is_some() {
             git_root = Some(dir.to_path_buf());
             break;
         }
@@ -112,12 +106,7 @@ pub async fn nested_worktree(
 pub async fn auto_memory_project_root(source: &dyn FileSource, cwd: &Path) -> io::Result<PathBuf> {
     for dir in cwd.ancestors() {
         let dot_git = dir.join(".git");
-        let Some((_, is_dir)) = source
-            .list(dir)
-            .await?
-            .into_iter()
-            .find(|(path, _)| path == &dot_git)
-        else {
+        let Some(is_dir) = source.kind(&dot_git).await? else {
             continue;
         };
         if is_dir {

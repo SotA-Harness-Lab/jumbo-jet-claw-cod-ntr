@@ -22,6 +22,21 @@ pub trait FileSource: Send + Sync {
 
     /// Lists a directory as `(path, is_directory)` pairs, empty when it is missing.
     fn list<'a>(&'a self, dir: &'a Path) -> SourceFuture<'a, Vec<(PathBuf, bool)>>;
+
+    /// Whether `path` is a directory, or `None` when it is missing or out of reach.
+    fn kind<'a>(&'a self, path: &'a Path) -> SourceFuture<'a, Option<bool>> {
+        Box::pin(async move {
+            let Some(parent) = path.parent() else {
+                return Ok(None);
+            };
+            Ok(self
+                .list(parent)
+                .await?
+                .into_iter()
+                .find(|(listed, _)| listed == path)
+                .map(|(_, is_dir)| is_dir))
+        })
+    }
 }
 
 /// The local filesystem.
@@ -46,6 +61,14 @@ impl FileSource for LocalFiles {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
                 Err(err) => Err(err),
             }
+        })
+    }
+
+    fn kind<'a>(&'a self, path: &'a Path) -> SourceFuture<'a, Option<bool>> {
+        Box::pin(async move {
+            Ok(std::fs::metadata(path)
+                .ok()
+                .map(|metadata| metadata.is_dir()))
         })
     }
 

@@ -93,6 +93,10 @@ impl FileSource for InstructionExcludes<'_> {
     fn list<'a>(&'a self, dir: &'a Path) -> SourceFuture<'a, Vec<(PathBuf, bool)>> {
         self.source.list(dir)
     }
+
+    fn kind<'a>(&'a self, path: &'a Path) -> SourceFuture<'a, Option<bool>> {
+        self.source.kind(path)
+    }
 }
 
 #[cfg(test)]

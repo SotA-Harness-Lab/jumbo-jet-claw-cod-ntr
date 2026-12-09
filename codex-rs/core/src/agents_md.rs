@@ -26,6 +26,7 @@
 use crate::config::Config;
 use crate::context::UserInstructions as ContextUserInstructions;
 use crate::environment_selection::TurnEnvironmentSnapshot;
+use codex_claude_compat::FileSource as _;
 use codex_config::ConfigLayerSource;
 use codex_config::default_project_root_markers;
 use codex_config::merge_toml_values;
@@ -170,74 +171,84 @@ async fn read_agents_md(
 ) -> io::Result<LoadedAgentsMd> {
     let environment_id = &selection.environment_id;
     let cwd = &selection.cwd;
-    let paths = agents_md_paths(config, cwd, fs, sandbox).await?;
-    let mut remaining = max_total;
-    let mut loaded = LoadedAgentsMd::default();
+    // Claude Code's files are looked for while AGENTS.md is: over a remote executor each
+    // search costs round trips, and one after the other they could outlast the deadline.
+    // Unit tests run against mock filesystems and real ancestor directories; they call
+    // `claude_project_entries` directly instead.
+    let mut claude_warnings = Vec::new();
+    let claude = async {
+        if cfg!(test) || !codex_claude_compat::enabled() {
+            return Vec::new();
+        }
+        claude_project_entries(
+            fs,
+            environment_id,
+            cwd,
+            sandbox,
+            config.active_project.is_trusted(),
+            local,
+            &config.workspace_roots,
+            /*claude_tools*/ true,
+            &mut claude_warnings,
+        )
+        .await
+    };
+    let agents = async {
+        let paths = agents_md_paths(config, cwd, fs, sandbox).await?;
+        let mut remaining = max_total;
+        let mut loaded = LoadedAgentsMd::default();
 
-    for p in paths {
-        if remaining == 0 {
-            warnings.push(format!(
+        for p in paths {
+            if remaining == 0 {
+                warnings.push(format!(
                 "Skipped project instructions in environment `{environment_id}` starting at `{}` because the {}-byte budget was exhausted. {PROJECT_DOC_BUDGET_GUIDANCE}",
                 p.inferred_native_path_string(),
                 config.project_doc_max_bytes
             ));
-            break;
-        }
+                break;
+            }
 
-        *current_file = Some(p.clone());
-        let mut data = match fs.read_file(&p, ReadFileOptions::default(), sandbox).await {
-            Ok(data) => data,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err),
-        };
-        let size = data.len();
-        if size > remaining {
-            data.truncate(remaining);
-            warnings.push(format!(
+            *current_file = Some(p.clone());
+            let mut data = match fs.read_file(&p, ReadFileOptions::default(), sandbox).await {
+                Ok(data) => data,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(err),
+            };
+            let size = data.len();
+            if size > remaining {
+                data.truncate(remaining);
+                warnings.push(format!(
                 "Loaded only {remaining} of {size} bytes from `{}` in environment `{environment_id}` under the {}-byte project instruction budget. {PROJECT_DOC_BUDGET_GUIDANCE}",
                 p.inferred_native_path_string(),
                 config.project_doc_max_bytes
             ));
-            tracing::warn!(
-                path = %p,
-                remaining_bytes = remaining,
-                "project doc exceeds remaining budget; truncating"
-            );
+                tracing::warn!(
+                    path = %p,
+                    remaining_bytes = remaining,
+                    "project doc exceeds remaining budget; truncating"
+                );
+            }
+
+            let text = String::from_utf8_lossy(&data).to_string();
+            if !text.trim().is_empty() {
+                loaded.entries.push(InstructionEntry {
+                    contents: text,
+                    provenance: InstructionProvenance::Project {
+                        source_path: p,
+                        environment_id: environment_id.clone(),
+                        cwd: cwd.clone(),
+                    },
+                });
+                remaining -= data.len();
+            }
         }
 
-        let text = String::from_utf8_lossy(&data).to_string();
-        if !text.trim().is_empty() {
-            loaded.entries.push(InstructionEntry {
-                contents: text,
-                provenance: InstructionProvenance::Project {
-                    source_path: p,
-                    environment_id: environment_id.clone(),
-                    cwd: cwd.clone(),
-                },
-            });
-            remaining -= data.len();
-        }
-    }
-
-    // Unit tests run against mock filesystems and real ancestor directories; they call
-    // `claude_project_entries` directly instead.
-    if !cfg!(test) && codex_claude_compat::enabled() {
-        loaded.entries.extend(
-            claude_project_entries(
-                fs,
-                environment_id,
-                cwd,
-                sandbox,
-                config.active_project.is_trusted(),
-                local,
-                &config.workspace_roots,
-                /*claude_tools*/ true,
-                warnings,
-            )
-            .await,
-        );
-    }
-
+        Ok::<_, io::Error>(loaded)
+    };
+    let (loaded, claude_entries) = futures::join!(agents, claude);
+    let mut loaded = loaded?;
+    loaded.entries.extend(claude_entries);
+    warnings.append(&mut claude_warnings);
     Ok(loaded)
 }
 
@@ -262,6 +273,7 @@ async fn claude_project_entries(
         return Vec::new();
     };
     let executor_files = ExecutorFiles { fs, sandbox };
+    let executor_files = CachedFiles::new(&executor_files);
     let home_dir = dirs::home_dir();
     let claude_home = if cfg!(test) {
         None
@@ -280,6 +292,11 @@ async fn claude_project_entries(
         .filter(|directory| directory.parent().is_some())
         .collect::<Vec<_>>();
     directories.reverse();
+    // Every file an executor sends costs a round trip: ask for what each directory may
+    // hold all at once, so that the loaders below, which read in order, find it waiting.
+    executor_files
+        .prefetch_instructions(&directories, home_dir.as_deref())
+        .await;
     // In a worktree nested in its repository's main checkout, the checked-in files of the
     // directories between the two are skipped, as in Claude Code; `CLAUDE.local.md` stays.
     let nested_worktree = codex_claude_compat::nested_worktree(&executor_files, cwd_path.as_path())
@@ -418,15 +435,238 @@ async fn claude_project_entries(
     entries
 }
 
+/// An executor's files as read once, kept for the loaders that ask for them again or
+/// in order. A result is kept as it came, an error included, so a path the sandbox
+/// denies reads as denied every time.
+struct CachedFiles<'a> {
+    files: &'a ExecutorFiles<'a>,
+    kinds: Cache<Option<PathKind>>,
+    reads: Cache<Option<String>>,
+    lists: Cache<Vec<(PathBuf, bool)>>,
+}
+
+#[derive(Clone, Copy)]
+enum PathKind {
+    File,
+    Directory,
+    Other,
+}
+
+type CachedResult<T> = Result<T, (io::ErrorKind, String)>;
+type Cache<T> = std::sync::Mutex<std::collections::HashMap<PathBuf, CachedResult<T>>>;
+
+fn keep<T: Clone>(result: &io::Result<T>) -> CachedResult<T> {
+    match result {
+        Ok(value) => Ok(value.clone()),
+        Err(err) => Err((err.kind(), err.to_string())),
+    }
+}
+
+fn restore<T: Clone>(cached: &CachedResult<T>) -> io::Result<T> {
+    match cached {
+        Ok(value) => Ok(value.clone()),
+        Err((kind, message)) => Err(io::Error::new(*kind, message.clone())),
+    }
+}
+
+fn cached<T: Clone>(cache: &Cache<T>, path: &Path) -> Option<io::Result<T>> {
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(path)
+        .map(restore)
+}
+
+fn remember<T: Clone>(cache: &Cache<T>, path: &Path, result: &io::Result<T>) {
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(path.to_path_buf(), keep(result));
+}
+
+impl<'a> CachedFiles<'a> {
+    fn new(files: &'a ExecutorFiles<'a>) -> Self {
+        Self {
+            files,
+            kinds: Default::default(),
+            reads: Default::default(),
+            lists: Default::default(),
+        }
+    }
+
+    /// What each path is, asked of the executor in one batch where it can answer one.
+    async fn probe(&self, paths: &[PathBuf]) {
+        let uris = paths
+            .iter()
+            .map(|path| ExecutorFiles::uri(path))
+            .collect::<io::Result<Vec<_>>>();
+        let Ok(uris) = uris else {
+            return;
+        };
+        let batched = if uris.len() <= MAX_METADATA_BATCH_PROBES
+            && uris.iter().map(|uri| uri.to_string().len()).sum::<usize>()
+                <= MAX_METADATA_BATCH_BYTES
+        {
+            self.files
+                .fs
+                .get_metadata_batch(&uris, GetMetadataOptions::default(), self.files.sandbox)
+                .await
+                .ok()
+                .filter(|results| results.len() == uris.len())
+        } else {
+            None
+        };
+        let results = match batched {
+            Some(results) => results,
+            None => {
+                futures::future::join_all(uris.iter().map(|uri| {
+                    self.files.fs.get_metadata(
+                        uri,
+                        GetMetadataOptions::default(),
+                        self.files.sandbox,
+                    )
+                }))
+                .await
+            }
+        };
+        for (path, result) in paths.iter().zip(results) {
+            let kind = match result {
+                Ok(metadata) if metadata.is_file => Ok(Some(PathKind::File)),
+                Ok(metadata) if metadata.is_directory => Ok(Some(PathKind::Directory)),
+                Ok(_) => Ok(Some(PathKind::Other)),
+                Err(err) if missing_or_denied(&err) => Ok(None),
+                // Asked again when a loader needs it.
+                Err(_) => continue,
+            };
+            remember(&self.kinds, path, &kind);
+        }
+    }
+
+    /// Fetches side by side what Claude Code looks for in each of `directories`
+    /// (`CLAUDE.md`, `.claude/CLAUDE.md`, the rules, `CLAUDE.local.md`, a Git checkout's
+    /// `.git`): first what each path is, in one batch, then the files and rule
+    /// directories that are there, then the rule files.
+    async fn prefetch_instructions(&self, directories: &[&Path], home_dir: Option<&Path>) {
+        let mut paths = Vec::new();
+        let mut rule_dirs = Vec::new();
+        for directory in directories {
+            paths.push(directory.join("CLAUDE.md"));
+            paths.push(directory.join("CLAUDE.local.md"));
+            paths.push(directory.join(".git"));
+            if home_dir != Some(*directory) {
+                let dot_claude = directory.join(".claude");
+                paths.push(dot_claude.join("CLAUDE.md"));
+                let rules = dot_claude.join("rules");
+                paths.push(rules.clone());
+                rule_dirs.push(rules);
+            }
+        }
+        self.probe(&paths).await;
+        let is = |path: &Path, wanted: fn(PathKind) -> bool| matches!(cached(&self.kinds, path), Some(Ok(Some(kind))) if wanted(kind));
+        let files = paths
+            .iter()
+            .filter(|path| is(path, |kind| matches!(kind, PathKind::File)))
+            .collect::<Vec<_>>();
+        let rule_dirs = rule_dirs
+            .iter()
+            .filter(|dir| is(dir, |kind| matches!(kind, PathKind::Directory)))
+            .collect::<Vec<_>>();
+        futures::future::join(
+            futures::future::join_all(files.iter().map(|path| self.read(path))),
+            futures::future::join_all(rule_dirs.iter().map(|dir| self.list(dir))),
+        )
+        .await;
+        let rule_files = rule_dirs
+            .iter()
+            .filter_map(|dir| cached(&self.lists, dir)?.ok())
+            .flatten()
+            .filter(|(path, is_dir)| {
+                !is_dir && path.extension().is_some_and(|extension| extension == "md")
+            })
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>();
+        futures::future::join_all(rule_files.iter().map(|path| self.read(path))).await;
+    }
+}
+
+impl codex_claude_compat::FileSource for CachedFiles<'_> {
+    fn canonicalize<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> codex_claude_compat::SourceFuture<'a, Option<PathBuf>> {
+        self.files.canonicalize(path)
+    }
+
+    fn read<'a>(&'a self, path: &'a Path) -> codex_claude_compat::SourceFuture<'a, Option<String>> {
+        Box::pin(async move {
+            if let Some(result) = cached(&self.reads, path) {
+                return result;
+            }
+            let result = match cached(&self.kinds, path) {
+                // What the path is is known already: only the contents are asked for.
+                Some(Ok(Some(PathKind::File))) => self.files.read_contents(path).await,
+                Some(Ok(_)) => Ok(None),
+                _ => self.files.read(path).await,
+            };
+            remember(&self.reads, path, &result);
+            result
+        })
+    }
+
+    fn list<'a>(
+        &'a self,
+        dir: &'a Path,
+    ) -> codex_claude_compat::SourceFuture<'a, Vec<(PathBuf, bool)>> {
+        Box::pin(async move {
+            if let Some(result) = cached(&self.lists, dir) {
+                return result;
+            }
+            // A directory known to be missing lists as empty, as the executor would list it.
+            if matches!(
+                cached(&self.kinds, dir),
+                Some(Ok(None | Some(PathKind::File | PathKind::Other)))
+            ) {
+                return Ok(Vec::new());
+            }
+            let result = self.files.list(dir).await;
+            if let Ok(listed) = &result {
+                for (path, is_dir) in listed {
+                    let kind = if *is_dir {
+                        PathKind::Directory
+                    } else {
+                        PathKind::File
+                    };
+                    remember(&self.kinds, path, &Ok(Some(kind)));
+                }
+            }
+            remember(&self.lists, dir, &result);
+            result
+        })
+    }
+
+    fn kind<'a>(&'a self, path: &'a Path) -> codex_claude_compat::SourceFuture<'a, Option<bool>> {
+        Box::pin(async move {
+            let kind = match cached(&self.kinds, path) {
+                Some(result) => result,
+                None => {
+                    let result = self.files.path_kind(path).await;
+                    remember(&self.kinds, path, &result);
+                    result
+                }
+            };
+            Ok(kind?.map(|kind| matches!(kind, PathKind::Directory)))
+        })
+    }
+}
+
 /// The name of the auto memory's index in its directory.
 const AUTO_MEMORY_INDEX: &str = "MEMORY.md";
 
 /// The index of the project's Claude Code auto memory, cut as Claude Code cuts it.
 async fn auto_memory_index(
-    source: &ExecutorFiles<'_>,
+    source: &dyn codex_claude_compat::FileSource,
     path: &Path,
 ) -> Option<codex_claude_compat::InstructionFile> {
-    use codex_claude_compat::FileSource as _;
     let path = path.to_path_buf();
     let contents = source.read(&path).await.ok()??;
     let content = codex_claude_compat::truncate_memory_index(&contents);
@@ -448,6 +688,38 @@ impl ExecutorFiles<'_> {
     fn uri(path: &Path) -> io::Result<PathUri> {
         let path = AbsolutePathBuf::from_absolute_path_checked(path)?;
         Ok(PathUri::from_abs_path(&path))
+    }
+
+    /// What `path` is, or `None` when it is missing or out of reach.
+    async fn path_kind(&self, path: &Path) -> io::Result<Option<PathKind>> {
+        match self
+            .fs
+            .get_metadata(
+                &Self::uri(path)?,
+                GetMetadataOptions::default(),
+                self.sandbox,
+            )
+            .await
+        {
+            Ok(metadata) if metadata.is_file => Ok(Some(PathKind::File)),
+            Ok(metadata) if metadata.is_directory => Ok(Some(PathKind::Directory)),
+            Ok(_) => Ok(Some(PathKind::Other)),
+            Err(err) if missing_or_denied(&err) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// The contents of a path already known to be a regular file.
+    async fn read_contents(&self, path: &Path) -> io::Result<Option<String>> {
+        match self
+            .fs
+            .read_file(&Self::uri(path)?, ReadFileOptions::default(), self.sandbox)
+            .await
+        {
+            Ok(data) => Ok(Some(String::from_utf8_lossy(&data).into_owned())),
+            Err(err) if missing_or_denied(&err) => Ok(None),
+            Err(err) => Err(err),
+        }
     }
 }
 
@@ -492,6 +764,15 @@ impl codex_claude_compat::FileSource for ExecutorFiles<'_> {
                 Err(err) if missing_or_denied(&err) => Ok(None),
                 Err(err) => Err(err),
             }
+        })
+    }
+
+    fn kind<'a>(&'a self, path: &'a Path) -> codex_claude_compat::SourceFuture<'a, Option<bool>> {
+        Box::pin(async move {
+            Ok(self
+                .path_kind(path)
+                .await?
+                .map(|kind| matches!(kind, PathKind::Directory)))
         })
     }
 
