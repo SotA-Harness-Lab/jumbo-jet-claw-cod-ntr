@@ -131,7 +131,10 @@ fn bootstrap_reports_updater_bind_failure() -> Result<()> {
 #[test]
 fn start_applies_feature_overrides_only_when_launching() -> Result<()> {
     let daemon = TestDaemon::new()?;
-    let settings_path = daemon.home.path().join("ccn-app-server-daemon/settings.json");
+    let settings_path = daemon
+        .home
+        .path()
+        .join("ccn-app-server-daemon/settings.json");
     std::fs::write(
         &settings_path,
         br#"{"updater":{"autoUpdateEnabled":false}}"#,
@@ -167,7 +170,10 @@ fn start_applies_feature_overrides_only_when_launching() -> Result<()> {
 #[test]
 fn explicit_restart_applies_feature_overrides_and_preserves_saved_settings() -> Result<()> {
     let daemon = TestDaemon::new()?;
-    let settings_path = daemon.home.path().join("ccn-app-server-daemon/settings.json");
+    let settings_path = daemon
+        .home
+        .path()
+        .join("ccn-app-server-daemon/settings.json");
     std::fs::write(
         &settings_path,
         serde_json::to_vec(&serde_json::json!({
@@ -260,7 +266,10 @@ fn managed_identity_survives_locale_and_timezone_changes() -> Result<()> {
     let daemon = TestDaemon::new()?;
     let mut original = Vec::new();
     let mut updater_pid = 0;
-    let pid_file = daemon.home.path().join("ccn-app-server-daemon/app-server.pid");
+    let pid_file = daemon
+        .home
+        .path()
+        .join("ccn-app-server-daemon/app-server.pid");
     for (action, locale, timezone, expected_status) in [
         ("start", "C", "UTC0", "started"),
         ("version", "en_AU.UTF-8", "PST8PDT", "running"),
@@ -385,7 +394,10 @@ fn managed_starts_ensure_one_updater_and_recover_a_missing_one() -> Result<()> {
     signal(updater_pid, libc::SIGTERM)?;
     wait_for_exit(updater_pid)?;
     // A replacement updater also upgrades still-verifiable records left by an old CLI.
-    let server_record_path = daemon.home.path().join("ccn-app-server-daemon/app-server.pid");
+    let server_record_path = daemon
+        .home
+        .path()
+        .join("ccn-app-server-daemon/app-server.pid");
     let mut legacy: Value = serde_json::from_slice(&std::fs::read(&server_record_path)?)?;
     let native = legacy.as_object_mut().unwrap().remove("processIdentity");
     std::fs::write(&server_record_path, serde_json::to_vec(&legacy)?)?;
@@ -555,7 +567,10 @@ fn restart_applies_saved_updater_preference() -> Result<()> {
     let daemon = TestDaemon::new()?;
     assert_eq!(daemon.lifecycle("start")?["status"], "started");
     let updater_pid = daemon.pid("app-server-updater.pid")?;
-    let settings = daemon.home.path().join("ccn-app-server-daemon/settings.json");
+    let settings = daemon
+        .home
+        .path()
+        .join("ccn-app-server-daemon/settings.json");
     std::fs::write(
         &settings,
         serde_json::to_vec(&serde_json::json!({

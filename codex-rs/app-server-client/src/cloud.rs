@@ -4,6 +4,7 @@
 use crate::AppServerEvent;
 use crate::RequestResult;
 use crate::TypedRequestError;
+use crate::cloud_backend::CloudPluginCatalog;
 use crate::cloud_backend::CloudTitleClient;
 use codex_app_server_protocol::ClientNotification;
 use codex_app_server_protocol::ClientRequest;
@@ -54,6 +55,12 @@ pub enum CloudOperation {
     SubmitUserMessage(Box<TurnStartParams>),
     /// Apply the result of a name write that already succeeded outside the command queue.
     ThreadNameSaved(ThreadSetNameParams),
+    ProbeRestoredTurn {
+        thread_id: String,
+        cursor: Option<String>,
+        timeout: Duration,
+        refresh: oneshot::Receiver<()>,
+    },
     /// Navigation may release this attachment only if it has no live turn.
     UnsubscribeIfIdle {
         thread_id: String,
@@ -64,7 +71,7 @@ pub enum CloudOperation {
         require_history: bool,
         timeout: Duration,
         dispatched: oneshot::Sender<()>,
-        release: oneshot::Receiver<oneshot::Sender<io::Result<()>>>,
+        release: oneshot::Receiver<(oneshot::Sender<io::Result<()>>, Option<String>)>,
     },
     Notify(ClientNotification),
     Resolve {
@@ -97,15 +104,18 @@ pub struct CloudCommand {
 /// Allows the worker to install a held stream after the caller reads its history.
 /// Dropping the token cancels that replacement.
 pub struct CloudRecoveryRelease {
-    release: oneshot::Sender<oneshot::Sender<io::Result<()>>>,
+    release: oneshot::Sender<(oneshot::Sender<io::Result<()>>, Option<String>)>,
     timeout: Duration,
 }
 
 impl CloudRecoveryRelease {
-    pub async fn install(self) -> io::Result<()> {
+    /// A replacement may receive the restored turn's terminal header after missing its final item.
+    pub async fn install(self, restored_turn_id: Option<String>) -> io::Result<()> {
         let (ack, mut installed) = oneshot::channel();
         let closed = || io::Error::new(io::ErrorKind::BrokenPipe, "Cloud reconnection expired.");
-        self.release.send(ack).map_err(|_| closed())?;
+        self.release
+            .send((ack, restored_turn_id))
+            .map_err(|_| closed())?;
         let response = match tokio::time::timeout(self.timeout, &mut installed).await {
             Ok(result) => return result.map_err(|_| closed())?,
             Err(_) => {
@@ -140,6 +150,7 @@ pub struct CloudRequestHandle {
     native: Option<Arc<codex_cloud_client::Client>>,
     prepared_turns: Option<(Arc<str>, Arc<codex_cloud_client::Client>)>,
     title_client: Option<Arc<CloudTitleClient>>,
+    plugin_catalog: Option<Arc<CloudPluginCatalog>>,
 }
 
 /// Tracks only losses queued for delivery. The worker remains the sole owner
@@ -205,13 +216,17 @@ impl CloudClient {
         mpsc::Receiver<CloudCommand>,
         mpsc::UnboundedSender<AppServerEvent>,
     ) {
-        Self::channel_with_native(capacity, /*native*/ None, /*title_client*/ None)
+        Self::channel_with_native(
+            capacity, /*native*/ None, /*title_client*/ None,
+            /*plugin_catalog*/ None,
+        )
     }
 
     pub(super) fn channel_with_native(
         capacity: usize,
         native: Option<codex_cloud_client::Client>,
         title_client: Option<CloudTitleClient>,
+        plugin_catalog: Option<CloudPluginCatalog>,
     ) -> (
         Self,
         mpsc::Receiver<CloudCommand>,
@@ -229,6 +244,7 @@ impl CloudClient {
                     native: native.map(Arc::new),
                     prepared_turns: None,
                     title_client: title_client.map(Arc::new),
+                    plugin_catalog: plugin_catalog.map(Arc::new),
                 },
                 events: event_receiver,
             },
@@ -319,6 +335,24 @@ impl CloudRequestHandle {
         client.generate(model, effort, prompt, schema).await
     }
 
+    /// Read metadata for paged history independently of the active attachment.
+    pub async fn read_native_thread_for_viewing(
+        &self,
+        thread_id: &str,
+    ) -> Option<color_eyre::Result<codex_app_server_protocol::Thread>> {
+        let client = self.native.as_ref()?;
+        Some(
+            async {
+                let mut thread = client.read_thread(thread_id).await?;
+                crate::cloud_backend::use_paginated_history(&mut thread);
+                serde_json::from_value(serde_json::to_value(thread)?).map_err(|_| {
+                    color_eyre::eyre::eyre!("The cloud returned unsupported conversation metadata.")
+                })
+            }
+            .await,
+        )
+    }
+
     /// Read the saved title even when another Cloud conversation owns the attachment.
     pub async fn read_native_thread_name(
         &self,
@@ -356,6 +390,40 @@ impl CloudRequestHandle {
             }
             false
         })
+    }
+
+    /// Probe saved turn headers under the installed attachment's login.
+    /// If this turn has finished, the caller may signal an ordered recovery of
+    /// its saved items. Replacing the attachment invalidates that signal.
+    pub async fn probe_restored_turn(
+        &self,
+        thread_id: String,
+        turn_id: &str,
+        timeout: Duration,
+    ) -> Result<Option<oneshot::Sender<()>>, TypedRequestError> {
+        let mut cursor = None;
+        let mut visited = std::collections::HashSet::new();
+        loop {
+            let (refresh, receive) = oneshot::channel();
+            let response = self
+                .send(CloudOperation::ProbeRestoredTurn {
+                    thread_id: thread_id.clone(),
+                    cursor,
+                    timeout,
+                    refresh: receive,
+                })
+                .await;
+            let page: codex_app_server_protocol::TurnsPage =
+                crate::decode_typed_response("thread/turns/list", response)?;
+            if let Some(turn) = page.data.iter().find(|turn| turn.id == turn_id) {
+                let finished = turn.status != codex_app_server_protocol::TurnStatus::InProgress;
+                return Ok(finished.then_some(refresh));
+            }
+            let Some(next) = page.next_cursor.filter(|next| visited.insert(next.clone())) else {
+                return Ok(None);
+            };
+            cursor = Some(next);
+        }
     }
 
     pub async fn resume_disconnected_thread(
@@ -501,6 +569,7 @@ impl CloudRequestHandle {
                 native: None,
                 prepared_turns,
                 title_client: None,
+                plugin_catalog: None,
             },
         ))
     }
@@ -572,6 +641,13 @@ impl CloudRequestHandle {
         if let (Some(catalog), ClientRequest::ModelList { params, .. }) = (&self.native, &request) {
             // Keep the catalog HTTP state out of the shared request future.
             return Ok(Box::pin(Self::model_list(catalog, params)).await);
+        }
+        if let (Some(catalog), ClientRequest::PluginInstalled { params, .. }) =
+            (&self.plugin_catalog, &request)
+            && params.cwds.is_none()
+            && params.install_suggestion_plugin_names.is_none()
+        {
+            return Box::pin(catalog.installed()).await;
         }
         self.send(CloudOperation::Request(Box::new(request))).await
     }

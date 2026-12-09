@@ -23,6 +23,7 @@ use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::user_input::UserInput;
+use core_test_support::AnswerPrompt;
 use core_test_support::responses;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ev_assistant_message;
@@ -231,7 +232,7 @@ async fn code_mode_holds_yielded_result_during_permission_request() -> Result<()
 
     let harness = CodeModeElicitationHarness::start(
         r#"// @exec: {"yield_time_ms": 1000}
-await tools.request_permissions({
+await tools.permissions__request_permissions({
   reason: "test permission request",
   permissions: { network: { enabled: true } },
 });"#,
@@ -256,14 +257,14 @@ await tools.request_permissions({
     harness
         .test
         .codex
-        .submit(Op::RequestPermissionsResponse {
-            id: request.call_id,
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: Default::default(),
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
     harness.finish().await;
     Ok(())

@@ -577,7 +577,7 @@ async fn native_launch_preserves_borrowed_proxy_credentials() -> anyhow::Result<
         }}
     }]))?;
     proxy
-        .replace_config_state(codex_network_proxy::build_config_state(
+        .replace_config_state(codex_network_proxy::ConfigState::new(
             config,
             Default::default(),
             Platform::native(),
@@ -698,7 +698,6 @@ async fn proxy_allowing_all_unix_sockets() -> anyhow::Result<codex_network_proxy
     use codex_network_proxy::NetworkProxyConfig;
     use codex_network_proxy::NetworkProxyConstraints;
     use codex_network_proxy::NetworkProxyState;
-    use codex_network_proxy::build_config_state;
     use std::sync::Arc;
 
     struct TestConfigReloader;
@@ -716,7 +715,7 @@ async fn proxy_allowing_all_unix_sockets() -> anyhow::Result<codex_network_proxy
         }
     }
 
-    let state = build_config_state(
+    let state = ConfigState::new(
         NetworkProxyConfig {
             enabled: true,
             dangerously_allow_all_unix_sockets: Some(true),
@@ -730,8 +729,7 @@ async fn proxy_allowing_all_unix_sockets() -> anyhow::Result<codex_network_proxy
             state,
             Arc::new(TestConfigReloader),
         )))
-        .managed_by_codex(/*managed_by_codex*/ false)
-        .build()
+        .build_standalone()
         .await
 }
 
@@ -1007,7 +1005,11 @@ async fn borrowed_proxy_child() -> anyhow::Result<()> {
         .strip_prefix("http://")
         .expect("managed HTTP proxy")
         .parse()?;
-    assert_ne!(addr, proxy.http_addr(), "must use the execution's listener");
+    assert_ne!(
+        addr,
+        proxy.local_runtime().unwrap().http_addr(),
+        "must use the execution's listener"
+    );
     assert_eq!(request.env[PROXY_ATTRIBUTION_TOKEN_ENV_KEY], "token");
     let route = request
         .command
@@ -1022,7 +1024,7 @@ async fn borrowed_proxy_child() -> anyhow::Result<()> {
     config.set_credential_broker_enabled(/*enabled*/ false);
     config.mitm = false;
     proxy
-        .replace_config_state(codex_network_proxy::build_config_state(
+        .replace_config_state(codex_network_proxy::ConfigState::new(
             config,
             Default::default(),
             codex_utils_path_uri::Platform::native(),

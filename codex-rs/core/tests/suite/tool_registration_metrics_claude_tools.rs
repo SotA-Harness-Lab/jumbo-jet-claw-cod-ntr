@@ -83,6 +83,7 @@ async fn sampling_records_tool_registrations_once_across_stream_retry() -> Resul
                 .into_iter()
                 .map(|(name, defer_loading)| {
                     DynamicToolNamespaceTool::Function(DynamicToolFunctionSpec {
+                        output_schema: None,
                         name: name.to_string(),
                         description: format!("Workspace {name}."),
                         input_schema: input_schema.clone(),

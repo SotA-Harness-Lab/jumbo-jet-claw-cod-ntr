@@ -210,6 +210,7 @@ async fn recorded_tool_audio_transcript_reaches_guardian() -> Result<()> {
         .await?;
     test.codex
         .replace_dynamic_tools(vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
+            output_schema: None,
             name: "recording".into(),
             description: "Return an audio clip.".into(),
             input_schema: json!({"type":"object", "properties":{}}),
@@ -341,6 +342,7 @@ async fn tool_audio_store_id_survives_rollout_and_next_request(
     let test = builder().build_with_auto_env(&server).await?;
     test.codex
         .replace_dynamic_tools(vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
+            output_schema: None,
             name: "recording".into(),
             description: "Return an audio clip.".into(),
             input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),

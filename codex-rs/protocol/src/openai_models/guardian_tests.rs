@@ -99,3 +99,21 @@ fn agent_is_a_multi_agent_call_in_any_configured_namespace() {
         None
     );
 }
+
+#[test]
+fn permission_scope_recognizes_current_and_legacy_tool_names() {
+    for tool in [
+        ToolName::namespaced("permissions", "request_permissions"),
+        ToolName::plain("request_permissions"),
+        ToolName::namespaced("functions", "request_permissions"),
+    ] {
+        assert_eq!(
+            GuardianScope::for_tool(&tool),
+            Some(GuardianScope::Permissions)
+        );
+    }
+    assert_eq!(
+        GuardianScope::for_tool(&ToolName::namespaced("other", "request_permissions")),
+        None
+    );
+}

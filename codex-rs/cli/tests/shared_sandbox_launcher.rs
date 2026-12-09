@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: renamed the program
+
 //! A shared supervisor must preserve helper isolation and clean up when its controller exits.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
@@ -66,6 +71,29 @@ fn sandbox_available() -> Result<bool> {
         "Linux sandbox probe failed: {probe:?}"
     );
     Ok(true)
+}
+
+#[test]
+fn terminal_resume_credentials_stay_out_of_sandbox_children() -> Result<()> {
+    if !sandbox_available()? {
+        return Ok(());
+    }
+    let home = TempDir::new()?;
+    std::fs::write(
+        home.path().join(".env"),
+        "RESUME_ENV_CONTROL=loaded\nOSC7577_TOKEN=dotenv-pane-token-0123456789\n",
+    )?;
+    assert_cmd::Command::new(codex_utils_cargo_bin::cargo_bin("ccn")?)
+        .env("CODEX_HOME", home.path())
+        .env("OSC7577_TOKEN", "test-pane-token-0123456789")
+        .env("PROGRAM_RESUME_TOKEN", "legacy-pane-token-0123456789")
+        .args([
+            "sandbox", "-P", ":read-only", "--", "/bin/sh", "-c",
+            r#"test "$RESUME_ENV_CONTROL" = loaded && test -z "${OSC7577_TOKEN+x}" && test -z "${PROGRAM_RESUME_TOKEN+x}""#,
+        ])
+        .assert()
+        .success();
+    Ok(())
 }
 
 /// Spawn a launcher with a minimal read-only, network-disabled sandbox profile.

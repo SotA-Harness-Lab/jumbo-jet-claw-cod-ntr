@@ -99,9 +99,7 @@ pub(super) fn validate_options(command: &Command, root: &ArgMatches) -> Result<(
             }
             Some("image") => "`ccn queue` does not support image attachments".to_string(),
             Some(name) => format!("`ccn queue` does not support `--{name}`"),
-            None => {
-                "`ccn queue` does not accept a positional prompt; use `--message`".to_string()
-            }
+            None => "`ccn queue` does not accept a positional prompt; use `--message`".to_string(),
         };
         return Err(clap::Error::raw(ErrorKind::ArgumentConflict, message));
     }

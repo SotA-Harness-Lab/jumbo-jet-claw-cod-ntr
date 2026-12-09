@@ -20,6 +20,7 @@ use super::UnifiedExecContext;
 use super::UnifiedExecError;
 use super::UnifiedExecProcess;
 use super::UnifiedExecProcessManager;
+use super::process_manager::ExecMode;
 use super::trace_id;
 use crate::tools::context::ExecCommandToolOutput;
 
@@ -82,8 +83,8 @@ impl UnifiedExecProcessManager {
                 process: &process,
             };
             let result = {
-                let mut execution =
-                    Box::pin(manager.exec_command_inner(request, &context, Some(&mut completion)));
+                let mode = ExecMode::OneShot(&mut completion);
+                let mut execution = Box::pin(manager.exec_command_inner(request, &context, mode));
                 tokio::select! {
                     biased;
                     _ = context.cancellation_token.cancelled() => {
