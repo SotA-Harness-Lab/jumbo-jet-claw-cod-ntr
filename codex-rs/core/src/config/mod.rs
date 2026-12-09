@@ -1255,6 +1255,9 @@ pub struct Config {
     /// Settings specific to the task-path-based multi-agent tool surface.
     pub multi_agent_v2: MultiAgentV2Config,
 
+    /// Immutable ceiling on executor selections for this agent and its descendants.
+    pub spawn_environment_ids: Option<Vec<String>>,
+
     /// Context-window token budget configuration, when enabled.
     pub token_budget: Option<TokenBudgetConfig>,
     /// Runtime snapshot of configured token-budget preferences before startup activation.
@@ -1508,6 +1511,7 @@ pub struct MultiAgentV2Config {
     pub multi_agent_mode_hint_text: Option<String>,
     pub tool_namespace: Option<String>,
     pub hide_spawn_agent_metadata: bool,
+    pub expose_spawn_agent_environment_ids: bool,
     pub expose_spawn_agent_model_overrides: bool,
     pub expose_spawn_agent_service_tier: bool,
     pub wait_agent_enabled: bool,
@@ -1534,6 +1538,7 @@ impl MultiAgentV2Config {
             multi_agent_mode_hint_text: None,
             tool_namespace: Some(DEFAULT_MULTI_AGENT_V2_TOOL_NAMESPACE.to_string()),
             hide_spawn_agent_metadata: true,
+            expose_spawn_agent_environment_ids: false,
             expose_spawn_agent_model_overrides: true,
             expose_spawn_agent_service_tier: false,
             wait_agent_enabled: true,
@@ -3081,6 +3086,9 @@ fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config
     let hide_spawn_agent_metadata = base
         .and_then(|config| config.hide_spawn_agent_metadata)
         .unwrap_or(default.hide_spawn_agent_metadata);
+    let expose_spawn_agent_environment_ids = base
+        .and_then(|config| config.expose_spawn_agent_environment_ids)
+        .unwrap_or(default.expose_spawn_agent_environment_ids);
     let expose_spawn_agent_model_overrides = base
         .and_then(|config| config.expose_spawn_agent_model_overrides)
         .unwrap_or(default.expose_spawn_agent_model_overrides);
@@ -3141,6 +3149,7 @@ fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config
         hide_spawn_agent_metadata,
         expose_spawn_agent_model_overrides,
         expose_spawn_agent_service_tier,
+        expose_spawn_agent_environment_ids,
         wait_agent_enabled,
         interrupt_at_item_boundary,
         disable_native_tools,
@@ -3689,6 +3698,7 @@ impl Config {
         // Destructure every field to ensure ConfigRequirements additions are
         // either applied above or handled while constructing the final Config.
         let ConfigRequirements {
+            gateway_enrolled: _,
             allowed_login_methods: _,
             allowed_chatgpt_workspaces: _,
             cli_auth_credentials_store,
@@ -4806,10 +4816,15 @@ impl Config {
                 FeatureToml::Config(guardian) => Some(guardian),
                 FeatureToml::Enabled(_) => None,
             });
-        let guardian_sync_elastic_budget = guardian
-            .filter(|guardian| guardian.sync_elastic_budgeting == Some(true))
-            .map(|guardian| resolve_elastic_budget(guardian.sync_elastic_sections.as_ref(), "sync"))
-            .transpose()?;
+        let guardian_sync_elastic_budget = match guardian.and_then(|g| g.sync_elastic_budgeting) {
+            None => Some(codex_guardian_context::ElasticBudgetConfig::synchronous()
+                .map_err(std::io::Error::other)?),
+            Some(false) => None,
+            Some(true) => Some(resolve_elastic_budget(
+                guardian.and_then(|g| g.sync_elastic_sections.as_ref()),
+                "sync",
+            )?),
+        };
         let guardian_async_elastic_budget = guardian
             .filter(|guardian| guardian.async_elastic_budgeting == Some(true))
             .map(|guardian| resolve_elastic_budget(guardian.async_elastic_sections.as_ref(), "async"))
@@ -4921,30 +4936,11 @@ impl Config {
                 &mut constrained_approvals_reviewer,
                 &mut startup_warnings,
             )?;
-        } else {
-            let effective_profile = constrained_permission_profile
-                .get()
-                .clone()
-                .materialize_project_roots_with_workspace_roots(&workspace_roots);
-            let reviewer = if model_provider_id == OPENAI_PROVIDER_ID
-                && features.enabled(Feature::GuardianApproval)
-                && sandbox_mode_requirement_for_permission_profile(&effective_profile)
-                    == SandboxModeRequirement::WorkspaceWrite
-                && crate::guardian::routes_approval_policy_to_guardian(
-                    constrained_approval_policy.value(),
-                    ApprovalsReviewer::AutoReview,
-                )
-            {
-                ApprovalsReviewer::AutoReview
-            } else {
-                ApprovalsReviewer::User
-            };
-            if let Err(err) = constrained_approvals_reviewer.set(reviewer) {
-                tracing::warn!(
-                    error = %err,
-                    "default approvals reviewer is disallowed by requirements; falling back to required default"
-                );
-            }
+        } else if let Err(err) = constrained_approvals_reviewer.set(ApprovalsReviewer::User) {
+            tracing::warn!(
+                error = %err,
+                "default approvals reviewer is disallowed by requirements; falling back to required default"
+            );
         }
         apply_requirement_constrained_value(
             "web_search_mode",
@@ -5330,6 +5326,7 @@ impl Config {
             thread_unload_delay,
             ghost_snapshot,
             multi_agent_v2,
+            spawn_environment_ids: None,
             token_budget,
             token_budget_startup_config: None,
             rollout_budget,

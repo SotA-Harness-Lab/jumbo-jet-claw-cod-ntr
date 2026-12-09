@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: name the model catalog without the spawn_agent tool
 
-//! Keeps the model choices of a new agent in append-only context instead of the tool schema.
-//! Snapshots compare the bounded text actually shown to the model; catalog refreshes
-//! never rewrite earlier messages, and missing retained context gets a fresh catalog.
+//! Tracks the model choices of a new agent across requests. Inline context compares the
+//! bounded listing. On-demand lookup compares the full listing and only announces changes.
 
 use super::PreviousSectionState;
 use super::SectionTransition;
@@ -164,5 +163,60 @@ impl WorldStateSection for ModelCatalogState {
             Some(current),
             vec![WorldStateUpdate::fragment(self.clone())],
         )
+    }
+}
+
+/// Remember the full lookup result even when no developer message was needed.
+#[derive(Clone)]
+pub(crate) struct ModelCatalogChange(WorldStateHash);
+
+impl ModelCatalogChange {
+    pub(crate) fn new(listing: &str) -> Self {
+        Self(WorldStateHash::from_text(listing))
+    }
+}
+
+impl WorldStateSection for ModelCatalogChange {
+    const ID: &'static str = "model_catalog_change";
+    type Snapshot = WorldStateHash;
+
+    fn render_diff(
+        &self,
+        previous: PreviousSectionState<'_, Self::Snapshot>,
+    ) -> SectionTransition<Self::Snapshot> {
+        let updates = if matches!(previous, PreviousSectionState::Known(old) if old != &self.0) {
+            vec![WorldStateUpdate::fragment(self.clone())]
+        } else {
+            Vec::new()
+        };
+        (Some(self.0.clone()), updates)
+    }
+}
+
+impl ContextualUserFragment for ModelCatalogChange {
+    fn content_metadata(&self) -> ContentItemMetadata {
+        ContentItemMetadata::tool(Some(ContentItemNamespace::Functions))
+    }
+
+    fn content_kind(&self) -> ContentItemKind {
+        ContentItemKind("multi_agent.model_catalog_change".into())
+    }
+
+    fn role(&self) -> &'static str {
+        "developer"
+    }
+
+    fn markers(&self) -> (&'static str, &'static str) {
+        Self::type_markers()
+    }
+
+    fn type_markers() -> (&'static str, &'static str) {
+        ("<model_catalog_change>", "</model_catalog_change>")
+    }
+
+    fn body(&self) -> ContentItem {
+        input_text(codex_prompt_texts::text!(
+            "core/context/world_state/model_catalog/model_catalog_change.md"
+        ))
     }
 }

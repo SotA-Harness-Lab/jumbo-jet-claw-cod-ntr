@@ -59,6 +59,7 @@ use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadItemsListCursor;
 use codex_app_server_protocol::ThreadItemsListParams;
 use codex_app_server_protocol::ThreadItemsListResponse;
@@ -75,6 +76,8 @@ use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
 use codex_app_server_protocol::ThreadUnsubscribeResponse;
+use codex_app_server_protocol::Turn;
+use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnInterruptParams;
 use codex_app_server_protocol::TurnInterruptResponse;
 use codex_app_server_protocol::TurnStartParams;
@@ -1405,7 +1408,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         let _ = interrupt_output.send(event_processor::WriteStatus::Interrupted);
     });
 
-    let task_id = match initial_operation {
+    let (task_id, pending_review) = match initial_operation {
         InitialOperation::ForkOnly => {
             request_shutdown(&client, &mut request_ids, &primary_thread_id_for_span)
                 .await
@@ -1498,7 +1501,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             }
             let task_id = response.turn.id;
             info!("Sent prompt with event ID: {task_id}");
-            task_id
+            (task_id, None)
         }
         InitialOperation::Review { review_request } => {
             let response: ReviewStartResponse = send_request_with_response(
@@ -1521,9 +1524,9 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     turn: response.turn.clone(),
                 },
             ));
-            let task_id = response.turn.id;
+            let task_id = response.turn.id.clone();
             info!("Sent review request with event ID: {task_id}");
-            task_id
+            (task_id, Some(response.turn))
         }
     };
     exec_span.record("turn.id", task_id.as_str());
@@ -1534,6 +1537,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         ExecTurn {
             thread_id: primary_thread_id.to_string(),
             turn_id: task_id,
+            pending_review,
             ephemeral: config.ephemeral,
             history_mode,
             approve_everything,
@@ -1548,6 +1552,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
 struct ExecTurn {
     thread_id: String,
     turn_id: String,
+    pending_review: Option<Turn>,
     ephemeral: bool,
     history_mode: ThreadHistoryMode,
     /// Answer yes to what the user's own rules and hooks ask about.
@@ -1565,6 +1570,7 @@ async fn finish_turn(
     let ExecTurn {
         thread_id,
         turn_id: task_id,
+        mut pending_review,
         ephemeral: thread_ephemeral,
         history_mode,
         approve_everything,
@@ -1664,6 +1670,28 @@ async fn finish_turn(
                             anyhow::bail!("Could not recover the Cloud reply: {err}");
                         }
                         warn!("{err}");
+                    }
+
+                    // Exec announces the review before Git resolves its target. If setup
+                    // fails, no task exists to send the matching completion.
+                    if let ServerNotification::ItemCompleted(item) = &notification
+                        && matches!(
+                            item.item.payload,
+                            ThreadItemPayload::EnteredReviewMode { .. }
+                        )
+                    {
+                        pending_review = None;
+                    } else if let ServerNotification::Error(error) = &notification
+                        && !error.will_retry
+                        && let Some(mut turn) = pending_review.take()
+                    {
+                        let _ = event_processor.process_server_notification(notification);
+                        turn.status = codex_app_server_protocol::TurnStatus::Failed;
+                        notification =
+                            ServerNotification::TurnCompleted(TurnCompletedNotification {
+                                thread_id: primary_thread_id_for_requests.clone(),
+                                turn,
+                            });
                     }
 
                     match event_processor.process_server_notification(notification) {

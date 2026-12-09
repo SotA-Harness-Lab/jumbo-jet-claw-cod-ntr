@@ -1,18 +1,18 @@
 ---
 source: core/tests/suite/scenarios_agent_eviction_tests.rs
-assertion_line: 413
 expression: "format!(\"{history}\\n\\nResumed worker mailbox:\\n{mailbox}\")"
 ---
 Scenario: A V3 worker finishes without sending an automatic result. After eviction an encrypted message wakes the same worker, which reports to the idle parent and stops.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=7c16c9a6c3d8d84d):
-        - namespace/functions; hash=e8f39aeca931770d
+00:additional_tools/developer (2; hash=0ec97e7ab39b40f5):
+        - namespace/functions; hash=457d8e366bbe9882
           - custom/exec
           - function/wait
+          - function/list_agent_models
           - function/AskUserQuestion
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a37c37400ec8fa93
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=37c4aac46b684d6a
           - function/list_agents
           - function/send_message
           - function/spawn_agent
@@ -48,12 +48,13 @@ Scenario: A V3 worker finishes without sending an automatic result. After evicti
 
 ## Window 2 (after request 6: input diverged at item 03)
 -- request 7 (turn) --
-00:additional_tools/developer (2; hash=7c16c9a6c3d8d84d):
-        - namespace/functions; hash=e8f39aeca931770d
+00:additional_tools/developer (2; hash=0ec97e7ab39b40f5):
+        - namespace/functions; hash=457d8e366bbe9882
           - custom/exec
           - function/wait
+          - function/list_agent_models
           - function/AskUserQuestion
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a37c37400ec8fa93
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=37c4aac46b684d6a
           - function/list_agents
           - function/send_message
           - function/spawn_agent

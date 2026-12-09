@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_strict_3p_cache.rs
-assertion_line: 194
 expression: snapshot
 ---
 Scenario: Strict Code Mode Only: MCP config changes between turns, with omit-all and namespace skips. Exec calls the live catalog. One window means the captured prefix stayed stable. The execution environment remains running.
@@ -22,6 +21,7 @@ Settings:
           - custom/exec
           - function/wait
           - function/request_user_input_async
+          - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317

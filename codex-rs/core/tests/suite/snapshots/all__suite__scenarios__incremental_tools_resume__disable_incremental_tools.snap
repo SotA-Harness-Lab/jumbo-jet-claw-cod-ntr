@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_incremental_tools_resume.rs
-assertion_line: 226
 expression: "context_snapshot::format_request_history_snapshot(\"Disabling incremental tools preserves updates in the existing window; after compaction the generated catalog survives resume.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Disabling incremental tools preserves updates in the existing window; after compaction the generated catalog survives resume.
@@ -17,10 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=ab73264f9fb44def):
-        - namespace/functions; hash=3d1558de1f23fd53
+00:additional_tools/developer (2; hash=2f476fb4d44a4426):
+        - namespace/functions; hash=22895579af961f14
           - function/Bash
           - function/write_stdin
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -47,30 +47,30 @@ Settings:
     Begin with all tools.
 -- request 2 (turn) --
 05:message/developer:
-    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-06:additional_tools/developer (1; hash=f02d9b59b1c7645b):
-        - namespace/functions; hash=372dc6eb5cf7aac9
-          - function/request_permissions
-07:message/developer:
     The following tools are no longer available. Do not call them:
     - functions.Bash
     - functions.Glob
     - functions.Grep
     - functions.WebFetch
     - functions.write_stdin
-08:message/user:
+06:message/user:
     <ENVIRONMENT_CONTEXT>
-09:message/user:
+07:message/developer:
+    <tools>
+    Added deferred tool namespaces:
+    - permissions: Request additional filesystem or network permissions.
+    </tools>
+08:message/user:
     Disable incremental tools, enable permission requests, and remove shell tools in the existing window.
 -- request 3 (compaction) --
-10:compaction_trigger
+09:compaction_trigger
 
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=0e9cb0c8cd8a258b):
-        - namespace/functions; hash=72eac0a0dda5a215
-          - function/request_permissions
+00:additional_tools/developer (2; hash=322b5b522b994764):
+        - namespace/functions; hash=f31df6c1970119ce
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -89,6 +89,7 @@ Settings: same as window 1
     [02] <tools>
         Deferred tool namespaces:
         - multi_agent_v1: Tools for spawning and managing sub-agents.
+        - permissions: Request additional filesystem or network permissions.
         </tools>
 04:message/user:
     <ENVIRONMENT_CONTEXT>

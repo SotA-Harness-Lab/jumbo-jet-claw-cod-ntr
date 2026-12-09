@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
 
+use super::request_user_input_spec::AsyncUserToolNamespace;
+use super::request_user_input_spec::REQUEST_USER_INPUT_ASYNC_TOOL_NAME as TOOL_NAME;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
@@ -24,9 +26,8 @@ use codex_tools::ToolSpec;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-const TOOL_NAME: &str = "request_user_input_async";
-
 pub struct RequestUserInputAsyncHandler {
+    pub(in crate::tools) namespace: AsyncUserToolNamespace,
     pub description: String,
     pub parameters: Option<String>,
 }
@@ -39,7 +40,7 @@ struct RequestUserInputAsyncArgs {
 
 impl ToolExecutor<ToolInvocation> for RequestUserInputAsyncHandler {
     fn tool_name(&self) -> ToolName {
-        ToolName::plain(TOOL_NAME)
+        self.namespace.tool_name(TOOL_NAME)
     }
 
     fn spec(&self) -> ToolSpec {
@@ -86,7 +87,7 @@ impl ToolExecutor<ToolInvocation> for RequestUserInputAsyncHandler {
             }
         }
 
-        ToolSpec::Function(ResponsesApiTool {
+        self.namespace.spec(ResponsesApiTool {
             name: TOOL_NAME.to_string(),
             description: self.description.clone(),
             strict: false,

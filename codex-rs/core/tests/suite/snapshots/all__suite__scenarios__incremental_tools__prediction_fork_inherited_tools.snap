@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_incremental_tools.rs
-assertion_line: 165
 expression: "context_snapshot::format_request_history_snapshot(\"Request 1 starts the parent thread. Request 2 is the prediction child's only turn. Request 3 continues the original parent and verifies that it still has its MCP tools.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Request 1 starts the parent thread. Request 2 is the prediction child's only turn. Request 3 continues the original parent and verifies that it still has its MCP tools.
@@ -17,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=5954cb8b0d4bfefd):
-        - namespace/functions; hash=bb22095a017ce76d
+00:additional_tools/developer (1; hash=1c7fcda1d3c82f75):
+        - namespace/functions; hash=c5688817daecb2d9
           - custom/exec
           - function/wait
           - function/AskUserQuestion
@@ -46,8 +45,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 05)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=5954cb8b0d4bfefd):
-        - namespace/functions; hash=bb22095a017ce76d
+00:additional_tools/developer (1; hash=1c7fcda1d3c82f75):
+        - namespace/functions; hash=c5688817daecb2d9
           - custom/exec
           - function/wait
           - function/AskUserQuestion

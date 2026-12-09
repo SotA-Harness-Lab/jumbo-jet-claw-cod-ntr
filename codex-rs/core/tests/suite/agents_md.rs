@@ -45,6 +45,7 @@ use codex_thread_store::PrepareForkParams;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use codex_utils_string::approx_bytes_for_tokens;
+use core_test_support::AnswerPrompt;
 use core_test_support::PathBufExt;
 use core_test_support::create_directory_symlink;
 use core_test_support::load_default_config_for_test;
@@ -1285,9 +1286,9 @@ async fn thread_provider_refreshes_at_the_next_step_of_an_active_turn() -> Resul
     }));
     fixture
         .thread
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: RequestUserInputResponse {
+        .answer_question(
+            &request,
+            RequestUserInputResponse {
                 // `AskUserQuestion` numbers the questions it passes on.
                 answers: HashMap::from([(
                     "question_1".to_string(),
@@ -1296,7 +1297,7 @@ async fn thread_provider_refreshes_at_the_next_step_of_an_active_turn() -> Resul
                     },
                 )]),
             },
-        })
+        )
         .await?;
     wait_for_event(&fixture.thread, |event| {
         matches!(event, EventMsg::TurnComplete(_))

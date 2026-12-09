@@ -92,7 +92,10 @@ pub fn record(
     let mut checkpoint = read_checkpoint(&path)?.unwrap_or_default();
     checkpoint.incomplete |= incomplete;
     for (file, text) in before {
-        if text.as_ref().is_some_and(|text| text.len() > MAX_FILE_BYTES) {
+        if text
+            .as_ref()
+            .is_some_and(|text| text.len() > MAX_FILE_BYTES)
+        {
             checkpoint.incomplete = true;
             continue;
         }
@@ -131,7 +134,9 @@ pub fn plan_restore(codex_home: &Path, thread_id: &str, turn_ids: &[String]) -> 
     let files = earliest
         .into_iter()
         .filter(|(file, before)| match std::fs::read(file) {
-            Ok(now) => before.as_ref().is_none_or(|before| before.as_bytes() != now),
+            Ok(now) => before
+                .as_ref()
+                .is_none_or(|before| before.as_bytes() != now),
             Err(err) if err.kind() == io::ErrorKind::NotFound => before.is_some(),
             // Unreadable now: putting it back is still what was asked for.
             Err(_) => true,

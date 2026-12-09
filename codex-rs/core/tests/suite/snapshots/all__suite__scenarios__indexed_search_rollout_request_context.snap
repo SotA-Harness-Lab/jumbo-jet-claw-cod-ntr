@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 3755
 expression: "context_snapshot::format_request_history_snapshot(\"A restricted thread with the indexed-search rollout enabled advertises indexed web search in its first model request.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: A restricted thread with the indexed-search rollout enabled advertises indexed web search in its first model request.
@@ -16,9 +15,10 @@ Settings:
   stream: true
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
-  tools (15; hash=f0dc9cbcf5b1d7b3):
+  tools (16; hash=e798b537805d1c58):
     - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, interactive, prefix_rule, run_in_background, timeout]; hash=e996592a44c8207a
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
+    - function/list_agent_models: List currently available Agent models, descriptions, supported reasoning efforts, defaults, and a...; args=[]; hash=c7800f3f5725a308
     - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
       - function/close_agent
       - function/resume_agent
@@ -33,7 +33,7 @@ Settings:
     - function/WebFetch: IMPORTANT: WebFetch WILL FAIL for authenticated or private URLs. Before using this tool, check if...; args=[prompt, url]; hash=4cb537adc728d384
     - function/TodoWrite: Use this tool to create and manage a structured task list for your current coding session. This h...; args=[todos]; hash=e35e0473d09f90a1
     - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=16f6df409fd1c72a
-    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=aa2a01f19561d3b3
+    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=feda71f85424231f
     - function/Skill: Execute a skill within the main conversation  When users ask you to perform tasks, check if any o...; args=[args, skill]; hash=13e219e9d7185720
     - web_search; hash=6f6c1b533d45fb52
 -- request 1 (turn) --

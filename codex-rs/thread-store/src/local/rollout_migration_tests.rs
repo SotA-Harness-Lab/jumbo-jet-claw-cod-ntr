@@ -647,7 +647,8 @@ async fn migration_preserves_image_generation_input_observations() {
         saved_path: None,
         input_images: vec![ImageGenerationInputImage {
             path: AbsolutePathBuf::from_absolute_path(home.path().join("reference.png"))
-                .expect("absolute input path"),
+                .expect("absolute input path")
+                .into(),
             sha256: "ab".repeat(32),
         }],
         generation_id: Some("gen-image-123".to_string()),

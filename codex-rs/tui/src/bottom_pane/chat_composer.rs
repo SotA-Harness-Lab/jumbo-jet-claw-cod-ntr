@@ -4,7 +4,10 @@
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; invoke skills as /name; made the interface translatable; quit on exit, quit, :q and /exit at once;
 // leave out skills that are not user-invocable; show argument hints
 
+//! Numeric Vim prefixes stay in the textarea and keep counted operators in one undo transaction.
+//! Explicit paste and removing the shell prefix cancel bare counts before starting their edits.
 //! The chat composer is the bottom-pane text input state machine.
+//! Opening an editable Cloud mention query requests a background plugin catalog refresh.
 //! Rich registers retain original payloads across draft clears and composer replacement;
 //! only the live register transfers, not undo or repeat history. Copies receive fresh IDs and labels
 //! before ordinary attachment pruning, including after each semantic repeat action.
@@ -35,6 +38,7 @@
 //! Shell mode starts when input inserts a leading `!`, never when deletion exposes one.
 //! Completion menus stay closed in shell mode so shell syntax remains literal.
 //! Literal leading bangs remain ordinary messages on submission and during same-draft restoration.
+//! A recalled slash stays literal through edits, restore and undo until the slash itself is replaced.
 //! Vim Replace preserves the overwritten leading grapheme until Backspace removes an absorbed `!`.
 //! The plain-text preset keeps command prefixes literal, including `!`, so Enter and Tab
 //! submit ordinary text without enabling shell mode.
@@ -110,6 +114,9 @@
 //! records the first-line `/name` token and keeps the popup closed while that token is unchanged.
 //! Editing the command token clears the dismissal and allows the popup to reopen.
 //! Changes to pet availability refresh an open command popup without selecting a different command.
+//! Tab completes a unique shutdown prefix with the usual trailing space, so the next Tab
+//! submits or queues the command. Enter on an unhighlighted partial match leaves the draft intact.
+//! When completion preserves draft text after a shutdown name, popup Enter keeps it editable.
 //! Slash argument completion revalidates the live token before Tab replaces it; restricted
 //! command dispatch dismisses completion immediately when it clears the draft.
 //!
@@ -470,6 +477,7 @@ mod vim_search;
 mod warning_notice;
 
 use self::attachment_state::AttachmentState;
+pub(crate) use self::draft_state::CommandPrefixHandling;
 use self::draft_state::ComposerMentionBinding;
 use self::draft_state::DraftState;
 use self::edit_history::EditHistory;
@@ -616,7 +624,7 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueuedInputAction {
     Plain,
-    /// Preserve model-input provenance when paste expansion reveals a leading shell sigil.
+    /// Keep command prefixes literal when submitting and recalling a model prompt.
     Literal,
     ParseSlash,
     RunShell,
@@ -685,6 +693,8 @@ pub(crate) struct ChatComposer {
     app_event_tx: AppEventSender,
     history: ChatComposerHistory,
     pub(super) command_center_enabled: bool,
+    pub(super) dots_enabled: bool,
+    pub(super) dot_images: bool,
     // Keep the footer payload out of the composer's stack frame during session navigation.
     footer: Box<FooterState>,
     has_focus: bool,
@@ -739,7 +749,7 @@ pub(crate) struct ChatComposer {
     undo_keys: Vec<KeyBinding>,
     redo_keys: Vec<KeyBinding>,
     editor_keymap: Arc<EditorKeymap>,
-    vim_normal_keymap: VimNormalKeymap,
+    vim_normal_keymap: Arc<VimNormalKeymap>,
 }
 
 /// A resolved legacy `$` target plus any catalog built while disambiguating shell syntax.
@@ -757,7 +767,7 @@ pub(crate) enum ShellPrefixHandling {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ComposerDraft {
-    is_bash_mode: bool,
+    command_prefix: CommandPrefixHandling,
     pub(super) text: String,
     text_elements: Vec<TextElement>,
     local_image_paths: Vec<PathBuf>,
@@ -772,7 +782,7 @@ pub(crate) struct ComposerDraft {
 pub(crate) struct ComposerDraftSnapshot {
     pub(crate) vim_normal_mode: bool,
     pub(crate) text: String,
-    pub(crate) shell_mode: Option<bool>,
+    pub(crate) command_prefix: Option<CommandPrefixHandling>,
     pub(crate) cursor: usize,
     pub(crate) text_elements: Vec<TextElement>,
     pub(crate) local_images: Vec<LocalImageAttachment>,
@@ -819,6 +829,8 @@ impl ChatComposer {
             app_event_tx,
             history: ChatComposerHistory::new(),
             command_center_enabled: false,
+            dots_enabled: false,
+            dot_images: false,
             footer: Box::new(FooterState {
                 quit_shortcut_expires_at: None,
                 quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
@@ -1003,6 +1015,10 @@ impl ChatComposer {
         self.sync_popups();
     }
 
+    pub(super) fn set_cloud_plugin_refresh(&mut self, enabled: bool) {
+        self.popups.refresh_cloud_plugins = enabled;
+    }
+
     pub fn set_plugin_mentions(&mut self, plugins: Option<Vec<PluginCapabilitySummary>>) {
         self.plugins = plugins;
         self.refresh_mentions_v2_popup_candidates();
@@ -1012,10 +1028,11 @@ impl ChatComposer {
     pub(crate) fn set_task_mentions_enabled(&mut self, enabled: bool) {
         self.task_mentions = enabled.then(Vec::new);
         self.refresh_mentions_v2_popup_candidates();
-        if enabled
-            && matches!(self.popups.active, ActivePopup::MentionV2(_))
-            && let Some(query) = self.current_mentions_v2_token()
-            && !query.is_empty()
+        // Reselecting an editor resumes its open search.
+        if matches!(
+            self.popups.active,
+            ActivePopup::File(_) | ActivePopup::MentionV2(_)
+        ) && let Some(query) = self.popups.current_file_query.clone()
         {
             self.app_event_tx.send(AppEvent::StartFileSearch(query));
         }
@@ -1207,6 +1224,10 @@ impl ChatComposer {
         self.footer.toggle_voice_key = keymap.primary_hint(KeymapContext::Chat, "toggle_voice");
     }
 
+    pub(crate) fn cancel_vim_count(&mut self) {
+        self.draft.textarea.cancel_vim_count();
+    }
+
     /// Return the contexts whose handlers can consume the next composer key.
     pub(crate) fn keymap_contexts(&self) -> KeymapContextSet {
         if self.draft.textarea.vim_query().is_some() {
@@ -1274,10 +1295,6 @@ impl ChatComposer {
         self.config.popups_enabled
     }
 
-    fn slash_commands_enabled(&self) -> bool {
-        self.config.slash_commands_enabled
-    }
-
     fn image_paste_enabled(&self) -> bool {
         self.config.image_paste_enabled
     }
@@ -1291,11 +1308,6 @@ impl ChatComposer {
 
     pub fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
         self.cursor_pos_with_options(area, ComposerRenderOptions::default())
-    }
-
-    /// Returns true if the composer currently contains no user-entered input.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.draft.textarea.is_empty() && !self.draft.is_bash_mode && self.attachments.is_empty()
     }
 
     /// Record local persistent-history metadata so the composer can navigate
@@ -1578,6 +1590,10 @@ impl ChatComposer {
         line
     }
 
+    pub(crate) fn text_revision(&self) -> u64 {
+        self.draft.textarea.text_revision()
+    }
+
     pub(crate) fn current_text_with_pending(&self) -> String {
         let text = self.current_text();
         if self.draft.pending_pastes.is_empty() {
@@ -1663,22 +1679,22 @@ impl ChatComposer {
         local_image_paths: Vec<PathBuf>,
         mention_bindings: Vec<MentionBinding>,
     ) {
-        self.set_text_content_with_shell_prefix(
+        self.set_text_content_with_command_prefix(
             text,
             text_elements,
             local_image_paths,
             mention_bindings,
-            ShellPrefixHandling::Interpret,
+            CommandPrefixHandling::default(),
         );
     }
 
-    pub(super) fn set_text_content_with_shell_prefix(
+    pub(super) fn set_text_content_with_command_prefix(
         &mut self,
         text: String,
         text_elements: Vec<TextElement>,
         local_image_paths: Vec<PathBuf>,
         mention_bindings: Vec<MentionBinding>,
-        shell_prefix: ShellPrefixHandling,
+        command_prefix: CommandPrefixHandling,
     ) {
         if !self.sparkle.history_preview {
             if local_image_paths.is_empty() {
@@ -1697,17 +1713,22 @@ impl ChatComposer {
         self.draft.mention_bindings.clear();
         self.draft.skill_completion_space = None;
 
-        let (text, text_elements) = match shell_prefix {
-            ShellPrefixHandling::Interpret => self.imported_text_for_textarea(text, text_elements),
-            ShellPrefixHandling::Literal => (text, text_elements),
+        let (text, text_elements) = if !command_prefix.literal_bang {
+            self.imported_text_for_textarea(text, text_elements)
+        } else {
+            (text, text_elements)
         };
         self.draft
             .textarea
             .set_text_with_elements(&text, &text_elements);
+        self.draft.textarea.literal_slash = command_prefix
+            .literal_slash
+            .and_then(|slash| slash.checked_sub(usize::from(self.draft.is_bash_mode)))
+            .filter(|&slash| self.draft.textarea.text().as_bytes().get(slash) == Some(&b'/'));
         self.attachments
             .reset_local_images(local_image_paths, &mut self.draft.textarea);
 
-        self.bind_mentions_from_snapshot(mention_bindings);
+        self.draft.bind_mentions_from_snapshot(mention_bindings);
         self.draft.textarea.set_cursor(/*pos*/ 0);
         self.sync_popups();
     }
@@ -1770,7 +1791,7 @@ impl ChatComposer {
     pub(super) fn snapshot_draft(&self) -> ComposerDraft {
         let (mention_bindings, mention_ranges) = self.snapshot_mention_bindings_with_ranges();
         ComposerDraft {
-            is_bash_mode: self.draft.is_bash_mode,
+            command_prefix: self.draft.command_prefix(),
             text: self.current_text(),
             text_elements: self.current_text_elements(),
             local_image_paths: self.attachments.local_image_paths(),
@@ -1784,7 +1805,7 @@ impl ChatComposer {
 
     pub(super) fn restore_draft(&mut self, draft: ComposerDraft) {
         let ComposerDraft {
-            is_bash_mode,
+            command_prefix,
             text,
             text_elements,
             local_image_paths,
@@ -1795,16 +1816,12 @@ impl ChatComposer {
             cursor,
         } = draft;
         self.set_remote_image_urls(remote_image_urls);
-        self.set_text_content_with_shell_prefix(
+        self.set_text_content_with_command_prefix(
             text,
             text_elements,
             local_image_paths,
             Vec::new(),
-            if is_bash_mode {
-                ShellPrefixHandling::Interpret
-            } else {
-                ShellPrefixHandling::Literal
-            },
+            command_prefix,
         );
         for (binding, range) in mention_bindings.into_iter().zip(mention_ranges) {
             if let Some(id) = self.draft.textarea.element_id_for_exact_range(range) {
@@ -1992,15 +2009,23 @@ impl ChatComposer {
 
     /// Insert an attachment placeholder and track it for the next submission.
     pub fn attach_image(&mut self, path: PathBuf) {
-        self.attach_image_at(path, self.draft.textarea.edit_target());
+        self.attach_images([path]);
     }
 
-    fn attach_image_at(&mut self, path: PathBuf, target: super::textarea::EditTarget) {
+    pub(super) fn attach_images(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.attach_images_at(paths, self.draft.textarea.edit_target());
+    }
+
+    fn attach_images_at(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        target: super::textarea::EditTarget,
+    ) {
         self.dismiss_sparkle();
         let started_edit = self.begin_direct_edit();
         let elements_before = self.draft.textarea.element_payloads();
         self.attachments
-            .attach_image(&mut self.draft.textarea, path, target);
+            .attach_images(&mut self.draft.textarea, paths, target);
         self.reconcile_deleted_elements(elements_before);
         if started_edit {
             self.finish_edit();
@@ -2906,7 +2931,7 @@ impl ChatComposer {
     /// bindable mention matches. The query-independent catalog built during that check is carried
     /// forward only when the selected target is also ambiguous.
     fn current_mention_target(&self) -> Option<MentionCompletionTarget> {
-        if !self.mentions_enabled() {
+        if !self.mentions_enabled() && !self.popups.refresh_cloud_plugins {
             return None;
         }
         let mentions: OnceCell<Vec<MentionItem>> = OnceCell::new();
@@ -3135,52 +3160,6 @@ impl ChatComposer {
             .unzip()
     }
 
-    fn bind_mentions_from_snapshot(&mut self, mention_bindings: Vec<MentionBinding>) {
-        self.draft.mention_bindings.clear();
-        if mention_bindings.is_empty() {
-            return;
-        }
-
-        let text = self.draft.textarea.text().to_string();
-        let mut scan_from = 0usize;
-        for binding in mention_bindings {
-            let token = format!("{}{}", binding.sigil, binding.mention);
-            let range = if crate::task_mentions::valid_thread_path(&binding.path).is_some() {
-                self.draft
-                    .textarea
-                    .text_element_snapshots()
-                    .into_iter()
-                    .find(|element| element.range.start >= scan_from && element.text == token)
-                    .map(|element| element.range)
-            } else {
-                find_next_mention_token_range(text.as_str(), token.as_str(), scan_from)
-            };
-            let Some(range) = range else {
-                continue;
-            };
-
-            let id = if let Some(id) = self.draft.textarea.add_element_range(range.clone()) {
-                Some(id)
-            } else {
-                self.draft
-                    .textarea
-                    .element_id_for_exact_range(range.clone())
-            };
-
-            if let Some(id) = id {
-                self.draft.mention_bindings.insert(
-                    id,
-                    ComposerMentionBinding {
-                        sigil: binding.sigil,
-                        mention: binding.mention,
-                        path: binding.path,
-                    },
-                );
-                scan_from = range.end;
-            }
-        }
-    }
-
     fn plugin_at_mention_highlights(&self) -> Vec<(Range<usize>, Style)> {
         self.draft
             .textarea
@@ -3218,6 +3197,7 @@ impl ChatComposer {
         pending_paste_handling: PendingPasteHandling,
     ) -> Option<(String, Vec<TextElement>)> {
         let mut text = self.current_text();
+        let command_prefix = self.draft.command_prefix();
         let original_input = text.clone();
         let original_text_elements = self.current_text_elements();
         let original_mention_bindings = self.snapshot_mention_bindings();
@@ -3226,8 +3206,6 @@ impl ChatComposer {
         let mut text_elements = original_text_elements.clone();
         let input_starts_with_space = original_input.starts_with(' ');
         self.draft.recent_submission_mention_bindings.clear();
-        self.draft.textarea.set_text_clearing_elements("");
-        self.draft.is_bash_mode = false;
 
         if pending_paste_handling == PendingPasteHandling::Expand
             && !self.draft.pending_pastes.is_empty()
@@ -3257,11 +3235,12 @@ impl ChatComposer {
             self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
                 history_cell::new_info_event(message, /*hint*/ None),
             )));
-            self.set_text_content_with_mention_bindings(
+            self.set_text_content_with_command_prefix(
                 original_input.clone(),
                 original_text_elements,
                 original_local_image_paths,
                 original_mention_bindings,
+                command_prefix,
             );
             self.draft
                 .pending_pastes
@@ -3276,11 +3255,12 @@ impl ChatComposer {
             self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
                 history_cell::new_error_event(message),
             )));
-            self.set_text_content_with_mention_bindings(
+            self.set_text_content_with_command_prefix(
                 original_input.clone(),
                 original_text_elements,
                 original_local_image_paths,
                 original_mention_bindings,
+                command_prefix,
             );
             self.draft
                 .pending_pastes
@@ -3301,6 +3281,8 @@ impl ChatComposer {
             }
             return None;
         }
+        self.draft.textarea.set_text_clearing_elements("");
+        self.draft.is_bash_mode = false;
         self.attachments
             .prune_local_images_for_submission(&text, &text_elements);
         if text.trim().is_empty() && self.attachments.is_empty() {
@@ -3472,6 +3454,7 @@ impl ChatComposer {
         }
 
         let visible_shell_command = self.is_bang_shell_command();
+        let command_prefix = self.draft.command_prefix();
         let original_input = self.current_text();
         let original_text_elements = self.current_text_elements();
         let original_mention_bindings = self.snapshot_mention_bindings();
@@ -3511,11 +3494,12 @@ impl ChatComposer {
         } else {
             // Restore suppressed input, preserving validation feedback.
             let flash = self.footer.flash.take();
-            self.set_text_content_with_mention_bindings(
+            self.set_text_content_with_command_prefix(
                 original_input,
                 original_text_elements,
                 original_local_image_paths,
                 original_mention_bindings,
+                command_prefix,
             );
             self.draft.pending_pastes = original_pending_pastes;
             self.footer.flash = flash;
@@ -3537,7 +3521,7 @@ impl ChatComposer {
                         && parent_owned_command_is_allowed(command, args)
             )
         });
-        if text.starts_with('/') && allowed_slash_command {
+        if self.slash_commands_enabled() && text.starts_with('/') && allowed_slash_command {
             return None;
         }
 
@@ -3819,10 +3803,6 @@ impl ChatComposer {
         self.handle_input_basic(key_event)
     }
 
-    fn is_bang_shell_command(&self) -> bool {
-        self.config.shell_commands_enabled && self.draft.is_bash_mode
-    }
-
     fn shell_mode_footer_line(&self) -> Option<Line<'static>> {
         self.is_bang_shell_command()
             .then_some(())
@@ -3987,6 +3967,10 @@ impl ChatComposer {
             && self.draft.textarea.is_delete_backward_key(input)
             && self.draft.textarea.cursor() == 0
         {
+            if self.draft.textarea.keymap_context() == KeymapContext::VimNormal {
+                self.cancel_vim_count();
+                self.finish_edit();
+            }
             let started_edit = self.begin_direct_edit();
             if self.draft.textarea.is_vim_replace_mode() {
                 self.draft.textarea.input(input);
@@ -4000,10 +3984,12 @@ impl ChatComposer {
 
         let prefix_insertion_revision = self.draft.textarea.prefix_insertion_revision();
         self.begin_vim_edit(input);
-        if self.draft.textarea.is_vim_normal_mode()
-            && !self.draft.textarea.is_vim_operator_pending()
+        if self.draft.textarea.keymap_context() == KeymapContext::VimNormal
             && self.vim_normal_keymap.repeat_last_change.is_pressed(input)
         {
+            if self.draft.textarea.consume_vim_count(input) {
+                return (InputResult::None, true);
+            }
             self.draft.textarea.set_cursor(self.draft.textarea.cursor());
             if let Some(edits) = self.draft.textarea.begin_vim_repeat() {
                 for edit in edits {
@@ -4141,6 +4127,18 @@ impl ChatComposer {
     }
 
     pub(crate) fn sync_popups(&mut self) {
+        // Track queries independently of rows so an empty catalog can recover.
+        let previous = self.popups.active_plugin_query.take();
+        self.sync_popup_state();
+        if self.popups.refresh_cloud_plugins
+            && self.popups.active_plugin_query.is_some()
+            && previous != self.popups.active_plugin_query
+        {
+            self.app_event_tx.send(AppEvent::RefreshCloudPluginPicker);
+        }
+    }
+
+    fn sync_popup_state(&mut self) {
         self.sync_slash_command_elements();
         if self.history_search.is_some() || self.draft.textarea.vim_query().is_some() {
             if self.popups.current_file_query.is_some() {
@@ -4384,6 +4382,7 @@ impl ChatComposer {
             return;
         }
 
+        self.popups.active_plugin_query = Some('$');
         let mentions = prebuilt_mentions.unwrap_or_else(|| self.mention_items());
         if mentions.is_empty() {
             self.popups.active = ActivePopup::None;
@@ -4414,6 +4413,7 @@ impl ChatComposer {
             return;
         }
 
+        self.popups.active_plugin_query = Some('@');
         if query.is_empty() {
             self.app_event_tx
                 .send(AppEvent::StartFileSearch(String::new()));
@@ -4479,10 +4479,8 @@ impl ChatComposer {
             && let Some(plugins) = self.plugins.as_ref()
         {
             for plugin in plugins {
-                let (plugin_name, marketplace_name) = plugin
-                    .config_name
-                    .split_once('@')
-                    .unwrap_or((plugin.config_name.as_str(), ""));
+                let (plugin_name, marketplace_name) =
+                    super::mentions_v2::plugin_name_and_marketplace(plugin);
                 let mut capability_labels = Vec::new();
                 if plugin.has_skills {
                     capability_labels.push(tr!(in "chat-composer", "skills").to_string());
@@ -4707,7 +4705,11 @@ fn is_mention_name_char_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')
 }
 
-fn find_next_mention_token_range(text: &str, token: &str, from: usize) -> Option<Range<usize>> {
+pub(crate) fn find_next_mention_token_range(
+    text: &str,
+    token: &str,
+    from: usize,
+) -> Option<Range<usize>> {
     if token.is_empty() || from >= text.len() {
         return None;
     }
@@ -5094,9 +5096,7 @@ impl ChatComposer {
                 // A skill's argument hint follows the cursor at the end of `/<name> `.
                 if !options.unfocused
                     && self.draft.textarea.cursor() == self.draft.textarea.text().len()
-                    && let Some(hint) = self
-                        .slash_input()
-                        .argument_hint(self.draft.textarea.text())
+                    && let Some(hint) = self.slash_input().argument_hint(self.draft.textarea.text())
                     && let Some((x, y)) = self
                         .draft
                         .textarea
@@ -6261,10 +6261,7 @@ mod tests {
         composer.handle_key_event(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
 
         assert!(composer.is_empty());
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Insert".green())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("INSERT".green()));
 
         let (result, needs_redraw) =
             composer.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -6272,18 +6269,12 @@ mod tests {
         assert!(matches!(result, InputResult::None));
         assert!(needs_redraw);
         assert!(composer.is_empty());
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Normal".magenta())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("NORMAL".magenta()));
         assert_eq!(composer.footer.mode, FooterMode::ComposerEmpty);
         assert!(!composer.footer.esc_backtrack_hint);
 
         composer.handle_key_event(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::NONE));
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Replace".cyan())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("REPLACE".cyan()));
         snapshot_composer_state(
             "vim_replace_mode",
             /*enhanced_keys_supported*/ true,
@@ -6299,10 +6290,7 @@ mod tests {
         assert!(matches!(result, InputResult::Submitted { .. }));
         assert_eq!(composer.current_text(), "");
         composer.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Normal".magenta())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("NORMAL".magenta()));
     }
 
     #[test]
@@ -6331,10 +6319,7 @@ mod tests {
         assert_eq!(composer.draft.textarea.text(), "/");
         assert_eq!(composer.draft.textarea.cursor(), "/".len());
         assert!(matches!(composer.popups.active, ActivePopup::Command(_)));
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Insert".green())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("INSERT".green()));
     }
 
     #[test]
@@ -6365,10 +6350,7 @@ mod tests {
 
         assert!(needs_redraw);
         assert!(composer.is_empty());
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Insert".green())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("INSERT".green()));
         assert!(matches!(result, InputResult::Command(SlashCommand::Diff)));
     }
 
@@ -6397,10 +6379,7 @@ mod tests {
             composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
         assert!(needs_redraw);
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Insert".green())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("INSERT".green()));
         match result {
             InputResult::CommandWithArgs(cmd, args, text_elements) => {
                 assert_eq!(cmd, SlashCommand::Plan);
@@ -6443,10 +6422,7 @@ mod tests {
         assert!(composer.draft.is_bash_mode);
         assert_eq!(composer.current_text(), "!");
         assert_eq!(composer.draft.textarea.text(), "");
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Insert".green())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("INSERT".green()));
     }
 
     #[test]
@@ -6641,10 +6617,7 @@ mod tests {
         composer.set_vim_enabled(/*enabled*/ true);
 
         assert!(composer.draft.textarea.is_vim_enabled());
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Normal".magenta())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("NORMAL".magenta()));
 
         composer.handle_key_event(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         composer.set_text_content("h".to_string(), Vec::new(), Vec::new());
@@ -6652,10 +6625,7 @@ mod tests {
             composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
         assert!(composer.draft.textarea.is_vim_enabled());
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Insert".green())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("INSERT".green()));
         assert!(composer.is_empty());
         match result {
             InputResult::Submitted { text, .. } => assert_eq!(text, "h"),
@@ -6686,10 +6656,7 @@ mod tests {
         composer.set_text_content("queued".to_string(), Vec::new(), Vec::new());
         let (result, _) = composer.handle_submission(/*should_queue*/ true);
 
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Insert".green())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("INSERT".green()));
         assert!(composer.is_empty());
         match result {
             InputResult::Queued { text, .. } => assert_eq!(text, "queued"),
@@ -6722,10 +6689,7 @@ mod tests {
 
         assert!(matches!(result, InputResult::None));
         assert_eq!(composer.draft.textarea.text(), "/not-a-command");
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Insert".green())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("INSERT".green()));
     }
 
     #[test]
@@ -6751,17 +6715,11 @@ mod tests {
             .draft
             .textarea
             .set_cursor(composer.draft.textarea.text().len());
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Insert".green())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("INSERT".green()));
         assert_eq!(composer.draft.textarea.cursor(), "hey".len());
 
         composer.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Normal".magenta())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("NORMAL".magenta()));
         assert_eq!(composer.draft.textarea.cursor(), "he".len());
     }
 
@@ -8012,6 +7970,14 @@ mod tests {
                     has_skills: true,
                     mcp_server_names: vec!["sample".to_string()],
                     app_connector_ids: vec![AppConnectorId("calendar".to_string())],
+                }, PluginCapabilitySummary {
+                    config_name: "plugins~Plugin_sample_cloud".to_string(),
+                    display_name: "Sample ZCloud".to_string(),
+                    plugin_namespace: Some("sample-zcloud".to_string()),
+                    description: Some("Installed in ChatGPT".to_string()),
+                    has_skills: false,
+                    mcp_server_names: Vec::new(),
+                    app_connector_ids: Vec::new(),
                 }]));
             },
         );
@@ -8101,32 +8067,53 @@ mod tests {
         assert!(matches!(&composer.popups.active,
             ActivePopup::MentionV2(popup) if popup.selected().is_some()));
 
-        let history = HistoryEntry::new(
-            "[@sample](plugin://sample@test) @sample [@sample](thread://task-123)x".to_string(),
-        );
-        composer.set_text_content_with_mention_bindings(
-            history.text,
-            history.text_elements,
-            Vec::new(),
-            history.mention_bindings,
-        );
-        assert_eq!(
-            composer.mention_bindings(),
-            ["plugin://sample@test", "thread://task-123"]
-                .into_iter()
-                .map(|path| MentionBinding {
-                    sigil: '@',
-                    mention: "sample".to_string(),
-                    path: path.to_string(),
-                })
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            composer.draft.textarea.text_element_snapshots()[1]
-                .range
-                .start,
-            "@sample @sample ".len()
-        );
+        for (plugin_path, legacy_structured) in [
+            ("plugin://sample@test", false),
+            ("plugin://plugins~Plugin_sample", false),
+            ("plugin://plugins~Plugin_sample", true),
+        ] {
+            let plugin = if legacy_structured {
+                "@sample".into()
+            } else {
+                format!("[@sample]({plugin_path})")
+            };
+            let mut history =
+                HistoryEntry::new(format!("{plugin} @sample [@sample](thread://task-123)x"));
+            let expected = [plugin_path, "thread://task-123"].map(|path| MentionBinding {
+                sigil: '@',
+                mention: "sample".into(),
+                path: path.into(),
+            });
+            if legacy_structured {
+                history.mention_bindings.insert(0, expected[0].clone());
+            }
+            composer.set_text_content_with_mention_bindings(
+                history.text,
+                history.text_elements,
+                Vec::new(),
+                history.mention_bindings,
+            );
+            assert_eq!(composer.mention_bindings(), expected);
+            let elements = composer.draft.textarea.text_element_snapshots();
+            assert_eq!(elements[1].range.start, "@sample @sample ".len());
+        }
+    }
+
+    #[test]
+    fn cloud_picker_queries_refresh_even_with_empty_catalog() {
+        let (mut composer, mut rx) = new_test_composer();
+        composer.set_mentions_v2_enabled(/*enabled*/ true);
+        composer.set_cloud_plugin_refresh(/*enabled*/ true);
+        for sigil in ["@", "@", "$", "$"] {
+            composer.insert_str(sigil);
+            composer.insert_str("cal");
+            composer.set_plugin_mentions(Some(Vec::new()));
+            let count = std::iter::from_fn(|| rx.try_recv().ok())
+                .filter(|event| matches!(event, AppEvent::RefreshCloudPluginPicker))
+                .count();
+            assert_eq!(count, 1);
+            composer.insert_str(" ");
+        }
     }
 
     #[test]
@@ -8192,13 +8179,14 @@ mod tests {
         composer.set_text_content("@foo".to_string(), Vec::new(), Vec::new());
 
         assert!(matches!(composer.popups.active, ActivePopup::MentionV2(_)));
+        composer.set_task_mentions_enabled(/*enabled*/ false);
         let queries = std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|event| match event {
                 AppEvent::StartFileSearch(query) => Some(query),
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(queries, vec![String::new(), "foo".to_string()]);
+        assert_eq!(queries, ["", "foo", "foo"]);
     }
 
     #[test]
@@ -9555,8 +9543,10 @@ mod tests {
             "image_placeholder_multiple",
             /*enhanced_keys_supported*/ false,
             |composer| {
-                composer.attach_image(PathBuf::from("/tmp/image1.png"));
-                composer.attach_image(PathBuf::from("/tmp/image2.png"));
+                composer.attach_images([
+                    PathBuf::from("/tmp/image1.png"),
+                    PathBuf::from("/tmp/image2.png"),
+                ]);
             },
         );
     }
@@ -11364,10 +11354,7 @@ mod tests {
 
         assert!(matches!(result, InputResult::None));
         assert_eq!(composer.draft.textarea.text(), "hello");
-        assert_eq!(
-            composer.vim_mode_indicator_span(),
-            Some("Vim: Normal".magenta())
-        );
+        assert_eq!(composer.vim_mode_indicator_span(), Some("NORMAL".magenta()));
         assert!(!composer.draft.textarea.is_vim_operator_pending());
     }
 

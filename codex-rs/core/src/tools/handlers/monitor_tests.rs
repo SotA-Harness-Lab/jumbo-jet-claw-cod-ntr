@@ -33,5 +33,8 @@ fn only_matching_lines_wait_and_no_more_than_an_event_holds() {
     for index in 0..MAX_LINES_PER_EVENT + 3 {
         pending.push(&format!("line {index}"), None);
     }
-    assert_eq!((pending.lines.len(), pending.omitted), (MAX_LINES_PER_EVENT, 3));
+    assert_eq!(
+        (pending.lines.len(), pending.omitted),
+        (MAX_LINES_PER_EVENT, 3)
+    );
 }

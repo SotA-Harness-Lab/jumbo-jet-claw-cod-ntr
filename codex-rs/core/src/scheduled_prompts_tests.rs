@@ -18,7 +18,12 @@ fn at(day: u32, hour: u32, minute: u32) -> NaiveDateTime {
 async fn a_recurring_job_is_put_off_and_a_one_shot_job_removed() {
     let jobs = CronJobs::default();
     let every_hour = jobs
-        .create("0 * * * *", "check the build".to_string(), true, at(20, 10, 7))
+        .create(
+            "0 * * * *",
+            "check the build".to_string(),
+            true,
+            at(20, 10, 7),
+        )
         .await
         .expect("create");
     let once = jobs
@@ -90,7 +95,9 @@ async fn jobs_are_refused_for_a_bad_expression_and_past_the_limit() {
     assert_eq!(
         jobs.create("* * * * *", "x".to_string(), true, at(20, 10, 7))
             .await,
-        Err(format!("Too many scheduled jobs (max {MAX_JOBS}). Cancel one first."))
+        Err(format!(
+            "Too many scheduled jobs (max {MAX_JOBS}). Cancel one first."
+        ))
     );
     let id = jobs.list().await[0].id.clone();
     assert!(jobs.delete(&id).await);

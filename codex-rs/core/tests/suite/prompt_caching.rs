@@ -286,6 +286,7 @@ async fn prompt_tools_are_consistent_across_requests(
     let expected_tools_names = [
         "Bash",
         "write_stdin",
+        "list_agent_models",
         "Read",
         "Write",
         "Edit",

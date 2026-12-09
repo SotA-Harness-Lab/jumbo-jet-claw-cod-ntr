@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_dynamic_tools.rs
-assertion_line: 187
 expression: "context_snapshot::format_request_history_snapshot(\"A pending release call survives replacement with deployment. The next step uses deployment. Replacement and clearing each survive restart.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: A pending release call survives replacement with deployment. The next step uses deployment. Replacement and clearing each survive restart.
@@ -16,13 +15,14 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (18; hash=78c1c43b8fa9bf8b):
+  tools (19; hash=afae7442c4e1e71c):
     - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, interactive, prefix_rule, run_in_background, timeout]; hash=e996592a44c8207a
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
     - function/request_user_input_async: Ask the user one or more questions during ongoing work. Use this tool only to request missing inf...; args=[questions]; hash=d6d74f33db330162
     - namespace/clock: Tools for reading and waiting on time.; hash=a80435c7a3a3943f
       - function/curr_time
       - function/sleep
+    - function/list_agent_models: List currently available Agent models, descriptions, supported reasoning efforts, defaults, and a...; args=[]; hash=c7800f3f5725a308
     - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
       - function/followup_task
       - function/interrupt_agent
@@ -38,7 +38,7 @@ Settings:
     - function/WebFetch: IMPORTANT: WebFetch WILL FAIL for authenticated or private URLs. Before using this tool, check if...; args=[prompt, url]; hash=4cb537adc728d384
     - function/TodoWrite: Use this tool to create and manage a structured task list for your current coding session. This h...; args=[todos]; hash=e35e0473d09f90a1
     - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=16f6df409fd1c72a
-    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, name, prompt, run_in_background, subagent_type]; hash=6522b48fa69e1308
+    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, name, prompt, run_in_background, subagent_type]; hash=94e0a26cca41864c
     - function/Skill: Execute a skill within the main conversation  When users ask you to perform tasks, check if any o...; args=[args, skill]; hash=13e219e9d7185720
     - function/release: Check release.; args=[]; hash=4c6f91a1a21d2a65
     - web_search; hash=f103e327c6870a46
@@ -57,7 +57,7 @@ Settings:
 
 ## Window 2 (after request 1)
 Settings: relative to window 1
-  tools (18; hash=0148417c7d3ab383):
+  tools (19; hash=4c763b062b6833b0):
     - removed function/release
     + function/deployment: Check deployment.; args=[]; hash=2e9a71e9a20e43ad
 -- request 2 (turn) --
@@ -86,7 +86,7 @@ Settings: relative to window 1
 
 ## Window 3 (after request 4)
 Settings: relative to window 2
-  tools (17; hash=700e70ab40e269a5):
+  tools (18; hash=825a5eb869bb0ce0):
     - removed function/deployment
 -- request 5 (turn) --
 00:message/developer:

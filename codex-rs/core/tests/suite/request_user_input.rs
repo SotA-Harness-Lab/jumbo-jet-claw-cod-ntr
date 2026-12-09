@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used)]
 
 use codex_core::TurnInputRequest;
+use core_test_support::AnswerPrompt;
 use core_test_support::test_codex::local_requests;
 use std::collections::HashMap;
 
@@ -171,12 +172,7 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> anyhow::Resul
         },
     );
     let response = RequestUserInputResponse { answers };
-    codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id.clone(),
-            response,
-        })
-        .await?;
+    codex.answer_question(&request, response).await?;
 
     wait_for_event(&codex, |event| matches!(event, EventMsg::TokenCount(_))).await;
     wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;

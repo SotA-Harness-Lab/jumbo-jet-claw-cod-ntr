@@ -273,7 +273,7 @@ async fn history_notes_and_async_message_control_tools_complete() -> Result<()> 
             json!({"path": "PRIVATE_PATH", "text": "enc_write_text"}),
         ),
         (
-            "functions",
+            "message_user",
             "request_user_input_async",
             json!({"questions": [{"title": "PRIVATE_MESSAGE"}]}),
         ),
@@ -283,7 +283,7 @@ async fn history_notes_and_async_message_control_tools_complete() -> Result<()> 
             json!(["PRIVATE_INVALID_ARGUMENTS"]),
         ),
         (
-            "functions",
+            "message_user",
             "request_user_input_async",
             json!({"questions": [{"title": " "}]}),
         ),
@@ -327,6 +327,7 @@ async fn history_notes_and_async_message_control_tools_complete() -> Result<()> 
     let config = load_default_config_for_test(&codex_home).await;
     let mut model = codex_core::test_support::construct_model_info_offline("mock-model", &config);
     model.supports_experimental_context = true;
+    model.deferred_message_user_tools = true;
     model
         .experimental_supported_tools
         .push("send_user_message_async".to_string());

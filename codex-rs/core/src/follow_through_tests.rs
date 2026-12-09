@@ -32,11 +32,15 @@ fn only_sessions_that_do_the_user_s_work_are_kept_going() {
     assert!(!applies_to(&SessionSource::Internal(
         InternalSessionSource::MemoryConsolidation
     )));
-    assert!(!applies_to(&SessionSource::SubAgent(SubAgentSource::Review)));
-    assert!(!applies_to(&SessionSource::SubAgent(SubAgentSource::Compact)));
-    assert!(!applies_to(&SessionSource::SubAgent(SubAgentSource::Other(
-        "hook_judge".to_string()
-    ))));
+    assert!(!applies_to(&SessionSource::SubAgent(
+        SubAgentSource::Review
+    )));
+    assert!(!applies_to(&SessionSource::SubAgent(
+        SubAgentSource::Compact
+    )));
+    assert!(!applies_to(&SessionSource::SubAgent(
+        SubAgentSource::Other("hook_judge".to_string())
+    )));
 }
 
 #[test]
@@ -71,7 +75,10 @@ fn only_an_unfinished_verdict_continues_the_turn() {
         parse_verdict(r#"{"verdict":"needs_user","remaining":null}"#),
         None
     );
-    assert_eq!(parse_verdict(r#"{"verdict":"done","remaining":null}"#), None);
+    assert_eq!(
+        parse_verdict(r#"{"verdict":"done","remaining":null}"#),
+        None
+    );
     // An answer that is not a verdict lets the turn end, as it would have.
     assert_eq!(parse_verdict("unfinished"), None);
 }

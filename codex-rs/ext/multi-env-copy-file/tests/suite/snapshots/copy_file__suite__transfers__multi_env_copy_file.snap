@@ -1,6 +1,5 @@
 ---
 source: ext/multi-env-copy-file/tests/suite/transfers.rs
-assertion_line: 211
 expression: snapshot
 ---
 Scenario: File contents stay outside model context. Copies within one environment are rejected.
@@ -16,9 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (16; hash=dd5a3f5f7aa5fe94):
+  tools (17; hash=838b87ea7bfa69eb):
     - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, environment_id, interactive, prefix_rule, run_in_background, timeout]; hash=e9b79532380aaa6a
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
+    - function/list_agent_models: List currently available Agent models, descriptions, supported reasoning efforts, defaults, and a...; args=[]; hash=c7800f3f5725a308
     - function/Read: Reads a file from the local filesystem. You can access any file directly by using this tool. Assu...; args=[allow_large, environment_id, file_path, limit, offset, pages]; hash=e033987ad6669bfb
     - function/Write: Writes a file to the local filesystem.  Usage: - This tool will overwrite the existing file if th...; args=[content, environment_id, file_path]; hash=99eddf03b788c768
     - function/Edit: Performs exact string replacements in files.  Usage: - You must use your `Read` tool at least onc...; args=[environment_id, file_path, new_string, old_string, replace_all]; hash=788c9e87465994b7
@@ -28,7 +28,7 @@ Settings:
     - function/WebFetch: IMPORTANT: WebFetch WILL FAIL for authenticated or private URLs. Before using this tool, check if...; args=[environment_id, prompt, url]; hash=7e6cee6b40d6105e
     - function/TodoWrite: Use this tool to create and manage a structured task list for your current coding session. This h...; args=[todos]; hash=e35e0473d09f90a1
     - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=16f6df409fd1c72a
-    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=aa2a01f19561d3b3
+    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=feda71f85424231f
     - function/Skill: Execute a skill within the main conversation  When users ask you to perform tasks, check if any o...; args=[args, skill]; hash=13e219e9d7185720
     - function/multi_env_copy_file: Copy a file between two different environments without loading it into context. Returns bytes cop...; args=[source_environment_id, source_path, target_environment_id, target_path]; hash=1fc19c22b5ee2122
     - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7

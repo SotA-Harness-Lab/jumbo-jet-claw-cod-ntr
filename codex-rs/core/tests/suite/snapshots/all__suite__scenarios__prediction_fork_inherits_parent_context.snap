@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 3767
 expression: "context_snapshot::format_request_history_snapshot(\"A parent pins high request effort, then selects low. Its ephemeral prediction fork inherits the context and baseline, then selects medium on its first turn. Continuing the parent at medium produces the same request.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: A parent pins high request effort, then selects low. Its ephemeral prediction fork inherits the context and baseline, then selects medium on its first turn. Continuing the parent at medium produces the same request.
@@ -17,10 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=ab73264f9fb44def):
-        - namespace/functions; hash=3d1558de1f23fd53
+00:additional_tools/developer (2; hash=2f476fb4d44a4426):
+        - namespace/functions; hash=22895579af961f14
           - function/Bash
           - function/write_stdin
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -102,10 +102,11 @@ Settings:
 ## Window 2 (after request 3: input repeated)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=ab73264f9fb44def):
-        - namespace/functions; hash=3d1558de1f23fd53
+00:additional_tools/developer (2; hash=2f476fb4d44a4426):
+        - namespace/functions; hash=22895579af961f14
           - function/Bash
           - function/write_stdin
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit

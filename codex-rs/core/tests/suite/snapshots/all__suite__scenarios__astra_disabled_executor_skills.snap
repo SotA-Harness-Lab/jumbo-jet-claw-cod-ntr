@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 2070
 expression: "context_snapshot::format_context_snapshot(description, &entries,\n&ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Astra keeps disabled skills hidden and uses each step's selected skills after the environment changes during preparation.
@@ -17,11 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (3; hash=8055f4233514a4e9):
-        - namespace/functions; hash=2615dfba57c29bd4
+00:additional_tools/developer (3; hash=25b13ccbe496bb70):
+        - namespace/functions; hash=3e073ab8711579e7
           - custom/exec
           - function/wait
           - function/request_user_input_async
+          - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317

@@ -39,11 +39,11 @@ use codex_protocol::openai_models::TruncationPolicyConfig;
 use codex_protocol::openai_models::default_input_modalities;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::request_user_input::RequestUserInputAnswer;
 use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::user_input::UserInput;
+use core_test_support::AnswerPrompt;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_claude_tool_call;
 use core_test_support::responses::ev_completed;
@@ -129,6 +129,7 @@ fn test_model_info(
         supported_in_api: true,
         input_modalities,
         supports_search_tool: false,
+        deferred_message_user_tools: false,
         supports_experimental_context: false,
         use_responses_lite: false,
         supports_reasoning_effort_updates: false,
@@ -142,6 +143,7 @@ fn test_model_info(
         multi_agent_reasoning_effort: None,
         multi_agent_tools_in_code_mode: None,
         code_mode_all_tools_schema: None,
+        compress_skill_paths: None,
         priority: 1,
         additional_speed_tiers: Vec::new(),
         service_tiers: Vec::new(),
@@ -552,9 +554,9 @@ async fn settings_update_during_active_turn_applies_to_next_turn_only() -> Resul
     .await?;
 
     test.codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: RequestUserInputResponse {
+        .answer_question(
+            &request,
+            RequestUserInputResponse {
                 // `AskUserQuestion` numbers its questions.
                 answers: HashMap::from([(
                     "question_1".to_string(),
@@ -563,7 +565,7 @@ async fn settings_update_during_active_turn_applies_to_next_turn_only() -> Resul
                     },
                 )]),
             },
-        })
+        )
         .await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
@@ -1277,6 +1279,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
         supported_in_api: true,
         input_modalities: default_input_modalities(),
         supports_search_tool: false,
+        deferred_message_user_tools: false,
         supports_experimental_context: false,
         use_responses_lite: false,
         supports_reasoning_effort_updates: false,
@@ -1290,6 +1293,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
         multi_agent_reasoning_effort: None,
         multi_agent_tools_in_code_mode: None,
         code_mode_all_tools_schema: None,
+        compress_skill_paths: None,
         priority: 1,
         additional_speed_tiers: Vec::new(),
         service_tiers: Vec::new(),

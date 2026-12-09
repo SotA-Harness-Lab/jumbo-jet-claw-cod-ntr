@@ -125,6 +125,7 @@ impl ReviewHost for GatedHost {
             GuardianReviewOutcome::Completed(
                 crate::parse_guardian_assessment(
                     r#"{"outcome":"deny","rationale":"First denial"}"#,
+                    /*deny_threshold_basis_points*/ None,
                 )
                 .unwrap(),
             ),
@@ -382,7 +383,11 @@ impl ReviewHost for DenyingHost {
     ) -> (GuardianReviewOutcome, GuardianReviewSummary, Option<()>) {
         (
             GuardianReviewOutcome::Completed(
-                crate::parse_guardian_assessment(r#"{"outcome":"deny"}"#).unwrap(),
+                crate::parse_guardian_assessment(
+                    r#"{"outcome":"deny"}"#,
+                    /*deny_threshold_basis_points*/ None,
+                )
+                .unwrap(),
             ),
             GuardianReviewSummary::without_session(),
             None,

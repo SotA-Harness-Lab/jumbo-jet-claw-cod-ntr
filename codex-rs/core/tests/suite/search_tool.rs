@@ -1132,6 +1132,7 @@ async fn tool_search_returns_deferred_dynamic_tool_and_routes_follow_up_call() -
                 name: tool_name.to_string(),
                 description: tool_description.to_string(),
                 input_schema: input_schema.clone(),
+                output_schema: None,
                 defer_loading: true,
             },
         )],
@@ -1144,6 +1145,7 @@ async fn tool_search_returns_deferred_dynamic_tool_and_routes_follow_up_call() -
             "properties": {},
             "additionalProperties": false,
         }),
+        output_schema: None,
         defer_loading: false,
     });
 
@@ -1801,6 +1803,7 @@ async fn tool_search_matches_dynamic_tools_by_name_description_namespace_and_sch
                     "required": ["chrono_spec"],
                     "additionalProperties": false,
                 }),
+                output_schema: None,
                 defer_loading: true,
             },
         )],

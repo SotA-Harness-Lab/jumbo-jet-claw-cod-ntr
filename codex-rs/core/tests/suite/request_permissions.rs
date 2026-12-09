@@ -30,10 +30,12 @@ use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
+use codex_protocol::request_permissions::RequestPermissionsEvent;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::user_input::UserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
+use core_test_support::AnswerPrompt;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_bash_call_with_args;
@@ -211,7 +213,7 @@ async fn wait_for_exec_approval_or_completion(
 async fn expect_request_permissions_event(
     test: &TestCodex,
     expected_call_id: &str,
-) -> RequestPermissionProfile {
+) -> RequestPermissionsEvent {
     let event = wait_for_event(&test.codex, |event| {
         matches!(
             event,
@@ -223,7 +225,7 @@ async fn expect_request_permissions_event(
     match event {
         EventMsg::RequestPermissions(request) => {
             assert_eq!(request.call_id, expected_call_id);
-            request.permissions
+            request
         }
         EventMsg::TurnComplete(_) => panic!("expected request_permissions before completion"),
         other => panic!("unexpected event: {other:?}"),
@@ -1291,20 +1293,20 @@ async fn request_permissions_grants_apply_to_later_bash_calls() -> Result<()> {
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(
-        granted_permissions,
+        request.permissions,
         normalized_requested_permissions.clone()
     );
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: normalized_requested_permissions.clone(),
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
 
     if let Some(approval) = wait_for_exec_approval_or_completion(&test).await {
@@ -1408,20 +1410,20 @@ async fn request_permissions_preapprove_explicit_exec_permissions_outside_on_req
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(
-        granted_permissions,
+        request.permissions,
         normalized_requested_permissions.clone()
     );
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: normalized_requested_permissions,
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
 
     if let Some(approval) = wait_for_exec_approval_or_completion(&test).await {
@@ -1521,17 +1523,17 @@ async fn granular_write_grant_still_requires_dangerous_command_approval(
             text_elements: Vec::new(),
         }]))
         .await?;
-    let granted_permissions = expect_request_permissions_event(test, "grant").await;
-    assert_eq!(granted_permissions, permissions);
+    let request = expect_request_permissions_event(test, "grant").await;
+    assert_eq!(request.permissions, permissions);
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "grant".to_string(),
-            response: RequestPermissionsResponse {
-                permissions: granted_permissions,
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
+                permissions: request.permissions.clone(),
                 scope,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
     let approval = expect_exec_approval(test, &command).await;
     assert!(
@@ -1628,20 +1630,20 @@ async fn request_permissions_grants_apply_to_later_bash_calls_without_exec_permi
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(
-        granted_permissions,
+        request.permissions,
         normalized_requested_permissions.clone()
     );
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: normalized_requested_permissions.clone(),
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
 
     if let Some(approval) = wait_for_exec_approval_or_completion(&test).await {
@@ -1762,17 +1764,17 @@ async fn partial_request_permissions_grants_do_not_preapprove_new_permissions() 
     )
     .await?;
 
-    let initial_request = expect_request_permissions_event(&test, "permissions-call").await;
-    assert_eq!(initial_request, normalized_requested_permissions);
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
+    assert_eq!(request.permissions, normalized_requested_permissions);
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: granted_permissions.clone(),
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
 
     let approval = expect_exec_approval(&test, &command).await;
@@ -1895,20 +1897,20 @@ async fn request_permissions_grants_do_not_carry_across_turns() -> Result<()> {
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(
-        granted_permissions,
+        request.permissions,
         normalized_requested_permissions.clone()
     );
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: normalized_requested_permissions,
                 scope: PermissionGrantScope::Turn,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
     wait_for_completion(&test).await;
 
@@ -2028,20 +2030,20 @@ async fn request_permissions_session_grants_carry_across_turns() -> Result<()> {
     )
     .await?;
 
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
+    let request = expect_request_permissions_event(&test, "permissions-call").await;
     assert_eq!(
-        granted_permissions,
+        request.permissions,
         normalized_requested_permissions.clone()
     );
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
+        .answer_permissions(
+            &request,
+            RequestPermissionsResponse {
                 permissions: normalized_requested_permissions,
                 scope: PermissionGrantScope::Session,
                 strict_auto_review: false,
             },
-        })
+        )
         .await?;
     wait_for_completion(&test).await;
 
@@ -2230,15 +2232,10 @@ async fn denied_child_permissions_require_fresh_approval(
             text_elements: Vec::new(),
         }]))
         .await?;
-    assert_eq!(
-        expect_request_permissions_event(test, PERMISSIONS_CALL_ID).await,
-        requested_permissions
-    );
+    let request = expect_request_permissions_event(test, PERMISSIONS_CALL_ID).await;
+    assert_eq!(request.permissions, requested_permissions);
     test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: PERMISSIONS_CALL_ID.to_string(),
-            response: approved_response.clone(),
-        })
+        .answer_permissions(&request, approved_response.clone())
         .await?;
 
     if scope == PermissionGrantScope::Session {

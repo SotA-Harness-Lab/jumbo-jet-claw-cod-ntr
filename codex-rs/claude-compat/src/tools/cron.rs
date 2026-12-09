@@ -70,10 +70,7 @@ impl CronSchedule {
         while candidate <= limit {
             if !self.months.contains(&candidate.month()) || !self.day_matches(candidate) {
                 // Nothing in this day matches: go to its end.
-                candidate = candidate
-                    .date()
-                    .succ_opt()?
-                    .and_hms_opt(0, 0, 0)?;
+                candidate = candidate.date().succ_opt()?.and_hms_opt(0, 0, 0)?;
                 continue;
             }
             if !self.hours.contains(&candidate.hour()) {

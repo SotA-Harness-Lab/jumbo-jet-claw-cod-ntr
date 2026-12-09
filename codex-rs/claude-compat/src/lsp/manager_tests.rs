@@ -287,7 +287,11 @@ async fn an_edited_file_is_sent_and_what_the_server_reports_is_kept() {
     );
     // The answer came after the report, on the same stream.
     assert_eq!(
-        fixture.manager.take_diagnostics().map(|report| report.summary).as_deref(),
+        fixture
+            .manager
+            .take_diagnostics()
+            .map(|report| report.summary)
+            .as_deref(),
         Some("a.x:\n  ⚠ [Line 1:1] seen one")
     );
     assert_eq!(fixture.manager.take_diagnostics(), None);
@@ -296,7 +300,11 @@ async fn an_edited_file_is_sent_and_what_the_server_reports_is_kept() {
     fixture.manager.file_edited(&fixture.file()).await;
     fixture.ask("test/seen").await.expect("answered");
     assert_eq!(
-        fixture.manager.take_diagnostics().map(|report| report.summary).as_deref(),
+        fixture
+            .manager
+            .take_diagnostics()
+            .map(|report| report.summary)
+            .as_deref(),
         Some("a.x:\n  ⚠ [Line 1:1] seen two, longer")
     );
 }
@@ -325,7 +333,9 @@ async fn a_crashed_server_stays_down_without_restart_on_crash_and_shutdown_asks_
     assert!(fixture.ask("test/seen").await.is_ok());
     fixture.manager.shutdown().await;
     assert_eq!(
-        std::fs::read_to_string(fixture.dir.path().join("shutdown")).ok().as_deref(),
+        std::fs::read_to_string(fixture.dir.path().join("shutdown"))
+            .ok()
+            .as_deref(),
         Some("shut down")
     );
     // Shut down, a server is started again by the next call.

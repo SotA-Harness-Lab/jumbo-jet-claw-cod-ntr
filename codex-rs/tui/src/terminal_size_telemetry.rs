@@ -15,7 +15,9 @@ pub(crate) type LaunchTags = Vec<(&'static str, &'static str)>;
 pub(crate) fn enabled(config: &Config) -> bool {
     matches!(
         config.otel.metrics_exporter,
-        OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. }
+        OtelExporterKind::Gateway
+            | OtelExporterKind::OtlpHttp { .. }
+            | OtelExporterKind::OtlpGrpc { .. }
     )
 }
 

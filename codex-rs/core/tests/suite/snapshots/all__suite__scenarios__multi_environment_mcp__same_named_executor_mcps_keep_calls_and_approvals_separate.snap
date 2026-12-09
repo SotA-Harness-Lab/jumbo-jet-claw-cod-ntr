@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_multi_environment_mcp.rs
-assertion_line: 452
 expression: "format!(\"Approval prompts\\n{}\\n\\n{history}\", approval_messages.join(\"\\n\"))"
 ---
 Approval prompts
@@ -20,10 +19,11 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (22; hash=cfd79fa7ee2d6b1a):
+  tools (23; hash=e3ecc87fd661517f):
     - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, environment_id, interactive, prefix_rule, run_in_background, timeout]; hash=e9b79532380aaa6a
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
     - function/list_mcp_resource_templates: Lists resource templates provided by MCP servers. Parameterized resource templates allow servers ...; args=[cursor, environment_id, server]; hash=fa7e2a1e33466b05
+    - function/list_agent_models: List currently available Agent models, descriptions, supported reasoning efforts, defaults, and a...; args=[]; hash=c7800f3f5725a308
     - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
       - function/close_agent
       - function/resume_agent
@@ -40,7 +40,7 @@ Settings:
     - function/WebFetch: IMPORTANT: WebFetch WILL FAIL for authenticated or private URLs. Before using this tool, check if...; args=[environment_id, prompt, url]; hash=7e6cee6b40d6105e
     - function/TodoWrite: Use this tool to create and manage a structured task list for your current coding session. This h...; args=[todos]; hash=e35e0473d09f90a1
     - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=16f6df409fd1c72a
-    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=aa2a01f19561d3b3
+    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=feda71f85424231f
     - function/Skill: Execute a skill within the main conversation  When users ask you to perform tasks, check if any o...; args=[args, skill]; hash=13e219e9d7185720
     - namespace/mcp__74afdff5f493__docs: Runs in environment env-a.; hash=a8d7ef1058d1a334
       - function/save

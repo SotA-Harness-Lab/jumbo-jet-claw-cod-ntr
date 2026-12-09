@@ -20,7 +20,8 @@ pub const OPERATION_PARAM_DESCRIPTION: &str = "The LSP operation to perform";
 pub const FILE_PATH_PARAM_DESCRIPTION: &str = "The absolute or relative path to the file";
 pub const LINE_PARAM_DESCRIPTION: &str = "The line number (1-based, as shown in editors)";
 pub const CHARACTER_PARAM_DESCRIPTION: &str = "The character offset (1-based, as shown in editors)";
-pub const QUERY_PARAM_DESCRIPTION: &str = codex_prompt_texts::text!("claude-compat/tools/lsp/query_param_description.md");
+pub const QUERY_PARAM_DESCRIPTION: &str =
+    codex_prompt_texts::text!("claude-compat/tools/lsp/query_param_description.md");
 
 /// The operations, by Claude Code's names.
 pub const OPERATIONS: &[&str] = &[

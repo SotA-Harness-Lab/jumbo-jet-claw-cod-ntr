@@ -652,6 +652,8 @@ pub enum OtelExporterKind {
     /// Exports nothing. The value `statsig` is read as `none`.
     #[serde(alias = "statsig")]
     None,
+    /// Binary OTLP/HTTP to the managed inference gateway using its saved OAuth login.
+    Gateway,
     OtlpHttp {
         endpoint: String,
         #[serde(default)]
@@ -669,6 +671,16 @@ pub enum OtelExporterKind {
         #[serde(default)]
         tls: Option<OtelTlsConfig>,
     },
+}
+
+impl OtelExporterKind {
+    /// Explicit OTLP destinations still require separate opt-ins for content logging.
+    pub fn is_explicit_otlp(&self) -> bool {
+        match self {
+            Self::Gateway | Self::OtlpHttp { .. } | Self::OtlpGrpc { .. } => true,
+            Self::None => false,
+        }
+    }
 }
 
 /// OTEL settings loaded from config.toml. Fields are optional so we can apply defaults.
@@ -754,20 +766,12 @@ impl Default for OtelConfig {
 impl OtelConfig {
     /// Response text requires a separate opt-in and an explicit OTLP log destination.
     pub fn agent_response_logging_enabled(&self) -> bool {
-        self.log_agent_responses
-            && matches!(
-                self.exporter,
-                OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. }
-            )
+        self.log_agent_responses && self.exporter.is_explicit_otlp()
     }
 
     /// Assessment text requires an explicit opt-in and an OTLP log destination.
     pub fn guardian_assessment_logging_enabled(&self) -> bool {
-        self.log_guardian_assessments
-            && matches!(
-                self.exporter,
-                OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. }
-            )
+        self.log_guardian_assessments && self.exporter.is_explicit_otlp()
     }
 }
 

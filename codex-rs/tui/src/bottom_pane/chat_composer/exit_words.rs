@@ -44,10 +44,20 @@ mod tests {
 
     #[test]
     fn matches_whole_words_only() {
-        for word in ["exit", " quit ", ":q", ":q!", ":wq", ":wq!", "/exit", "/quit\n"] {
+        for word in [
+            "exit", " quit ", ":q", ":q!", ":wq", ":wq!", "/exit", "/quit\n",
+        ] {
             assert!(is_exit_word(word), "{word:?}");
         }
-        for text in ["Exit", "exit now", "please quit", ":x", "/exit now", "", "exit\nmore"] {
+        for text in [
+            "Exit",
+            "exit now",
+            "please quit",
+            ":x",
+            "/exit now",
+            "",
+            "exit\nmore",
+        ] {
             assert!(!is_exit_word(text), "{text:?}");
         }
     }

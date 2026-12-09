@@ -34,7 +34,11 @@ fn output_is_written_for_the_user_alone() {
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = |path: &Path| {
-            std::fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+            std::fs::metadata(path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777
         };
         assert_eq!((mode(&dir), mode(&path)), (0o700, 0o600));
     }

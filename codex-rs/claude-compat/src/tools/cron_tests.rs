@@ -37,7 +37,11 @@ fn the_next_time_is_the_first_matching_minute_after() {
         ("5/20 * * * *", "2026-11-20 10:25"),
         ("0 12 25 12 *", "2026-12-25 12:00"),
     ] {
-        assert_eq!(next(expression, now).as_deref(), Some(expected), "{expression}");
+        assert_eq!(
+            next(expression, now).as_deref(),
+            Some(expected),
+            "{expression}"
+        );
     }
 }
 

@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_incremental_tools_resume.rs
-assertion_line: 152
 expression: "context_snapshot::format_request_history_snapshot(\"A resumed legacy window retains its generated prefix; rebuilding the next window emits no incremental notice. A later update appends one developer notice, changed definitions, then the removal notice. Unchanged turns and another restart preserve that pair without duplication.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: A resumed legacy window retains its generated prefix; rebuilding the next window emits no incremental notice. A later update appends one developer notice, changed definitions, then the removal notice. Unchanged turns and another restart preserve that pair without duplication.
@@ -17,12 +16,13 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=df2068bdd1926682):
-        - namespace/functions; hash=8bf25228de618c2e
+00:additional_tools/developer (2; hash=bf7322b79f641dc9):
+        - namespace/functions; hash=6419681a2bbd3ec3
           - custom/exec
           - function/wait
           - function/Bash
           - function/write_stdin
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -58,12 +58,13 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 02)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=df2068bdd1926682):
-        - namespace/functions; hash=8bf25228de618c2e
+00:additional_tools/developer (2; hash=bf7322b79f641dc9):
+        - namespace/functions; hash=6419681a2bbd3ec3
           - custom/exec
           - function/wait
           - function/Bash
           - function/write_stdin
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -100,26 +101,26 @@ Settings: same as window 1
     Resume with the new window unchanged.
 -- request 6 (turn) --
 10:message/developer:
-    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-11:additional_tools/developer (1; hash=7fd5daf006bab3cc):
-        - namespace/functions; hash=8221ff0848754532
-          - function/request_permissions
-12:message/developer:
     The following tools are no longer available. Do not call them:
     - functions.Bash
     - functions.Glob
     - functions.Grep
     - functions.WebFetch
     - functions.write_stdin
-13:message/user:
+11:message/user:
     <ENVIRONMENT_CONTEXT>
-14:message/user:
+12:message/developer:
+    <tools>
+    Added deferred tool namespaces:
+    - permissions: Request additional filesystem or network permissions.
+    </tools>
+13:message/user:
     Enable permission requests and remove shell tools after migration.
 -- request 7 (turn) --
-15:message/user:
+14:message/user:
     Continue with the same tools.
 -- request 8 (turn) --
-16:message/user:
+15:message/user:
     <ENVIRONMENT_CONTEXT>
-17:message/user:
+16:message/user:
     Resume with the same updated tools.

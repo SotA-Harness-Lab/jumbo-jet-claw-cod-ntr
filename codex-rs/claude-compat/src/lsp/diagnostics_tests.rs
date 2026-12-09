@@ -101,7 +101,11 @@ fn limits_how_much_is_told() {
 #[test]
 fn a_report_counts_what_it_lists() {
     let diagnostics = Diagnostics::default();
-    publish(&diagnostics, "/w/a.rs", vec![report("one", 1, 0), report("two", 2, 1)]);
+    publish(
+        &diagnostics,
+        "/w/a.rs",
+        vec![report("one", 1, 0), report("two", 2, 1)],
+    );
     publish(&diagnostics, "/w/b.rs", vec![report("three", 1, 0)]);
     let report = diagnostics.take_report().expect("a report");
     assert_eq!((report.issues, report.files), (3, 2));

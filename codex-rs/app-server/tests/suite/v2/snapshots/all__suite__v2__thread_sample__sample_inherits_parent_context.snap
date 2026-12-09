@@ -1,6 +1,5 @@
 ---
 source: app-server/tests/suite/v2/thread_sample.rs
-assertion_line: 474
 expression: "context_snapshot::format_request_history_snapshot(\"A parent uses high effort with custom instructions, client tools, permission tools, and priority service. A medium-effort sample, prediction fork, and subsequent parent turn preserve the same request context and high request-effort baseline.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: A parent uses high effort with custom instructions, client tools, permission tools, and priority service. A medium-effort sample, prediction fork, and subsequent parent turn preserve the same request context and high request-effort baseline.
@@ -18,15 +17,15 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=555ad52e4f0f5a9d):
-        - namespace/functions; hash=b895c1859e166aac
+00:additional_tools/developer (4; hash=b52890557038e480):
+        - namespace/functions; hash=8a644bc8b76540f0
           - function/Monitor
           - function/Bash
           - function/write_stdin
-          - function/request_permissions
           - function/CronCreate
           - function/CronList
           - function/CronDelete
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -40,6 +39,8 @@ Settings:
           - function/Skill
           - function/WebSearch
           - function/parent_tool
+        - namespace/permissions: Request additional filesystem or network permissions.; hash=79a67f25075ab05e
+          - function/request_permissions
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
@@ -91,15 +92,15 @@ Settings:
 ## Window 2 (after request 2: input repeated)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (3; hash=555ad52e4f0f5a9d):
-        - namespace/functions; hash=b895c1859e166aac
+00:additional_tools/developer (4; hash=b52890557038e480):
+        - namespace/functions; hash=8a644bc8b76540f0
           - function/Monitor
           - function/Bash
           - function/write_stdin
-          - function/request_permissions
           - function/CronCreate
           - function/CronList
           - function/CronDelete
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -113,6 +114,8 @@ Settings: same as window 1
           - function/Skill
           - function/WebSearch
           - function/parent_tool
+        - namespace/permissions: Request additional filesystem or network permissions.; hash=79a67f25075ab05e
+          - function/request_permissions
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
@@ -163,15 +166,15 @@ Settings: same as window 1
 ## Window 3 (after request 3: input repeated)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (3; hash=555ad52e4f0f5a9d):
-        - namespace/functions; hash=b895c1859e166aac
+00:additional_tools/developer (4; hash=b52890557038e480):
+        - namespace/functions; hash=8a644bc8b76540f0
           - function/Monitor
           - function/Bash
           - function/write_stdin
-          - function/request_permissions
           - function/CronCreate
           - function/CronList
           - function/CronDelete
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -185,6 +188,8 @@ Settings: same as window 1
           - function/Skill
           - function/WebSearch
           - function/parent_tool
+        - namespace/permissions: Request additional filesystem or network permissions.; hash=79a67f25075ab05e
+          - function/request_permissions
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent

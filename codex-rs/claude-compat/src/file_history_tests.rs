@@ -34,13 +34,22 @@ fn two_turns(tmp: &TempDir) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     )
     .expect("record");
     // A second edit of `a` in the same turn does not replace what the turn started from.
-    record(&home, "thread", "turn-1", [(a.clone(), Some("a1".to_string()))], false)
-        .expect("record");
+    record(
+        &home,
+        "thread",
+        "turn-1",
+        [(a.clone(), Some("a1".to_string()))],
+        false,
+    )
+    .expect("record");
     record(
         &home,
         "thread",
         "turn-2",
-        [(a.clone(), Some("a2".to_string())), (c.clone(), Some("c0".to_string()))],
+        [
+            (a.clone(), Some("a2".to_string())),
+            (c.clone(), Some("c0".to_string())),
+        ],
         false,
     )
     .expect("record");
@@ -98,5 +107,8 @@ fn a_turn_without_a_checkpoint_changes_nothing_and_a_flawed_one_is_named() {
     );
 
     record(&home, "thread", "turn-1", [], true).expect("record");
-    assert_eq!(plan_restore(&home, "thread", &turns(&["turn-1"])).incomplete, true);
+    assert_eq!(
+        plan_restore(&home, "thread", &turns(&["turn-1"])).incomplete,
+        true
+    );
 }

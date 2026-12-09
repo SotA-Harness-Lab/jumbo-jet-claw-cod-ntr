@@ -13,7 +13,9 @@ codex-rs/app-server/src/log_write_warning.rs	8c11354c7e2f3560
 codex-rs/app-server/src/request_processors/feedback_thread_index.rs	fdca7533aea0f100
 codex-rs/app-server/src/request_processors/thread_processor.rs	882ac8cc9e5ff1df
 codex-rs/app-server/src/turn_metadata.rs	b598aa3ef071046c
+codex-rs/app-server/src/turn_metadata/reader.rs	84709989da48f18e
 codex-rs/app-server/src/turn_metadata/schema.rs	8f83dbeb3275def8
+codex-rs/app-server/src/turn_metadata/schema.rs	97576b348261a0df
 codex-rs/apply-patch/src/parser.rs	918b146ca7bda5e9
 codex-rs/arg0/src/lib.rs	afd7f02db7f4aca1
 codex-rs/bwrap/src/main.rs	4bf474cae6e820e2
@@ -239,6 +241,7 @@ codex-rs/state/src/runtime/threads.rs	ca11f09053f3ca78
 codex-rs/state/src/runtime/threads.rs	de9006c8fb2e8aea
 codex-rs/state/src/sqlite.rs	3f7fde31e6657843
 codex-rs/thread-store/src/local/thread_history.rs	1017ffd4f8672c3b
+codex-rs/thread-store/src/local/thread_history.rs	246b309da5fd9fc3
 codex-rs/thread-store/src/local/thread_history.rs	4c69d1ef60266c0f
 codex-rs/thread-store/src/local/thread_history.rs	9bab3335add68b75
 codex-rs/thread-store/src/local/thread_history.rs	abf9bc6b5686203c
@@ -255,10 +258,13 @@ codex-rs/thread-store/src/local/thread_history/realtime_stream.rs	f89fc5fd43c62d
 codex-rs/thread-store/src/local/thread_history/search.rs	22de4115a7b001f9
 codex-rs/thread-store/src/local/thread_history/search.rs	9b840aa3fbe869e5
 codex-rs/thread-store/src/local/thread_history/segment_paging.rs	2c7d04f8ce370c02
+codex-rs/thread-store/src/local/thread_history/segment_paging.rs	8bcda49d5c3c92be
 codex-rs/thread-store/src/local/thread_history/segment_paging.rs	bbe9142952a6e663
+codex-rs/thread-store/src/local/thread_history/segment_paging.rs	c2138aa035fa1eb0
 codex-rs/thread-store/src/local/thread_history/segment_paging.rs	f24907da91ca9884
 codex-rs/thread-store/src/local/thread_history/turn_lookup.rs	a9bb172cfc1ca202
 codex-rs/thread-store/src/local/thread_history/turn_lookup.rs	c087fea606d9d5cd
+codex-rs/thread-store/src/local/thread_history/turn_sources.rs	36a44f992de6cf8f
 codex-rs/tui/src/additional_dirs.rs	e4d4f0a95a957464
 codex-rs/tui/src/app/agents_overview_actions.rs	b36dc01cef153061
 codex-rs/tui/src/app/event_dispatch.rs	3c24a70aa829a452
@@ -304,6 +310,7 @@ codex-rs/utils/cli/src/legacy_fields.rs	08295b23131fa04f
 codex-rs/utils/cli/src/legacy_fields.rs	119dffdf08d3253d
 codex-rs/utils/cli/src/legacy_fields.rs	2388ec6b4fc5ef9b
 codex-rs/utils/cli/src/legacy_fields.rs	2d1e01310fb106e8
+codex-rs/utils/cli/src/legacy_fields.rs	2ff87531aa3cd51a
 codex-rs/utils/cli/src/legacy_fields.rs	37b92209b611478b
 codex-rs/utils/cli/src/legacy_fields.rs	3c7b2bf2fcdfad6a
 codex-rs/utils/cli/src/legacy_fields.rs	3df4ac81f43cd538

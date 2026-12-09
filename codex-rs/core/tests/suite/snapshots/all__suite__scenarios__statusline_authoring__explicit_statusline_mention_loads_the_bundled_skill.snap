@@ -1,17 +1,17 @@
 ---
 source: core/tests/suite/scenarios_statusline_authoring_tests.rs
-assertion_line: 44
 expression: "context_snapshot::format_request_history_snapshot(\"A user requests the bundled statusline skill by name.\",\n&mock.requests(),\n&ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: A user requests the bundled statusline skill by name.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=3c8264f4aabf68b6):
-        - namespace/functions; hash=108a51cc719d1e4d
+00:additional_tools/developer (3; hash=3829977ee9e5d1ed):
+        - namespace/functions; hash=911eed6992adcfc8
           - custom/exec
           - function/wait
           - function/request_user_input_async
+          - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
@@ -44,7 +44,7 @@ Scenario: A user requests the bundled statusline skill by name.
     description: Build and enable a custom MCP statusline for the Codex CLI. Use when someone wants a provider that displays information in the terminal footer.
     ---
 
-    <OMITTED 39 LINES; ~1246 TOKENS; hash=edd843f7b999d814>
+    <OMITTED 37 LINES; ~1189 TOKENS; hash=58f1b10df2693531>
 
     ### Enable and verify
 

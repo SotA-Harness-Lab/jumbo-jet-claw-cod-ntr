@@ -1,0 +1,1 @@
+List currently available Agent models, descriptions, supported reasoning efforts, defaults, and any selectable service tiers. No arguments.

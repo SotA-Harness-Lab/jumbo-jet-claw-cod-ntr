@@ -265,6 +265,10 @@ impl ThreadScopedOutgoingMessageSender {
         self.outgoing.send_server_notification(notification).await;
     }
 
+    pub(crate) async fn withdraw_prompt(&self, request_id: &RequestId) {
+        self.outgoing.take_request_callback(request_id).await;
+    }
+
     pub(crate) async fn resolve_server_request(&self, request_id: RequestId) {
         self.outgoing.cancel_request(&request_id).await;
         self.send_server_notification(ServerNotification::ServerRequestResolved(
@@ -685,9 +689,9 @@ impl OutgoingMessageSender {
         match entry {
             Some((id, entry)) => {
                 if entry.verification_owner.is_none()
-                    && let Ok(response) = entry.request.response_from_result(result.clone())
+                    && entry.request.response_from_result(result.clone()).is_ok()
                 {
-                    tracing::info!("<- response: {response:?}");
+                    tracing::info!("<- response for {id:?}");
                 }
                 if entry.callback.send(Ok(result)).is_err() {
                     warn!("could not notify callback for {id:?}: receiver dropped");

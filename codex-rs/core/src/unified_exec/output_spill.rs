@@ -55,7 +55,10 @@ pub(crate) async fn spill_long_output(response: &mut ExecCommandToolOutput, thre
                 .push_str(&footer(&path, response.raw_output.omitted_bytes));
         }
         Ok(Err(err)) => {
-            tracing::warn!("could not keep a long command output in {}: {err}", path.display());
+            tracing::warn!(
+                "could not keep a long command output in {}: {err}",
+                path.display()
+            );
         }
         Err(err) => tracing::warn!("could not keep a long command output: {err}"),
     }

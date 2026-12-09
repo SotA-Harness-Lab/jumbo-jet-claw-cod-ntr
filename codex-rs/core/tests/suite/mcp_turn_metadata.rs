@@ -55,6 +55,7 @@ use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::user_input::UserInput;
+use core_test_support::AnswerPrompt;
 use core_test_support::PathExt;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::CALENDAR_CREATE_EVENT_RESOURCE_URI;
@@ -963,14 +964,14 @@ async fn approved_mcp_tool_call_metadata_carries_routing_ids_but_no_turn_metadat
         };
         assert_eq!(request.call_id, "calendar-strict-permissions");
         test.codex
-            .submit(Op::RequestPermissionsResponse {
-                id: request.call_id,
-                response: RequestPermissionsResponse {
-                    permissions: request.permissions,
+            .answer_permissions(
+                &request,
+                RequestPermissionsResponse {
+                    permissions: request.permissions.clone(),
                     scope: PermissionGrantScope::Turn,
                     strict_auto_review: true,
                 },
-            })
+            )
             .await?;
     }
 
@@ -1185,6 +1186,8 @@ async fn apps_prompt_with_auto_review_routes_actual_mcp_approval_to_guardian(
                 let limits = ElasticSectionLimits::new(minimum, entry_tokens).unwrap();
                 budget.sections.insert(section, limits);
                 config.guardian_sync_elastic_budget = Some(budget);
+            } else {
+                config.guardian_sync_elastic_budget = None;
             }
             if work_link_reviewer {
                 config.apps_mcp_product_sku = Some("tpp".to_string());

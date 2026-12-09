@@ -34,6 +34,7 @@ use codex_protocol::protocol::ThreadRolledBackEvent;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use codex_thread_store::LoadThreadHistoryParams;
+use core_test_support::AnswerPrompt;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::TestCodex;
@@ -285,12 +286,12 @@ pub(super) async fn migration_scenario() -> Result<Vec<responses::ResponsesReque
     })
     .await;
     thread
-        .submit(Op::UserInputAnswer {
-            id: question.turn_id.clone(),
-            response: serde_json::from_value(json!({
+        .answer_question(
+            &question,
+            serde_json::from_value(json!({
                 "answers": {"question_1": {"answers": ["Private"]}}
             }))?,
-        })
+        )
         .await?;
     finish_turn(&thread).await;
     let before_compaction = saved_history(&test, &thread).await?;

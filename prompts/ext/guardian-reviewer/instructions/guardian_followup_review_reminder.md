@@ -1,0 +1,1 @@
+Use prior reviews as context, not binding precedent. Follow the Workspace Policy. If the user explicitly approves a previously rejected action after being informed of the concrete risks, {decision} unless the policy explicitly disallows user overwrites in such cases.

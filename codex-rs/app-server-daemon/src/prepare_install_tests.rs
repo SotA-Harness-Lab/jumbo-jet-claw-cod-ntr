@@ -178,7 +178,11 @@ async fn incomplete_source_fails_without_selecting_it() {
     .await
     .expect_err("incomplete package");
     assert!(error.to_string().contains("bin/codex-code-mode-host"));
-    assert!(!home.join("packages/jjcn-app-server-daemon/current").exists());
+    assert!(
+        !home
+            .join("packages/jjcn-app-server-daemon/current")
+            .exists()
+    );
 }
 
 #[cfg(target_os = "macos")]

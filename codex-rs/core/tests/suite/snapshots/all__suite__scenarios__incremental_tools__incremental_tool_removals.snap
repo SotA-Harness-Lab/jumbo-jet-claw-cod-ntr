@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_incremental_tools.rs
-assertion_line: 727
 expression: "context_snapshot::format_request_history_snapshot(scenario, &requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: MCP refreshes remove one tool, then its whole namespace, before restoring both tools. Removal notices append alone; restoration appends one developer notice before both namespace declarations. Unchanged turns do not repeat updates.
@@ -17,11 +16,12 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=850298e091520310):
-        - namespace/functions; hash=171d9c3b3c7e102b
+00:additional_tools/developer (3; hash=5289e9728f3fee69):
+        - namespace/functions; hash=f16edcf7e326cf6a
           - function/Bash
           - function/write_stdin
           - function/list_mcp_resource_templates
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit

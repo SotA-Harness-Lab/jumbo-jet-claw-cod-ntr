@@ -8,6 +8,66 @@
 use super::*;
 
 impl ChatWidget {
+    pub(crate) fn view_id(&self) -> &crate::backend_id::ThreadViewId {
+        self.app_event_tx.view_id()
+    }
+
+    pub(crate) fn event_sender(&self) -> &AppEventSender {
+        &self.app_event_tx
+    }
+
+    /// Keep painting the live peer after the app mailbox rotates. Its composer
+    /// stays on the old sender, so focusing this thread requires a fresh widget.
+    pub(crate) fn rebind_parked_view(
+        &mut self,
+        app: &AppEventSender,
+        key: crate::backend_id::ThreadKey,
+    ) {
+        self.app_event_tx = app.for_widget(Some(key.backend_id));
+        self.park_view(key);
+    }
+
+    pub(crate) fn park_view(&mut self, key: crate::backend_id::ThreadKey) {
+        self.view_id().set_parked_key(Some(key));
+        self.statusline_read = None;
+    }
+
+    pub(crate) fn leave_focus(&mut self, key: crate::backend_id::ThreadKey) {
+        self.flush_pending_composer_input();
+        self.park_view(key);
+        self.pending_notification = None;
+        self.run_commit_tick_with_scope(CommitTickScope::Replay);
+    }
+
+    pub(crate) fn set_dot_typing(&mut self, label: Option<&crate::dot::typing::Label>) {
+        use crate::dot::cell::TypingIndicator;
+
+        if self.dot_typing.as_ref().map(|indicator| &indicator.label) == label {
+            return;
+        }
+        self.dot_typing = label.map(|label| TypingIndicator {
+            label: label.clone(),
+            started_at: self
+                .dot_typing
+                .as_ref()
+                .map_or_else(tokio::time::Instant::now, |i| i.started_at),
+            motion: crate::motion::MotionMode::from_animations_enabled(
+                self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
+            ),
+            frames: self.frame_requester.clone(),
+        });
+        self.request_redraw();
+    }
+    pub(crate) fn new_for_dot(init: ChatWidgetInit, room: String, name: &str) -> Self {
+        let mut widget = Self::new_with_app_event(init);
+        widget.dot_room = Some(room);
+        widget.sync_image_paste_enabled();
+        widget.thread_name = Some(normalize_thread_name(name).unwrap_or_else(|| "Your Dot".into()));
+        widget.sync_context_window_visibility();
+        widget.refresh_status_surfaces();
+        widget.transcript.active_cell = None;
+        widget
+    }
     pub(crate) fn new_with_app_event(common: ChatWidgetInit) -> Self {
         let mut widget = Self::new_with_op_target(common, CodexOpTarget::AppEvent);
         widget.bottom_pane.enable_agents_navigation();
@@ -40,7 +100,7 @@ impl ChatWidget {
             session_telemetry,
         } = common;
         // Keep asynchronous widget callbacks scoped separately from the app and other widgets.
-        let app_event_tx = app_event_tx.new_scope(app_event_tx.app_event_tx.clone());
+        let app_event_tx = app_event_tx.for_widget(model_catalog.backend);
         let model = model.filter(|m| !m.trim().is_empty());
         let mut config = config;
         config.model = model.clone();
@@ -125,6 +185,7 @@ impl ChatWidget {
             bidi_layout: false,
             transcript: TranscriptState::new(active_cell),
             raw_output_mode: local_settings.tui.raw_output_mode,
+            needs_config_rebuild: false,
             config,
             local_settings,
             config_panel_tui,
@@ -211,7 +272,7 @@ impl ChatWidget {
             suppress_image_paste_until: Instant::now(),
             copy_last_response_binding,
             running_commands: HashMap::new(),
-            collab_agent_metadata: HashMap::new(),
+            collab_agent_metadata: Arc::default(),
             pending_collab_spawn_requests: HashMap::new(),
             suppressed_exec_calls: HashSet::new(),
             last_unified_wait: None,
@@ -229,6 +290,7 @@ impl ChatWidget {
             connectors: ConnectorsState::default(),
             ide_context: IdeContextState::default(),
             plugins_cache: PluginsCacheState::default(),
+            plugin_account_generation: ConnectorScopeGeneration::default(),
             plugins_fetch_state: PluginListFetchState::default(),
             plugin_remote_sections_loading: false,
             plugin_remote_sections_loaded: false,
@@ -258,6 +320,11 @@ impl ChatWidget {
             thread_name: None,
             thread_rename_block_message: None,
             active_side_conversation: false,
+            opening_dot: None,
+            dot_room: None,
+            dot_typing: None,
+            dot_retry_draft: None,
+            dot_reply: None,
             blocks_direct_input: false,
             read_only_thread: None,
             read_only_history: false,
@@ -272,7 +339,8 @@ impl ChatWidget {
             interrupted_turn_notice_mode: InterruptedTurnNoticeMode::Default,
             input_queue: InputQueueState::default(),
             thread_stream_disconnected: false,
-            awaiting_cloud_turn: false,
+            pending_cloud_status: None,
+            intercepted_cloud_completion: None,
             safety_buffering_prompt: None,
             safety_buffering_source: UserMessageSource::Prompt,
             chat_keymap,
@@ -352,6 +420,9 @@ impl ChatWidget {
         widget.sync_plugins_command_enabled();
         widget.sync_goal_command_enabled();
         widget.sync_pets_enabled();
+        widget
+            .bottom_pane
+            .set_dot_command_enabled(widget.config.features.enabled(Feature::TuiDots));
         widget
             .bottom_pane
             .set_voice_command_enabled(/*enabled*/ false);

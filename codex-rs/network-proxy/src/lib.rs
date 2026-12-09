@@ -109,7 +109,9 @@ pub use proxy::Args;
 #[cfg(target_os = "macos")]
 pub use proxy::CODEX_PROXY_GIT_SSH_COMMAND_MARKER;
 pub use proxy::DEFAULT_NO_PROXY_VALUE;
+pub use proxy::LocalNetworkProxy;
 pub use proxy::ManagedNetworkSandboxContext;
+pub use proxy::ManagedProxyLaunch;
 pub use proxy::ManagedProxyRouting;
 pub use proxy::NO_PROXY_ENV_KEYS;
 pub use proxy::NetworkProxy;
@@ -148,6 +150,5 @@ pub use state::NetworkProxyAuditMetadata;
 pub use state::NetworkProxyConstraintError;
 pub use state::NetworkProxyConstraints;
 pub use state::PartialNetworkProxyConfig;
-pub use state::build_config_state;
 pub use state::validate_policy_against_constraints;
 pub use tcp_upstream::TcpUpstreamProxy;

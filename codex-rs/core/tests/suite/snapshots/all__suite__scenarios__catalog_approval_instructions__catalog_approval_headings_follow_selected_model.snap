@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_catalog_approval_instructions_tests.rs
-assertion_line: 138
 expression: "context_snapshot::format_request_history_snapshot(\"Catalog permission-request and automatic-review headings follow the selected model. The switch appends new developer instructions after the prior reply and before the next user message; an unchanged follow-up preserves the full history without repeating instructions.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Catalog permission-request and automatic-review headings follow the selected model. The switch appends new developer instructions after the prior reply and before the next user message; an unchanged follow-up preserves the full history without repeating instructions.
@@ -17,11 +16,11 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=7247f1575253fe8e):
-        - namespace/functions; hash=130143d533433f71
+00:additional_tools/developer (3; hash=7f3593982a3df6df):
+        - namespace/functions; hash=d64dfd1b75f8cac3
           - function/Bash
           - function/write_stdin
-          - function/request_permissions
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -33,6 +32,8 @@ Settings:
           - function/AskUserQuestion
           - function/Agent
           - function/Skill
+        - namespace/permissions: Request additional filesystem or network permissions.; hash=79a67f25075ab05e
+          - function/request_permissions
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent
@@ -73,11 +74,11 @@ Settings:
 Settings: relative to window 1
   model: "catalog-approval-headings-b"
 -- request 2 (turn) --
-00:additional_tools/developer (2; hash=7247f1575253fe8e):
-        - namespace/functions; hash=130143d533433f71
+00:additional_tools/developer (3; hash=7f3593982a3df6df):
+        - namespace/functions; hash=d64dfd1b75f8cac3
           - function/Bash
           - function/write_stdin
-          - function/request_permissions
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -89,6 +90,8 @@ Settings: relative to window 1
           - function/AskUserQuestion
           - function/Agent
           - function/Skill
+        - namespace/permissions: Request additional filesystem or network permissions.; hash=79a67f25075ab05e
+          - function/request_permissions
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
           - function/resume_agent

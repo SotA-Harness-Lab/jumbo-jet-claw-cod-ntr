@@ -1318,10 +1318,13 @@ async fn cancelled_v2_send_finishes_reload_registration() {
     );
     // Evict and reload again with the single child slot. This also catches a leaked
     // pin or pending residency reservation left behind by the cancelled sender.
-    assert_eq!(
-        harness.manager.try_evict_v2_thread(reloaded).await.unwrap(),
-        ThreadEvictionOutcome::Evicted,
-    );
+    assert_eq!(reloaded.agent_status().await, AgentStatus::PendingInit);
+    let membership = control.runtime.admit_start().unwrap();
+    let slot = control
+        .reserve_v2_residency_slot(&state, &harness.config, &membership, ThreadId::new())
+        .await
+        .expect("an idle reloaded worker can give up its slot");
+    drop(slot);
     let receipt = control
         .send(followup_request("follow-up after cancellation"))
         .await
@@ -2703,6 +2706,7 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
                 ThreadSettingsAppliedEvent {
                     thread_id: Some(parent_thread_id),
                     thread_settings: ThreadSettingsSnapshot {
+                        spawn_environment_ids: None,
                         spawn_service_tier_override: None,
                         disabled_plugin_ids: Vec::new(),
                         guardian_retention: None,
@@ -2868,6 +2872,7 @@ async fn spawn_agent_without_fork_from_paginated_parent_stays_fresh_and_paginate
             name: "echo".to_string(),
             description: "Return the supplied message.".to_string(),
             input_schema: serde_json::json!({"type": "object", "properties": {"message": {"type": "string"}}}),
+            output_schema: None,
             defer_loading: false,
         },
     )];
@@ -2963,6 +2968,7 @@ async fn spawn_agent_fork_sanitizes_inherited_compaction_metadata() {
     let parent_resume_metadata = codex_history::CompactionResumeMetadata {
         next_item_ordinal: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         dynamic_tools: None,
         observation_clock_floor_ms: None,
         multi_agent_version: Some(MultiAgentVersion::V2),
@@ -3786,7 +3792,7 @@ async fn spawn_agent_fork_strips_parent_usage_hints_from_compacted_history() {
         !history_contains_text(history.raw_items(), "parent-private-release"),
         "a subagent must not inherit parent-local approval messages",
     );
-    let mut inherited_context = codex_history::RetainedContext::default();
+    let mut inherited_context = history.retained_context().empty_with_same_limits();
     inherited_context.reserve_order();
     assert_eq!(history.retained_context(), &inherited_context);
     assert!(
@@ -4131,6 +4137,7 @@ async fn spawn_agent_full_fork_legacy_compaction_rebuilds_child_instructions_onc
                 resume_metadata: Some(codex_history::CompactionResumeMetadata {
                     next_item_ordinal: None,
                     rejected_audio_file_ids: Default::default(),
+                    spawn_environment_grant: None,
                     dynamic_tools: None,
                     observation_clock_floor_ms: None,
                     multi_agent_version: Some(MultiAgentVersion::V2),
@@ -4271,6 +4278,7 @@ async fn spawn_agent_full_fork_legacy_compaction_rebuilds_child_instructions_onc
             Some(codex_history::CompactionResumeMetadata {
                 next_item_ordinal: None,
                 rejected_audio_file_ids: Default::default(),
+                spawn_environment_grant: None,
                 dynamic_tools: None,
                 observation_clock_floor_ms: None,
                 multi_agent_version: Some(MultiAgentVersion::V2),

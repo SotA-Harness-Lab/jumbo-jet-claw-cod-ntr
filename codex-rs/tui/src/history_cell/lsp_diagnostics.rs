@@ -28,15 +28,31 @@ impl LspDiagnosticsCell {
         let issues = self.issues;
         let files = self.files;
         let text = match (issues == 1, files == 1) {
-            (true, true) => tr!("Found {issues} new diagnostic issue in {files} file", issues, files),
+            (true, true) => tr!(
+                "Found {issues} new diagnostic issue in {files} file",
+                issues,
+                files
+            ),
             (true, false) => {
-                tr!("Found {issues} new diagnostic issue in {files} files", issues, files)
+                tr!(
+                    "Found {issues} new diagnostic issue in {files} files",
+                    issues,
+                    files
+                )
             }
             (false, true) => {
-                tr!("Found {issues} new diagnostic issues in {files} file", issues, files)
+                tr!(
+                    "Found {issues} new diagnostic issues in {files} file",
+                    issues,
+                    files
+                )
             }
             (false, false) => {
-                tr!("Found {issues} new diagnostic issues in {files} files", issues, files)
+                tr!(
+                    "Found {issues} new diagnostic issues in {files} files",
+                    issues,
+                    files
+                )
             }
         };
         vec!["• ".dim(), text.into()].into()

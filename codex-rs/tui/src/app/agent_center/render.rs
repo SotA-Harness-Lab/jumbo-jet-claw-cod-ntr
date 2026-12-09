@@ -296,11 +296,6 @@ impl Renderable for AgentsOverviewView {
                     .then(|| tr!("Creating worktree…").to_owned())
             })
             .or_else(|| {
-                state
-                    .restoring
-                    .then(|| tr!("Restoring task…  You can still browse.").to_owned())
-            })
-            .or_else(|| {
                 state.removal.map(|action| match action {
                     AgentsOverviewAction::Archive => {
                         tr!("Archiving task…  You can still browse.").to_owned()

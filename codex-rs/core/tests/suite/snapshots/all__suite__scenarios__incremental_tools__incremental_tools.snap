@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_incremental_tools.rs
-assertion_line: 466
 expression: "context_snapshot::format_request_history_snapshot(if\nsuppress_model_change_announcements == Some(true)\n{\n    \"A model switch suppresses the model ID announcement while appending changed tools and replacement instructions. Repeated turns preserve the prefix; compaction starts a new window with the updated base.\"\n} else if incremental_tools\n{\n    \"Tool definitions precede the initial base instructions. A model switch appends one developer notice, changed tools, and replacement instructions without rewriting the prefix; compaction starts a new window with the updated base.\"\n} else\n{\n    \"Regular Responses requests carry the full current tool catalog without an incremental notice; changed execution instructions replace the catalog on subsequent requests.\"\n}, &requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Tool definitions precede the initial base instructions. A model switch appends one developer notice, changed tools, and replacement instructions without rewriting the prefix; compaction starts a new window with the updated base.
@@ -17,12 +16,13 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=20b293dd9eaaccd6):
-        - namespace/functions; hash=33cfc46e881924cc
+00:additional_tools/developer (2; hash=bf7322b79f641dc9):
+        - namespace/functions; hash=6419681a2bbd3ec3
           - custom/exec
           - function/wait
           - function/Bash
           - function/write_stdin
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -55,12 +55,13 @@ Settings:
 Settings: relative to window 1
   model: "updated-tools-model"
 -- request 3 (turn) --
-00:additional_tools/developer (2; hash=20b293dd9eaaccd6):
-        - namespace/functions; hash=33cfc46e881924cc
+00:additional_tools/developer (2; hash=bf7322b79f641dc9):
+        - namespace/functions; hash=6419681a2bbd3ec3
           - custom/exec
           - function/wait
           - function/Bash
           - function/write_stdin
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit
@@ -124,12 +125,13 @@ Settings: relative to window 1
 ## Window 3 (after request 5: input diverged at item 00)
 Settings: same as window 2
 -- request 6 (turn) --
-00:additional_tools/developer (2; hash=d325103e041fb35a):
-        - namespace/functions; hash=68441aa240d8ab92
+00:additional_tools/developer (2; hash=e540793fea89d7ed):
+        - namespace/functions; hash=e45339edceb74a81
           - custom/exec
           - function/wait
           - function/Bash
           - function/write_stdin
+          - function/list_agent_models
           - function/Read
           - function/Write
           - function/Edit

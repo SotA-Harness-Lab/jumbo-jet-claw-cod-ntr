@@ -3,7 +3,6 @@
 
 use codex_context_fragments::ContextualUserFragment;
 use codex_prompts::GuardianPolicyInstructions;
-use codex_prompts::ResolvedModelMessages;
 use codex_protocol::TranscriptFormat;
 
 use crate::guardian_output_contract_prompt;
@@ -14,32 +13,36 @@ pub const GUARDIAN_CONVERSATION_HISTORY_PROMPT: &str = codex_prompt_texts::text!
 );
 
 /// Reminder supplied through the host's typed fragment on subsequent reviews.
-pub const GUARDIAN_FOLLOWUP_REVIEW_REMINDER: &str = concat!(
-    "Use prior reviews as context, not binding precedent. ",
-    "Follow the Workspace Policy. ",
-    "If the user explicitly approves a previously rejected action after being informed of the ",
-    "concrete risks, set outcome to \"allow\" unless the policy explicitly disallows user ",
-    "overwrites in such cases."
-);
+pub fn guardian_followup_review_reminder(deny_threshold_basis_points: Option<u16>) -> String {
+    let decision = if deny_threshold_basis_points.is_some() {
+        "treat the action as allowed"
+    } else {
+        r#"set outcome to "allow""#
+    };
+    format!(
+        codex_prompt_texts::text!(
+            "ext/guardian-reviewer/instructions/guardian_followup_review_reminder.md"
+        ),
+        decision = decision
+    )
+}
 
 /// Composes the shared reviewer policy and optional retrieval guidance.
 pub fn reviewer_instructions(
     transcript_format: TranscriptFormat,
     tenant_policy_config: &str,
     extra_policy: Option<&str>,
-    policy_template: Option<&str>,
-    model_messages: ResolvedModelMessages<'_>,
+    policy_template: &str,
+    deny_threshold_basis_points: Option<u16>,
     retrieval_guidance: Option<&str>,
 ) -> String {
-    let auto_review = model_messages.auto_review();
     let extra_policy = extra_policy.unwrap_or_default();
-    let policy_template = policy_template.unwrap_or(auto_review.policy_template);
     let mut instructions = GuardianPolicyInstructions::new(
         transcript_format,
         tenant_policy_config,
         extra_policy,
         policy_template,
-        guardian_output_contract_prompt(),
+        &guardian_output_contract_prompt(deny_threshold_basis_points),
     )
     .render()
     .into_text()

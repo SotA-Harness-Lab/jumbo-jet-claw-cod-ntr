@@ -49,7 +49,7 @@ fn spawn_git_command(command: &mut Command) -> Option<(Child, KillGitProcessTree
 
     // WINDOWS-REMNANT
     #[cfg(windows)]
-    let (child, job) = JobObject::spawn_background(command).ok()?;
+    let (child, job) = JobObject::spawn_running_background(command).ok()?;
     // WINDOWS-REMNANT
     #[cfg(not(windows))]
     let child = command.spawn().ok()?;

@@ -192,8 +192,8 @@ fn string_literals(source: &str) -> Vec<Literal> {
                     }
                     b'u' => {
                         let close = i + source[i..].find('}').expect("end of unicode escape");
-                        let code = u32::from_str_radix(&source[i + 3..close], 16)
-                            .expect("unicode escape");
+                        let code =
+                            u32::from_str_radix(&source[i + 3..close], 16).expect("unicode escape");
                         let character = char::from_u32(code).expect("unicode scalar");
                         value.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
                         i = close + 1;

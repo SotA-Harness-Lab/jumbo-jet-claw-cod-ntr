@@ -77,6 +77,7 @@ pub async fn wait_for_guardian_review(
     deadline: ReviewDeadline,
     external_cancel: Option<&CancellationToken>,
     review_summary: &mut GuardianReviewSummary,
+    deny_threshold_basis_points: Option<u16>,
 ) -> ReviewTurnResult {
     let timeout = deadline.wait();
     tokio::pin!(timeout);
@@ -140,7 +141,7 @@ pub async fn wait_for_guardian_review(
                             }
                             return ReviewTurnResult {
                                 outcome: GuardianReviewSessionOutcome::Completed(Ok(
-                                    turn_complete.last_agent_message.map(GuardianReviewResponse::new),
+                                    turn_complete.last_agent_message.map(|raw| GuardianReviewResponse::new(raw, deny_threshold_basis_points)),
                                 )),
                                 disposition: SessionDisposition::Reusable,
                                 turn_completed: true,

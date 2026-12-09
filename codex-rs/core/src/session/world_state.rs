@@ -23,6 +23,7 @@ use crate::context::world_state::EnvironmentContextMode;
 use crate::context::world_state::EnvironmentsInstructionsState;
 use crate::context::world_state::EnvironmentsState;
 use crate::context::world_state::ManagedDeveloperInstructionsState;
+use crate::context::world_state::ModelCatalogChange;
 use crate::context::world_state::ModelCatalogState;
 use crate::context::world_state::ModelInstructionsState;
 use crate::context::world_state::MultiAgentModeState;
@@ -37,12 +38,14 @@ use crate::context::world_state::ToolsState;
 use crate::context::world_state::TopLevelToolsState;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::format_agent_paths;
+use crate::tools::handlers::list_agent_models::agent_model_listing;
 use codex_connectors::AppToolPolicyEvaluator;
 use codex_extension_api::WorldStateContributionInput;
 use codex_features::Feature;
 use codex_file_system::FileSystemSandboxContext;
 use codex_history::ResponseItemEnvelope;
 use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
+use codex_models_manager::manager::RefreshStrategy;
 use codex_prompts::ApprovalPromptContext;
 use codex_prompts::ResolvedModelMessages;
 use codex_prompts::render_model_instructions;
@@ -398,19 +401,37 @@ impl Session {
             ));
         }
         if !crate::guardian::is_basic_session_source(&turn_context.session_source) {
-            let send_user_message_async_available = !turn_context.root_capabilities_restricted
-                && step_context
-                    .settings
-                    .model_info
-                    .experimental_supported_tools
-                    .iter()
-                    .any(|tool| tool == "send_user_message_async");
+            let model = &step_context.settings.model_info;
+            let (async_message_tool, approval_request_available) = if model
+                .deferred_message_user_tools
+            {
+                use crate::tools::handlers::request_user_input_spec::MESSAGE_USER_NAMESPACE;
+                use crate::tools::handlers::request_user_input_spec::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME;
+                let tool = codex_tools::ToolName::namespaced(
+                    MESSAGE_USER_NAMESPACE,
+                    SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME,
+                );
+                (
+                    "message_user.send_message_to_user_async",
+                    step_context.tool_router.exposes_tool(&tool),
+                )
+            } else {
+                (
+                    "functions.send_user_message_async",
+                    !turn_context.root_capabilities_restricted
+                        && model
+                            .experimental_supported_tools
+                            .iter()
+                            .any(|tool| tool == "send_user_message_async"),
+                )
+            };
             world_state.add_section(PersistentModeState::new(
                 turn_context.config.features.persistent_execution_enabled(
                     step_context.settings.effective_reasoning_effort().as_ref(),
                 ),
                 model_messages.persistent_instructions(),
-                send_user_message_async_available,
+                approval_request_available.then_some(async_message_tool),
+                async_message_tool,
             ));
         }
         if turn_context.config.include_environment_context {
@@ -569,6 +590,11 @@ impl Session {
             world_state.add_section(usage_hint);
         }
         world_state.add_section(multi_agent_mode);
+        if step_context.tool_router.exposes_agent_model_lookup() {
+            // Observe mid-turn refreshes without reading the disk cache on every step.
+            let listing = agent_model_listing(self, turn_context, RefreshStrategy::InMemory).await;
+            world_state.add_section(ModelCatalogChange::new(&listing));
+        }
         // The catalog of models an agent can be started on goes to a turn whose `Agent` tool
         // takes a `model`: always under v1, under v2 and v3 unless the model overrides are hidden.
         let multi_agent_enabled = !matches!(
@@ -595,6 +621,10 @@ impl Session {
                     .config
                     .features
                     .enabled(Feature::ModelCatalogInContext)
+                && !turn_context
+                    .config
+                    .features
+                    .enabled(Feature::HideModelCatalogInContext)
             {
                 ModelCatalogState::new(
                     &turn_context.available_models,

@@ -1,8 +1,14 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: wait for the turn to join the pending read before changing the revision
+
 //! Inference and execution while an injected Apps catalog read races MCP startup.
 
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU8;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -60,6 +66,8 @@ struct Host {
     // The fixture starts one connection at a time.
     pending: Mutex<Option<oneshot::Receiver<Option<Snapshot>>>>,
     revision: Arc<AtomicU8>,
+    // How often the revision was asked for.
+    revision_reads: Arc<AtomicUsize>,
     reads: mpsc::UnboundedSender<Reply>,
     writes: mpsc::UnboundedSender<Write>,
 }
@@ -92,6 +100,7 @@ impl AppsCatalogPersistence<ToolInfo> for Host {
         _: &ConnectorRuntimeIdentity,
         _: Option<&AppsMcpConfig>,
     ) -> Option<AppsDiscoveryRevision> {
+        self.revision_reads.fetch_add(1, Ordering::SeqCst);
         Some(AppsDiscoveryRevision(
             [self.revision.load(Ordering::SeqCst); 32],
         ))
@@ -119,6 +128,7 @@ struct Fixture {
     mcp: MockServer,
     startup: AppsTestServerStartupControl,
     revision: Arc<AtomicU8>,
+    revision_reads: Arc<AtomicUsize>,
     reads: mpsc::UnboundedReceiver<Reply>,
     writes: mpsc::UnboundedReceiver<Write>,
 }
@@ -137,11 +147,13 @@ impl Fixture {
             endpoint.chatgpt_base_url
         ))));
         let revision = Arc::new(AtomicU8::new(1));
+        let revision_reads = Arc::new(AtomicUsize::new(0));
         let (read_tx, mut reads) = mpsc::unbounded_channel();
         let (write_tx, mut writes) = mpsc::unbounded_channel();
         let host = Host {
             pending: Mutex::default(),
             revision: Arc::clone(&revision),
+            revision_reads: Arc::clone(&revision_reads),
             reads: read_tx,
             writes: write_tx,
         };
@@ -167,6 +179,7 @@ impl Fixture {
             mcp,
             startup,
             revision,
+            revision_reads,
             reads,
             writes,
         })
@@ -339,7 +352,20 @@ async fn live_first_releases_pending_read_and_stores_each_listing_with_its_captu
         );
     }
     let response = mount_sse_once(&fixture.responses, responses::sse_completed("done")).await;
+    let revision_reads = fixture.revision_reads.load(Ordering::SeqCst);
     start_turn(&peer).await?;
+    if reconnect {
+        // After a failed startup the turn waits for the reconnect only by joining the pending
+        // read, which it does while the revision the read began at still holds: let it check
+        // the revision before changing it.
+        timeout(TIMEOUT, async {
+            while fixture.revision_reads.load(Ordering::SeqCst) == revision_reads {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .context("the turn should join the pending cache read")?;
+    }
     // The startup listing sees revision 2 even though the prefetch began at 1.
     fixture.revision.store(2, Ordering::SeqCst);
     release.send(())?;

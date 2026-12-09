@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
 
+use anyhow::Context;
 use anyhow::Result;
 use assert_matches::assert_matches;
 use codex_agent_graph_store::AgentGraphStore;
@@ -56,6 +57,7 @@ use codex_thread_store::LocalThreadStore;
 use codex_thread_store::LocalThreadStoreConfig;
 use codex_thread_store::ThreadStoreError;
 use core_test_support::hooks::trust_discovered_hooks;
+use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::assert_parent_turn;
 use core_test_support::responses::assert_root_turn;
@@ -66,6 +68,7 @@ use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_response_once_match;
+use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
@@ -409,73 +412,27 @@ async fn wait_for_spawned_thread_id(
     }
 }
 
-async fn wait_for_requests(
-    mock: &core_test_support::responses::ResponseMock,
-) -> Result<Vec<ResponsesRequest>> {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let requests = mock.requests();
-        if !requests.is_empty() {
-            return Ok(requests);
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("expected at least 1 request, got {}", requests.len());
-        }
-        sleep(Duration::from_millis(10)).await;
-    }
-}
-
-async fn wait_for_request_with_model(
-    mock: &core_test_support::responses::ResponseMock,
-    model: &str,
-) -> Result<ResponsesRequest> {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        if let Some(request) = mock
-            .requests()
-            .into_iter()
-            .find(|request| request.body_json()["model"] == model)
-        {
-            return Ok(request);
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("timed out waiting for request using model {model}");
-        }
-        sleep(Duration::from_millis(10)).await;
-    }
-}
-
-async fn setup_turn_one_with_spawned_child(
-    server: &MockServer,
-    child_response_delay: Option<Duration>,
-) -> Result<TestCodex> {
-    let (test, _spawned_thread, _child_request_log) = setup_turn_one_with_custom_spawned_child(
-        server,
-        background_agent_args("child", CHILD_PROMPT),
-        child_response_delay,
-        /*wait_for_parent_notification*/ true,
-        INHERITED_REASONING_EFFORT,
-        |builder| builder,
-    )
-    .await?;
-    Ok(test)
+async fn wait_for_child_request(mock: &ResponseMock) -> Result<ResponsesRequest> {
+    timeout(Duration::from_secs(2), mock.wait_for_request(/*index*/ 0))
+        .await
+        .context("timed out waiting for child request")
 }
 
 /// Runs a turn whose model starts an agent with `agent_args`, the arguments of an `Agent`
 /// call. Returns the agent's thread when it is still open once the manager has created it.
-async fn setup_turn_one_with_custom_spawned_child(
+/// With `child_response_delay` the agent's model request is answered late, so that its thread
+/// stays open meanwhile.
+async fn setup_turn_one_with_spawned_child(
     server: &MockServer,
     agent_args: serde_json::Value,
     child_response_delay: Option<Duration>,
     wait_for_parent_notification: bool,
     turn_reasoning_effort: ReasoningEffort,
-    configure_test: impl FnOnce(
-        core_test_support::test_codex::TestCodexBuilder,
-    ) -> core_test_support::test_codex::TestCodexBuilder,
+    configure_test: impl FnOnce(TestCodexBuilder) -> TestCodexBuilder,
 ) -> Result<(
     TestCodex,
     Option<Arc<codex_core::CodexThread>>,
-    core_test_support::responses::ResponseMock,
+    ResponseMock,
 )> {
     mount_sse_once_match(
         server,
@@ -555,7 +512,7 @@ async fn setup_turn_one_with_custom_spawned_child(
     })
     .await;
     if child_response_delay.is_none() && wait_for_parent_notification {
-        let _ = wait_for_requests(&child_request_log).await?;
+        wait_for_child_request(&child_request_log).await?;
         let rollout_path = test
             .codex
             .rollout_path()
@@ -585,11 +542,9 @@ async fn setup_turn_one_with_custom_spawned_child(
 async fn spawn_child_and_capture_snapshot(
     server: &MockServer,
     agent_args: serde_json::Value,
-    configure_test: impl FnOnce(
-        core_test_support::test_codex::TestCodexBuilder,
-    ) -> core_test_support::test_codex::TestCodexBuilder,
+    configure_test: impl FnOnce(TestCodexBuilder) -> TestCodexBuilder,
 ) -> Result<ThreadConfigSnapshot> {
-    let (_test, spawned_thread, _child_request_log) = setup_turn_one_with_custom_spawned_child(
+    let (_test, spawned_thread, _child_request_log) = setup_turn_one_with_spawned_child(
         server,
         agent_args,
         /*child_response_delay*/ Some(Duration::from_secs(1)),
@@ -621,7 +576,7 @@ async fn spawned_agent_uses_multi_agent_reasoning_effort_for_requests(
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let (_test, _spawned_thread, child_request_log) = setup_turn_one_with_custom_spawned_child(
+    let (_test, _spawned_thread, child_request_log) = setup_turn_one_with_spawned_child(
         &server,
         background_agent_args("child", CHILD_PROMPT),
         /*child_response_delay*/ None,
@@ -631,11 +586,7 @@ async fn spawned_agent_uses_multi_agent_reasoning_effort_for_requests(
     )
     .await?;
 
-    let child_request = wait_for_requests(&child_request_log)
-        .await?
-        .into_iter()
-        .next()
-        .expect("wait_for_requests should return a request");
+    let child_request = wait_for_child_request(&child_request_log).await?;
     assert_eq!(
         child_request.body_json()["reasoning"]["effort"],
         expected_request_reasoning_effort.to_string()
@@ -724,7 +675,7 @@ async fn subagent_start_replaces_session_start_and_injects_context(
     let spawned_id = wait_for_spawned_thread_id(&mut created_threads)
         .await?
         .to_string();
-    let _ = wait_for_requests(&child_request_log).await?;
+    wait_for_child_request(&child_request_log).await?;
 
     let start_inputs = wait_for_hook_log(
         test.codex_home_path(),
@@ -789,7 +740,7 @@ async fn hosted_child_runs_subagent_start_and_stop_hooks() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let response = core_test_support::responses::mount_sse_once(
+    let response = mount_sse_once(
         &server,
         sse(vec![
             ev_response_created("child"),
@@ -955,8 +906,8 @@ async fn subagent_stop_replaces_stop_and_skips_internal_subagents() -> Result<()
         .await?;
 
     test.submit_turn(TURN_1_PROMPT).await?;
-    let _ = wait_for_requests(&first_child_request).await?;
-    let _ = wait_for_requests(&second_child_request).await?;
+    wait_for_child_request(&first_child_request).await?;
+    wait_for_child_request(&second_child_request).await?;
 
     let subagent_stop_inputs = wait_for_hook_log(
         test.codex_home_path(),
@@ -1045,8 +996,7 @@ async fn subagent_stop_replaces_stop_and_skips_internal_subagents() -> Result<()
         _ => None,
     })
     .await;
-    let requests = wait_for_requests(&internal_request).await?;
-    assert_eq!(requests.len(), 1);
+    internal_request.single_request();
 
     let subagent_stop_inputs_after_internal =
         read_hook_log(test.codex_home_path(), "subagent_stop_hook_log.jsonl")?;
@@ -1063,8 +1013,7 @@ async fn subagent_notification_is_included_without_wait() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let test = setup_turn_one_with_spawned_child(&server, /*child_response_delay*/ None).await?;
-
+    // Mount this first so it also sees, but must not record, the first turn's requests.
     let turn2 = mount_sse_once_match(
         &server,
         |req: &wiremock::Request| body_contains(req, TURN_2_NO_WAIT_PROMPT),
@@ -1075,13 +1024,20 @@ async fn subagent_notification_is_included_without_wait() -> Result<()> {
         ]),
     )
     .await;
+    let (test, _, _) = setup_turn_one_with_spawned_child(
+        &server,
+        background_agent_args("child", CHILD_PROMPT),
+        /*child_response_delay*/ None,
+        /*wait_for_parent_notification*/ true,
+        INHERITED_REASONING_EFFORT,
+        std::convert::identity,
+    )
+    .await?;
     test.submit_turn(TURN_2_NO_WAIT_PROMPT).await?;
-
-    let turn2_requests = wait_for_requests(&turn2).await?;
     assert!(
-        turn2_requests
-            .iter()
-            .any(|request| request.has_content_kinds(&["multi_agent.subagent_notification"]))
+        turn2
+            .single_request()
+            .has_content_kinds(&["multi_agent.subagent_notification"])
     );
 
     Ok(())
@@ -1168,7 +1124,7 @@ async fn spawned_child_receives_forked_parent_context(
     submit_turn_with_trigger(&test, TURN_1_PROMPT, "composer").await?;
     let parent_body = spawn_turn.single_request().body_json();
 
-    let child_request = wait_for_request_with_model(&child_request_log, REQUESTED_MODEL).await?;
+    let child_request = wait_for_child_request(&child_request_log).await?;
     assert!(child_request.body_contains_text(TURN_0_FORK_PROMPT));
     let child_body = child_request.body_json();
     let child_metadata: serde_json::Value = serde_json::from_str(
@@ -1273,21 +1229,19 @@ async fn spawned_child_receives_forked_parent_context(
 
     submit_turn_with_trigger(&test, "reuse the legacy child", "automation_cron_scheduled").await?;
     let followup_parent_body = parent.single_request().body_json();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let reused_child_body = loop {
-        if let Some(body) = followup
-            .requests()
-            .iter()
-            .map(ResponsesRequest::body_json)
-            .find(|body| body["client_metadata"]["thread_id"] == json!(child_thread_id))
-        {
-            break body;
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("timed out waiting for the reused child's request");
-        }
-        sleep(Duration::from_millis(10)).await;
-    };
+    // The child's request and the parent's last one can arrive in either order, after the
+    // parent's request with the result of `resume_agent`.
+    timeout(
+        Duration::from_secs(2),
+        followup.wait_for_request(/*index*/ 2),
+    )
+    .await?;
+    let reused_child_body = followup
+        .requests()
+        .into_iter()
+        .map(|request| request.body_json())
+        .find(|body| body["client_metadata"]["thread_id"] == json!(child_thread_id))
+        .expect("legacy child follow-up request");
     let followup_parent_turn_id = followup_parent_body["client_metadata"]["turn_id"]
         .as_str()
         .expect("legacy follow-up parent turn id");
@@ -1492,22 +1446,14 @@ async fn grandchild_full_fork_preserves_context_baseline(
         (&child_log, "/root/child"),
         (&grandchild_log, "/root/child/grandchild"),
     ] {
-        let request = timeout(Duration::from_secs(/*secs*/ 10), async {
-            loop {
-                let request = mock.requests().into_iter().find(|request| {
-                    request.body_json()["client_metadata"]["x-codex-turn-metadata"]
-                        .as_str()
-                        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                        .is_some_and(|metadata| metadata["agent_name"] == agent_name)
-                        && (!compact_parent || request.body_contains_text(COMPACT_SUMMARY))
-                });
-                if let Some(request) = request {
-                    break request;
-                }
-                sleep(Duration::from_millis(/*millis*/ 10)).await;
-            }
-        })
+        let request = timeout(
+            Duration::from_secs(/*secs*/ 10),
+            mock.wait_for_request(/*index*/ 0),
+        )
         .await?;
+        if compact_parent {
+            assert!(request.body_contains_text(COMPACT_SUMMARY));
+        }
         let thread_id = ThreadId::from_string(
             request.body_json()["client_metadata"]["thread_id"]
                 .as_str()
@@ -1531,6 +1477,7 @@ async fn grandchild_full_fork_preserves_context_baseline(
                 .as_str()
                 .expect("descendant turn metadata"),
         )?;
+        assert_eq!(metadata["agent_name"], agent_name);
         // The source and trigger stay local.
         assert_eq!(
             (metadata.get("thread_source"), metadata.get("turn_trigger")),
@@ -1865,7 +1812,7 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
     test.submit_turn(TURN_1_PROMPT).await?;
     let parent_request = spawn_turn.single_request();
 
-    let child_request = wait_for_request_with_model(&child_request_log, expected_model).await?;
+    let child_request = wait_for_child_request(&child_request_log).await?;
     assert!(child_request.body_contains_text(TURN_0_FORK_PROMPT));
     // Models encode tool declarations and provenance differently; compare inherited messages.
     let parent_input = parent_request.inputs_of_type("message");
@@ -2200,7 +2147,7 @@ async fn spawned_fresh_v2_child_uses_explicit_model_override() -> Result<()> {
 
     test.submit_turn(TURN_1_PROMPT).await?;
 
-    let child_request = wait_for_request_with_model(&child_request_log, expected_model).await?;
+    let child_request = wait_for_child_request(&child_request_log).await?;
     let misaligned_child_messages = child_request
         .inputs_of_type("message")
         .into_iter()
@@ -2389,7 +2336,7 @@ async fn spawned_agent_uses_summary_support_for_final_model(
         model.supports_reasoning_summary_parameter = supports_summary;
     }
 
-    let (_test, _spawned_thread, child_request_log) = setup_turn_one_with_custom_spawned_child(
+    let (_test, _spawned_thread, child_request_log) = setup_turn_one_with_spawned_child(
         &server,
         json!({
             "description": "child",
@@ -2397,7 +2344,7 @@ async fn spawned_agent_uses_summary_support_for_final_model(
             "run_in_background": true,
             "model": REQUESTED_MODEL,
         }),
-        /*child_response_delay*/ Some(Duration::from_secs(1)),
+        /*child_response_delay*/ None,
         /*wait_for_parent_notification*/ false,
         INHERITED_REASONING_EFFORT,
         move |builder| {
@@ -2413,21 +2360,9 @@ async fn spawned_agent_uses_summary_support_for_final_model(
     )
     .await?;
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let child_body = loop {
-        if let Some(body) = child_request_log
-            .requests()
-            .iter()
-            .map(ResponsesRequest::body_json)
-            .find(|body| body["model"] == REQUESTED_MODEL)
-        {
-            break body;
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("timed out waiting for the child request");
-        }
-        sleep(Duration::from_millis(10)).await;
-    };
+    let child_body = wait_for_child_request(&child_request_log)
+        .await?
+        .body_json();
     assert_eq!(child_body["model"], json!(REQUESTED_MODEL));
     let expected_reasoning = if child_supports_summary {
         json!({"effort": "medium", "summary": "detailed", "context": "all_turns"})
@@ -2669,22 +2604,7 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
             _ => None,
         })
         .expect("persisted spawn activity");
-    // The response mock records candidate requests before its request matcher runs, so wait for
-    // the child request instead of assuming the latest recorded request is already it.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let child_request = loop {
-        if let Some(request) = child_request_log
-            .requests()
-            .into_iter()
-            .find(|request| !request.inputs_of_type("agent_message").is_empty())
-        {
-            break request;
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("timed out waiting for child agent message request");
-        }
-        sleep(Duration::from_millis(10)).await;
-    };
+    let child_request = wait_for_child_request(&child_request_log).await?;
     let child_body = child_request.body_json();
     let expected_settings = (
         Some(model.unwrap_or(parent_model)),
@@ -2758,16 +2678,7 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
         }
     }
     if tool_call_metadata_enabled {
-        let parent_request = parent_request_log
-            .requests()
-            .into_iter()
-            .find(|request| {
-                request
-                    .inputs_of_type("function_call_output")
-                    .iter()
-                    .any(|item| item["call_id"] == SPAWN_CALL_ID)
-            })
-            .expect("parent request with spawn result");
+        let parent_request = parent_request_log.single_request();
         assert!(
             parent_request.input().iter().any(|item| {
                 item["call_id"].as_str() == Some(SPAWN_CALL_ID)
@@ -2973,29 +2884,13 @@ async fn plaintext_multi_agent_v2_completion_sends_agent_message(
         .await?;
 
     test.submit_turn(TURN_1_PROMPT).await?;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let (child_request, child_turn_metadata) = loop {
-        let child_request = child_request.requests().into_iter().find_map(|request| {
-            let body = request.body_json();
-            let turn_metadata: Value =
-                serde_json::from_str(body["client_metadata"]["x-codex-turn-metadata"].as_str()?)
-                    .ok()?;
-            turn_metadata
-                .get("parent_turn_id")
-                .and_then(Value::as_str)?;
-            Some((request, turn_metadata))
-        });
-        if let Some(child_request) = child_request {
-            break child_request;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for child request"
-        );
-        sleep(Duration::from_millis(10)).await;
-    };
+    let child_body = wait_for_child_request(&child_request).await?.body_json();
     let expected_completed_activity = if matches!(scenario, CompletionScenario::Completed) {
-        let child_body = child_request.body_json();
+        let child_turn_metadata: Value = serde_json::from_str(
+            child_body["client_metadata"]["x-codex-turn-metadata"]
+                .as_str()
+                .expect("child turn metadata"),
+        )?;
         let parent_turn_id = child_turn_metadata["parent_turn_id"]
             .as_str()
             .expect("child parent turn ID")
@@ -3069,10 +2964,7 @@ async fn plaintext_multi_agent_v2_completion_sends_agent_message(
         .await
         .expect("timed out waiting for parent turn completion");
 
-    let request = wait_for_requests(&agent_request)
-        .await?
-        .pop()
-        .expect("agent message request");
+    let request = agent_request.single_request();
     assert_eq!(
         strip_response_item_ids_from_json(strip_metadata_from_json(Value::Array(
             request.inputs_of_type("agent_message"),
@@ -3369,28 +3261,23 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
     })
     .await;
 
-    let mut worker_followup_turn_id = worker_followup_request
-        .requests()
-        .into_iter()
-        .find_map(|request| {
-            let body = request.body_json();
-            (body["client_metadata"]["thread_id"] == json!(worker_thread_id)
-                && request.body_contains_text(WORKER_FOLLOWUP_TASK))
-            .then(|| {
-                let metadata: Value = serde_json::from_str(
-                    body["client_metadata"]["x-codex-turn-metadata"]
-                        .as_str()
-                        .expect("worker turn metadata"),
-                )
-                .expect("worker turn metadata JSON");
-                assert_eq!(metadata.get("turn_trigger"), None);
-                body["client_metadata"]["turn_id"]
-                    .as_str()
-                    .expect("worker follow-up turn ID")
-                    .to_string()
-            })
-        })
-        .expect("worker follow-up model request");
+    let worker_followup = worker_followup_request.single_request();
+    assert!(worker_followup.body_contains_text(WORKER_FOLLOWUP_TASK));
+    let body = worker_followup.body_json();
+    assert_eq!(
+        body["client_metadata"]["thread_id"],
+        json!(worker_thread_id)
+    );
+    let metadata: Value = serde_json::from_str(
+        body["client_metadata"]["x-codex-turn-metadata"]
+            .as_str()
+            .expect("worker turn metadata"),
+    )?;
+    assert_eq!(metadata.get("turn_trigger"), None);
+    let mut worker_followup_turn_id = body["client_metadata"]["turn_id"]
+        .as_str()
+        .expect("worker follow-up turn ID")
+        .to_string();
     if reload_sleeping_worker {
         worker_thread.shutdown_and_wait().await?;
         test.thread_manager.remove_thread(&worker_thread_id).await;
@@ -3500,15 +3387,12 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
     )
     .await;
     test.submit_turn(READ_RESULT_PROMPT).await?;
-    let root_request = root_result_request
-        .requests()
-        .into_iter()
-        .find(|request| {
-            request.body_json()["client_metadata"]["thread_id"] == json!(root_thread_id)
-                && request.body_contains_text(READ_RESULT_PROMPT)
-                && request.body_contains_text("peer follow-up finished")
-        })
-        .expect("root result request");
+    let root_request = root_result_request.single_request();
+    assert_eq!(
+        root_request.body_json()["client_metadata"]["thread_id"],
+        json!(root_thread_id)
+    );
+    assert!(root_request.body_contains_text(READ_RESULT_PROMPT));
     assert!(
         root_request
             .inputs_of_type("agent_message")
@@ -3736,11 +3620,9 @@ async fn failed_spawn_edge_leaves_no_child_history(fork_context: bool) -> Result
         ]),
     )
     .await;
-    let child_requests = mount_sse_once_match(
+    // Catch any extra inference request, even if the rejected child sends the wrong prompt.
+    let child_requests = mount_sse_once(
         &server,
-        |request: &wiremock::Request| {
-            body_contains(request, CHILD_PROMPT) && !body_contains(request, SPAWN_CALL_ID)
-        },
         sse(vec![
             ev_response_created("child-done"),
             ev_completed("child-done"),

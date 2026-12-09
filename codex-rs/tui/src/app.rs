@@ -191,8 +191,6 @@ use std::time::Instant;
 use tokio::select;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc;
-use tokio::sync::mpsc::error::TryRecvError;
-use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -240,6 +238,7 @@ mod connector_mentions;
 mod conversation_workspace;
 mod daemon_menu;
 mod daybreak;
+mod dots;
 mod empty_state_policy;
 mod event_dispatch;
 mod exit_from_prompt;
@@ -283,6 +282,7 @@ mod resize_reflow;
 mod resume_config;
 mod resume_preparation;
 mod right_click_paste;
+mod root_view;
 mod status_line_settings;
 mod statusline_picker;
 pub(crate) use right_click_paste::PasteEnvironment;
@@ -293,7 +293,6 @@ mod server_version_notice;
 mod session_lifecycle;
 mod session_picker;
 mod side;
-mod side_companion;
 mod side_focus;
 mod side_pane;
 mod sidebar;
@@ -317,10 +316,13 @@ mod thread_event_buffer;
 mod thread_events;
 mod thread_goal_actions;
 mod thread_links;
+mod thread_open;
+use thread_open::ThreadOpenState;
 mod thread_routing;
 mod thread_session_state;
 mod thread_settings;
 mod thread_title;
+mod thread_view_lifecycle;
 pub(crate) mod thread_views;
 mod transcript_export;
 pub(crate) use transcript_export::ExportConflict;
@@ -330,6 +332,7 @@ mod user_verification;
 mod user_verification_errors;
 mod user_verification_requests;
 mod view_history;
+mod view_routing;
 mod voice_owner;
 #[cfg(test)]
 #[path = "app/warnings_tests.rs"]
@@ -347,8 +350,8 @@ use self::platform_actions::*;
 use self::side::SideParentStatus;
 use self::side::SideParentStatusChange;
 use self::side::SideThreadState;
-use self::side_companion::SideCompanion;
 use self::startup_prompts::*;
+pub(crate) use self::thread_events::ThreadInterruptFailure;
 use self::thread_events::*;
 use self::thread_views::ThreadView;
 use self::thread_views::ThreadViews;
@@ -571,7 +574,11 @@ fn resumable_thread(
 }
 
 fn rollout_path_is_resumable(rollout_path: &Path) -> bool {
-    std::fs::metadata(rollout_path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+    std::fs::metadata(rollout_path).is_ok_and(is_saved_rollout)
+}
+
+fn is_saved_rollout(metadata: std::fs::Metadata) -> bool {
+    metadata.is_file() && metadata.len() > 0
 }
 
 #[derive(Debug, Default)]
@@ -665,7 +672,7 @@ pub(crate) struct App {
     windows_sandbox: WindowsSandboxState,
 
     threads: BackendThreads,
-    background_voice: Option<Box<ChatWidget>>,
+    background_voice: Option<voice_owner::BackgroundVoice>,
     /// The `/feedback` issue report being drafted or written.
     issue_report: Option<issue_report::IssueReportState>,
     /// Track title generation across thread switches and deduplicate automatic requests.
@@ -708,7 +715,7 @@ pub(crate) struct App {
     /// modal's terminal input has not settled.
     startup_pending_protected_request: bool,
     /// Invalidates in-flight full rate-limit reads when a newer rolling hard stop arrives.
-    account_email_request_id: Option<uuid::Uuid>,
+    account_email_request_id: Option<Box<account_status::AccountEmailRequestId>>,
     rate_limit_hard_stop_generation: u64,
     rate_limit_refresh_state: rate_limit_refresh::RateLimitRefreshState,
     pending_mcp_login_start: Option<PendingMcpLoginStart>,
@@ -910,8 +917,11 @@ impl App {
         let view = self.thread_views.current_mut();
         view.transcript_view
             .sync_patch_approval(view.chat_widget.current_patch_approval());
-        // A chooser action must never decide a modal that has not been painted yet.
-        if (self.conversation_frame.panel_area().is_some()
+        // Input for a chooser or the previous prompt must not decide an unseen request.
+        let queued_prompt_needs_draw =
+            !self.overlay_owns_input() && self.chat_widget.queued_prompt_needs_draw();
+        if (queued_prompt_needs_draw
+            || self.conversation_frame.panel_area().is_some()
             || self.sidebar().is_some_and(|pane| pane.close.is_some()))
             && self.chat_widget.has_active_modal()
             && matches!(
@@ -980,6 +990,21 @@ impl App {
         {
             self.chat_widget.acknowledge_program_status();
         }
+        if self.overlay.is_none()
+            && self.chat_widget.dot_reply.is_some()
+            && self.chat_widget.no_modal_or_popup_active()
+            && !self.transcript_view.has_active_interaction()
+            && let TuiEvent::Key(key) = &event
+            && key.kind == KeyEventKind::Press
+            && key.code == KeyCode::Esc
+            && key.modifiers.is_empty()
+            && !self.chat_widget.should_handle_vim_insert_escape(*key)
+        {
+            self.chat_widget.dot_reply = None;
+            tui.frame_requester().schedule_frame();
+            return Ok(AppRunControl::Continue);
+        }
+        self.observe_dot_input(tui, &event);
         let idle_draw = matches!(event, TuiEvent::Draw);
         if let TuiEvent::Key(key) = &event {
             self.backtrack.observe_pending_select_exit_key(*key);
@@ -1124,9 +1149,8 @@ impl App {
             TuiEvent::Draw | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::FocusGained
         );
         if draws_history && self.model_preview_load.is_none() {
-            self.model_preview_load = self
-                .start_queued_model_document(tui, app_server, screen_size.width)
-                .await;
+            self.model_preview_load =
+                self.start_queued_model_document(tui, app_server, screen_size.width);
         }
         // Reflow and paint must agree on width. Final inserts still use the last
         // painted width until consolidation completes. Offline sessions drop those events.
@@ -1163,6 +1187,28 @@ impl App {
             self.chat_widget.interrupt_config_editor_transition();
         }
 
+        if self.handle_dot_panel_pointer(tui, &event) {
+            return Ok(AppRunControl::Continue);
+        }
+        if let TuiEvent::Key(key) = &event
+            && self.chat_widget.dot_room.is_some()
+            && self.chat_widget.no_modal_or_popup_active()
+            && self.is_side_toggle(*key)
+            && (self.transcript_view.has_dot_focus()
+                || matches!(&self.overlay, Some(Overlay::Transcript(o)) if o.is_dot_exchange() || o.is_select_mode()))
+        {
+            if matches!(&self.overlay, Some(Overlay::Transcript(o)) if o.is_dot_exchange()) {
+                self.close_transcript_overlay(tui);
+            }
+            if let Some(Overlay::Transcript(overlay)) = &mut self.overlay {
+                let bookmark = overlay.bookmark();
+                self.close_transcript_overlay(tui);
+                self.transcript_view.restore_bookmark(bookmark);
+            }
+            self.handle_shared_app_keymap_action(tui, app_server, *key)
+                .await;
+            return Ok(AppRunControl::Continue);
+        }
         let view = self.thread_views.current_mut();
         if self.overlay.is_none()
             && view
@@ -1173,6 +1219,12 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
 
+        if let TuiEvent::Key(key) = &event
+            && self.cancel_dot_open(tui, app_server, key).await
+        {
+            tui.frame_requester().schedule_frame();
+            return Ok(AppRunControl::Continue);
+        }
         let mut event = if let TuiEvent::Key(mut key_event) = event {
             let escape = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
             if self.should_recover_vim_insert_escape(tui, key_event)
@@ -1246,14 +1298,10 @@ impl App {
                     return Ok(AppRunControl::Continue);
                 }
                 let draft_cursor = self
-                    .threads
-                    .side_companions
-                    .get_mut(&current.passive_thread)
-                    .and_then(|pane| {
-                        let draft = &mut pane.display.draft;
-                        draft
-                            .handle_mouse(*press, Default::default())
-                            .then(|| draft.cursor())
+                    .view_for_thread(current.passive_thread)
+                    .and_then(|peer| {
+                        let (_, textarea) = peer.chat_widget.side_draft();
+                        textarea.preview_cursor_at(*press)
                     });
                 if let Err(err) = self.toggle_side_conversation(tui, app_server).await {
                     self.chat_widget.add_error_message(err.to_string());
@@ -1392,12 +1440,44 @@ impl App {
             tui.frame_requester().schedule_frame();
             return Ok(AppRunControl::Continue);
         }
+        if draws_history
+            && self.chat_widget.dot_room.is_some()
+            && matches!(self.overlay, Some(Overlay::Transcript(_)))
+        {
+            self.prepare_frame_images(tui);
+            let protocol = self.preview_image_protocol(tui);
+            if let Some(Overlay::Transcript(reader)) = &mut self.overlay {
+                reader.dot_view().image_protocol = protocol;
+                reader.dot_view().cell_size = self.thread_views.current().transcript_view.cell_size;
+            }
+        }
+        let dot_draft = (self.chat_widget.dot_room.is_some()
+            && !self.overlay_owns_input()
+            && tui.is_terminal_focused()
+            && self.chat_widget.no_modal_or_popup_active()
+            && (matches!(event, TuiEvent::Key(_) | TuiEvent::Paste(_))
+                || (idle_draw && self.chat_widget.is_in_paste_burst())))
+        .then(|| self.chat_widget.composer_text_with_pending());
         if self.overlay_owns_input() {
             let _ = self
                 .handle_backtrack_overlay_event(tui, app_server, event)
                 .await?;
         } else {
             match event {
+                TuiEvent::Key(key)
+                    if self.leave_dot_composer(key) || self.handle_dot_reaction_key(tui, key) =>
+                {
+                    tui.frame_requester().schedule_frame();
+                }
+                TuiEvent::Mouse(mouse) if self.dot_composer_focused() => {
+                    if matches!(
+                        mouse.kind,
+                        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                    ) {
+                        self.handle_backtrack_overlay_event(tui, app_server, event)
+                            .await?;
+                    }
+                }
                 TuiEvent::Key(key_event) => {
                     let overview_id = agents_overview::AGENTS_OVERVIEW_VIEW_ID;
                     let overview_was_open = self
@@ -1453,6 +1533,9 @@ impl App {
                         .chat_widget
                         .handle_paste_burst_tick(tui.frame_requester())
                     {
+                        if let Some(previous) = dot_draft {
+                            self.dot_draft_edited(&previous, tui);
+                        }
                         // Paint only. Defer modals and editor handoff until the key is committed.
                         // Keep the Windows console idle until classification. Painting between a
                         // pasted first letter and Enter can cause premature submission in conhost.
@@ -1475,6 +1558,10 @@ impl App {
                     self.refresh_agents_overview_usage(app_server, tui.frame_requester());
                     let rendered_area =
                         self.render_chat_frame(tui, screen_size, /*preserve_pet*/ true)?;
+                    if queued_prompt_needs_draw {
+                        // A redraw can win the race with input buffered for the old prompt.
+                        self.finish_thread_input_drain(tui, ThreadTransition::DiscardTypeahead);
+                    }
                     if tui.is_owned_screen()
                         && self.transcript_view.history
                             != crate::pager_overlay::TranscriptHistoryState::Failed
@@ -1499,6 +1586,15 @@ impl App {
                 }
                 TuiEvent::FocusLost => {}
             }
+        }
+        if let Some(previous) = dot_draft {
+            self.dot_draft_edited(&previous, tui);
+        }
+        if draws_history {
+            self.request_dot_previews(tui);
+        }
+        if idle_draw {
+            self.acknowledge_visible_dot(tui);
         }
         if draws_history {
             let frozen = self.chat_widget.is_external_writer_view();
@@ -1594,6 +1690,12 @@ impl App {
         self.chat_widget.bidi_layout = tui.terminal.bidi_layout;
         self.chat_widget
             .set_sparkle_terminal_focus(tui.is_terminal_focused());
+        if self.chat_widget.dot_room.is_some() {
+            self.sync_dot_footer();
+        }
+        if self.dot_overlay_has_input_view() && !tui.is_owned_screen() {
+            return self.render_owned_frame(tui, screen_size, preserve_pet);
+        }
         if tui.is_owned_screen() {
             return self.render_owned_frame(tui, screen_size, preserve_pet);
         }
@@ -1688,6 +1790,7 @@ impl Drop for App {
     }
 }
 
+pub(crate) mod terminal_resume;
 #[cfg(test)]
 pub(super) mod test_support;
 #[cfg(test)]

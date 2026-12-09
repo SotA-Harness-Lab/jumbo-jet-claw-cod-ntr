@@ -680,6 +680,7 @@ fn build_otlp_metric_exporter<E: ExporterScope>(
                 .map_err(|source| MetricsError::ExporterBuild { source })
         }
         OtelExporter::OtlpHttp {
+            auth,
             endpoint,
             headers,
             protocol,
@@ -706,6 +707,7 @@ fn build_otlp_metric_exporter<E: ExporterScope>(
                     tls.as_ref(),
                     OTEL_EXPORTER_OTLP_METRICS_TIMEOUT,
                     headers_helper,
+                    auth,
                     HttpExporterTransport::PreferBlocking,
                 )
                 .map_err(|err| MetricsError::InvalidConfig {

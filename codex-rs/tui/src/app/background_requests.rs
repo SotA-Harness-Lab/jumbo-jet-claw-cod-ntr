@@ -82,7 +82,7 @@ impl App {
         thread_id: Option<ThreadId>,
     ) {
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         let request_thread_id = self.mcp_inventory_request_thread_id(thread_id);
         tokio::spawn(async move {
             let result = fetch_all_mcp_server_statuses(request_handle, detail, request_thread_id)
@@ -174,7 +174,7 @@ impl App {
             return;
         }
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         tokio::spawn(async move {
             let result = tokio::time::timeout(
                 THREAD_USAGE_FETCH_TIMEOUT,
@@ -230,7 +230,7 @@ impl App {
             return;
         }
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         tokio::spawn(async move {
             let result = tokio::time::timeout(
                 WORKSPACE_HEADLINE_FETCH_TIMEOUT,
@@ -280,7 +280,7 @@ impl App {
             return;
         }
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         let cwd = self.chat_widget.session_cwd().clone();
         tokio::spawn(async move {
             let request_id = RequestId::String(format!("startup-skills-list-{}", Uuid::new_v4()));
@@ -304,7 +304,7 @@ impl App {
         force_refetch: bool,
     ) {
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         let thread_id = self.current_displayed_thread_id();
         let cwd = self.chat_widget.config_ref().cwd.to_path_buf();
         let generation = self.chat_widget.connector_scope_generation();
@@ -327,9 +327,10 @@ impl App {
     }
 
     pub(super) fn fetch_plugins_list(&mut self, app_server: &AppServerSession, cwd: PathBuf) {
+        let generation = self.chat_widget.plugin_account_generation;
         self.chat_widget.on_plugins_list_fetch_started(cwd.clone());
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         let plugin_sharing_enabled = self.config.features.enabled(Feature::PluginSharing);
         let remote_plugin_enabled = self.config.features.enabled(Feature::RemotePlugin);
         tokio::spawn(async move {
@@ -338,6 +339,7 @@ impl App {
                 .map_err(|err| err.to_string());
             let should_fetch_additional_remote_sections = result.is_ok();
             app_event_tx.send(AppEvent::PluginsLoaded {
+                generation,
                 cwd: cwd.clone(),
                 result,
             });
@@ -350,6 +352,7 @@ impl App {
                 )
                 .await;
                 app_event_tx.send(AppEvent::PluginRemoteSectionsLoaded {
+                    generation,
                     cwd,
                     marketplaces,
                     section_errors,
@@ -364,7 +367,7 @@ impl App {
         target: HooksListTarget,
     ) {
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         tokio::spawn(async move {
             let result = fetch_hooks_list(request_handle, &target)
                 .await
@@ -380,7 +383,7 @@ impl App {
         params: PluginReadParams,
     ) {
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
         tokio::spawn(async move {
             let result = fetch_plugin_detail(request_handle, params)
                 .await
@@ -395,6 +398,7 @@ impl App {
         cwd: PathBuf,
         source: String,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -404,6 +408,7 @@ impl App {
                 .await
                 .map_err(|err| tr!("Failed to add marketplace: {err}", err = err.to_string()));
             app_event_tx.send(AppEvent::MarketplaceAddLoaded {
+                owner,
                 cwd: cwd_for_event,
                 source: source_for_event,
                 result,
@@ -418,6 +423,7 @@ impl App {
         marketplace_name: String,
         marketplace_display_name: String,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -427,6 +433,7 @@ impl App {
                 .await
                 .map_err(|err| tr!("Failed to remove marketplace: {err}", err = err.to_string()));
             app_event_tx.send(AppEvent::MarketplaceRemoveLoaded {
+                owner,
                 cwd: cwd_for_event,
                 marketplace_name: marketplace_name_for_event,
                 marketplace_display_name,
@@ -441,6 +448,7 @@ impl App {
         cwd: PathBuf,
         marketplace_name: Option<String>,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -454,6 +462,7 @@ impl App {
                     )
                 });
             app_event_tx.send(AppEvent::MarketplaceUpgradeLoaded {
+                owner,
                 cwd: cwd_for_event,
                 result,
             });
@@ -468,6 +477,7 @@ impl App {
         plugin_name: String,
         plugin_display_name: String,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -478,6 +488,7 @@ impl App {
                 .await
                 .map_err(|err| tr!("Failed to install plugin: {err}", err = err.to_string()));
             app_event_tx.send(AppEvent::PluginInstallLoaded {
+                owner,
                 cwd: cwd_for_event,
                 location: location_for_event,
                 plugin_name: plugin_name_for_event,
@@ -494,6 +505,7 @@ impl App {
         plugin_id: String,
         plugin_display_name: String,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -503,6 +515,7 @@ impl App {
                 .await
                 .map_err(|err| tr!("Failed to uninstall plugin: {err}", err = err.to_string()));
             app_event_tx.send(AppEvent::PluginUninstallLoaded {
+                owner,
                 cwd: cwd_for_event,
                 plugin_id: plugin_id_for_event,
                 plugin_display_name,
@@ -535,6 +548,7 @@ impl App {
         plugin_id: String,
         enabled: bool,
     ) {
+        let owner = app_server.backend_id();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -550,6 +564,7 @@ impl App {
                     )
                 });
             app_event_tx.send(AppEvent::PluginEnabledSet {
+                owner,
                 cwd: cwd_for_event,
                 plugin_id: plugin_id_for_event,
                 enabled,
@@ -643,30 +658,42 @@ impl App {
         });
     }
 
-    pub(super) fn refresh_plugin_mentions(&mut self, app_server: &AppServerSession) {
+    pub(super) fn refresh_plugin_mentions(&mut self, app_server: &mut AppServerSession) {
+        let request_id = Uuid::new_v4();
+        app_server.pending_plugin_mentions_refresh = Some(request_id);
         let cwd = self.config.cwd.to_path_buf();
         let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
+        let app_event_tx = self.chat_widget.event_sender().clone();
+        let generation = self.chat_widget.plugin_account_generation;
+        let backend = app_server.backend_id();
+        let mode = app_server.thread_params_mode();
         if !self.config.features.enabled(Feature::Plugins) {
-            app_event_tx.send(AppEvent::PluginMentionsLoaded { cwd, plugins: None });
+            app_event_tx.send(AppEvent::PluginMentionsLoaded {
+                generation,
+                backend,
+                request_id,
+                cwd,
+                result: Ok(None),
+            });
             return;
         }
 
         tokio::spawn(async move {
-            match fetch_plugin_mentions(request_handle, cwd.clone()).await {
-                Ok(plugins) => {
-                    app_event_tx.send(AppEvent::PluginMentionsLoaded {
-                        cwd,
-                        plugins: Some(plugins),
-                    });
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "plugin/installed failed while refreshing plugin mention candidates");
-                }
-            }
+            let result = fetch_plugin_mentions(request_handle, request_id, cwd.clone(), mode)
+                .await
+                .map(Some);
+            app_event_tx.send(AppEvent::PluginMentionsLoaded {
+                generation,
+                backend,
+                request_id,
+                cwd,
+                result,
+            });
         });
     }
+}
 
+impl super::thread_views::ThreadView {
     pub(super) fn handle_feedback_thread_event(&mut self, event: FeedbackThreadEvent) {
         match event.result {
             Ok(report) => self
@@ -680,39 +707,25 @@ impl App {
                 ))),
         }
     }
+}
 
+impl App {
     pub(super) async fn enqueue_thread_feedback_event(
         &mut self,
         thread_id: ThreadId,
         event: FeedbackThreadEvent,
     ) {
-        let (sender, store) = {
-            let channel = self.ensure_thread_channel(thread_id);
-            (channel.sender.clone(), Arc::clone(&channel.store))
-        };
-
-        let should_send = {
+        let store = self.local_thread_event_store(thread_id);
+        {
             let mut guard = store.lock().await;
-            guard.replay_may_have_output |= !guard.active;
+            guard.replay_may_have_output |= self.active_thread_id() != Some(thread_id);
             guard.push_buffered_event(ThreadBufferedEvent::FeedbackSubmission(event.clone()));
-            guard.active
-        };
-
-        if should_send {
-            match sender.try_send(ThreadBufferedEvent::FeedbackSubmission(event)) {
-                Ok(()) => {}
-                Err(TrySendError::Full(event)) => {
-                    tokio::spawn(async move {
-                        if let Err(err) = sender.send(event).await {
-                            tracing::warn!("thread {thread_id} event channel closed: {err}");
-                        }
-                    });
-                }
-                Err(TrySendError::Closed(_)) => {
-                    tracing::warn!("thread {thread_id} event channel closed");
-                }
-            }
         }
+        self.deliver_view_event(
+            thread_id,
+            &store,
+            ThreadBufferedEvent::FeedbackSubmission(event),
+        );
     }
 
     /// Process the completed MCP inventory fetch: clear the loading spinner, then

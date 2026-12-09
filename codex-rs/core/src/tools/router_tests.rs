@@ -533,6 +533,7 @@ async fn specs_filter_deferred_dynamic_tools() -> anyhow::Result<()> {
                     "properties": {},
                     "additionalProperties": false,
                 }),
+                output_schema: None,
                 defer_loading: true,
             }),
             DynamicToolNamespaceTool::Function(DynamicToolFunctionSpec {
@@ -543,6 +544,7 @@ async fn specs_filter_deferred_dynamic_tools() -> anyhow::Result<()> {
                     "properties": {},
                     "additionalProperties": false,
                 }),
+                output_schema: None,
                 defer_loading: false,
             }),
         ],

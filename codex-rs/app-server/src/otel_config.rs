@@ -47,6 +47,7 @@ fn map_otel_exporter_to_api(exporter: OtelExporterKind) -> OtelExporter {
     };
     match exporter {
         OtelExporterKind::None => OtelExporter::None,
+        OtelExporterKind::Gateway => OtelExporter::Gateway,
         OtelExporterKind::OtlpHttp {
             endpoint,
             headers,

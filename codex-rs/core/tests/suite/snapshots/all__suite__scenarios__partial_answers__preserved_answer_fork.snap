@@ -1,17 +1,17 @@
 ---
 source: core/tests/suite/scenarios_partial_answers.rs
-assertion_line: 338
 expression: "context_snapshot::format_request_history_snapshot(\"A worker inherits the parent prefix, then receives its own window hint and instructions. Requests are grouped by parent, then child.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments())"
 ---
 Scenario: A worker inherits the parent prefix, then receives its own window hint and instructions. Requests are grouped by parent, then child.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=bcb2a432fa43fc96):
-        - namespace/functions; hash=05e3f69aa07f3d87
+00:additional_tools/developer (2; hash=590b9687f0c75079):
+        - namespace/functions; hash=8998eadcdf4d7bba
           - custom/exec
           - function/wait
           - function/new_context
+          - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
@@ -63,11 +63,12 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 2 (after request 3: input diverged at item 13)
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=bcb2a432fa43fc96):
-        - namespace/functions; hash=05e3f69aa07f3d87
+00:additional_tools/developer (2; hash=590b9687f0c75079):
+        - namespace/functions; hash=8998eadcdf4d7bba
           - custom/exec
           - function/wait
           - function/new_context
+          - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c

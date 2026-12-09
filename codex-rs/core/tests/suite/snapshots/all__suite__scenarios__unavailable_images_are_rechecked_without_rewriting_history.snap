@@ -1,17 +1,17 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 1104
 expression: "context_snapshot::format_request_history_snapshot(\"Available file references pass through. A later request replaces missing files, preserves references on backend errors, rechecks each distinct ID once, and keeps canonical history intact.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Available file references pass through. A later request replaces missing files, preserves references on backend errors, rechecks each distinct ID once, and keeps canonical history intact.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=3c8264f4aabf68b6):
-        - namespace/functions; hash=108a51cc719d1e4d
+00:additional_tools/developer (3; hash=3829977ee9e5d1ed):
+        - namespace/functions; hash=911eed6992adcfc8
           - custom/exec
           - function/wait
           - function/request_user_input_async
+          - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
@@ -42,11 +42,12 @@ Scenario: Available file references pass through. A later request replaces missi
 
 ## Window 2 (after request 1: input diverged at item 06)
 -- request 2 (turn) --
-00:additional_tools/developer (3; hash=3c8264f4aabf68b6):
-        - namespace/functions; hash=108a51cc719d1e4d
+00:additional_tools/developer (3; hash=3829977ee9e5d1ed):
+        - namespace/functions; hash=911eed6992adcfc8
           - custom/exec
           - function/wait
           - function/request_user_input_async
+          - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317

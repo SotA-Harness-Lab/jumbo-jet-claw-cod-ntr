@@ -1,0 +1,1 @@
+The subagent model catalog changed. Earlier listings are stale. Call list_agent_models for current choices before selecting an override.

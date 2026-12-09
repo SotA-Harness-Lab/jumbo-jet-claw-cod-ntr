@@ -231,6 +231,7 @@ async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_o
         })
         .with_config(move |config| {
             configure_multi_agent_v2_with_role(config, &initial_url);
+            config.multi_agent_v2.expose_spawn_agent_environment_ids = true;
             config
                 .features
                 .enable(Feature::Sqlite)
@@ -250,7 +251,7 @@ async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_o
         let (spawn_tool, spawn_args) = match version {
             MultiAgentVersion::V3 => (
                 "spawn_agent",
-                json!({ "message": task, "task_name": name, "agent_type": ROLE_NAME, "fork_turns": "none" }),
+                json!({ "message": task, "task_name": name, "agent_type": ROLE_NAME, "fork_turns": "none", "environment_ids": [] }),
             ),
             _ => (
                 AGENT_TOOL_NAME,
@@ -377,6 +378,17 @@ async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_o
         .await?;
     let first_child = resumed.thread_manager.get_thread(first).await?;
     assert_eq!(first_child.multi_agent_version(), Some(version));
+    // `Agent` has no `environment_ids`: only V3's `spawn_agent` call asks for no environment.
+    if version == MultiAgentVersion::V3 {
+        assert!(first_child.environment_selections().await.is_empty());
+        assert_eq!(
+            first_child
+                .thread_settings_snapshot()
+                .await
+                .spawn_environment_ids,
+            Some(Vec::new())
+        );
+    }
     assert!(resumed.thread_manager.get_thread(last).await.is_err());
     assert!(resumed.thread_manager.get_thread(failed).await.is_err());
 
