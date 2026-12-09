@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: withhold the arguments of Claude Code's command and patch tools
+// while a hook may block them
+
 //! Records attempted calls at existing execution boundaries. Request metadata policy
 //! lives in the private request metadata module; this recorder must never dispatch or await tools.
 
@@ -829,16 +835,29 @@ impl ExecutedToolCalls {
             }
             ToolCallSource::CodeMode { cell_id, .. } => {
                 let (mut recorded_call, original_bytes) = recorded_call(call);
-                if call.tool_name.is_default_namespace()
-                    && matches!(call.tool_name.name.as_str(), "exec_command" | "apply_patch")
-                {
+                // The Claude Code tools stand for these two: `Bash` runs a command, and
+                // `Write`, `Edit` and `NotebookEdit` make a patch.
+                let name = call.tool_name.name.as_str();
+                let runs_command =
+                    matches!(name, "exec_command" | codex_claude_compat::tools::BASH);
+                let makes_patch = matches!(
+                    name,
+                    "apply_patch"
+                        | codex_claude_compat::tools::WRITE
+                        | codex_claude_compat::tools::EDIT
+                        | codex_claude_compat::tools::NOTEBOOK_EDIT
+                );
+                if call.tool_name.is_default_namespace() && (runs_command || makes_patch) {
                     // exec_command can also reach a patch hook after shell interception.
                     let patch = HookToolName::apply_patch();
                     let shell = HookToolName::bash();
                     let mut names = vec![patch.name()];
                     names.extend(patch.matcher_aliases().iter().map(String::as_str));
-                    if call.tool_name.name == "exec_command" {
+                    if runs_command {
                         names.push(shell.name());
+                    } else if !names.contains(&name) {
+                        // A hook matches a patch tool by the name the model called.
+                        names.push(name);
                     }
                     if with_environment_hooks(
                         session,

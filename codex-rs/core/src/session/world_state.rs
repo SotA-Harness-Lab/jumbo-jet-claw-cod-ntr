@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the model catalog also goes to a turn whose Agent tool takes a model
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -601,8 +606,13 @@ impl Session {
                     )
                 }),
         };
-        let model_overrides_available =
-            spawn_tool.is_some_and(|name| step_context.tool_router.exposes_tool(&name));
+        // With Claude Code's tool set, `Agent` stands for `spawn_agent` and takes the same `model`.
+        let agent_tool = spawn_tool.is_some()
+            && step_context
+                .tool_router
+                .exposes_tool(&ToolName::plain(codex_claude_compat::tools::AGENT));
+        let model_overrides_available = agent_tool
+            || spawn_tool.is_some_and(|name| step_context.tool_router.exposes_tool(&name));
         world_state.add_section(
             if model_overrides_available
                 && turn_context
@@ -623,6 +633,8 @@ impl Session {
             }
             .with_namespace(match turn_context.multi_agent_version {
                 MultiAgentVersion::Disabled => None,
+                // `Agent` is a plain function tool, whichever namespace the other tools are in.
+                _ if agent_tool => Some(ContentItemNamespace::Functions),
                 MultiAgentVersion::V1 => Some(ContentItemNamespace::MultiAgentV1),
                 MultiAgentVersion::V2 | MultiAgentVersion::V3 => Some(v2_namespace),
             }),
