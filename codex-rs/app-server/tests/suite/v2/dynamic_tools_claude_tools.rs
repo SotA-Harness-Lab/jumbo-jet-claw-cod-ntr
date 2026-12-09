@@ -26,6 +26,7 @@ async fn goal_deferral_preserves_client_tool_search() -> Result<()> {
     let thread = app
         .start_thread(ThreadStartParams {
             dynamic_tools: Some(vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
+                output_schema: None,
                 name: "tool_search".into(),
                 description: "Search the client's tools".into(),
                 input_schema: json!({"type": "object", "properties": {}}),

@@ -84,7 +84,7 @@ pub(super) fn has_explicit_resume_permission_override(
 }
 
 impl RuntimeOverrides {
-    fn explicit_permissions(&self) -> crate::resume_permissions::ResumePermissions {
+    pub(super) fn explicit_permissions(&self) -> crate::resume_permissions::ResumePermissions {
         crate::resume_permissions::ResumePermissions {
             approvals_reviewer: self.approvals_reviewer.is_some(),
             approval_policy: matches!(
@@ -312,7 +312,8 @@ impl App {
             Some(RuntimePermissionProfileOverride::from_config(&self.config));
         self.sync_active_thread_permission_settings_to_cached_session()
             .await;
-        self.app_event_tx
+        self.chat_widget
+            .event_sender()
             .send(AppEvent::CodexOp(AppCommand::override_turn_context(
                 /*cwd*/ None,
                 approval_policy,
@@ -325,15 +326,15 @@ impl App {
                 /*service_tier*/ None,
                 /*collaboration_mode*/ None,
             )));
-        self.app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
-            history_cell::new_info_event(
+        let permission_notice =
+            AppEvent::InsertHistoryCell(Box::new(history_cell::new_info_event(
                 tr!(
                     "Permissions updated to {label}",
                     label = display_label.to_string()
                 ),
                 /*hint*/ None,
-            ),
-        )));
+            )));
+        self.chat_widget.event_sender().send(permission_notice);
         true
     }
 
@@ -586,6 +587,7 @@ impl App {
             self.local_settings.tui.status_line_provider.clone();
         self.config = config;
         self.refresh_transcript_document_links();
+        self.sync_dot_availability();
         self.thread_views
             .current_mut()
             .chat_widget
@@ -976,6 +978,7 @@ impl App {
 
         let memory_tool_was_enabled = self.config.features.enabled(Feature::MemoryTool);
         self.config = next_config;
+        self.sync_dot_availability();
         let show_memory_enable_notice =
             feature_updates_to_apply.iter().any(|(feature, enabled)| {
                 *feature == Feature::MemoryTool && *enabled && !memory_tool_was_enabled
@@ -1085,7 +1088,7 @@ impl App {
             Ok(response) => response,
             Err(err) => {
                 tracing::error!(error = %err, "failed to persist memory settings");
-                self.app_event_tx.send(AppEvent::FollowTranscript);
+                self.request_follow_transcript();
                 self.chat_widget.add_error_message(tr!(
                     "Failed to save memory settings: {err}",
                     err = err.to_string()
@@ -1099,7 +1102,7 @@ impl App {
                 message,
                 "memory settings config write was overridden by effective config"
             );
-            self.app_event_tx.send(AppEvent::FollowTranscript);
+            self.request_follow_transcript();
             self.chat_widget.add_error_message(tr!(
                 "Memory setting changes were saved but not applied: {message}",
                 message = message.to_string()
@@ -1154,7 +1157,7 @@ impl App {
 
         if let Err(err) = app_server.thread_memory_mode_set(thread_id, mode).await {
             tracing::error!(error = %err, %thread_id, "failed to update thread memory mode");
-            self.app_event_tx.send(AppEvent::FollowTranscript);
+            self.request_follow_transcript();
             self.chat_widget.add_error_message(tr!(
                 "Saved memory settings, but failed to update the current thread: {err}",
                 err = err.to_string()
@@ -1166,7 +1169,7 @@ impl App {
         &mut self,
         app_server: &mut AppServerSession,
     ) {
-        self.app_event_tx.send(AppEvent::FollowTranscript);
+        self.request_follow_transcript();
         if let Err(err) = app_server.memory_reset().await {
             tracing::error!(error = %err, "failed to reset memories");
             self.chat_widget.add_error_message(tr!(
@@ -2100,34 +2103,33 @@ enabled = false
         let next_cwd_tmp = tempdir()?;
         let next_cwd = next_cwd_tmp.path().to_path_buf();
 
-        app.chat_widget
-            .handle_thread_session(crate::session_state::ThreadSessionState {
-                read_only_history: false,
-                thread_settings_confirmed: true,
-                confirmed_permissions: None,
-                default_environment_cwd: None,
-                daybreak_enabled: false,
-                windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
-                thread_id: ThreadId::new(),
-                forked_from_id: None,
-                fork_parent_title: None,
-                thread_name: None,
-                model: "gpt-test".to_string(),
-                model_provider_id: "test-provider".to_string(),
-                service_tier: None,
-                approval_policy: AskForApproval::Never,
-                approvals_reviewer: ApprovalsReviewer::User,
-                permission_profile: PermissionProfile::read_only(),
-                active_permission_profile: None,
-                cwd: next_cwd.clone().abs().into(),
-                runtime_workspace_roots: Vec::new(),
-                instruction_source_paths: Vec::new(),
-                reasoning_effort: None,
-                collaboration_mode: None,
-                message_history: None,
-                network_proxy: None,
-                rollout_path: Some(PathBuf::new()),
-            });
+        app.configure_test_session(crate::session_state::ThreadSessionState {
+            read_only_history: false,
+            thread_settings_confirmed: true,
+            confirmed_permissions: None,
+            default_environment_cwd: None,
+            daybreak_enabled: false,
+            windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+            thread_id: ThreadId::new(),
+            forked_from_id: None,
+            fork_parent_title: None,
+            thread_name: None,
+            model: "gpt-test".to_string(),
+            model_provider_id: "test-provider".to_string(),
+            service_tier: None,
+            approval_policy: AskForApproval::Never,
+            approvals_reviewer: ApprovalsReviewer::User,
+            permission_profile: PermissionProfile::read_only(),
+            active_permission_profile: None,
+            cwd: next_cwd.clone().abs().into(),
+            runtime_workspace_roots: Vec::new(),
+            instruction_source_paths: Vec::new(),
+            reasoning_effort: None,
+            collaboration_mode: None,
+            message_history: None,
+            network_proxy: None,
+            rollout_path: Some(PathBuf::new()),
+        });
 
         assert_eq!(app.chat_widget.config_ref().cwd.to_path_buf(), next_cwd);
         assert_eq!(app.config.cwd, original_cwd);

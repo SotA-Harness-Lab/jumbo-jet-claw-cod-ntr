@@ -113,6 +113,7 @@ use codex_skills_extension::SkillsExtensionConfig;
 use codex_skills_extension::install;
 use codex_skills_extension::install_with_providers;
 use codex_utils_path_uri::PathUri;
+use core_test_support::AnswerPrompt;
 use core_test_support::context_snapshot;
 use core_test_support::context_snapshot::ContextSnapshotOptions;
 use core_test_support::context_snapshot::SnapshotEntry;
@@ -125,6 +126,7 @@ use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_message_item_added;
 use core_test_support::responses::ev_output_text_delta;
 use core_test_support::responses::ev_response_created;
+use core_test_support::responses::ev_tool_search_call;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
@@ -159,6 +161,9 @@ mod dynamic_tools;
 
 #[path = "scenarios_audio_file_tests.rs"]
 mod audio_file;
+
+#[path = "scenarios_audio_recovery_tests.rs"]
+mod audio_recovery;
 
 #[path = "scenarios_restored_history_prewarm.rs"]
 mod restored_history_prewarm;
@@ -1237,10 +1242,18 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
         vec![StreamingSseChunk {
             gate: None,
             body: sse(vec![
+                ev_response_created("search-response"),
+                ev_tool_search_call("discover-question", &json!({"query": "request user input async"})),
+                ev_completed("search-response"),
+            ]),
+        }],
+        vec![StreamingSseChunk {
+            gate: None,
+            body: sse(vec![
                 ev_response_created("question-response"),
                 ev_function_call_with_namespace(
                     "audience-question",
-                    "functions",
+                    "message_user",
                     "request_user_input_async",
                     &json!({"questions": [{"title": question, "options": ["Internal team", "Customers"]}]}).to_string(),
                 ),
@@ -1282,14 +1295,16 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
             configure_scenario_catalog(config);
-            config
+            let model = config
                 .model_catalog
                 .as_mut()
                 .expect("scenario model catalog")
                 .models
                 .iter_mut()
                 .find(|model| model.slug == "gpt-6-astra")
-                .expect("Astra model")
+                .expect("Astra model");
+            model.deferred_message_user_tools = true;
+            model
                 .model_messages
                 .as_mut()
                 .expect("model messages")
@@ -1327,7 +1342,7 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
     .await;
     tokio::time::timeout(
         Duration::from_secs(/*secs*/ 10),
-        streaming.wait_for_request_count(/*count*/ 2),
+        streaming.wait_for_request_count(/*count*/ 3),
     )
     .await?;
     wait_for_event(&test.codex, |event| {
@@ -1356,16 +1371,26 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
         .iter()
         .map(|body| serde_json::from_slice(body))
         .collect::<serde_json::Result<Vec<serde_json::Value>>>()?;
-    for request in &requests {
-        let tool = request["input"][0]["tools"]
+    assert!(
+        requests[0]["input"][0]["tools"]
             .as_array()
-            .expect("Responses Lite tools")
+            .expect("initial Responses Lite tools")
             .iter()
-            .flat_map(|namespace| namespace["tools"].as_array().into_iter().flatten())
-            .find(|tool| tool["name"] == "request_user_input_async")
-            .expect("the async question tool should be directly visible to the model");
-        assert_eq!(tool["parameters"], parameters);
-    }
+            .all(|tool| tool["name"] != "message_user")
+    );
+    let discovered = requests[1]["input"]
+        .as_array()
+        .expect("search continuation input")
+        .iter()
+        .find(|item| item["type"] == "tool_search_output" && item["call_id"] == "discover-question")
+        .expect("discovered async question tool");
+    let tool = core_test_support::responses::namespace_child_tool(
+        discovered,
+        "message_user",
+        "request_user_input_async",
+    )
+    .expect("async question definition");
+    assert_eq!(tool["parameters"], parameters);
     let entries = requests.iter().map(SnapshotEntry::body).collect::<Vec<_>>();
     insta::assert_snapshot!(
         "astra_async_question_and_answer",
@@ -1514,9 +1539,9 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
         TurnSettingsUpdateOutcome::Applied
     );
     test.codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: RequestUserInputResponse {
+        .answer_question(
+            &request,
+            RequestUserInputResponse {
                 answers: HashMap::from([(
                     "continue".to_string(),
                     RequestUserInputAnswer {
@@ -1524,7 +1549,7 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
                     },
                 )]),
             },
-        })
+        )
         .await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
@@ -2115,6 +2140,7 @@ async fn child_completion_wakes_parent_after_final_answer() -> Result<()> {
                 name: "check_release".to_string(),
                 description: "Check whether the release is ready.".to_string(),
                 input_schema: json!({"type": "object", "properties": {}, "additionalProperties": false}),
+                output_schema: None,
                 defer_loading: false,
             })],
             environments: Some(vec![test.executor_environment().request()]),
@@ -2960,6 +2986,7 @@ async fn astra_continues_after_input_yields_a_code_mode_cell() -> Result<()> {
                 name: "check_release".into(),
                 description: "Check whether the release is ready.".into(),
                 input_schema: json!({"type": "object", "properties": {}}),
+                output_schema: None,
                 defer_loading: false,
             })],
             ..StartThreadOptions::new(test.config.clone())
@@ -3422,7 +3449,6 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
     const ENTRY_TOKENS: usize = 128;
     const TRANSCRIPT_ENTRIES_PER_SECTION: usize = 2;
     const SECTION_TOKENS: usize = ENTRY_TOKENS * TRANSCRIPT_ENTRIES_PER_SECTION;
-    const DEFAULT_SECTION_TOKENS: usize = 900;
     const REPEATS: usize = 64;
     const SELECTED_EXEC_TOKENS: usize = 256;
     skip_if_no_network!(Ok(()));
@@ -3477,7 +3503,7 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
     )
     .await;
     let entry_limits = codex_guardian_context::ElasticSectionLimits::new;
-    let mut policy = codex_guardian_context::ElasticBudgetConfig {
+    let policy = codex_guardian_context::ElasticBudgetConfig {
         sections: [
             (
                 codex_guardian_context::ElasticSection::TranscriptMessages,
@@ -3493,15 +3519,6 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
         .into(),
         ..Default::default()
     };
-    // Skills are absent in sync requests and release their entire reservation.
-    let skills_minimum = codex_guardian_context::DEFAULT_MAX_INPUT_TOKENS
-        - usize::try_from(policy.total_minimum_tokens())?
-        + DEFAULT_SECTION_TOKENS
-        - SELECTED_EXEC_TOKENS;
-    policy.sections.insert(
-        codex_guardian_context::ElasticSection::TrustedSkills,
-        entry_limits(skills_minimum, DEFAULT_SECTION_TOKENS)?,
-    );
     let settings = format!(
         r#"[features.guardianv2]
 sync_elastic_budgeting = true
@@ -4158,6 +4175,72 @@ async fn app_tool_exposure_request_history() -> Result<()> {
 }
 
 // WINDOWS-REMNANT
+#[cfg(not(target_os = "windows"))]
+#[test_case::test_case(false, "list_agent_models_without_tiers"; "default")]
+#[test_case::test_case(true, "list_agent_models_returns_spawn_choices"; "selectable tiers")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn list_agent_models_returns_spawn_choices(expose_tiers: bool, snapshot: &str) -> Result<()> {
+    use core_test_support::responses;
+
+    let server = wiremock::MockServer::start().await;
+    let mut catalog = super::spawn_agent_description::spawn_model_catalog();
+    responses::mount_models_once_with_etag(&server, catalog.clone(), "v1").await;
+    let test = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_model("visible-model")
+        .with_config(move |config| {
+            config.multi_agent_v2.expose_spawn_agent_service_tier = expose_tiers;
+            config
+                .features
+                .enable(Feature::Collab)
+                .expect("enable agents");
+            config
+                .features
+                .enable(Feature::MultiAgentV2)
+                .expect("enable V2");
+            config
+                .features
+                .disable(Feature::UltrafastMode)
+                .expect("disable ultrafast");
+            config.include_environment_context = false;
+        })
+        .build_with_auto_env(&server)
+        .await?;
+
+    // The second lookup runs in the same turn, after priority is replaced by a disabled tier.
+    catalog.models[0].service_tiers[0].id = "ultrafast".to_string();
+    responses::mount_models_once_with_etag(&server, catalog, "v2").await;
+    let lookup = |id| {
+        responses::sse_response(sse(vec![
+            ev_response_created(id),
+            responses::ev_function_call(id, "list_agent_models", "{}"),
+            ev_completed(id),
+        ]))
+    };
+    let mock = responses::mount_response_sequence(
+        &server,
+        vec![
+            lookup("before"),
+            lookup("after").insert_header("X-Models-Etag", "v2"),
+            lookup("recheck"),
+            responses::sse_response(sse(vec![ev_completed("done")])),
+        ],
+    )
+    .await;
+    test.submit_turn("Which models and reasoning efforts can the worker use?")
+        .await?;
+
+    insta::assert_snapshot!(
+        snapshot,
+        context_snapshot::format_request_history_snapshot(
+            "The agent looks up spawn choices before and after a mid-turn refresh replaces priority with a disabled tier.",
+            &mock.requests(),
+            &ContextSnapshotOptions::default().rewrite_known_segments(),
+        )
+    );
+    Ok(())
+}
+
 #[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_catalog_refresh_preserves_tools_and_history() -> Result<()> {

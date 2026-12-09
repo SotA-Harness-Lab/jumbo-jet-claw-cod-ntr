@@ -28,8 +28,8 @@ use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::ThreadTurnsListParams;
-use codex_app_server_protocol::ThreadTurnsListResponse;
 use codex_app_server_protocol::TurnItemsView;
+use codex_app_server_protocol::TurnsPage;
 use codex_config::ConfigLayerSource;
 use codex_protocol::ThreadId;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -53,7 +53,18 @@ impl AppServerSession {
         local_settings: &crate::local_settings::LocalSettings,
         thread_id: ThreadId,
     ) -> Result<(AppServerStartedThread, Option<&'static str>)> {
-        let mut thread = self.thread_read(thread_id, /*include_turns*/ false).await?;
+        let mut thread = if let AppServerRequestHandle::Cloud(handle) = &self.request_handle
+            && let Some(result) = handle
+                .read_native_thread_for_viewing(&thread_id.to_string())
+                .await
+        {
+            let thread = result?;
+            Self::validate_thread_response(&thread, thread_id)?;
+            self.remember_read_state(thread_id, /*state*/ None);
+            thread
+        } else {
+            self.thread_read(thread_id, /*include_turns*/ false).await?
+        };
         let mut history_notice = None;
         if let Err(error) = self
             .hydrate_initial_thread_history(
@@ -66,14 +77,16 @@ impl AppServerSession {
             )
             .await
         {
-            if thread.history_mode == ThreadHistoryMode::Legacy {
+            if thread.history_mode == ThreadHistoryMode::Legacy
+                || self.thread_params_mode() == ThreadParamsMode::Cloud
+            {
                 return Err(error);
             }
             // Summary pages retain user messages and final replies without scanning
             // every tool item when the item-paging endpoint is unavailable.
             tracing::warn!("Failed to page read-only thread history; trying summary pages");
             let request_id = self.next_request_id();
-            let page: ThreadTurnsListResponse = self
+            let page: TurnsPage = self
                 .request_handle
                 .request_typed(ClientRequest::ThreadTurnsList {
                     request_id,

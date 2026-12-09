@@ -177,10 +177,7 @@ async fn deferred_executor_updates_only_its_own_context_when_startup_completes()
     });
     core_test_support::wait_for_mcp_server(&test.codex, "deferred").await?;
     test.codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: pause_answer(),
-        })
+        .answer_question(&request, pause_answer())
         .await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))

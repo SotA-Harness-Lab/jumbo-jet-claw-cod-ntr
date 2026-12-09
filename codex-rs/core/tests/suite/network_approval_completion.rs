@@ -530,6 +530,7 @@ async fn respond_to_setup_or_hook_request(
 
 #[derive(Default)]
 struct HistoryGate {
+    prompt_pending: Notify,
     recording: Notify,
     decline: tokio_util::sync::CancellationToken,
     release: tokio_util::sync::CancellationToken,
@@ -761,19 +762,24 @@ with socket.create_connection(("127.0.0.1", {port})) as gate:
 enum BlockedLookup {
     Metrics,
     Attribution,
+    AttributionAfterExit,
 }
 
 #[test_case(AskForApproval::Never, BlockedLookup::Attribution; "resumable")]
 #[test_case(AskForApproval::UnlessTrusted, BlockedLookup::Attribution; "approved_one_shot")]
 #[test_case(AskForApproval::OnRequest, BlockedLookup::Attribution; "cancel_while_recording_third_item")]
 #[test_case(AskForApproval::OnRequest, BlockedLookup::Metrics; "cancel_during_metrics_setup")]
+#[test_case(AskForApproval::OnRequest, BlockedLookup::AttributionAfterExit; "cancel_approval_after_sibling_exit")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupt_during_exec_startup_stops_unregistered_command(
     approval_policy: AskForApproval,
     lookup: BlockedLookup,
 ) -> Result<()> {
+    let exited = lookup == BlockedLookup::AttributionAfterExit;
     let requirements = if approval_policy == AskForApproval::UnlessTrusted {
         "[features]\nunified_exec = false\nshell_tool = true\n"
+    } else if exited {
+        "[features]\nunified_exec = true\n"
     } else {
         ""
     };
@@ -827,6 +833,7 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
                 let request = tokio::select! {
                     request = read_exec_server_json(&mut websocket, STARTUP_TIMEOUT) => request,
                     _ = executor_gate.finished.notified(), if before_launch => return websocket,
+                    _ = executor_gate.decline.cancelled(), if exited => return websocket,
                 };
                 match request["method"].as_str() {
                     Some("environment/info") => {
@@ -859,6 +866,20 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
                             }),
                         )
                         .await;
+                        if exited {
+                            // Queue the full transcript before returning the handle.
+                            for message in [
+                                json!({"method": "process/exited", "params": {
+                                    "processId": params.process_id, "seq": 2,
+                                    "exitCode": 0, "sandboxDenied": false
+                                }}),
+                                json!({"method": "process/closed", "params": {
+                                    "processId": params.process_id, "seq": 3
+                                }}),
+                            ] {
+                                send_exec_server_json(&mut websocket, message).await;
+                            }
+                        }
                         send_exec_server_json(
                             &mut websocket,
                             json!({
@@ -880,13 +901,16 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
                             .expect("one blocked lookup")
                             .send(())
                             .expect("notify test of blocked lookup");
-                        if before_launch {
+                        if exited {
+                            executor_gate.prompt_pending.notified().await;
+                            respond_to_setup_or_hook_request(&mut websocket, &request).await;
+                        } else if before_launch {
                             // Let metrics setup finish after cancellation. The handler must
                             // return before the history gate opens, without sending process/start.
                             executor_gate.decline.cancelled().await;
                             respond_to_setup_or_hook_request(&mut websocket, &request).await;
                         }
-                        // Leave post-launch attribution pending through shutdown.
+                        // Otherwise leave post-launch attribution pending through shutdown.
                     }
                     Some("process/read") => {
                         send_exec_server_json(
@@ -972,7 +996,8 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
             }),
         )
         .await?;
-    let decide = async |decision: ReviewDecision| {
+    let mut started_process_id = None;
+    let mut decide = async |decision: ReviewDecision| {
         let approval = wait_for_event_match(&test.codex, |event| match event {
             EventMsg::ExecApprovalRequest(prompt) if prompt.starts_command() => {
                 Some(Op::ExecApproval {
@@ -984,6 +1009,19 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
             _ => None,
         })
         .await;
+        if exited {
+            // Let the sibling finish while the approval pauses result delivery.
+            gate.prompt_pending.notify_one();
+            started_process_id = wait_for_event_match(&test.codex, |event| match event {
+                EventMsg::ExecCommandBegin(begin) if begin.call_id == call_id => {
+                    Some(begin.process_id.clone())
+                }
+                _ => None,
+            })
+            .await;
+            assert!(started_process_id.is_some());
+            assert!(test.codex.list_background_terminals().await.is_empty());
+        }
         test.codex.submit(approval).await
     };
     if approval_policy == AskForApproval::UnlessTrusted {
@@ -1009,7 +1047,8 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
         .await
         .context("the sibling did not stop before history was released")??;
     gate.release.cancel();
-    if cancel_sibling {
+    // An exited sibling can complete without a raw tool result when the turn aborts.
+    if cancel_sibling && !exited {
         let output = wait_for_event_match(&test.codex, |event| match event {
             EventMsg::RawResponseItem(raw) => match &raw.item {
                 ResponseItem::FunctionCallOutput {
@@ -1046,6 +1085,9 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
                     ..
                 } => match &event.item {
                     TurnItem::CommandExecution(command) if command.id == call_id => {
+                        if exited {
+                            assert_eq!(command.process_id, started_process_id);
+                        }
                         Some((&command.status, command.aggregated_output.as_deref()))
                     }
                     _ => None,
@@ -1055,6 +1097,11 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
             .collect::<Vec<_>>();
         if before_launch {
             assert!(commands.is_empty(), "{commands:?}");
+        } else if exited {
+            assert_eq!(
+                commands,
+                [(&CommandExecutionStatus::Completed, Some(stdout))]
+            );
         } else {
             assert_eq!(commands, [(&CommandExecutionStatus::Failed, Some(stdout))]);
         }

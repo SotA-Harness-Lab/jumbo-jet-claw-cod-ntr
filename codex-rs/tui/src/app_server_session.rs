@@ -40,6 +40,7 @@ mod web_search;
 mod collaboration_catalog_tests;
 
 pub(crate) use events::AppServerSessionEvent;
+pub(crate) use history::CloudSteerReceipts;
 pub(crate) use history::HISTORY_ITEM_PAGE_LIMIT;
 pub(crate) use history::HISTORY_ITEM_SCAN_LIMIT;
 pub(crate) use history::HistoryHydrationScope;
@@ -425,6 +426,8 @@ pub(crate) struct AppServerSession {
     pub(crate) side_chat_fork_names: HashMap<ThreadId, Option<String>>,
     /// The newest docked replay refresh on this connection.
     pub(crate) pending_side_skills_refresh: Option<Uuid>,
+    /// The newest plugin mention refresh on this connection.
+    pub(crate) pending_plugin_mentions_refresh: Option<Uuid>,
     history_pagination: HashMap<ThreadId, history::ThreadHistoryPagination>,
     pub(crate) attachment_subscribed: Option<bool>,
     pub(crate) focused_conversation: Option<ThreadId>,
@@ -723,6 +726,7 @@ impl AppServerSession {
             automatic_name_writes: HashMap::new(),
             side_chat_fork_names: HashMap::new(),
             pending_side_skills_refresh: None,
+            pending_plugin_mentions_refresh: None,
             attachment_subscribed: None,
             history_pagination: HashMap::new(),
             focused_conversation: None,
@@ -953,7 +957,7 @@ impl AppServerSession {
         matches!(&self.request_handle, AppServerRequestHandle::InProcess(_))
     }
 
-    pub(crate) async fn model_preview_permissions(
+    pub(crate) async fn live_thread_permissions(
         &self,
         source: ThreadId,
     ) -> Result<Option<codex_app_server_client::ThreadPermissions>> {
@@ -3053,6 +3057,7 @@ fn thread_start_params_with_reviewer(
 ) -> ThreadStartParams {
     if thread_params_mode.settings_owner() == ThreadSettingsOwner::Server {
         return ThreadStartParams {
+            service_name: Some("codex_cloud".into()),
             model: launch.model,
             ..ThreadStartParams::default()
         };
@@ -4222,7 +4227,10 @@ mod tests {
                 /*remote_cwd_override*/ None,
                 /*session_start_source*/ None,
             ),
-            ThreadStartParams::default()
+            ThreadStartParams {
+                service_name: Some("codex_cloud".into()),
+                ..Default::default()
+            }
         );
         let resume = thread_resume_params_from_config(
             LaunchOverrides::for_session(&config, ThreadParamsMode::Cloud),
@@ -4240,6 +4248,7 @@ mod tests {
         assert_eq!(
             sent_params,
             ThreadStartParams {
+                service_name: Some("codex_cloud".into()),
                 model: Some("explicit-model".to_string()),
                 ..Default::default()
             }
@@ -5681,6 +5690,7 @@ mod tests {
                 name: None,
                 turns: vec![Turn {
                     id: "turn-1".to_string(),
+                    client_turn_id: None,
                     root_turn_id: None,
                     items_view: codex_app_server_protocol::TurnItemsView::Full,
                     items: vec![

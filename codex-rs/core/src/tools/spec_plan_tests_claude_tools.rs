@@ -258,16 +258,20 @@ async fn multiple_environments_keep_command_and_file_tools(per_environment: bool
         "Edit",
         "Write",
         "Read",
-        "request_permissions",
+        "permissions",
     ]);
     multiple_environments.assert_registered_lacks(&["exec_command", "apply_patch", "view_image"]);
     multiple_environments.assert_visible_contains(&["Bash", "write_stdin"]);
 
     // `request_permissions` stays Codex's and describes its selector as Codex's tools do.
     let plan = &multiple_environments;
-    let ToolSpec::Function(tool) = plan.visible_spec("request_permissions") else {
-        panic!("expected request_permissions function");
+    let ToolSpec::Namespace(namespace) = plan.visible_spec("permissions") else {
+        panic!("expected the permissions namespace");
     };
+    let [ResponsesApiNamespaceTool::Function(tool)] = namespace.tools.as_slice() else {
+        panic!("expected one function in permissions");
+    };
+    assert_eq!(tool.name, "request_permissions");
     let field = tool
         .parameters
         .properties

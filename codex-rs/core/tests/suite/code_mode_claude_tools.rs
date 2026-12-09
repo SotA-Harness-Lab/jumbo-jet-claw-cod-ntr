@@ -155,6 +155,7 @@ async fn code_mode_search_normalizes_and_calls_deferred_dynamic_tools(
                     description: "Blocked hidden dynamic tools.".to_string(),
                     tools: vec![DynamicToolNamespaceTool::Function(
                         DynamicToolFunctionSpec {
+                            output_schema: None,
                             name: "hidden-dynamic-tool".to_string(),
                             description: "A blocked hidden dynamic tool.".to_string(),
                             input_schema: serde_json::json!({ "type": "object" }),
@@ -167,6 +168,7 @@ async fn code_mode_search_normalizes_and_calls_deferred_dynamic_tools(
                     description: "Codex app tools.".to_string(),
                     tools: vec![DynamicToolNamespaceTool::Function(
                         DynamicToolFunctionSpec {
+                            output_schema: None,
                             name: "hidden-dynamic-tool".to_string(),
                             description: "A hidden dynamic tool.".to_string(),
                             input_schema: serde_json::json!({

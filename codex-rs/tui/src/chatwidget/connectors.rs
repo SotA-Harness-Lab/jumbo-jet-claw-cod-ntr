@@ -61,7 +61,7 @@ impl ChatWidget {
     /// Revalidate app notifications without granting their unscoped contents to this thread.
     pub(crate) fn refresh_connector_directory_after_notification(
         &mut self,
-        connectors: Vec<AppInfo>,
+        connectors: &[AppInfo],
     ) {
         if self.thread_id.is_none() || !self.connectors_enabled() {
             return;
@@ -93,7 +93,7 @@ impl ChatWidget {
         }
 
         if self.connectors.prefetch_in_flight {
-            self.connectors.pending_notification = Some(connectors);
+            self.connectors.pending_notification = Some(connectors.to_vec());
             return;
         }
 
