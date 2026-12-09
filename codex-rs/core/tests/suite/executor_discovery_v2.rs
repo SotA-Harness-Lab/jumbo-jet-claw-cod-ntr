@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests through
+// Claude Code's tool set
 
 //! Verifies executor discovery, merged plugin routing, acceptance across auth changes, and caching.
 
@@ -2877,3 +2878,6 @@ async fn v2_cleanup_hooks_follow_plugin_selection_without_legacy_roots(
     );
     Ok(())
 }
+
+#[path = "executor_discovery_v2_claude_tools.rs"]
+mod claude_tools;

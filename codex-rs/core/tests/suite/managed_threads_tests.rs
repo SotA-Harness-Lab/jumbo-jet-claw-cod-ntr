@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Exercises owned thread startup and shutdown through the real runtime and persistence store.
 
 use std::future::Future;
@@ -583,3 +588,6 @@ async fn feedback_rollout_selection_survives_writer_shutdown() -> anyhow::Result
     assert_eq!(fixture.codex.feedback_rollout_path().await?, Some(path));
     Ok(())
 }
+
+#[path = "managed_threads_tests_claude_tools.rs"]
+mod claude_tools;

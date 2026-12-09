@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests through
+// Claude Code's tool set
 
 use anyhow::Context;
 use anyhow::Result;
@@ -1068,3 +1069,6 @@ async fn request_permissions_round_trip() -> Result<()> {
 
     Ok(())
 }
+
+#[path = "request_permissions_claude_tools.rs"]
+mod claude_tools;

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program;
+// added tests through Claude Code's tool set
 
 use anyhow::Context;
 use anyhow::Result;
@@ -2037,3 +2038,6 @@ impl ExecutorHookFixture {
             .collect())
     }
 }
+
+#[path = "hooks_executor_claude_tools.rs"]
+mod claude_tools;

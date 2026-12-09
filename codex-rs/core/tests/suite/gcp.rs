@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 use anyhow::Context;
 use anyhow::Result;
 use codex_core::StartThreadOptions;
@@ -452,3 +457,6 @@ async fn vertex_guardian_requests_use_luna() -> Result<()> {
 
     Ok(())
 }
+
+#[path = "gcp_claude_tools.rs"]
+mod claude_tools;

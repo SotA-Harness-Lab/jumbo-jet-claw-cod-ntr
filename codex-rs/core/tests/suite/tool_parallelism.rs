@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests through
+// Claude Code's tool set
 
 // WINDOWS-REMNANT
 #![cfg(not(target_os = "windows"))]
@@ -333,3 +334,6 @@ async fn shell_tools_start_before_response_completed_when_stream_delayed() -> an
     server.shutdown().await;
     Ok(())
 }
+
+#[path = "tool_parallelism_claude_tools.rs"]
+mod claude_tools;

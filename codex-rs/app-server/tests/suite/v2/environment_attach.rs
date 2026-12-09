@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Exercise a native child's environment selection through the stdio host and a live MCP call.
 
 use anyhow::Context;
@@ -229,3 +234,6 @@ async fn native_child_inherits_environments_attached_during_one_tool_call() -> R
     check_marker("parent-read", "workspace-A");
     Ok(())
 }
+
+#[path = "environment_attach_claude_tools.rs"]
+mod claude_tools;

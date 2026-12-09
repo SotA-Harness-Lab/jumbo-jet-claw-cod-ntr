@@ -244,8 +244,9 @@ async fn multiple_environments_keep_command_and_file_tools(per_environment: bool
         set_feature(turn, Feature::ShellTool, /*enabled*/ true);
         set_feature(turn, Feature::RequestPermissionsTool, /*enabled*/ true);
         update_turn_settings_for_test(turn, |settings| {
-            Arc::make_mut(&mut settings.model_info).apply_patch_tool_type =
-                Some(ApplyPatchToolType::Freeform);
+            let model = Arc::make_mut(&mut settings.model_info);
+            model.supports_search_tool = false;
+            model.apply_patch_tool_type = Some(ApplyPatchToolType::Freeform);
         });
     };
     let multiple_environments = probe(|turn| {
@@ -408,6 +409,107 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
             .exposure(&ToolName::namespaced(MULTI_AGENT_V2_NAMESPACE, "send_message").to_string()),
         ToolExposure::DirectModelOnly
     );
+}
+
+/// `TodoWrite`, which stands for `update_plan`, stays direct when code mode excludes the
+/// `functions` namespace, as `request_permissions` does when it excludes `permissions`.
+#[tokio::test]
+async fn code_mode_excludes_configured_namespaces() {
+    core_test_support::skip_if_claude_compat_off!();
+    let plan = probe(|turn| {
+        set_features(turn, &[Feature::CodeMode, Feature::RequestPermissionsTool]);
+        update_turn_settings_for_test(turn, |settings| {
+            Arc::make_mut(&mut settings.model_info).supports_search_tool = false;
+        });
+        update_config(turn, |config| {
+            config.update_plan_enabled = true;
+            config.code_mode.excluded_tool_namespaces =
+                vec!["functions".to_string(), "permissions".to_string()];
+        });
+    })
+    .await;
+
+    plan.assert_visible_contains(&["TodoWrite", "permissions"]);
+    plan.assert_registered_contains(&[
+        "TodoWrite",
+        &ToolName::namespaced("permissions", "request_permissions").to_string(),
+    ]);
+    assert_eq!(plan.exposure("TodoWrite"), ToolExposure::Direct);
+
+    let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
+        panic!("expected code mode exec tool");
+    };
+    assert!(!exec.description.contains("TodoWrite(args:"));
+    assert!(!exec.description.contains("update_plan(args:"));
+}
+
+/// With an explicit Apps policy the Search MCP route replaces the native standalone search,
+/// and with it `WebSearch`, which stands for that search under Claude Code's tool set.
+#[tokio::test]
+async fn search_mcp_respects_explicit_apps_policy() -> anyhow::Result<()> {
+    core_test_support::skip_if_claude_compat_off!(Ok(()));
+    core_test_support::skip_if_no_network!(Ok(()));
+    let server = core_test_support::responses::start_mock_server().await;
+    let apps =
+        core_test_support::apps_test_server::AppsTestServer::mount_search_mcp(&server, "web_run")
+            .await?;
+    let web_search = ToolName::plain(codex_claude_compat::tools::WEB_SEARCH);
+    for (policy, expected_exposure) in [
+        (None, None),
+        (Some("enabled = false"), None),
+        (Some("tools.web_run.enabled = false"), None),
+        (Some("open_world_enabled = false"), None),
+        (
+            Some("open_world_enabled = false\ntools.web_run.enabled = true"),
+            Some(ToolExposure::Direct),
+        ),
+        (
+            Some(r#"omit_tools_from = ["direct", "code_mode"]"#),
+            Some(ToolExposure::DeferredModelOnly),
+        ),
+    ] {
+        let step = search_mcp_plan(&apps.chatgpt_base_url, ToolMode::Direct, |config| {
+            config.mod_config.claude.tools = true;
+            if let Some(policy) = policy {
+                let connector = codex_api::SEARCH_MCP_CONNECTOR_ID;
+                let layer = toml::from_str(&format!("[apps.{connector}]\n{policy}"))
+                    .expect("valid Search app policy");
+                config.config_layer_stack = config
+                    .config_layer_stack
+                    .clone()
+                    .with_session_config(layer)
+                    .expect("apply Search app policy");
+            } else {
+                config
+                    .features
+                    .disable(Feature::Apps)
+                    .expect("disable Apps");
+            }
+        })
+        .await?;
+        let tool = registered_search_web_run(&step);
+        assert!(
+            policy.is_none() || tool.is_some(),
+            "discovery for {policy:?}"
+        );
+        assert_eq!(
+            tool.filter(|name| step.tool_router.exposes_tool(name))
+                .and_then(|name| step.tool_router.tool_exposure_for_test(&name)),
+            expected_exposure,
+            "Search MCP exposure for {policy:?}"
+        );
+        if policy.is_none() {
+            // The native standalone search is offered as `WebSearch`, which stands for it.
+            assert!(step.tool_router.exposes_tool(&web_search));
+        } else {
+            assert_search_mcp_plan_has_no_native_search(&step);
+            assert!(
+                step.tool_router.registered_tool(&web_search).is_none(),
+                "the tool that stands for the native standalone search must not register either"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Turns on Claude Code's tool set in the turn's configuration.

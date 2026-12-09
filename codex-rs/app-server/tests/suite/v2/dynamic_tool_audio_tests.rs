@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Local audio and tool speech must reach the first review through ordinary thread history.
 #![cfg(test)]
 
@@ -288,3 +293,6 @@ chatgpt_base_url = "{url}/backend-api"
     }
     Ok(())
 }
+
+#[path = "dynamic_tool_audio_tests_claude_tools.rs"]
+mod claude_tools;

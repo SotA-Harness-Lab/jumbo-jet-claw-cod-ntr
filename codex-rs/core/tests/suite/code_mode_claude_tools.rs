@@ -650,3 +650,171 @@ if (!tool) {
 
     Ok(())
 }
+
+/// A background cell resumed on a later turn runs a `Bash` command that leaves the sandbox,
+/// which stands for an escalated `exec_command`.
+// WINDOWS-REMNANT
+#[cfg_attr(windows, ignore = "no Bash on Windows")]
+#[test_case(false; "wait_after_approval")]
+#[test_case(true; "wait_during_approval")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_background_keeps_running_on_later_turn(
+    wait_during_approval: bool,
+) -> Result<()> {
+    core_test_support::skip_if_claude_compat_off!(Ok(()));
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let gate = Arc::new(BackgroundApprovalGate::default());
+    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+    extensions.tool_lifecycle_contributor(gate.clone());
+    let mut builder = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
+        .with_model("test-gpt-5.1-codex")
+        .with_config(|config| {
+            claude_tools_on(config);
+            config.features.enable(Feature::CodeMode).unwrap();
+            config.features.enable(Feature::CriticalPathTiming).unwrap();
+        });
+    let test = builder.build(&server).await?;
+    let resumed_file = test.workspace_path("code-mode-yield-resumed.txt");
+    let resumed_file_quoted = shlex::try_join([resumed_file.to_string_lossy().as_ref()])?;
+    let write_file_command = format!("printf resumed > {resumed_file_quoted}");
+    let wait_for_file_command =
+        format!("while [ ! -f {resumed_file_quoted} ]; do sleep 0.01; done; printf ready");
+    let code = format!(
+        r#"
+text("before yield");
+yield_control();
+await tools.test_sync_tool({{}});
+await tools.Bash({{
+    command: {write_file_command:?}, dangerouslyDisableSandbox: true,
+    description: "write the resumed file",
+}});
+text("after yield");
+"#
+    );
+
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_custom_tool_call("call-1", "exec", &code),
+            ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    let first_completion = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-1", "exec yielded"),
+            ev_completed("resp-2"),
+        ]),
+    )
+    .await;
+
+    let start = Instant::now();
+    let (_, origin) = tokio::try_join!(
+        test.submit_turn_with_approval_and_permission_profile(
+            "start yielded exec",
+            AskForApproval::OnRequest,
+            PermissionProfile::read_only(),
+        ),
+        async {
+            tokio::time::timeout(Duration::from_secs(20), gate.exec_started.notified()).await?;
+            let timing = codex_core::test_support::observe_turn_timing(&test.codex)
+                .await
+                .expect("active originating turn");
+            gate.release_exec.notify_one();
+            Ok(timing)
+        }
+    )?;
+    let yielded = Instant::now();
+    let frozen = origin(start, yielded).expect("complete yielded exec");
+
+    let first_request = first_completion.single_request();
+    let first_items = custom_tool_output_items(&first_request, "call-1");
+    assert_eq!(first_items.len(), 2);
+    assert_regex_match(
+        concat!(
+            r"(?s)\A",
+            r"Script running with cell ID \d+\nWall time \d+\.\d seconds\nOutput:\n\z"
+        ),
+        text_item(&first_items, /*index*/ 0),
+    );
+    assert_eq!(text_item(&first_items, /*index*/ 1), "before yield");
+
+    // In the control the file must appear without a wait. This also proves the
+    // command's approval has cleared before the model asks for the cell result.
+    if !wait_during_approval {
+        responses::mount_sse_once(
+            &server,
+            sse(vec![
+                ev_response_created("resp-file"),
+                core_test_support::claude_tools::ev_bash_call("check-file", &wait_for_file_command),
+                ev_completed("resp-file"),
+            ]),
+        )
+        .await;
+    }
+    let cell_id = extract_running_cell_id(text_item(&first_items, /*index*/ 0));
+    let args = serde_json::json!({"cell_id": cell_id, "yield_time_ms": 30_000});
+    let wait = responses::mount_function_call_agent_response(
+        &server,
+        "wait-cell",
+        &args.to_string(),
+        "wait",
+    )
+    .await;
+
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "wait for resumed file".to_string(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let servicing_turn = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::TurnStarted(turn) => Some(turn.turn_id.clone()),
+        _ => None,
+    })
+    .await;
+    let approval = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::ExecApprovalRequest(request) => Some(request.clone()),
+        _ => None,
+    })
+    .await;
+    assert_ne!(approval.turn_id, servicing_turn);
+    let servicing = codex_core::test_support::observe_turn_timing(&test.codex)
+        .await
+        .expect("active servicing turn");
+    test.codex
+        .submit(Op::ExecApproval {
+            id: approval.effective_approval_id(),
+            turn_id: Some(approval.turn_id),
+            decision: ReviewDecision::Approved,
+        })
+        .await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    if !wait_during_approval {
+        let output = wait
+            .function_call
+            .single_request()
+            .function_call_output_text("check-file")
+            .expect("shell output");
+        assert!(output.ends_with("ready"), "{output}");
+    }
+    let items = function_tool_output_items(&wait.completion.single_request(), "wait-cell");
+    assert_eq!(text_item(&items, /*index*/ 1), "after yield");
+    assert_eq!(
+        servicing(yielded, Instant::now()).is_none(),
+        wait_during_approval
+    );
+    assert_eq!(origin(start, yielded), Some(frozen));
+    assert_eq!(fs::read_to_string(&resumed_file)?, "resumed");
+
+    Ok(())
+}

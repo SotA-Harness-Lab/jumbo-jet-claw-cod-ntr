@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Request-history coverage for incremental tool modes across resume, fork, and window rebuilds.
 
 use anyhow::Result;
@@ -518,3 +523,6 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
     assert!(removal_notices[12].is_empty());
     Ok(())
 }
+
+#[path = "scenarios_incremental_tools_resume_claude_tools.rs"]
+mod claude_tools;
