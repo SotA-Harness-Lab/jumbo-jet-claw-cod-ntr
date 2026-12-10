@@ -1,0 +1,1 @@
+Not folded: {range} holds about {tokens} tokens, smaller than the {min} a fold is worth. Take in more of the history around it, or leave it.

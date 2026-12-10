@@ -1,0 +1,1 @@
+Folded {range} as {id} ({source} -> {summary} tokens).

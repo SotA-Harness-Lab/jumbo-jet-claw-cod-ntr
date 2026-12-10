@@ -1,0 +1,1 @@
+Not folded: the summary of {range} is about {summary} tokens, more than half the range ({max} at most). Shorten it.

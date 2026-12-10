@@ -1,0 +1,1 @@
+Not folded: {range} holds a user message or instructions, which are never folded. Fold the stretches before or after it.

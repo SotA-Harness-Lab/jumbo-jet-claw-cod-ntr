@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: apply history folds
+// Modified by Tianyu (Sky) Lu in 2026: apply history folds and hide the calls that made them
 
 //! Parent model history and bounded host-owned context facts.
 //! Compaction replaces the model window and can activate thread-owned Guardian review.
@@ -180,6 +180,9 @@ pub(crate) struct ContextManager {
     /// World-state comparison checkpoint. After compaction this may contain only
     /// extension metadata, with model-visible context still awaiting reinjection.
     world_state_baseline: Option<WorldStateSnapshot>,
+    /// `fold_history` calls whose folds took them out of the history: the call and its
+    /// output are left out when they are recorded, before or after the fold.
+    hidden_calls: Arc<BTreeSet<String>>,
 }
 
 impl std::fmt::Debug for ContextManager {
@@ -216,6 +219,7 @@ impl std::fmt::Debug for ContextManager {
             )
             .field("reference_context_item", &self.reference_context_item)
             .field("world_state_baseline", &self.world_state_baseline)
+            .field("hidden_calls", &self.hidden_calls)
             .finish()
     }
 }
@@ -467,6 +471,7 @@ impl ContextManager {
             last_model_output_item_count: None,
             reference_context_item: None,
             world_state_baseline: None,
+            hidden_calls: Arc::default(),
         }
     }
 
@@ -910,6 +915,13 @@ impl ContextManager {
         if !is_api_message(item, metadata) {
             return None;
         }
+        if let Some(call_id) = fold_call_output(item)
+            && self.hidden_calls.contains(call_id)
+        {
+            let call_id = call_id.to_string();
+            self.remove_fold_call(&call_id);
+            return None;
+        }
         let mut processed = ResponseItemEnvelope {
             item: item.clone(),
             metadata: metadata.cloned(),
@@ -1337,6 +1349,9 @@ impl ContextManager {
         else {
             return false;
         };
+        if let Some(call_id) = &fold.call_id {
+            Arc::make_mut(&mut self.hidden_calls).insert(call_id.clone());
+        }
         let covered = |envelope: &ResponseItemEnvelope| {
             envelope
                 .metadata
@@ -1382,6 +1397,44 @@ impl ContextManager {
         self.history_version = self.history_version.saturating_add(1);
         self.guardian_evidence_changes.notify();
         true
+    }
+
+    /// Takes the `fold_history` call `call_id` out of the history once its output comes, with
+    /// the reasoning before it when nothing else of the same response follows: the fold's
+    /// headers say what it did, and its output is never recorded.
+    fn remove_fold_call(&mut self, call_id: &str) {
+        let Some(index) = self
+            .items
+            .iter()
+            .position(|envelope| tool_call_id(&envelope.item) == Some(call_id))
+        else {
+            return;
+        };
+        self.remove_item_at(index);
+        let alone = !self.items.get(index).is_some_and(|envelope| {
+            is_model_generated_item(&envelope.item)
+                && !matches!(envelope.item, ResponseItem::Reasoning { .. })
+        });
+        if alone
+            && index > 0
+            && matches!(self.items[index - 1].item, ResponseItem::Reasoning { .. })
+        {
+            self.remove_item_at(index - 1);
+        }
+        self.history_version = self.history_version.saturating_add(1);
+        self.guardian_evidence_changes.notify();
+    }
+
+    fn remove_item_at(&mut self, index: usize) {
+        if self.last_server_reported_usage_item_count > index {
+            self.last_server_reported_usage_item_count -= 1;
+        }
+        if let Some(count) = &mut self.last_model_output_item_count
+            && *count > index
+        {
+            *count -= 1;
+        }
+        Arc::make_mut(&mut self.items).remove(index);
     }
 
     pub(crate) fn update_token_info(
@@ -1918,6 +1971,24 @@ fn estimate_function_output_bytes(
                 }
             })
             .fold(0i64, i64::saturating_add),
+    }
+}
+
+/// The call id of a tool call.
+fn tool_call_id(item: &ResponseItem) -> Option<&str> {
+    match item {
+        ResponseItem::FunctionCall { call_id, .. } | ResponseItem::CustomToolCall { call_id, .. } => {
+            Some(call_id)
+        }
+        _ => None,
+    }
+}
+
+/// The call id of a function's output: a `fold_history` call answers with one.
+fn fold_call_output(item: &ResponseItem) -> Option<&str> {
+    match item {
+        ResponseItem::FunctionCallOutput { call_id, .. } => call_id.as_deref(),
+        _ => None,
     }
 }
 

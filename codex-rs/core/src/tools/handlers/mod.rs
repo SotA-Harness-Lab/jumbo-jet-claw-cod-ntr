@@ -75,6 +75,7 @@ pub(crate) use config::ConfigTool;
 pub use cron::CronCreateHandler;
 pub use cron::CronDeleteHandler;
 pub use cron::CronListHandler;
+pub use history_fold::FoldHistoryHandler;
 pub use history_fold::ReadHistoryHandler;
 pub use history_fold::SearchHistoryHandler;
 pub use current_time::CurrentTimeHandler;

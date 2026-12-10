@@ -23,7 +23,7 @@
 //! continue_unfinished = 3            # how often a turn that stopped before its work was done goes on
 //! unfinished_judge = true            # a model reads the last answer to tell whether work was left
 //! unsandboxed_commands = ["sudo"]    # commands that ask to leave the sandbox from the start
-//! context_folding = false            # the model can search its history and read it back by id
+//! context_folding = false            # the model folds its history into summaries, reads it back by id
 //!
 //! [version]                          # the Codex version reported to the service
 //! override = "0.171.0"               # set by the user: reported as it is, never updated
@@ -101,8 +101,9 @@ pub struct HarnessModConfig {
     /// approvals are reviewed automatically. `sudo`, `su` and `doas` when left out; an empty
     /// list turns it off.
     pub unsandboxed_commands: Option<Vec<String>>,
-    /// `context_folding`: whether the model is offered the tools that search its history and
-    /// read items of it back by id, also after a compaction. Off when left out.
+    /// `context_folding`: whether the model is offered the tools that fold stretches of its
+    /// history into summaries, search its history and read items of it back by id, also after
+    /// a fold or a compaction. Off when left out.
     pub context_folding: Option<bool>,
 }
 

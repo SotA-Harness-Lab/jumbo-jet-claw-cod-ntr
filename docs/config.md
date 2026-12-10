@@ -866,7 +866,7 @@ enable = []
 | `harness.background_tools` | boolean | `true` | Offer the model `Monitor`, `CronCreate`, `CronList` and `CronDelete`. |
 | `harness.file_checkpoints` | boolean | `true` | Keep what the agent's edits replace, so that rewinding the conversation can put the files back. |
 | `harness.unsandboxed_commands` | list of strings | `["sudo", "su", "doas"]` | Commands that ask to leave the sandbox from the start. `[]` turns it off. |
-| `harness.context_folding` | boolean | `false` | Offer the model `search_history` and `read_history`, to find items of the session's history and read them back by id. |
+| `harness.context_folding` | boolean | `false` | Offer the model `fold_history`, `search_history` and `read_history`, to fold stretches of the session's history into summaries, find items of it and read them back by id. |
 | `version.override` | string | not set | The Codex version that `jjcn` reports to the service. |
 | `version.upstream` | string | not set | The latest official Codex release. `jjcn` writes this key itself. |
 
@@ -907,7 +907,7 @@ How the agent itself works. Each key is described where the feature is:
 `background_tools` in [Long-running commands and background work](./long-running-work.md);
 `file_checkpoints` in [Rewinding](./rewind.md); `unsandboxed_commands` in
 [The sandbox and approvals](./sandbox.md#when-the-sandbox-stops-a-command); and
-`context_folding` in [Finding and reading back the history](./context-folding.md).
+`context_folding` in [Folding the history](./context-folding.md).
 
 ### `[ui]`
 

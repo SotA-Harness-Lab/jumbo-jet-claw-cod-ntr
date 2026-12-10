@@ -1,9 +1,12 @@
-# Finding and reading back the history
+# Folding the history
 
-In a long session the model loses sight of what it saw earlier: a compaction replaces the
-conversation with a summary, and the outputs of tools are shown to it cut to a budget. With
-`context_folding` on, the model can search the whole history of the session and read any item
-of it back exactly as it was, by an id, instead of running a command or reading a file again.
+In a long session the context fills with what the model no longer needs: the output of
+commands whose result it has noted, files it read while looking around, attempts that led
+nowhere. A compaction then replaces the whole conversation with one summary, and details are
+lost with it. With `context_folding` on, the model folds such stretches itself, each into a
+summary it writes, well before a compaction would start, and can search the whole history of
+the session and read any item of it back exactly as it was, by an id, instead of running a
+command or reading a file again.
 
 ```toml
 # ~/.codex/ccn-config.toml
@@ -30,6 +33,28 @@ form `<session>/<number>`, such as `0193ab7c/120`; `<session>/<first>-<last>` na
   It reads the parent's stored history: items the parent has not yet written to its session
   file are not found.
 
+## Folds
+
+`fold_history` takes one or more stretches, each from one id to another with a topic and a
+summary, and puts each summary in place of its stretch. The fold's header names it,
+`<session>/F<number>` (`0193ab7c/F3`), and `read_history` gives its originals back by that id.
+A stretch may take in earlier folds, which the new fold then replaces.
+
+A stretch is widened so that no tool call is apart from its output, and no reasoning from the
+call or message it led to. It is refused, with the reason and what to change, when it
+
+- holds a user message or instructions, which are never folded;
+- reaches into the recent part of the history: the last three tool calls and at least the
+  last 12,000 tokens;
+- holds less than 8,000 tokens, too little for a fold to be worth its cost;
+- has a summary longer than half of it;
+- names an id that is not in the current context, or overlaps another stretch of the call.
+
+When every stretch of a call is folded, the call and its output leave the history too: the
+headers say what was folded. A fold is saved in the session's history, so a resumed session
+has the same folds, a session forked from a point before a fold has the items unfolded, and
+a rollback of the turn that folded takes the fold back.
+
 ## The tools
 
 - `search_history` with `query` lists the items whose text holds the most of the query's
@@ -45,6 +70,13 @@ form `<session>/<number>`, such as `0193ab7c/120`; `<session>/<first>-<last>` na
   model is given the file's path and the list of the items in it.
 
 Both read from the session's saved history (`~/.codex/sessions/`); a session that saves none
-finds only the items of its current context window. Neither changes what was sent before: their
-output is added at the end of the conversation like any tool's, so the requests stay read from
-the [prompt cache](./prompt-cache.md).
+finds only the items of its current context window. A fold's summary is searched too, under
+the fold's id.
+
+## The prompt cache
+
+`search_history` and `read_history` change nothing that was sent before: their output is added
+at the end of the conversation like any tool's, so the requests stay read from the
+[prompt cache](./prompt-cache.md). A fold changes the conversation from its first folded item
+on, so the request after it is read from the cache up to that item and sent anew from there.
+Folding the oldest stretches, and all of them in one call, keeps that part small.

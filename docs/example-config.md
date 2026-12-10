@@ -277,7 +277,7 @@ enable = []
 # file_checkpoints = true
 # Commands that ask to leave the sandbox from the start. []: none.
 # unsandboxed_commands = ["sudo", "su", "doas"]
-# The search_history and read_history tools.
+# The fold_history, search_history and read_history tools.
 # context_folding = false
 
 [ui]

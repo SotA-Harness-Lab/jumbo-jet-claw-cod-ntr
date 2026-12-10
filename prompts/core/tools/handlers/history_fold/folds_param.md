@@ -1,0 +1,1 @@
+The stretches to fold, oldest first; they may not overlap.

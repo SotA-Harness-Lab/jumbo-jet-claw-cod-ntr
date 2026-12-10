@@ -5803,6 +5803,18 @@ impl Session {
         (updates, snapshot)
     }
 
+    /// Puts a fold's header in place of the items it covers in the live history and writes
+    /// it to the rollout, where replaying the rollout applies it again at the same point
+    /// (`crate::history_fold`). Returns whether the fold covered anything.
+    pub(crate) async fn apply_history_fold(&self, header: ResponseItemEnvelope) -> bool {
+        let applied = self.state.lock().await.history.apply_fold(header.clone());
+        if applied {
+            self.persist_rollout_items(&[RolloutItem::ResponseItem(header)])
+                .await;
+        }
+        applied
+    }
+
     pub(crate) async fn persist_rollout_items(&self, items: &[RolloutItem]) -> bool {
         Self::append_rollout_items(
             self.live_thread(),

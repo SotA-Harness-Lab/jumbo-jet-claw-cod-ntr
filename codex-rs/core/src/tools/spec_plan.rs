@@ -19,6 +19,7 @@ use crate::tools::handlers::ConfigTool;
 use crate::tools::handlers::CronCreateHandler;
 use crate::tools::handlers::CronDeleteHandler;
 use crate::tools::handlers::CronListHandler;
+use crate::tools::handlers::FoldHistoryHandler;
 use crate::tools::handlers::ReadHistoryHandler;
 use crate::tools::handlers::SearchHistoryHandler;
 use crate::tools::handlers::CurrentTimeHandler;
@@ -1738,6 +1739,7 @@ fn add_core_utility_tools(
     if context_folding_enabled(turn_context) {
         registry.add(SearchHistoryHandler);
         registry.add(ReadHistoryHandler);
+        registry.add(FoldHistoryHandler);
     }
 
     if turn_context.supports_elicitation()

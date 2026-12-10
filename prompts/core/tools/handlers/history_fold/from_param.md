@@ -1,0 +1,1 @@
+Id of the first item of the stretch, such as `0193ab7c/120`, or of an earlier fold, such as `0193ab7c/F3`.

@@ -1,0 +1,1 @@
+Not folded: {range} overlaps another range of this call. Give each stretch once.

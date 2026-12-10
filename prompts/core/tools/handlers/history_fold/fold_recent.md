@@ -1,0 +1,1 @@
+Not folded: {range} reaches into the recent part of the history, from {first_recent} on, which stays as it is. End the range before {first_recent}.

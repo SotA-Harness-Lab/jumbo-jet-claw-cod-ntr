@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `search_history` and `read_history`: the model finds items of its history and reads them
-//! back by id (`crate::history_fold`). Both only read; their output goes at the end of the
-//! conversation like any tool's, so the request before stays a prefix of the next.
+//! back by id (`crate::history_fold`); their output goes at the end of the conversation like
+//! any tool's, so the request before stays a prefix of the next. `fold_history` puts
+//! summaries in place of stretches of it.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
+use codex_history::HistoryFoldRecord;
 use codex_protocol::ThreadId;
 use codex_thread_store::LoadThreadHistoryParams;
 use codex_thread_store::PersistContext;
@@ -16,10 +18,17 @@ use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use codex_utils_output_truncation::TruncationPolicy;
+use codex_utils_output_truncation::approx_token_count;
 use serde::Deserialize;
 
 use crate::function_tool::FunctionCallError;
 use crate::history_fold::Archive;
+use crate::history_fold::FoldLimits;
+use crate::history_fold::FoldRequest;
+use crate::history_fold::Refusal;
+use crate::history_fold::fold_header;
+use crate::history_fold::plan;
+use crate::history_fold::range_text;
 use crate::history_fold::HistoryRef;
 use crate::history_fold::ResolveError;
 use crate::history_fold::namespace;
@@ -36,6 +45,7 @@ use crate::tools::registry::ToolExecutor;
 
 pub(crate) const SEARCH_HISTORY: &str = "search_history";
 pub(crate) const READ_HISTORY: &str = "read_history";
+pub(crate) const FOLD_HISTORY: &str = "fold_history";
 
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 100;
@@ -340,4 +350,211 @@ fn resolve_error(error: ResolveError) -> FunctionCallError {
             id = id
         ),
     })
+}
+
+
+pub struct FoldHistoryHandler;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FoldHistoryArgs {
+    folds: Vec<FoldArgs>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FoldArgs {
+    from: String,
+    to: String,
+    topic: String,
+    summary: String,
+}
+
+fn described_string(description: &str) -> JsonSchema {
+    JsonSchema::string(Some(description.to_string()))
+}
+
+impl ToolExecutor<ToolInvocation> for FoldHistoryHandler {
+    fn tool_name(&self) -> ToolName {
+        ToolName::plain(FOLD_HISTORY)
+    }
+
+    fn spec(&self) -> ToolSpec {
+        let fold = JsonSchema::object(
+            BTreeMap::from([
+                (
+                    "from".to_string(),
+                    described_string(codex_prompt_texts::text!(
+                        "core/tools/handlers/history_fold/from_param.md"
+                    )),
+                ),
+                (
+                    "to".to_string(),
+                    described_string(codex_prompt_texts::text!(
+                        "core/tools/handlers/history_fold/to_param.md"
+                    )),
+                ),
+                (
+                    "topic".to_string(),
+                    described_string(codex_prompt_texts::text!(
+                        "core/tools/handlers/history_fold/topic_param.md"
+                    )),
+                ),
+                (
+                    "summary".to_string(),
+                    described_string(codex_prompt_texts::text!(
+                        "core/tools/handlers/history_fold/summary_param.md"
+                    )),
+                ),
+            ]),
+            Some(
+                ["from", "to", "topic", "summary"]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+            ),
+            /*additional_properties*/ Some(false.into()),
+        );
+        let mut spec = function_tool(
+            FOLD_HISTORY,
+            codex_prompt_texts::text!("core/tools/handlers/history_fold/fold_description.md"),
+            BTreeMap::from([(
+                "folds".to_string(),
+                JsonSchema::array(
+                    fold,
+                    Some(
+                        codex_prompt_texts::text!(
+                            "core/tools/handlers/history_fold/folds_param.md"
+                        )
+                        .to_string(),
+                    ),
+                ),
+            )]),
+            &["folds"],
+        );
+        if let ToolSpec::Function(tool) = &mut spec {
+            tool.strict = true;
+        }
+        spec
+    }
+
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
+        Box::pin(async move {
+            let args: FoldHistoryArgs =
+                parse_arguments(&arguments(&invocation.payload, FOLD_HISTORY)?)?;
+            let session = &invocation.session;
+            let own = namespace(session.thread_id());
+            let requests = args
+                .folds
+                .into_iter()
+                .map(|fold| FoldRequest {
+                    from: fold.from,
+                    to: fold.to,
+                    topic: fold.topic,
+                    summary: fold.summary,
+                })
+                .collect::<Vec<_>>();
+            let history = session.clone_history().await;
+            let planned = plan(
+                &own,
+                history.annotated_items(),
+                &requests,
+                FoldLimits::default(),
+            );
+            let all_folded = planned.iter().all(Result::is_ok);
+            let mut number = archive(session).await.next_fold_number();
+            let mut lines = Vec::new();
+            for result in planned {
+                let fold = match result {
+                    Ok(fold) => fold,
+                    Err(refusal) => {
+                        lines.push(refusal_text(&refusal));
+                        continue;
+                    }
+                };
+                let summary_tokens = approx_token_count(&fold.summary) as u64;
+                let record = HistoryFoldRecord {
+                    namespace: own.clone(),
+                    number,
+                    first_sequence: fold.first_sequence,
+                    last_sequence: fold.last_sequence,
+                    replaces: fold
+                        .replaces
+                        .iter()
+                        .filter(|(namespace, _)| *namespace == own)
+                        .map(|(_, number)| *number)
+                        .collect(),
+                    topic: fold.topic.clone(),
+                    source_tokens: u64::try_from(fold.source_tokens).unwrap_or(0),
+                    summary_tokens,
+                    call_id: all_folded.then(|| invocation.call_id.to_string()),
+                };
+                if session
+                    .apply_history_fold(fold_header(record, &fold.summary))
+                    .await
+                {
+                    let range =
+                        format!("{own}/{}", range_text(fold.first_sequence, fold.last_sequence));
+                    let id = format!("{own}/F{number}");
+                    lines.push(format!(
+                        codex_prompt_texts::text!("core/tools/handlers/history_fold/folded.md"),
+                        range = range,
+                        id = id,
+                        source = fold.source_tokens,
+                        summary = summary_tokens
+                    ));
+                    number += 1;
+                }
+            }
+            Ok(text(lines.join("\n")))
+        })
+    }
+}
+
+impl CoreToolRuntime for FoldHistoryHandler {}
+
+fn refusal_text(refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::UnknownId(id) => format!(
+            codex_prompt_texts::text!("core/tools/handlers/history_fold/fold_unknown_id.md"),
+            id = id
+        ),
+        Refusal::Reversed { from, to } => format!(
+            codex_prompt_texts::text!("core/tools/handlers/history_fold/fold_reversed.md"),
+            from = from,
+            to = to
+        ),
+        Refusal::Instructions { range } => format!(
+            codex_prompt_texts::text!("core/tools/handlers/history_fold/fold_instructions.md"),
+            range = range
+        ),
+        Refusal::RecentZone {
+            range,
+            first_recent,
+        } => format!(
+            codex_prompt_texts::text!("core/tools/handlers/history_fold/fold_recent.md"),
+            range = range,
+            first_recent = first_recent
+        ),
+        Refusal::TooSmall { range, tokens, min } => format!(
+            codex_prompt_texts::text!("core/tools/handlers/history_fold/fold_too_small.md"),
+            range = range,
+            tokens = tokens,
+            min = min
+        ),
+        Refusal::SummaryTooLong {
+            range,
+            summary,
+            max,
+        } => format!(
+            codex_prompt_texts::text!("core/tools/handlers/history_fold/fold_summary_long.md"),
+            range = range,
+            summary = summary,
+            max = max
+        ),
+        Refusal::Overlap { range } => format!(
+            codex_prompt_texts::text!("core/tools/handlers/history_fold/fold_overlap.md"),
+            range = range
+        ),
+    }
 }

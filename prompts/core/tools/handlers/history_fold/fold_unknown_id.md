@@ -1,0 +1,1 @@
+Not folded: `{id}` names no item of this session's current context. Take ids from `search_history`.

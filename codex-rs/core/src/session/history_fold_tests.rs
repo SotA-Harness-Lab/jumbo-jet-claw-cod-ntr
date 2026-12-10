@@ -93,6 +93,7 @@ fn header(number: u64, first: u64, last: u64, replaces: Vec<u64>) -> ResponseIte
             topic: format!("fold {number}"),
             source_tokens: 100,
             summary_tokens: 10,
+            call_id: None,
         },
         "listed the files; nothing failed",
     )
@@ -273,4 +274,66 @@ fn the_fold_line_round_trips_and_an_older_reader_takes_it_for_a_message() {
     let read: CodexHarnessMetadata = serde_json::from_value(metadata).expect("unknown field");
     assert_eq!(read.history_sequence, Some(2));
     assert_eq!(json["payload"]["role"], "assistant");
+}
+
+
+fn reasoning(text: &str) -> ResponseItem {
+    ResponseItem::Reasoning {
+        id: None,
+        summary: Vec::new(),
+        content: None,
+        encrypted_content: Some(text.to_string()),
+        internal_chat_message_metadata_passthrough: None,
+    }
+}
+
+fn fold_by_call(call_id: &str) -> ResponseItemEnvelope {
+    let mut envelope = header(1, 2, 5, Vec::new());
+    if let Some(fold) = envelope
+        .metadata
+        .as_mut()
+        .and_then(|metadata| metadata.history_fold.as_mut())
+    {
+        fold.call_id = Some(call_id.to_string());
+    }
+    envelope
+}
+
+/// The first turn, a second one whose response is reasoning and a `fold_history` call, then
+/// the fold, the call's output and the answer, as the rollout records them.
+fn folded_by_a_call(more_of_the_response: Option<ResponseItem>) -> Vec<RolloutItem> {
+    let mut items = vec![turn_started("t1")];
+    items.extend(first_turn_items().into_iter().map(RolloutItem::ResponseItem));
+    items.push(turn_completed("t1"));
+    items.extend(user_turn("t2", "fold it", 7));
+    items.push(RolloutItem::ResponseItem(numbered(reasoning("why"), 8)));
+    items.push(RolloutItem::ResponseItem(numbered(call("fold"), 9)));
+    let mut next = 10;
+    if let Some(item) = more_of_the_response {
+        items.push(RolloutItem::ResponseItem(numbered(item, next)));
+        next += 1;
+    }
+    items.push(RolloutItem::ResponseItem(fold_by_call("fold")));
+    items.push(RolloutItem::ResponseItem(numbered(
+        output("fold", "Folded 000000aa/2-5 as 000000aa/F1"),
+        next,
+    )));
+    items.push(RolloutItem::ResponseItem(numbered(
+        message("assistant", "folded"),
+        next + 1,
+    )));
+    items.push(turn_completed("t2"));
+    items
+}
+
+#[test]
+fn a_fold_takes_its_call_out_with_the_reasoning_that_led_to_it() {
+    let history = rebuild(&folded_by_a_call(None));
+    assert_eq!(sequences(&history), vec![1, 2, 6, 7, 11], "{history:?}");
+}
+
+#[test]
+fn reasoning_that_led_to_other_calls_too_stays() {
+    let history = rebuild(&folded_by_a_call(Some(call("other"))));
+    assert_eq!(sequences(&history), vec![1, 2, 6, 7, 8, 10, 12], "{history:?}");
 }

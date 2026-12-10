@@ -241,6 +241,7 @@ fn fold(number: u64, first: u64, last: u64, summary: &str) -> RolloutItem {
             topic: "the test run".to_string(),
             source_tokens: 40,
             summary_tokens: 8,
+            call_id: None,
         },
         summary,
     ))

@@ -70,7 +70,6 @@ pub(crate) fn namespace(thread_id: ThreadId) -> String {
 /// The header that stands for a fold in the history: an assistant message with the fold's
 /// range, id and topic, how to read the originals back, then the summary. It carries the
 /// sequence of the first item it covers, so the history keeps its order.
-#[cfg_attr(not(test), expect(dead_code, reason = "fold_history, which makes folds, is the next step"))]
 pub(crate) fn fold_header(record: HistoryFoldRecord, summary: &str) -> ResponseItemEnvelope {
     let id = format!("{}/F{}", record.namespace, record.number);
     let range = format!(
@@ -289,7 +288,6 @@ impl Archive {
     }
 
     /// The number the thread's next fold takes.
-    #[cfg_attr(not(test), expect(dead_code, reason = "fold_history, which makes folds, is the next step"))]
     pub(crate) fn next_fold_number(&self) -> u64 {
         self.folds
             .iter()
@@ -629,3 +627,10 @@ fn cut(text: &str, chars: usize) -> String {
 
 #[cfg(test)]
 mod tests;
+
+mod plan;
+pub(crate) use plan::FoldLimits;
+pub(crate) use plan::FoldRequest;
+pub(crate) use plan::Refusal;
+pub(crate) use plan::plan;
+

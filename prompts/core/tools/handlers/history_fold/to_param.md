@@ -1,0 +1,1 @@
+Id of the last item of the stretch, or of an earlier fold.

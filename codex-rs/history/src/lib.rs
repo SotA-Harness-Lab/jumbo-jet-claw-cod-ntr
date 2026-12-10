@@ -260,6 +260,10 @@ pub struct HistoryFoldRecord {
     /// Estimated tokens of the items folded and of the header that replaced them.
     pub source_tokens: u64,
     pub summary_tokens: u64,
+    /// The `fold_history` call that made this fold, when every range it asked for was
+    /// folded: the call and its output leave the history with the fold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
 }
 
 /// A file's modification time, in milliseconds since the epoch, and size, in bytes.

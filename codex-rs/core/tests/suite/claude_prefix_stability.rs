@@ -33,6 +33,7 @@ use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::TokenUsageInfo;
 use codex_protocol::user_input::UserInput;
+use core_test_support::request_prefix;
 use core_test_support::request_prefix::Shared;
 use core_test_support::request_prefix::first_difference;
 use core_test_support::request_prefix::mount_prefix_cache;
@@ -715,6 +716,193 @@ async fn the_history_tools_keep_the_prefix_and_find_items_by_id() -> Result<()> 
             }
         }
         other => failures.push(format!("the read was not saved to a file ({other:?}): {read}")),
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+
+/// A builder with the history tools on and tool outputs kept whole up to 20,000 tokens, so
+/// that a few commands fill enough of the history to fold.
+fn large_output_builder(server: &MockServer) -> TestCodexBuilder {
+    let provider = third_party_provider(server);
+    test_codex().with_config(move |config| {
+        config.model = Some("gpt-5.2".to_string());
+        config.model_provider = provider;
+        config.tool_output_token_limit = Some(20_000);
+        config.mod_config.harness.context_folding = Some(true);
+    })
+}
+
+/// The index in `body`'s pieces (`request_prefix::segments`) of the input item at `index`.
+fn input_piece(body: &Value, index: usize) -> usize {
+    let has_instructions = body
+        .get("instructions")
+        .is_some_and(|value| !value.is_null());
+    let tools = body["tools"].as_array().map_or(0, Vec::len);
+    usize::from(has_instructions) + tools + index
+}
+
+/// `fold_history` replaces stretches of the history with the model's summaries. The request
+/// after a fold repeats the one before byte for byte up to the first folded item, and only
+/// from there differs: the headers in place of the folded items, the fold call and its
+/// output gone. Ranges that cannot be folded are refused with the reason; the requests
+/// before and after the fold, and after a resume, each start with the whole one before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fold_changes_the_request_only_from_the_folded_items_on() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let test = large_output_builder(&server).build(&server).await?;
+    let ns = history_namespace(test.session_configured.thread_id);
+    let id = |sequence: u64| format!("{ns}/{sequence}");
+    let range = |from: u64, to: u64, topic: &str, summary: &str| {
+        json!({ "from": id(from), "to": id(to), "topic": topic, "summary": summary })
+    };
+    let fold = |call_id: &str, folds: Vec<Value>| {
+        ev_claude_tool_call(call_id, "fold_history", &json!({ "folds": folds }))
+    };
+    // History: 1 instructions, 2 context, 3 the prompt, then each call and its output.
+    let long_summary = "counted ".repeat(3_000);
+    let mock = mount_prefix_cache(
+        &server,
+        vec![
+            calls(0, ev_bash_call("call-a", "seq 1 8000")),
+            calls(1, ev_bash_call("call-b", "seq 8001 16000")),
+            calls(2, ev_bash_call("call-s", "echo small")),
+            calls(3, ev_bash_call("call-r1", "seq 1 5000")),
+            calls(4, ev_bash_call("call-r2", "seq 1 5000")),
+            calls(5, ev_bash_call("call-r3", "seq 1 5000")),
+            calls(
+                6,
+                fold(
+                    "call-refused",
+                    vec![
+                        range(3, 3, "the prompt", "asked to count"),
+                        range(12, 13, "recent", "counted to 5000"),
+                        range(8, 9, "small", "printed small"),
+                        range(4, 5, "too long", &long_summary),
+                        json!({ "from": "ffffffff/4", "to": "ffffffff/5", "topic": "x", "summary": "x" }),
+                    ],
+                ),
+            ),
+            calls(
+                7,
+                fold(
+                    "call-fold",
+                    vec![
+                        range(4, 5, "first count", "seq printed 1 to 8000"),
+                        range(6, 7, "second count", "seq printed 8001 to 16000"),
+                    ],
+                ),
+            ),
+            says(8, "Folded."),
+            says(9, "Done."),
+            says(10, "Resumed."),
+        ],
+    )
+    .await;
+
+    let mut usage = Usage::default();
+    plain_turn(&test, "count", &mut usage).await?;
+    plain_turn(&test, "go on", &mut usage).await?;
+    let rollout = test
+        .session_configured
+        .rollout_path
+        .clone()
+        .context("rollout path")?;
+    test.codex.shutdown_and_wait().await?;
+    let test = large_output_builder(&server)
+        .resume(&server, Arc::clone(&test.home), rollout)
+        .await?;
+    plain_turn(&test, "after resume", &mut usage).await?;
+
+    let requests = mock.requests();
+    let bodies = requests
+        .iter()
+        .map(ResponsesRequest::body_json)
+        .collect::<Vec<_>>();
+    let mut failures = Vec::new();
+
+    let refused = mock
+        .function_call_output_text("call-refused")
+        .unwrap_or_default();
+    for (what, words) in [
+        ("the prompt", "user"),
+        ("the recent zone", "recent"),
+        ("the small range", "smaller"),
+        ("the long summary", "summary"),
+        ("the unknown id", "ffffffff/4"),
+    ] {
+        if !refused.contains(words) {
+            failures.push(format!("{what} was not refused with its reason: {refused}"));
+        }
+    }
+
+    if bodies.len() != 11 {
+        failures.push(format!("{} requests were made, not 11", bodies.len()));
+    }
+    // Request 8 is the first after the fold, measured below.
+    for index in (0..bodies.len().saturating_sub(1)).filter(|index| *index != 7) {
+        let step = format!("request {}", index + 2);
+        let shared = report(&step, &bodies[index], &bodies[index + 1]);
+        if !shared.is_whole() {
+            failures.push(format!(
+                "{step}: the request does not start with the one before it: {}",
+                first_difference(&bodies[index], &bodies[index + 1], /*limit*/ 600)
+            ));
+        }
+    }
+
+    // The fold: everything before the first folded item (the call of the first command) is
+    // repeated, and the request differs from there on.
+    if let (Some(before), Some(after)) = (bodies.get(7), bodies.get(8)) {
+        let shared = report("fold", before, after);
+        let pieces = request_prefix::segments(before);
+        let first_folded = input_piece(
+            before,
+            before["input"]
+                .as_array()
+                .and_then(|input| input.iter().position(|item| item["call_id"] == "call-a"))
+                .context("the first command is in the request before the fold")?,
+        );
+        let kept: usize = pieces[..first_folded].iter().map(Vec::len).sum();
+        if request_prefix::segments(after)[..first_folded] != pieces[..first_folded]
+            || shared.common < kept
+            || shared.common >= kept + pieces[first_folded].len()
+        {
+            failures.push(format!(
+                "the fold changed the request before the folded items, or not at them \
+                 ({} bytes shared, {kept} before the first folded item): {}",
+                shared.common,
+                first_difference(before, after, /*limit*/ 600)
+            ));
+        }
+        let input = after["input"].as_array().cloned().unwrap_or_default();
+        let text = |item: &Value| item["content"][0]["text"].as_str().unwrap_or_default().to_string();
+        let headers = input
+            .iter()
+            .map(text)
+            .filter(|text| text.starts_with("[Folded "))
+            .collect::<Vec<_>>();
+        if headers.len() != 2
+            || !headers[0].starts_with(&format!("[Folded {ns}/4-5 as {ns}/F1: first count."))
+            || !headers[1].starts_with(&format!("[Folded {ns}/6-7 as {ns}/F2: second count."))
+        {
+            failures.push(format!("the fold headers are not in place: {headers:?}"));
+        }
+        let mentions = |call_id: &str| input.iter().any(|item| item["call_id"] == call_id);
+        if mentions("call-fold") {
+            failures.push("the fold call or its output stayed in the history".to_string());
+        }
+        if mentions("call-a") || mentions("call-b") || !mentions("call-s") {
+            failures.push("the folded calls stayed, or the small one went".to_string());
+        }
+        if !mentions("call-refused") {
+            failures.push("a call with refused ranges went from the history".to_string());
+        }
+    } else {
+        failures.push("the request after the fold was never made".to_string());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
