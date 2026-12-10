@@ -1250,6 +1250,20 @@ item = "fold_header"
 synced = "4478c8c8a96e237c"
 
 [[text]]
+path = "core/history_fold/offer.md"
+origin = "jjcn"
+source = "codex-rs/core/src/history_fold/offer.rs"
+item = "offer_text"
+synced = "6f1df6d0514c281c"
+
+[[text]]
+path = "core/history_fold/offer_range.md"
+origin = "jjcn"
+source = "codex-rs/core/src/history_fold/offer.rs"
+item = "offer_text"
+synced = "8420ca4c3461ff4c"
+
+[[text]]
 path = "core/history_fold/overview_context.md"
 origin = "jjcn"
 source = "codex-rs/core/src/history_fold/mod.rs"

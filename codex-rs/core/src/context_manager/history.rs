@@ -1400,8 +1400,10 @@ impl ContextManager {
     }
 
     /// Takes the `fold_history` call `call_id` out of the history once its output comes, with
-    /// the reasoning before it when nothing else of the same response follows: the fold's
-    /// headers say what it did, and its output is never recorded.
+    /// the reasoning before it when nothing else of the same response follows, and the note
+    /// that asked for the fold when it lies after the fold's headers: the headers say what it
+    /// did, and its output is never recorded. All of it lies after the first folded item, in
+    /// the part of the next request the fold changed anyway.
     fn remove_fold_call(&mut self, call_id: &str) {
         let Some(index) = self
             .items
@@ -1410,6 +1412,21 @@ impl ContextManager {
         else {
             return;
         };
+        let last_header = self.items[..index].iter().rposition(|envelope| {
+            envelope
+                .metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.history_fold.is_some())
+        });
+        let offer = self.items[..index]
+            .iter()
+            .rposition(|envelope| {
+                envelope
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|metadata| metadata.fold_offer.is_some())
+            })
+            .filter(|offer| last_header.is_some_and(|header| *offer > header));
         self.remove_item_at(index);
         let alone = !self.items.get(index).is_some_and(|envelope| {
             is_model_generated_item(&envelope.item)
@@ -1420,6 +1437,9 @@ impl ContextManager {
             && matches!(self.items[index - 1].item, ResponseItem::Reasoning { .. })
         {
             self.remove_item_at(index - 1);
+        }
+        if let Some(offer) = offer {
+            self.remove_item_at(offer);
         }
         self.history_version = self.history_version.saturating_add(1);
         self.guardian_evidence_changes.notify();

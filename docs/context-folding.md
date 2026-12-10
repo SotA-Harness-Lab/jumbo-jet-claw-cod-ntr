@@ -51,7 +51,24 @@ call or message it led to. It is refused, with the reason and what to change, wh
 - names an id that is not in the current context, or overlaps another stretch of the call.
 
 When every stretch of a call is folded, the call and its output leave the history too: the
-headers say what was folded. A fold is saved in the session's history, so a resumed session
+headers say what was folded.
+
+## When the model is asked to fold
+
+The model may fold whenever it likes; jjcn also asks it to, in the middle of a stretch of tool
+work, when folding pays. After each response whose tool calls go on, jjcn adds up the older
+stretches that can be folded: tool work outside the recent part of the history, holding no
+user message and no fold, each of at least 8,000 tokens. When they hold at least 32,000 tokens,
+or a quarter of the model's auto-compaction limit if that is more, and a fold would pay for
+itself within 10 requests, it adds a note at the end of the conversation listing them with
+their ids and sizes. Whether a fold pays is counted with Anthropic's price ratios: a fold costs
+a summary of about a twentieth of what it folds as output, and everything after the first
+folded item written to the cache again; it saves the folded tokens on every later request at
+the cache-read price.
+
+When the model goes on without folding, the next note waits until the stretches have grown by
+another 16,000 tokens. A fold made after a note takes the note out of the history with the
+fold's call. Compaction still runs at its limit as before, whether or not the model folded. A fold is saved in the session's history, so a resumed session
 has the same folds, a session forked from a point before a fold has the items unfolded, and
 a rollback of the turn that folded takes the fold back.
 

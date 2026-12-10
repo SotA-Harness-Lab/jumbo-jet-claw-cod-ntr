@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep the stamp of a file read in part with its result; record
-// history folds
+// history folds and the notes asking for them
 
 //! Model-history and persisted-rollout domain types.
 
@@ -238,6 +238,12 @@ pub struct CodexHarnessMetadata {
     /// model-visible; an older reader takes the item for an ordinary assistant message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_fold: Option<Box<HistoryFoldRecord>>,
+
+    /// This item is the harness's note asking the model to fold, given when the stretches it
+    /// could fold held this many tokens. A fold made after it takes it out of the history.
+    /// Never model-visible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold_offer: Option<u64>,
 }
 
 /// A fold: a stretch of the history the model replaced with a summary of its own. The

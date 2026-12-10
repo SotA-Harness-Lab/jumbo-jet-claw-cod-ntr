@@ -1521,7 +1521,7 @@ fn background_tools_enabled(turn_context: &TurnContext) -> bool {
 
 /// Whether the model is offered the history tools: `[harness] context_folding`, off when left
 /// out.
-fn context_folding_enabled(turn_context: &TurnContext) -> bool {
+pub(crate) fn context_folding_enabled(turn_context: &TurnContext) -> bool {
     turn_context
         .config
         .mod_config

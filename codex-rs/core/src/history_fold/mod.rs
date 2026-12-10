@@ -628,7 +628,9 @@ fn cut(text: &str, chars: usize) -> String {
 #[cfg(test)]
 mod tests;
 
+mod offer;
 mod plan;
+pub(crate) use offer::maybe_offer;
 pub(crate) use plan::FoldLimits;
 pub(crate) use plan::FoldRequest;
 pub(crate) use plan::Refusal;

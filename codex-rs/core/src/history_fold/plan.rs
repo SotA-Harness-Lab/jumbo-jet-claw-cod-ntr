@@ -107,9 +107,13 @@ fn output_call_id(item: &ResponseItem) -> Option<&str> {
     }
 }
 
-/// A user message, instructions or a message from another agent: never folded.
-fn is_instructions(item: &ResponseItem) -> bool {
-    match item {
+/// A user message, instructions or a message from another agent: never folded. A note asking
+/// for a fold (`super::offer`) is the harness's own and may be.
+pub(crate) fn is_instructions(envelope: &ResponseItemEnvelope) -> bool {
+    if super::offer::offered_mass(envelope).is_some() {
+        return false;
+    }
+    match &envelope.item {
         ResponseItem::Message { role, .. } => role != "assistant",
         ResponseItem::AgentMessage { .. } | ResponseItem::AdditionalTools { .. } => true,
         _ => false,
@@ -133,7 +137,7 @@ pub(crate) fn recent_zone_start(history: &[ResponseItemEnvelope], recent_tokens:
 
 /// Widens `start..=end` until no call is apart from its output and no reasoning from the
 /// item it precedes.
-fn snap(history: &[ResponseItemEnvelope], mut start: usize, mut end: usize) -> (usize, usize) {
+pub(crate) fn snap(history: &[ResponseItemEnvelope], mut start: usize, mut end: usize) -> (usize, usize) {
     let is_reasoning = |index: usize| matches!(history[index].item, ResponseItem::Reasoning { .. });
     loop {
         while start > 0 && is_reasoning(start - 1) {
@@ -225,7 +229,7 @@ pub(crate) fn plan(
                 .max()
                 .unwrap_or(0);
             let range = format!("{own}/{}", super::range_text(first_sequence, last_sequence));
-            if covered.iter().any(|envelope| is_instructions(&envelope.item)) {
+            if covered.iter().any(is_instructions) {
                 return Err(Refusal::Instructions { range });
             }
             if end >= recent {

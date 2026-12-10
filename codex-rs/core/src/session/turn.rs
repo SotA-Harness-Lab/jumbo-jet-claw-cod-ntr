@@ -5,7 +5,7 @@
 // Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; run more of Claude Code's hooks;
 // read the project instructions again for a compaction
 // stop a subagent at its maxTurns
-// send a turn that stops with its work left back to work
+// send a turn that stops with its work left back to work; ask the model to fold its history
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -978,6 +978,11 @@ pub(crate) async fn run_turn(
                             return Ok(None);
                         }
                     }
+                }
+
+                // The tool loop goes on: a note asks the model to fold when it pays.
+                if model_needs_follow_up && !should_roll_over && !token_limit_reached {
+                    crate::history_fold::maybe_offer(&sess, &step_context).await;
                 }
 
                 if !needs_follow_up {
