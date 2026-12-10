@@ -77,8 +77,8 @@ out of reach, and outlives jjcn.
 ## Long command output kept in a file
 
 When a command's output is longer than the model is shown, the model sees its head and its
-tail and nothing of the middle, and used to run the command again to see more. Now the output
-is written to a file and the last line of what the model reads names it:
+tail. The whole output is written to a file, and the last line of what the model reads names
+it, so the model reads the middle there instead of running the command again:
 
 ```
 [Full output saved to: /tmp/ccn-tool-output/<session>/<chunk>.txt - read or search that file
@@ -114,8 +114,8 @@ only learned of it at the user's next message, or by polling.
   `session_id` and its exit code. Output it has not read yet is still returned by
   `write_stdin` with that id. No notice is sent when a tool call already reported the exit: the
   starting call while it still waited, or a `write_stdin` that found the command gone.
-- **Background agents.** The notice Codex already writes when a spawned agent finishes now
-  starts a turn in the idle parent as well.
+- **Background agents.** The notice written when a spawned agent finishes starts a turn in
+  the idle parent as well.
 - If a turn is running, the notice goes into that turn and nothing new starts.
 
 A session is only woken where upstream's own rules for it allow: it is the root session (a
