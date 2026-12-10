@@ -335,6 +335,28 @@ jjcn warns ``Skill `<SKILL_NAME>` exceeded the main prompt context limit and was
 A long `SKILL.md` still fills the context, so keep it short, and move detail into files beside it
 that the instructions tell the model to read.
 
+The text of a skill the model invoked is kept whole in the conversation, however long it is,
+where the output of a command would be cut.
+
+### When the context is compacted or folded
+
+A skill's text stays in the conversation until the context is made smaller. Then jjcn takes the
+text out and leaves a reference to the skill, `SKILL "<name>"`, so that the model still knows
+which skills it was following and reads one again only when the work ahead needs it:
+
+- After a compaction, each skill the model invoked through the `Skill` tool stays as the call
+  that invoked it, with a line in place of the text: `SKILL "<name>" was invoked here`, that its
+  instructions still bind the work it covers, and that the `Skill` tool reads it again. A skill
+  invoked several times stays once, where it was invoked last.
+- When the model [folds](./context-folding.md) a stretch that holds a skill's text, the fold's
+  header lists the skills folded with it in the same form.
+
+jjcn's instructions to the model explain the form: before work a skill covers, invoke the skill
+again, which returns its whole text as it is on disk then; for other work, leave it unread.
+
+A skill you attached with `/` or `$` is not kept across a compaction: your message, which names
+the skill, is.
+
 ## Listing, enabling and disabling
 
 ### In the TUI

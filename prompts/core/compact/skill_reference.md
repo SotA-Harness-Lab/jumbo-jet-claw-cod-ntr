@@ -1,0 +1,1 @@
+{skill} was invoked here, and its text was taken out when the context was compacted. Its instructions still bind the work it covers: call the Skill tool with this name to read it again before doing such work, and leave it unread for other work.

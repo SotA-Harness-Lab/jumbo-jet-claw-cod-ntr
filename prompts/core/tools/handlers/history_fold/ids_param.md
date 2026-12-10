@@ -1,1 +1,1 @@
-Ids or id ranges to read, such as `0193ab7c/120` or `0193ab7c/120-158`.
+Ids or id ranges to read, such as `0193ab7c/120` or `0193ab7c/120-158`, or the id of a fold, such as `0193ab7c/F3`, for the items it replaced.

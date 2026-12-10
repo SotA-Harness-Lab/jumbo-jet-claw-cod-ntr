@@ -1,6 +1,6 @@
 ---
 source: tui/src/app/sidebar_open_in_codex_tests.rs
-assertion_line: 188
+assertion_line: 146
 expression: "context_snapshot::format_request_history_snapshot(\"The model opens a workspace file and receives a queued result while the calling thread is in the background.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: The model opens a workspace file and receives a queued result while the calling thread is in the background.
@@ -16,14 +16,14 @@ Scenario: The model opens a workspace file and receives a queued result while th
     - Communicate with the user by streaming thinking & responses, and by making & updating plans.
     - Emit function calls to run terminal commands and apply patches. Depending on how this specific run is ... More on this in the "Sandbox and approvals" section. [hash=31cf026fa7b25d6d]
 
-    <OMITTED 192 LINES; ~4163 TOKENS; hash=811aef85f5639dbe>
-    - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
-    - `update_plan`: `TodoWrite`.
-    - `view_image`: `Read`, which shows images too.
-    - `request_user_input`: `AskUserQuestion`.
-    - `spawn_agent`: `Agent`.
+    <OMITTED 201 LINES; ~4265 TOKENS; hash=221e18e0b1cb58ff>
 
-    Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
+    To keep the context small, this harness takes long texts out of it and leaves a reference where they sto... it back; whether you need it back is yours to judge. [hash=b2697da50d966117]
+
+    - `SKILL "<name>"` stands for the text of the skill `<name>`, which was invoked earlier in this session....read the text again; for other work, leave it unread. [hash=c913f5104ae5fafb]
+    - `FOLD "<id>"` stands for a stretch of this conversation that was folded into the summary following it....story` with `<id>` gives the items back as they were. [hash=d9b153a6ee0d1886]
+
+    Write these same forms when you name a skill or a fold yourself, in a summary or in a message to another agent, so that its reader can get the text.
 
 01:message/developer[2]:
     [01] <SKILLS_INSTRUCTIONS>

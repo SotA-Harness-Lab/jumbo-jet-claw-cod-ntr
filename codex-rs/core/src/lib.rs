@@ -174,6 +174,8 @@ mod sandbox_tags;
 pub mod sandboxing;
 mod scheduled_prompts;
 mod session_prefix;
+mod references;
+mod skill_retention;
 mod skills;
 pub(crate) use skills::maybe_emit_implicit_skill_invocation;
 #[cfg(test)]

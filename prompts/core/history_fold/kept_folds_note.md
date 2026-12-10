@@ -1,1 +1,1 @@
-The fold summaries {ids} stay in the conversation as they are when your summary replaces the rest of it. Leave what they say out of your summary; where it needs one of them, name it by its id.
+The fold summaries {folds} stay in the conversation as they are when your summary replaces the rest of it. Leave what they say out of your summary; where it needs one of them, name it in this same form.

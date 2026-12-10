@@ -137,7 +137,10 @@ fn each_refusal_says_why() {
 fn the_recent_zone_holds_three_calls_and_enough_tokens() {
     let items = history();
     let start = recent_zone_start(&items, FoldLimits::default().recent_tokens);
-    assert_eq!(items[start].metadata.as_ref().unwrap().history_sequence, Some(9));
+    assert_eq!(
+        items[start].metadata.as_ref().unwrap().history_sequence,
+        Some(9)
+    );
 }
 
 #[test]
@@ -172,6 +175,7 @@ fn a_range_may_name_an_earlier_fold() {
             first_sequence: 3,
             last_sequence: 4,
             replaces: Vec::new(),
+            skills: Vec::new(),
             topic: "a".to_string(),
             source_tokens: 10_000,
             summary_tokens: 2,
@@ -180,12 +184,68 @@ fn a_range_may_name_an_earlier_fold() {
         "counted to a",
     );
     items.splice(2..4, [header]);
-    let planned = plan(OWN, &items, &[request("F1", "6", "both")], FoldLimits::default())
-        .pop()
-        .unwrap()
-        .expect("folds");
+    let planned = plan(
+        OWN,
+        &items,
+        &[request("F1", "6", "both")],
+        FoldLimits::default(),
+    )
+    .pop()
+    .unwrap()
+    .expect("folds");
     assert_eq!(
-        (planned.first_sequence, planned.last_sequence, planned.replaces),
+        (
+            planned.first_sequence,
+            planned.last_sequence,
+            planned.replaces
+        ),
         (3, 6, vec![(OWN.to_string(), 1)])
+    );
+}
+
+#[test]
+fn a_fold_records_the_skills_whose_texts_it_takes_in() {
+    let mut items = history();
+    // The first exchange is a skill's, and an earlier fold over the second holds another.
+    items[3].metadata.as_mut().unwrap().invoked_skill = Some("release".to_string());
+    let header = crate::history_fold::fold_header(
+        codex_history::HistoryFoldRecord {
+            namespace: OWN.to_string(),
+            number: 1,
+            first_sequence: 5,
+            last_sequence: 6,
+            replaces: Vec::new(),
+            skills: vec!["docs:lint".to_string(), "release".to_string()],
+            topic: "b".to_string(),
+            source_tokens: 10_000,
+            summary_tokens: 2,
+            call_id: None,
+        },
+        "linted",
+    );
+    items.splice(4..6, [header]);
+
+    let planned = plan(
+        OWN,
+        &items,
+        &[request("3", r#"FOLD "000000aa/F1""#, "both")],
+        FoldLimits::default(),
+    )
+    .pop()
+    .unwrap()
+    .expect("folds");
+
+    assert_eq!(
+        (
+            planned.first_sequence,
+            planned.last_sequence,
+            planned.skills
+        ),
+        (3, 6, vec!["release".to_string(), "docs:lint".to_string()]),
+        "each skill once, in the order of the history"
+    );
+    assert_eq!(
+        plan_one(request("3", "6", "both")).expect("folds").skills,
+        Vec::<String>::new()
     );
 }

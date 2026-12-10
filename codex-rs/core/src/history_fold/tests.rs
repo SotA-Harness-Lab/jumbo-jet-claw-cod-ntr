@@ -101,7 +101,10 @@ fn session() -> Vec<RolloutItem> {
         line(message("user", "find the failing test"), 1),
         line(call("c1", "Bash", r#"{"command":"cargo test"}"#), 2),
         line(
-            output("c1", "running 3 tests\ntest parse ... FAILED: expected Needle\nok"),
+            output(
+                "c1",
+                "running 3 tests\ntest parse ... FAILED: expected Needle\nok",
+            ),
             3,
         ),
         line(message("assistant", "parse fails on the needle case"), 4),
@@ -223,8 +226,14 @@ fn overview_lists_each_turn_with_its_range() {
     ];
     let lines = overview("000000aa", &history);
     assert_eq!(lines.len(), 3);
-    assert!(lines[0].starts_with("000000aa/1: 1 items, about "), "{lines:?}");
-    assert!(lines[0].ends_with("; (instructions and context)"), "{lines:?}");
+    assert!(
+        lines[0].starts_with("000000aa/1: 1 items, about "),
+        "{lines:?}"
+    );
+    assert!(
+        lines[0].ends_with("; (instructions and context)"),
+        "{lines:?}"
+    );
     assert!(lines[1].starts_with("000000aa/2-3: 2 items"), "{lines:?}");
     assert!(lines[1].ends_with("; user: first question"), "{lines:?}");
     assert!(lines[2].ends_with("; user: second"), "{lines:?}");
@@ -238,6 +247,7 @@ fn fold(number: u64, first: u64, last: u64, summary: &str) -> RolloutItem {
             first_sequence: first,
             last_sequence: last,
             replaces: Vec::new(),
+            skills: Vec::new(),
             topic: "the test run".to_string(),
             source_tokens: 40,
             summary_tokens: 8,
@@ -267,12 +277,25 @@ fn a_fold_is_read_back_by_its_id_and_its_summary_is_searched() {
             (2, call("c1", "Bash", r#"{"command":"cargo test"}"#)),
             (
                 3,
-                output("c1", "running 3 tests\ntest parse ... FAILED: expected Needle\nok")
+                output(
+                    "c1",
+                    "running 3 tests\ntest parse ... FAILED: expected Needle\nok"
+                )
             ),
         ],
         "the header does not take the place of the first original"
     );
-    assert_eq!(archive.fold_ref("F1").map(|found| found.is_ok()), Some(true));
+    assert_eq!(
+        archive.fold_ref("F1").map(|found| found.is_ok()),
+        Some(true)
+    );
+    assert_eq!(
+        archive
+            .fold_ref(r#"FOLD "000000aa/F1""#)
+            .map(|found| found.is_ok()),
+        Some(true),
+        "the whole reference names the fold as its id does"
+    );
     assert!(matches!(
         archive.fold_ref("000000aa/F9"),
         Some(Err(ResolveError::NoItems(_)))
@@ -282,7 +305,10 @@ fn a_fold_is_read_back_by_its_id_and_its_summary_is_searched() {
 
     let hits = archive.search("haystack", 10);
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert!(hits[0].line.starts_with("000000aa/F1 fold: "), "{hits:?}");
+    assert!(
+        hits[0].line.starts_with(r#"FOLD "000000aa/F1": "#),
+        "{hits:?}"
+    );
 }
 
 #[test]
@@ -298,7 +324,48 @@ fn the_overview_lists_the_folds_of_the_window() {
     ];
     let lines = overview("000000aa", &history);
     assert!(
-        lines[0].starts_with("000000aa/F1: fold of 000000aa/2-3, the test run"),
+        lines[0].starts_with(r#"FOLD "000000aa/F1": 000000aa/2-3, the test run"#),
         "{lines:?}"
+    );
+}
+
+#[test]
+fn a_header_names_the_fold_and_the_skills_folded_with_it() {
+    let text = |skills: Vec<String>| {
+        let header = fold_header(
+            HistoryFoldRecord {
+                namespace: "000000aa".to_string(),
+                number: 3,
+                first_sequence: 4,
+                last_sequence: 9,
+                replaces: Vec::new(),
+                skills,
+                topic: "the release".to_string(),
+                source_tokens: 40,
+                summary_tokens: 8,
+                call_id: None,
+            },
+            "tagged v1",
+        );
+        match header.item {
+            ResponseItem::Message { content, .. } => match content.as_slice() {
+                [ContentItem::OutputText { text, .. }] => text.clone(),
+                other => panic!("unexpected content: {other:?}"),
+            },
+            other => panic!("not a message: {other:?}"),
+        }
+    };
+
+    assert_eq!(
+        text(Vec::new()),
+        "[FOLD \"000000aa/F3\" stands for 000000aa/4-9: the release. \
+         Originals: read_history 000000aa/F3]\ntagged v1"
+    );
+    assert_eq!(
+        text(vec!["release".to_string(), "docs:lint".to_string()]),
+        "[FOLD \"000000aa/F3\" stands for 000000aa/4-9: the release. \
+         Originals: read_history 000000aa/F3]\n\
+         Skills invoked in the folded part, their texts folded with it: \
+         SKILL \"release\", SKILL \"docs:lint\"\ntagged v1"
     );
 }

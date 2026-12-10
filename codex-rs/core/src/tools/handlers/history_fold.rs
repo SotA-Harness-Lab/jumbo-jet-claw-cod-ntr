@@ -25,14 +25,14 @@ use crate::function_tool::FunctionCallError;
 use crate::history_fold::Archive;
 use crate::history_fold::FoldLimits;
 use crate::history_fold::FoldRequest;
-use crate::history_fold::Refusal;
-use crate::history_fold::fold_header;
-use crate::history_fold::plan;
-use crate::history_fold::range_text;
 use crate::history_fold::HistoryRef;
+use crate::history_fold::Refusal;
 use crate::history_fold::ResolveError;
+use crate::history_fold::fold_header;
 use crate::history_fold::namespace;
 use crate::history_fold::overview;
+use crate::history_fold::plan;
+use crate::history_fold::range_text;
 use crate::session::session::Session;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
@@ -236,10 +236,8 @@ impl ToolExecutor<ToolInvocation> for ReadHistoryHandler {
                 JsonSchema::array(
                     JsonSchema::string(None),
                     Some(
-                        codex_prompt_texts::text!(
-                            "core/tools/handlers/history_fold/ids_param.md"
-                        )
-                        .to_string(),
+                        codex_prompt_texts::text!("core/tools/handlers/history_fold/ids_param.md")
+                            .to_string(),
                     ),
                 ),
             )]),
@@ -261,9 +259,7 @@ impl ToolExecutor<ToolInvocation> for ReadHistoryHandler {
                     Some(reference) => reference.map_err(resolve_error),
                     None => HistoryRef::parse(id, &own).map_err(|id| {
                         respond(format!(
-                            codex_prompt_texts::text!(
-                                "core/tools/handlers/history_fold/bad_id.md"
-                            ),
+                            codex_prompt_texts::text!("core/tools/handlers/history_fold/bad_id.md"),
                             id = id
                         ))
                     }),
@@ -351,7 +347,6 @@ fn resolve_error(error: ResolveError) -> FunctionCallError {
         ),
     })
 }
-
 
 pub struct FoldHistoryHandler;
 
@@ -484,6 +479,7 @@ impl ToolExecutor<ToolInvocation> for FoldHistoryHandler {
                         .filter(|(namespace, _)| *namespace == own)
                         .map(|(_, number)| *number)
                         .collect(),
+                    skills: fold.skills.clone(),
                     topic: fold.topic.clone(),
                     source_tokens: u64::try_from(fold.source_tokens).unwrap_or(0),
                     summary_tokens,
@@ -493,13 +489,14 @@ impl ToolExecutor<ToolInvocation> for FoldHistoryHandler {
                     .apply_history_fold(fold_header(record, &fold.summary))
                     .await
                 {
-                    let range =
-                        format!("{own}/{}", range_text(fold.first_sequence, fold.last_sequence));
-                    let id = format!("{own}/F{number}");
+                    let range = format!(
+                        "{own}/{}",
+                        range_text(fold.first_sequence, fold.last_sequence)
+                    );
                     lines.push(format!(
                         codex_prompt_texts::text!("core/tools/handlers/history_fold/folded.md"),
                         range = range,
-                        id = id,
+                        fold = crate::references::fold(&own, number),
                         source = fold.source_tokens,
                         summary = summary_tokens
                     ));

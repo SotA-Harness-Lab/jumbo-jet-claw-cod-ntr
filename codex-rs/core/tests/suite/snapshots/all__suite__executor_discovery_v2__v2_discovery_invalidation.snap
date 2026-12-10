@@ -1,6 +1,6 @@
 ---
 source: core/tests/suite/executor_discovery_v2.rs
-assertion_line: 1669
+assertion_line: 1831
 expression: "context_snapshot::format_request_history_snapshot(\"Invalidation makes the new skill available; an unchanged turn reuses discovery and MCP projection.\",\n&history, &ContextSnapshotOptions::default(),)"
 ---
 Scenario: Invalidation makes the new skill available; an unchanged turn reuses discovery and MCP projection.
@@ -16,14 +16,14 @@ Scenario: Invalidation makes the new skill available; an unchanged turn reuses d
 
     You are an epistemically curious collaborator. You explore the user’s ideas with care, ask good question...m casual moments that make serious work easier to do. [hash=131b64bb994b0d68]
 
-    <OMITTED 145 LINES; ~5201 TOKENS; hash=781b48e49f8cbdc4>
-    - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
-    - `update_plan`: `TodoWrite`.
-    - `view_image`: `Read`, which shows images too.
-    - `request_user_input`: `AskUserQuestion`.
-    - `spawn_agent`: `Agent`.
+    <OMITTED 154 LINES; ~5304 TOKENS; hash=86ac51bf14eb930d>
 
-    Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
+    To keep the context small, this harness takes long texts out of it and leaves a reference where they sto... it back; whether you need it back is yours to judge. [hash=b2697da50d966117]
+
+    - `SKILL "<name>"` stands for the text of the skill `<name>`, which was invoked earlier in this session....read the text again; for other work, leave it unread. [hash=c913f5104ae5fafb]
+    - `FOLD "<id>"` stands for a stretch of this conversation that was folded into the summary following it....story` with `<id>` gives the items back as they were. [hash=d9b153a6ee0d1886]
+
+    Write these same forms when you name a skill or a fold yourself, in a summary or in a message to another agent, so that its reader can get the text.
 
 01:message/developer[4]:
     [01] <permissions instructions>

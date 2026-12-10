@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour; a new window
-// keeps the headers of history folds
+// keeps the headers of history folds and a reference to each skill invoked
 
 use codex_login::AuthOwner;
 use std::collections::BTreeMap;
@@ -733,8 +733,8 @@ fn truncate_retained_messages(
     selected.into_values().collect()
 }
 
-/// Keep explicit pins whole, and the newest fold headers within their budget; spend the
-/// carryover budget newest first, and restore source order.
+/// Keep explicit pins whole, the newest fold headers within their budget and a reference to
+/// each invoked skill; spend the carryover budget newest first, and restore source order.
 fn select_retained_items(
     items: &[ResponseItemEnvelope],
     should_retain: impl Fn(&ResponseItemEnvelope) -> bool,
@@ -746,7 +746,15 @@ fn select_retained_items(
     let mut remaining = max_tokens;
     let mut selected = BTreeMap::new();
     let mut folds = crate::history_fold::RetainedFolds::new();
+    // Each invoked skill stays as its newest call with a reference in place of its text.
+    let skill = |item: &ResponseItemEnvelope| crate::skill_retention::invoked_skill(item).is_some();
+    if items.iter().any(|item| skill(item) && is_pinned(item)) {
+        selected.extend(crate::skill_retention::kept_exchanges(items));
+    }
     for group in newest_history_item_groups(items, is_pinned) {
+        if skill(group.source) {
+            continue;
+        }
         // A fold's header stays whole within the folds' own budget, or goes.
         if crate::history_fold::fold_of(group.source).is_some() {
             if is_pinned(group.source) && folds.keeps(group.source) {
@@ -768,6 +776,7 @@ fn select_retained_items(
         if selected.contains_key(&group.source_position)
             || !should_retain(group.source)
             || crate::history_fold::fold_of(group.source).is_some()
+            || skill(group.source)
         {
             continue;
         }
@@ -1190,6 +1199,7 @@ mod tests {
                 first_sequence: 2,
                 last_sequence: 3,
                 replaces: Vec::new(),
+                skills: Vec::new(),
                 topic: "count".to_string(),
                 source_tokens: 10_000,
                 summary_tokens: 3,

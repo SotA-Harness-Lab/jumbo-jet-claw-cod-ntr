@@ -1,1 +1,1 @@
-{id}: fold of {range}, {topic}; about {summary} tokens in place of {source}
+{fold}: {range}, {topic}; about {summary} tokens in place of {source}

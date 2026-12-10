@@ -576,6 +576,87 @@ async fn a_skill_that_forbids_a_tool_leaves_the_tool_definitions_alone() -> Resu
     Ok(())
 }
 
+/// A skill's text is whole in the conversation, also where a command's output of its length
+/// would be cut. A compaction leaves a reference in its place: the request after it holds
+/// the call that invoked the skill, with `SKILL "<name>"` as its output, and not the text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compaction_leaves_a_reference_in_place_of_a_skills_text() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mock = mount_prefix_cache(
+        &server,
+        vec![
+            calls(
+                0,
+                ev_claude_tool_call("call-skill", "Skill", &json!({ "skill": "careful" })),
+            ),
+            says(1, "Loaded."),
+            says(2, "SUMMARY: loaded the careful skill."),
+            says(3, "Going on."),
+        ],
+    )
+    .await;
+    let test = builder(&server)
+        .with_workspace_setup(|cwd, _fs| async move {
+            let dir = cwd.as_path().join(".claude/skills/careful");
+            fs::create_dir_all(&dir)?;
+            // About 90,000 bytes, with a rule in the middle that a cut would take out.
+            let rules = |from: usize, to: usize| {
+                (from..to)
+                    .map(|n| format!("Rule {n}: check step {n} twice before going on.\n"))
+                    .collect::<String>()
+            };
+            fs::write(
+                dir.join("SKILL.md"),
+                format!(
+                    "---\nname: careful\ndescription: Work carefully.\n---\n\n{}MIDDLE RULE: sign the work.\n{}LAST RULE: say what was checked.\n",
+                    rules(0, 1_000),
+                    rules(1_000, 2_000)
+                ),
+            )?;
+            Ok(())
+        })
+        .build(&server)
+        .await?;
+    let mut usage = Usage::default();
+
+    plain_turn(&test, "use the careful skill", &mut usage).await?;
+    compact(&test, &mut usage).await?;
+    plain_turn(&test, "go on", &mut usage).await?;
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 4, "the requests of the script");
+    let text = requests[1]
+        .function_call_output_text("call-skill")
+        .expect("the Skill call has an output");
+    assert!(
+        text.starts_with("Launching skill: careful")
+            && text.contains("MIDDLE RULE: sign the work.")
+            && text.contains("LAST RULE: say what was checked."),
+        "the skill's text is not whole: {} bytes, ending {:?}",
+        text.len(),
+        &text[text.len().saturating_sub(200)..]
+    );
+
+    let reference = requests[3]
+        .function_call_output_text("call-skill")
+        .expect("the Skill call and its output stay after the compaction");
+    assert!(
+        reference.starts_with(r#"SKILL "careful" was invoked here"#),
+        "{reference}"
+    );
+    assert!(
+        !requests[3].body_contains_text("MIDDLE RULE"),
+        "the skill's text is still in the request after the compaction"
+    );
+    assert!(
+        requests[3].body_contains_text("SUMMARY: loaded the careful skill."),
+        "the compaction's summary is in the request after it"
+    );
+    Ok(())
+}
+
 /// The namespace of a thread's history ids, as the history tools write it.
 fn history_namespace(thread_id: codex_protocol::ThreadId) -> String {
     let hex = thread_id
@@ -617,9 +698,8 @@ async fn the_history_tools_keep_the_prefix_and_find_items_by_id() -> Result<()> 
     let server = start_mock_server().await;
     let test = folding_builder(&server).build(&server).await?;
     let namespace = history_namespace(test.session_configured.thread_id);
-    let search = |id: &str| {
-        ev_claude_tool_call(id, "search_history", &json!({ "query": "needle-71" }))
-    };
+    let search =
+        |id: &str| ev_claude_tool_call(id, "search_history", &json!({ "query": "needle-71" }));
     let mock = mount_prefix_cache(
         &server,
         vec![
@@ -710,17 +790,17 @@ async fn the_history_tools_keep_the_prefix_and_find_items_by_id() -> Result<()> 
         .map(|(path, _)| path.to_string());
     match saved.map(fs::read_to_string) {
         Some(Ok(contents)) => {
-            if !contents.contains("needle-71") || !contents.contains(&format!("=== {namespace}/"))
-            {
+            if !contents.contains("needle-71") || !contents.contains(&format!("=== {namespace}/")) {
                 failures.push(format!("the saved read lacks the items: {contents}"));
             }
         }
-        other => failures.push(format!("the read was not saved to a file ({other:?}): {read}")),
+        other => failures.push(format!(
+            "the read was not saved to a file ({other:?}): {read}"
+        )),
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
-
 
 /// A builder with the history tools on and tool outputs kept whole up to 20,000 tokens, so
 /// that a few commands fill enough of the history to fold.
@@ -756,9 +836,7 @@ async fn a_fold_changes_the_request_only_from_the_folded_items_on() -> Result<()
     let test = large_output_builder(&server).build(&server).await?;
     let ns = history_namespace(test.session_configured.thread_id);
     let id = |sequence: u64| format!("{ns}/{sequence}");
-    let range = |from: u64, to: u64, topic: &str, summary: &str| {
-        json!({ "from": id(from), "to": id(to), "topic": topic, "summary": summary })
-    };
+    let range = |from: u64, to: u64, topic: &str, summary: &str| json!({ "from": id(from), "to": id(to), "topic": topic, "summary": summary });
     let fold = |call_id: &str, folds: Vec<Value>| {
         ev_claude_tool_call(call_id, "fold_history", &json!({ "folds": folds }))
     };
@@ -879,15 +957,24 @@ async fn a_fold_changes_the_request_only_from_the_folded_items_on() -> Result<()
             ));
         }
         let input = after["input"].as_array().cloned().unwrap_or_default();
-        let text = |item: &Value| item["content"][0]["text"].as_str().unwrap_or_default().to_string();
+        let text = |item: &Value| {
+            item["content"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
         let headers = input
             .iter()
             .map(text)
-            .filter(|text| text.starts_with("[Folded "))
+            .filter(|text| text.starts_with("[FOLD "))
             .collect::<Vec<_>>();
         if headers.len() != 2
-            || !headers[0].starts_with(&format!("[Folded {ns}/4-5 as {ns}/F1: first count."))
-            || !headers[1].starts_with(&format!("[Folded {ns}/6-7 as {ns}/F2: second count."))
+            || !headers[0].starts_with(&format!(
+                r#"[FOLD "{ns}/F1" stands for {ns}/4-5: first count."#
+            ))
+            || !headers[1].starts_with(&format!(
+                r#"[FOLD "{ns}/F2" stands for {ns}/6-7: second count."#
+            ))
         {
             failures.push(format!("the fold headers are not in place: {headers:?}"));
         }
@@ -1000,7 +1087,7 @@ async fn a_compaction_keeps_the_fold_headers_as_they_are() -> Result<()> {
                 input
                     .iter()
                     .map(text)
-                    .filter(|text| text.starts_with("[Folded "))
+                    .filter(|text| text.starts_with("[FOLD "))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default()
@@ -1013,7 +1100,8 @@ async fn a_compaction_keeps_the_fold_headers_as_they_are() -> Result<()> {
         ));
     }
 
-    let note = format!("The fold summaries {ns}/F1, {ns}/F2 stay in the conversation");
+    let note =
+        format!(r#"The fold summaries FOLD "{ns}/F1", FOLD "{ns}/F2" stay in the conversation"#);
     if !requests[8].body_contains_text(&note) {
         failures.push("the request for the summary does not name the folds that stay".to_string());
     }
@@ -1035,14 +1123,16 @@ async fn a_compaction_keeps_the_fold_headers_as_they_are() -> Result<()> {
         }
         let input = body["input"].as_array().cloned().unwrap_or_default();
         let position = |wanted: &str| input.iter().position(|item| text(item).contains(wanted));
-        match (position("[Folded "), position("SUMMARY: counted")) {
+        match (position("[FOLD "), position("SUMMARY: counted")) {
             (Some(header), Some(summary)) if header < summary => {}
             other => failures.push(format!(
                 "{step}: the headers do not come before the summary: {other:?}"
             )),
         }
         if input.iter().any(|item| item["call_id"] == "call-s") {
-            failures.push(format!("{step}: the work outside the folds was not summarized"));
+            failures.push(format!(
+                "{step}: the work outside the folds was not summarized"
+            ));
         }
     }
     let resumed = report("resume", &bodies[10], &bodies[11]);

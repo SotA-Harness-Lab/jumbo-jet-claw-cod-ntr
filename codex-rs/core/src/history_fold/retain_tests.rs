@@ -76,6 +76,7 @@ fn header(number: u64, first: u64, summary_bytes: usize) -> ResponseItemEnvelope
             first_sequence: first,
             last_sequence: first + 1,
             replaces: Vec::new(),
+            skills: Vec::new(),
             topic: format!("topic {number}"),
             source_tokens: 10_000,
             summary_tokens: u64::try_from(summary_bytes / 4).unwrap(),
@@ -108,11 +109,11 @@ fn folds(items: &[ResponseItemEnvelope]) -> Vec<&ResponseItemEnvelope> {
 #[test]
 fn folds_within_the_budget_are_all_kept() {
     assert_eq!(
-        kept_fold_ids(&history(400)),
+        kept_folds(&history(400)),
         vec![
-            format!("{OWN}/F1"),
-            format!("{OWN}/F2"),
-            format!("{OWN}/F3")
+            format!(r#"FOLD "{OWN}/F1""#),
+            format!(r#"FOLD "{OWN}/F2""#),
+            format!(r#"FOLD "{OWN}/F3""#)
         ]
     );
 }
@@ -121,8 +122,8 @@ fn folds_within_the_budget_are_all_kept() {
 fn the_newest_folds_are_kept_when_the_budget_runs_out() {
     // 9,000 tokens each: two fit in the 20,000.
     assert_eq!(
-        kept_fold_ids(&history(36_000)),
-        vec![format!("{OWN}/F2"), format!("{OWN}/F3")]
+        kept_folds(&history(36_000)),
+        vec![format!(r#"FOLD "{OWN}/F2""#), format!(r#"FOLD "{OWN}/F3""#)]
     );
 }
 
@@ -131,7 +132,7 @@ fn a_fold_that_does_not_fit_ends_the_kept_ones() {
     // The newest fold is over the budget alone: the older ones, small as they are, go too.
     let mut items = history(400);
     items[4] = header(3, 7, 100_000);
-    assert_eq!(kept_fold_ids(&items), Vec::<String>::new());
+    assert_eq!(kept_folds(&items), Vec::<String>::new());
     assert_eq!(kept_folds_note(&items), None);
 }
 
@@ -139,7 +140,9 @@ fn a_fold_that_does_not_fit_ends_the_kept_ones() {
 fn the_note_names_the_kept_folds() {
     let note = kept_folds_note(&history(36_000)).unwrap();
     assert!(
-        note.starts_with(&format!("The fold summaries {OWN}/F2, {OWN}/F3 stay")),
+        note.starts_with(&format!(
+            r#"The fold summaries FOLD "{OWN}/F2", FOLD "{OWN}/F3" stay"#
+        )),
         "{note}"
     );
     assert_eq!(kept_folds_note(&[numbered(user("count"), 1)]), None);

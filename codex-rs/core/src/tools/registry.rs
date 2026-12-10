@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks;
 // follow more of Claude Code's behaviour; a hook rewrite keeps an unnamed environment unnamed;
-// tool definitions kept for a context window, and a skill's forbidden tool refused when called
+// tool definitions kept for a context window, and a skill's forbidden tool refused when called;
+// a skill's text keeps the skill's name in the history
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -342,6 +343,7 @@ impl AnyToolResult {
                 size,
             }
         });
+        let invoked_skill = result.invoked_skill().map(str::to_string);
         let item = result.to_response_item(&call_id, &payload).into();
         let producer_bounded_tool_audio = file_backed_tool_audio
             && result.output_budget_applied()
@@ -351,11 +353,13 @@ impl AnyToolResult {
             item,
             metadata: (producer_bounded_tool_audio
                 || history_truncation_token_limit.is_some()
-                || partial_read.is_some())
+                || partial_read.is_some()
+                || invoked_skill.is_some())
             .then_some(CodexHarnessMetadata {
                 producer_bounded_tool_audio,
                 history_truncation_token_limit,
                 partial_read,
+                invoked_skill,
                 ..Default::default()
             }),
         }
@@ -405,6 +409,10 @@ impl ToolOutput for PostToolUseFeedbackOutput {
 
     fn partial_read_stamp(&self) -> Option<(i64, u64)> {
         self.original.partial_read_stamp()
+    }
+
+    fn invoked_skill(&self) -> Option<&str> {
+        self.original.invoked_skill()
     }
 }
 

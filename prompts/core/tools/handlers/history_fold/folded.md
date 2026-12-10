@@ -1,1 +1,1 @@
-Folded {range} as {id} ({source} -> {summary} tokens).
+Folded {range} as {fold} ({source} -> {summary} tokens).

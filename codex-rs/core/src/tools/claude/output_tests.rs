@@ -55,3 +55,20 @@ fn a_result_carries_what_its_tool_gives_hooks_scripts_and_the_history() {
         Some(json!({ "stdout": "text" }))
     );
 }
+
+#[test]
+fn a_skills_text_carries_the_skills_name_and_is_kept_whole() {
+    let plain = ClaudeToolOutput::new("text".to_string(), json!({ "success": true }));
+    assert_eq!(plain.invoked_skill(), None);
+
+    // 60,000 bytes: more than the history keeps of a command's output.
+    let text = "rule ".repeat(12_000);
+    let skill =
+        ClaudeToolOutput::new(text, json!({ "success": true })).with_invoked_skill("release");
+    assert_eq!(skill.invoked_skill(), Some("release"));
+    assert!(
+        skill.fallback_token_limit_override() >= Some(15_000),
+        "{:?}",
+        skill.fallback_token_limit_override()
+    );
+}

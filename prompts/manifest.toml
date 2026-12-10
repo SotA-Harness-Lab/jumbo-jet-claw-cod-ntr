@@ -1082,6 +1082,13 @@ item = "too_large_note"
 synced = "e669591c000845ca"
 
 [[text]]
+path = "core/compact/skill_reference.md"
+origin = "jjcn"
+source = "codex-rs/core/src/skill_retention.rs"
+item = "reference"
+synced = "090c89f9e91fea8d"
+
+[[text]]
 path = "core/compact/text_only_note.md"
 origin = "jjcn"
 source = "codex-rs/core/src/compact.rs"
@@ -1247,14 +1254,21 @@ path = "core/history_fold/header.md"
 origin = "jjcn"
 source = "codex-rs/core/src/history_fold/mod.rs"
 item = "fold_header"
-synced = "4478c8c8a96e237c"
+synced = "47d69d09cd42b154"
+
+[[text]]
+path = "core/history_fold/header_skills.md"
+origin = "jjcn"
+source = "codex-rs/core/src/history_fold/mod.rs"
+item = "fold_header"
+synced = "00831327c4aa6ac9"
 
 [[text]]
 path = "core/history_fold/kept_folds_note.md"
 origin = "jjcn"
 source = "codex-rs/core/src/history_fold/retain.rs"
 item = "kept_folds_note"
-synced = "bc53237c62f18f55"
+synced = "a7b55bc2104ac8fb"
 
 [[text]]
 path = "core/history_fold/offer.md"
@@ -1282,7 +1296,7 @@ path = "core/history_fold/overview_fold.md"
 origin = "jjcn"
 source = "codex-rs/core/src/history_fold/mod.rs"
 item = "overview"
-synced = "5cdda2712a0c20a6"
+synced = "675a23db2bfaa907"
 
 [[text]]
 path = "core/history_fold/overview_turn.md"
@@ -1347,6 +1361,20 @@ item = "REALTIME_SESSION_ENDED_HANDOFF_INSTRUCTION"
 synced = "d03a21cc68eefea7"
 
 [[text]]
+path = "core/references/fold.md"
+origin = "jjcn"
+source = "codex-rs/core/src/references.rs"
+item = "fold"
+synced = "61c0220838eb3b49"
+
+[[text]]
+path = "core/references/skill.md"
+origin = "jjcn"
+source = "codex-rs/core/src/references.rs"
+item = "skill"
+synced = "4345015680771542"
+
+[[text]]
 path = "core/session/multi_agents/hosted_multi_agent_skill_guidance.md"
 origin = "upstream"
 source = "codex-rs/core/src/session/multi_agents.rs"
@@ -1358,7 +1386,7 @@ path = "core/session/tool_names_note.md"
 origin = "jjcn"
 source = "codex-rs/core/src/session/mod.rs"
 item = "TOOL_NAMES_NOTE"
-synced = "3bcd82b2e14cf75f"
+synced = "77d5e02710fa93cb"
 
 [[text]]
 path = "core/session_prefix/error_next_action.md"
@@ -1456,7 +1484,7 @@ path = "core/tools/handlers/history_fold/fold_description.md"
 origin = "jjcn"
 source = "codex-rs/core/src/tools/handlers/history_fold.rs"
 item = "spec"
-synced = "50d37510809b9693"
+synced = "9aa295ed25fb467b"
 
 [[text]]
 path = "core/tools/handlers/history_fold/fold_instructions.md"
@@ -1512,7 +1540,7 @@ path = "core/tools/handlers/history_fold/folded.md"
 origin = "jjcn"
 source = "codex-rs/core/src/tools/handlers/history_fold.rs"
 item = "handle"
-synced = "70b063848ed96284"
+synced = "aa064fa2e2229ed0"
 
 [[text]]
 path = "core/tools/handlers/history_fold/folds_param.md"
@@ -1526,14 +1554,14 @@ path = "core/tools/handlers/history_fold/from_param.md"
 origin = "jjcn"
 source = "codex-rs/core/src/tools/handlers/history_fold.rs"
 item = "spec"
-synced = "4e2dfdaa7f9a7d24"
+synced = "7b4c009fd32a5204"
 
 [[text]]
 path = "core/tools/handlers/history_fold/ids_param.md"
 origin = "jjcn"
 source = "codex-rs/core/src/tools/handlers/history_fold.rs"
 item = "spec"
-synced = "8db12db25829308c"
+synced = "34fd49f710d126fe"
 
 [[text]]
 path = "core/tools/handlers/history_fold/limit_param.md"
@@ -1568,7 +1596,7 @@ path = "core/tools/handlers/history_fold/read_description.md"
 origin = "jjcn"
 source = "codex-rs/core/src/tools/handlers/history_fold.rs"
 item = "spec"
-synced = "4fb7aa6a83b37d9f"
+synced = "36801bfd3fb2f218"
 
 [[text]]
 path = "core/tools/handlers/history_fold/read_saved.md"

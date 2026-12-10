@@ -1,0 +1,1 @@
+Skills invoked in the folded part, their texts folded with it: {skills}

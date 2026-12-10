@@ -1,2 +1,2 @@
-[Folded {range} as {id}: {topic}. Originals: read_history {id}]
+[{fold} stands for {range}: {topic}. Originals: read_history {id}]{skills}
 {summary}

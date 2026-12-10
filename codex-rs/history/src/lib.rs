@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep the stamp of a file read in part with its result; record
-// history folds and the notes asking for them; keep a fold's header across context windows
+// history folds and the notes asking for them; keep a fold's header and a reference to each
+// invoked skill across context windows
 
 //! Model-history and persisted-rollout domain types.
 
@@ -244,6 +245,12 @@ pub struct CodexHarnessMetadata {
     /// Never model-visible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fold_offer: Option<u64>,
+
+    /// The skill this tool output belongs to: the result of the `Skill` tool for that name,
+    /// which holds the skill's text until a new context window puts a reference to the skill
+    /// in its place. Never model-visible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invoked_skill: Option<String>,
 }
 
 /// A fold: a stretch of the history the model replaced with a summary of its own. The
@@ -261,6 +268,10 @@ pub struct HistoryFoldRecord {
     /// The numbers of the earlier folds of the same thread this one covers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<u64>,
+    /// The skills whose texts the fold covers, itself or through the folds it replaces: its
+    /// header names them, so that the model can invoke one again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
     /// A few words on what the folded stretch was about.
     pub topic: String,
     /// Estimated tokens of the items folded and of the header that replaced them.
@@ -409,11 +420,14 @@ impl ResponseItemEnvelope {
         })
     }
 
-    /// Whether this item survives context-window changes: the client requested it, or it is
-    /// a history fold's header, whose summary a compaction does not summarize again.
+    /// Whether this item survives context-window changes: the client requested it, it is a
+    /// history fold's header, whose summary a compaction does not summarize again, or it is
+    /// the result of a skill the model invoked, which a new window keeps as a reference.
     pub fn is_always_retained(&self) -> bool {
         self.metadata.as_ref().is_some_and(|metadata| {
-            metadata.retain_across_windows == Some(true) || metadata.history_fold.is_some()
+            metadata.retain_across_windows == Some(true)
+                || metadata.history_fold.is_some()
+                || metadata.invoked_skill.is_some()
         })
     }
 

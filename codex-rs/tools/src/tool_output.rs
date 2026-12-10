@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks; keep the stamp of a
-// file read in part with its result
+// file read in part with its result, and the name of the skill a result holds
 
 use codex_code_mode::CodeModeToolResult;
 use codex_protocol::mcp::CallToolResult;
@@ -119,6 +119,12 @@ pub trait ToolOutput: Send {
     fn partial_read_stamp(&self) -> Option<(i64, u64)> {
         None
     }
+
+    /// The name of the skill whose text this output holds, kept with it in the history so
+    /// that a new context window and a fold can name the skill. Never model-visible.
+    fn invoked_skill(&self) -> Option<&str> {
+        None
+    }
 }
 
 impl<T> ToolOutput for Box<T>
@@ -195,6 +201,10 @@ where
 
     fn partial_read_stamp(&self) -> Option<(i64, u64)> {
         (**self).partial_read_stamp()
+    }
+
+    fn invoked_skill(&self) -> Option<&str> {
+        (**self).invoked_skill()
     }
 }
 

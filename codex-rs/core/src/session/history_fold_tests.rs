@@ -90,6 +90,7 @@ fn header(number: u64, first: u64, last: u64, replaces: Vec<u64>) -> ResponseIte
             first_sequence: first,
             last_sequence: last,
             replaces,
+            skills: Vec::new(),
             topic: format!("fold {number}"),
             source_tokens: 100,
             summary_tokens: 10,

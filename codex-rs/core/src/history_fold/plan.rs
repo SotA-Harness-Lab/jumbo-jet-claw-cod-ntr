@@ -58,6 +58,8 @@ pub(crate) struct PlannedFold {
     pub(crate) last_sequence: u64,
     /// Folds this one covers, by `(namespace, number)`.
     pub(crate) replaces: Vec<(String, u64)>,
+    /// The skills whose texts the range holds, itself or in the folds it covers.
+    pub(crate) skills: Vec<String>,
     pub(crate) source_tokens: i64,
     pub(crate) topic: String,
     pub(crate) summary: String,
@@ -75,9 +77,17 @@ pub(crate) enum Refusal {
     /// The range reaches into the newest part of the history.
     RecentZone { range: String, first_recent: String },
     /// The range is smaller than a fold is worth.
-    TooSmall { range: String, tokens: i64, min: i64 },
+    TooSmall {
+        range: String,
+        tokens: i64,
+        min: i64,
+    },
     /// The summary is longer than half the range.
-    SummaryTooLong { range: String, summary: i64, max: i64 },
+    SummaryTooLong {
+        range: String,
+        summary: i64,
+        max: i64,
+    },
     /// The range overlaps another one of the same call.
     Overlap { range: String },
 }
@@ -88,12 +98,10 @@ fn sequence(envelope: &ResponseItemEnvelope) -> Option<u64> {
 
 fn call_id(item: &ResponseItem) -> Option<&str> {
     match item {
-        ResponseItem::FunctionCall { call_id, .. } | ResponseItem::CustomToolCall { call_id, .. } => {
-            Some(call_id)
-        }
-        ResponseItem::LocalShellCall { call_id, .. } | ResponseItem::ToolSearchCall { call_id, .. } => {
-            call_id.as_deref()
-        }
+        ResponseItem::FunctionCall { call_id, .. }
+        | ResponseItem::CustomToolCall { call_id, .. } => Some(call_id),
+        ResponseItem::LocalShellCall { call_id, .. }
+        | ResponseItem::ToolSearchCall { call_id, .. } => call_id.as_deref(),
         _ => None,
     }
 }
@@ -137,7 +145,11 @@ pub(crate) fn recent_zone_start(history: &[ResponseItemEnvelope], recent_tokens:
 
 /// Widens `start..=end` until no call is apart from its output and no reasoning from the
 /// item it precedes.
-pub(crate) fn snap(history: &[ResponseItemEnvelope], mut start: usize, mut end: usize) -> (usize, usize) {
+pub(crate) fn snap(
+    history: &[ResponseItemEnvelope],
+    mut start: usize,
+    mut end: usize,
+) -> (usize, usize) {
     let is_reasoning = |index: usize| matches!(history[index].item, ResponseItem::Reasoning { .. });
     loop {
         while start > 0 && is_reasoning(start - 1) {
@@ -193,6 +205,26 @@ fn locate(history: &[ResponseItemEnvelope], text: &str, own: &str) -> Result<usi
         .iter()
         .position(|envelope| sequence(envelope) == Some(reference.first))
         .ok_or_else(unknown)
+}
+
+/// The skills whose texts `covered` holds, in the items themselves or in the folds among
+/// them, each once, oldest first.
+fn covered_skills(covered: &[ResponseItemEnvelope]) -> Vec<String> {
+    let mut skills: Vec<String> = Vec::new();
+    for envelope in covered {
+        let named: Vec<&str> = match fold_of(envelope) {
+            Some(fold) => fold.skills.iter().map(String::as_str).collect(),
+            None => crate::skill_retention::invoked_skill(envelope)
+                .into_iter()
+                .collect(),
+        };
+        for skill in named {
+            if !skills.iter().any(|known| known == skill) {
+                skills.push(skill.to_string());
+            }
+        }
+    }
+    skills
 }
 
 /// Checks each range of a call in order. A range is refused when it overlaps one before it
@@ -277,6 +309,7 @@ pub(crate) fn plan(
                     .filter_map(fold_of)
                     .map(|fold| (fold.namespace.clone(), fold.number))
                     .collect(),
+                skills: covered_skills(covered),
                 source_tokens: tokens,
                 topic: request.topic.trim().to_string(),
                 summary: request.summary.trim().to_string(),

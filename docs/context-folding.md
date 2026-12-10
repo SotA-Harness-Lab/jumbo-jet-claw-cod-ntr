@@ -38,9 +38,24 @@ form `<session>/<number>`, such as `0193ab7c/120`; `<session>/<first>-<last>` na
 ## Folds
 
 `fold_history` takes one or more stretches, each from one id to another with a topic and a
-summary, and puts each summary in place of its stretch. The fold's header names it,
-`<session>/F<number>` (`0193ab7c/F3`), and `read_history` gives its originals back by that id.
-A stretch may take in earlier folds, which the new fold then replaces.
+summary, and puts each summary in place of its stretch. A fold has an id, `<session>/F<number>`,
+and its header names it as `FOLD "<id>"`:
+
+```text
+[FOLD "0193ab7c/F3" stands for 0193ab7c/120-158: the test run. Originals: read_history 0193ab7c/F3]
+cargo test fails in parse::needle (src/parse.rs:88): expected Needle, got Haystack.
+```
+
+`read_history` gives the originals back by the id, and a stretch may take in earlier folds,
+named by their ids, which the new fold replaces. jjcn's instructions to the model explain the
+form, which the overview and the search results of `search_history` use too, and ask the model
+to write it when it names a fold itself; a tool given the whole `FOLD "<id>"` where it takes an
+id reads the id in it.
+
+A stretch may hold the text of a [skill](./skills.md) the model invoked. The header then has a
+second line that lists the skills folded with it, each as `SKILL "<name>"`, so that the model
+knows which skills it was following and invokes one again when the work ahead needs its text. A
+fold that takes in such a fold lists those skills too.
 
 A stretch is widened so that no tool call is apart from its output, and no reasoning from the
 call or message it led to. It is refused, with the reason and what to change, when it
@@ -82,7 +97,7 @@ Compaction runs at its limit whether or not the model folded. It summarizes the 
 and starts a new context window, and the folds stay in that window as they are: each header
 with its summary word for word, in its place among the user messages the compaction keeps. A
 fold's summary is written once and never summarized again, and its id keeps leading to the
-originals.
+originals. The skills a header lists stay with it.
 
 - The new window takes at most 20,000 tokens of fold headers, the newest first. A header is
   kept whole or not at all: from the first that does not fit, the older ones go into the

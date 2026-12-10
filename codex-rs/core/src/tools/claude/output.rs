@@ -15,6 +15,10 @@ use serde_json::Value;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 
+/// Tokens the history's limit for a skill's text lies above the text's estimate, so that the
+/// estimate being low cuts nothing.
+const SKILL_TOKEN_MARGIN: usize = 1_000;
+
 pub(crate) struct ClaudeToolOutput {
     text: String,
     is_error: bool,
@@ -33,6 +37,8 @@ pub(crate) struct ClaudeToolOutput {
     /// The token limit the history holds `text` to, for a tool that has cut its output to a
     /// limit of its own.
     history_token_limit: Option<usize>,
+    /// The skill whose text this result is.
+    invoked_skill: Option<String>,
 }
 
 impl ClaudeToolOutput {
@@ -47,6 +53,7 @@ impl ClaudeToolOutput {
             hook_cwd: None,
             code_mode_result: None,
             history_token_limit: None,
+            invoked_skill: None,
         }
     }
 
@@ -106,6 +113,19 @@ impl ClaudeToolOutput {
         self.partial_read = Some((modified_at_ms, size));
         self
     }
+
+    /// Marks the result as the text of the skill `name`, and has the history keep it whole:
+    /// a skill is instructions the model follows, and cut to the budget of a command's
+    /// output it would lose its middle. A new context window keeps a reference to the skill
+    /// in its place (`crate::skill_retention`).
+    pub(crate) fn with_invoked_skill(mut self, name: &str) -> Self {
+        self.history_token_limit = Some(
+            codex_utils_output_truncation::approx_token_count(&self.text)
+                .saturating_add(SKILL_TOKEN_MARGIN),
+        );
+        self.invoked_skill = Some(name.to_string());
+        self
+    }
 }
 
 impl ToolOutput for ClaudeToolOutput {
@@ -160,6 +180,10 @@ impl ToolOutput for ClaudeToolOutput {
 
     fn partial_read_stamp(&self) -> Option<(i64, u64)> {
         self.partial_read
+    }
+
+    fn invoked_skill(&self) -> Option<&str> {
+        self.invoked_skill.as_deref()
     }
 }
 

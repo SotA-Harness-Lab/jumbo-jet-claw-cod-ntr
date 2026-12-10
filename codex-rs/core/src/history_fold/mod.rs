@@ -15,8 +15,10 @@
 //! message, the fold's header, whose metadata records what it covers
 //! (`codex_history::HistoryFoldRecord`). The header is written to the rollout after the items
 //! it covers, and replaying the rollout applies it where it is read, so a resume, a fork or
-//! a rollback rebuilds the history the live session had at that point. A fold is named
-//! `<namespace>/F<number>`.
+//! a rollback rebuilds the history the live session had at that point. A fold's id is
+//! `<namespace>/F<number>`, and the model reads and writes it as `FOLD "<id>"`
+//! (`crate::references`). A fold may take in the text of a skill the model invoked; its
+//! header then names the skill, so that the model can invoke it again.
 //!
 //! A compaction keeps the newest fold headers as they are and summarizes the rest of the
 //! window ([`retain`]).
@@ -71,20 +73,31 @@ pub(crate) fn namespace(thread_id: ThreadId) -> String {
 }
 
 /// The header that stands for a fold in the history: an assistant message with the fold's
-/// range, id and topic, how to read the originals back, then the summary. It carries the
+/// reference (`FOLD "<id>"`), range and topic, how to read the originals back, the skills
+/// whose texts went into the fold, then the summary. It carries the
 /// sequence of the first item it covers, so the history keeps its order.
 pub(crate) fn fold_header(record: HistoryFoldRecord, summary: &str) -> ResponseItemEnvelope {
-    let id = format!("{}/F{}", record.namespace, record.number);
     let range = format!(
         "{}/{}",
         record.namespace,
         range_text(record.first_sequence, record.last_sequence)
     );
+    let skills = if record.skills.is_empty() {
+        String::new()
+    } else {
+        let named = format!(
+            codex_prompt_texts::text!("core/history_fold/header_skills.md"),
+            skills = crate::references::skills(&record.skills)
+        );
+        format!("\n{named}")
+    };
     let text = format!(
         codex_prompt_texts::text!("core/history_fold/header.md"),
+        fold = crate::references::fold(&record.namespace, record.number),
         range = range,
-        id = id,
+        id = crate::references::fold_id(&record.namespace, record.number),
         topic = record.topic,
+        skills = skills,
         summary = summary
     );
     ResponseItemEnvelope {
@@ -114,9 +127,10 @@ pub(crate) fn fold_of(envelope: &ResponseItemEnvelope) -> Option<&HistoryFoldRec
     envelope.metadata.as_ref()?.history_fold.as_deref()
 }
 
-/// Reads a fold's id, `<namespace>/F<number>` (`F<number>` for this thread's own).
+/// Reads a fold's id, `<namespace>/F<number>` (`F<number>` for this thread's own), also
+/// when it comes as the whole reference, `FOLD "<id>"`.
 pub(crate) fn parse_fold_id(text: &str, own: &str) -> Option<(String, u64)> {
-    let trimmed = text.trim();
+    let trimmed = crate::references::fold_id_in(text);
     let (namespace, local) = trimmed
         .split_once('/')
         .map_or((own.to_string(), trimmed), |(namespace, local)| {
@@ -244,9 +258,11 @@ impl Archive {
     /// among the originals.
     fn collect(&mut self, envelope: &ResponseItemEnvelope) {
         if let Some(fold) = fold_of(envelope) {
-            if !self.folds.iter().any(|(known, _)| {
-                known.namespace == fold.namespace && known.number == fold.number
-            }) {
+            if !self
+                .folds
+                .iter()
+                .any(|(known, _)| known.namespace == fold.namespace && known.number == fold.number)
+            {
                 let text = item_text(&envelope.item, &self.call_names)
                     .map(|(_, text)| text)
                     .unwrap_or_default();
@@ -286,7 +302,9 @@ impl Archive {
                     first: fold.first_sequence,
                     last: fold.last_sequence,
                 })
-                .ok_or_else(|| ResolveError::NoItems(format!("{namespace}/F{number}"))),
+                .ok_or_else(|| {
+                    ResolveError::NoItems(crate::references::fold_id(&namespace, number))
+                }),
         )
     }
 
@@ -352,14 +370,14 @@ impl Archive {
         if terms.is_empty() {
             return Vec::new();
         }
-        let score = |id: String, label: &str, text: &str, sequence: u64| {
+        let score = |name: String, text: &str, sequence: u64| {
             let lower = text.to_lowercase();
             let matched = terms
                 .iter()
                 .filter(|term| lower.contains(term.as_str()))
                 .count();
             (matched > 0).then(|| {
-                let line = format!("{id} {label}: {}", snippet(text, &lower, &terms));
+                let line = format!("{name}: {}", snippet(text, &lower, &terms));
                 (matched, sequence, line)
             })
         };
@@ -368,12 +386,11 @@ impl Archive {
             .iter()
             .filter_map(|(sequence, item)| {
                 let (label, text) = item_text(item, &self.call_names)?;
-                score(format!("{}/{sequence}", self.own), &label, &text, *sequence)
+                score(format!("{}/{sequence} {label}", self.own), &text, *sequence)
             })
             .chain(self.folds.iter().filter_map(|(fold, text)| {
                 score(
-                    format!("{}/F{}", fold.namespace, fold.number),
-                    "fold",
+                    crate::references::fold(&fold.namespace, fold.number),
                     text,
                     fold.last_sequence,
                 )
@@ -392,7 +409,6 @@ impl Archive {
 /// and first words of its user message.
 pub(crate) fn overview(own: &str, history: &[ResponseItemEnvelope]) -> Vec<String> {
     let folds = history.iter().filter_map(fold_of).map(|fold| {
-        let id = format!("{}/F{}", fold.namespace, fold.number);
         let range = format!(
             "{}/{}",
             fold.namespace,
@@ -400,7 +416,7 @@ pub(crate) fn overview(own: &str, history: &[ResponseItemEnvelope]) -> Vec<Strin
         );
         format!(
             codex_prompt_texts::text!("core/history_fold/overview_fold.md"),
-            id = id,
+            fold = crate::references::fold(&fold.namespace, fold.number),
             range = range,
             topic = fold.topic,
             source = fold.source_tokens,
@@ -480,7 +496,10 @@ fn turn_label(item: &ResponseItem) -> String {
         ResponseItem::Message { content, .. } => message_text(content),
         _ => String::new(),
     };
-    let line = text.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
+    let line = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("");
     cut(line.trim(), TURN_LABEL_CHARS)
 }
 
@@ -513,9 +532,8 @@ fn item_text(
                 })
                 .collect::<Vec<&str>>();
             parts.extend(content.iter().flatten().map(|part| match part {
-                ReasoningItemContent::ReasoningText { text } | ReasoningItemContent::Text { text } => {
-                    text.as_str()
-                }
+                ReasoningItemContent::ReasoningText { text }
+                | ReasoningItemContent::Text { text } => text.as_str(),
             }));
             ("reasoning".to_string(), parts.join("\n"))
         }
@@ -641,4 +659,3 @@ pub(crate) use plan::Refusal;
 pub(crate) use plan::plan;
 pub(crate) use retain::RetainedFolds;
 pub(crate) use retain::kept_folds_note;
-

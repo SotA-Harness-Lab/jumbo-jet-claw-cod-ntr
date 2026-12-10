@@ -266,10 +266,13 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
             variables.project_dir.as_deref(),
         ),
     );
-    Ok(boxed_tool_output(ClaudeToolOutput::new(
-        skill::result_text(&name, &expanded),
-        json!({ "success": true, "commandName": name }),
-    )))
+    Ok(boxed_tool_output(
+        ClaudeToolOutput::new(
+            skill::result_text(&name, &expanded),
+            json!({ "success": true, "commandName": name }),
+        )
+        .with_invoked_skill(&name),
+    ))
 }
 
 /// Runs a `context: fork` skill as Claude Code runs it: its expanded text is the prompt of

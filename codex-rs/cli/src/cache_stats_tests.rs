@@ -166,6 +166,7 @@ fn fold_line(number: u64) -> String {
                 first_sequence: 3,
                 last_sequence: 40,
                 replaces: Vec::new(),
+                skills: Vec::new(),
                 topic: "the test run".to_string(),
                 source_tokens: 41_230,
                 summary_tokens: 1_480,

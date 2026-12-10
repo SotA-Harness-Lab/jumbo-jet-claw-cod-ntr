@@ -77,7 +77,11 @@ pub(crate) fn break_even(mass: i64, after: i64) -> f64 {
 /// The stretches outside the recent zone that hold neither a user message nor a fold, each
 /// cut so that no call in it has its output in the recent zone, and kept when it holds at
 /// least `limits.min_tokens`.
-fn stretches(history: &[ResponseItemEnvelope], recent: usize, limits: FoldLimits) -> Vec<(usize, usize, i64)> {
+fn stretches(
+    history: &[ResponseItemEnvelope],
+    recent: usize,
+    limits: FoldLimits,
+) -> Vec<(usize, usize, i64)> {
     let mut runs = Vec::new();
     let mut start = None;
     for index in 0..=recent.min(history.len()) {
@@ -124,14 +128,20 @@ pub(crate) fn offer(
     if mass < threshold {
         return None;
     }
-    let last_fold = history.iter().rposition(|envelope| fold_of(envelope).is_some());
+    let last_fold = history
+        .iter()
+        .rposition(|envelope| fold_of(envelope).is_some());
     let last_offer = history
         .iter()
         .enumerate()
         .rev()
         .take_while(|(index, _)| last_fold.is_none_or(|fold| *index > fold))
         .find_map(|(_, envelope)| offered_mass(envelope));
-    if last_offer.is_some_and(|offered| mass < i64::try_from(offered).unwrap_or(i64::MAX).saturating_add(REOFFER_GROWTH)) {
+    if last_offer.is_some_and(|offered| {
+        mass < i64::try_from(offered)
+            .unwrap_or(i64::MAX)
+            .saturating_add(REOFFER_GROWTH)
+    }) {
         return None;
     }
     let first = found.first().map_or(recent, |(first, _, _)| *first);

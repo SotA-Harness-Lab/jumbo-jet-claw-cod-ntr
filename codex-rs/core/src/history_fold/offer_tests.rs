@@ -103,13 +103,15 @@ fn offered(mass: i64, sequence: u64) -> ResponseItemEnvelope {
 
 #[test]
 fn no_offer_while_the_older_work_is_small() {
-    assert_eq!(offer(&history(2, 40_000, None), None, FoldLimits::default()), None);
+    assert_eq!(
+        offer(&history(2, 40_000, None), None, FoldLimits::default()),
+        None
+    );
 }
 
 #[test]
 fn an_offer_lists_the_older_work_after_the_user_message() {
-    let found = offer(&history(4, 60_000, None), None, FoldLimits::default())
-        .expect("an offer");
+    let found = offer(&history(4, 60_000, None), None, FoldLimits::default()).expect("an offer");
     assert_eq!(found.ranges.len(), 1);
     let (first, last, tokens) = found.ranges[0];
     assert_eq!((first, last), (3, 10));
@@ -119,8 +121,7 @@ fn an_offer_lists_the_older_work_after_the_user_message() {
 
 #[test]
 fn a_user_message_splits_the_stretches() {
-    let found = offer(&history(4, 60_000, Some(2)), None, FoldLimits::default())
-        .expect("an offer");
+    let found = offer(&history(4, 60_000, Some(2)), None, FoldLimits::default()).expect("an offer");
     let ranges = found
         .ranges
         .iter()
@@ -132,7 +133,11 @@ fn a_user_message_splits_the_stretches() {
 #[test]
 fn a_large_compaction_limit_raises_the_threshold() {
     assert_eq!(
-        offer(&history(4, 60_000, None), Some(1_000_000), FoldLimits::default()),
+        offer(
+            &history(4, 60_000, None),
+            Some(1_000_000),
+            FoldLimits::default()
+        ),
         None
     );
 }
