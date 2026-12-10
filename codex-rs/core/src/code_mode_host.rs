@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the host dies with this process
+
 //! Owns Core's local code-mode output rollout and gRPC host. Sessions share a lazy
 //! HTTP/2 connection. Only session admission can replace a dead host; metrics
 //! use the current generation and cannot reconnect. Once session and operation
@@ -339,7 +344,14 @@ impl HostConnection {
             .stderr(Stdio::piped())
             .kill_on_drop(/*kill_on_drop*/ true);
         scrub_non_inheritable_env_vars(command.as_std_mut());
+        #[cfg(unix)]
+        codex_utils_pty::lifeline::prepare()?;
         let mut child = command.spawn()?;
+        // The host leads a group of its own, killed whenever this process dies.
+        #[cfg(unix)]
+        if let Some(pid) = child.id() {
+            codex_utils_pty::lifeline::adopt_or_kill(pid)?;
+        }
         let stdin = child
             .stdin
             .take()

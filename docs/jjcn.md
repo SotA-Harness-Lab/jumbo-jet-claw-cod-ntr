@@ -11,7 +11,8 @@ Each change is described on the page of its subject:
   runs into its timeout keeps running in the background; output too long for the model is kept
   in a file it can read; an idle session goes on by itself when a background command or agent
   ends; `Monitor` tells the model what a long-running command writes, and `CronCreate`,
-  `CronList` and `CronDelete` let it schedule prompts for itself.
+  `CronList` and `CronDelete` let it schedule prompts for itself; the processes jjcn starts
+  end with it, `kill -9` included.
 - [Turns that finish their work](./turns.md): a response cut off at the output token limit is
   continued instead of failing the turn, and a turn that stops with its work half done is sent
   back to finish it.

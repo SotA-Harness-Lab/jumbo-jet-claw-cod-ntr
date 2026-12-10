@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; killed with this process
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -377,6 +377,9 @@ async fn spawn_process_unix(
             }
         }
     };
+    // The child leads a session of its own, adopted below so that it dies with this process.
+    #[cfg(not(target_os = "linux"))]
+    codex_utils_lifeline::prepare()?;
     #[cfg(not(target_os = "linux"))]
     let mut child = {
         let mut command = StdCommand::new(program);
@@ -408,6 +411,8 @@ async fn spawn_process_unix(
         .ok_or_else(|| std::io::Error::other("missing child pid"))?;
     #[cfg(not(target_os = "linux"))]
     let process_group_id = child.id();
+    #[cfg(not(target_os = "linux"))]
+    codex_utils_lifeline::adopt_or_kill(process_group_id)?;
 
     let (writer_tx, writer_rx) = mpsc::channel::<Vec<u8>>(128);
     let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(128);

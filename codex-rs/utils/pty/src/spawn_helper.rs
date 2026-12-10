@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the target is killed when this process dies
+
 //! Linux launch setup in a fresh image, avoiding a fork of the app-server.
 //!
 //! The shared launcher preserves descriptors and owns reaping. A private socket transfers
@@ -79,6 +84,8 @@ pub(crate) async fn spawn(
     if !is_available() {
         return Ok(None);
     }
+    // The target leads a session of its own, adopted below so that it dies with this process.
+    codex_utils_lifeline::prepare()?;
     let settings = target.inner.as_std();
     let mut environment = Vec::new();
     for (key, value) in settings.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))) {
@@ -181,6 +188,10 @@ pub(crate) async fn spawn(
     }
     sent?;
     received?;
+    if let Some(pid) = starting.0.as_ref().and_then(crate::Child::id) {
+        // On an error the target is killed as an incomplete launch.
+        codex_utils_lifeline::adopt(pid)?;
+    }
     Ok(starting.0.take())
 }
 

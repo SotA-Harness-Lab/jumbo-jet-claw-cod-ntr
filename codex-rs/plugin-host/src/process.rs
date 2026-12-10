@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; the helper dies with this process
 
 //! Owns the helper process group and preserves bounded diagnostics when it exits.
 
@@ -165,7 +165,17 @@ impl PluginProcess {
         };
         // WINDOWS-REMNANT
         #[cfg(not(windows))]
-        let mut child = command.spawn()?;
+        let mut child = {
+            #[cfg(unix)]
+            codex_utils_pty::lifeline::prepare()?;
+            let child = command.spawn()?;
+            // The helper leads a group of its own, killed whenever this process dies.
+            #[cfg(unix)]
+            if let Some(pid) = child.id() {
+                codex_utils_pty::lifeline::adopt_or_kill(pid)?;
+            }
+            child
+        };
         let input = child
             .stdin
             .take()

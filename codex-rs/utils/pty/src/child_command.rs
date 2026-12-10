@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; group leaders die with this process
 
 //! Explicit local launch settings shared by native and Tokio process creation.
 //!
@@ -284,7 +284,25 @@ impl Command {
     }
 
     /// Launch with native platform settings and the existing compatibility fallback.
-    pub fn spawn(mut self) -> io::Result<Child> {
+    /// A Unix child that leads a group of its own (`NewGroup`, `NewSession`) is adopted by the
+    /// lifeline guard, so that its group is killed whenever this process dies; the spawn fails
+    /// when the guard cannot be started or told.
+    pub fn spawn(self) -> io::Result<Child> {
+        #[cfg(unix)]
+        let own_group = !matches!(self.process_mode, ProcessMode::Inherit);
+        #[cfg(unix)]
+        if own_group {
+            codex_utils_lifeline::prepare()?;
+        }
+        let child = self.spawn_unadopted()?;
+        #[cfg(unix)]
+        if own_group && let Some(pid) = child.id() {
+            codex_utils_lifeline::adopt_or_kill(pid)?;
+        }
+        Ok(child)
+    }
+
+    fn spawn_unadopted(mut self) -> io::Result<Child> {
         #[cfg(unix)]
         self.validate()?;
         #[cfg(unix)]

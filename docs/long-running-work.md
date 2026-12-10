@@ -55,6 +55,25 @@ A subagent, and a thread resumed from another kind of session, follow the progra
   has not read is still returned by `write_stdin` with that id, with exit code 124. A
   session nobody attends is woken by it as by any finished background work.
 
+## When jjcn ends
+
+The processes jjcn starts end with it, however it ends: quitting, a crash, a closed terminal
+or `kill -9`. This covers shell commands (background ones and those moved to the background at
+their timeout included), hooks still running, MCP servers started over stdio, language
+servers, plugin helpers, and the processes these started: those still in their process group,
+and those that left it (`setsid`, `setpgid`) while the process that started them still runs.
+A process that left its group and whose parent has exited (a daemon that detached itself) is
+out of reach, and outlives jjcn.
+
+- jjcn starts a small guard process before its first child. The guard holds the other end of
+  a pipe only jjcn writes to; when jjcn is gone, the pipe closes and the guard stops every
+  process group jjcn registered, with everything descended from them, and kills them. A guard
+  that dies is started again at the next child, with the groups still running.
+- A hook that finished successfully may leave a helper running on purpose; such a helper is
+  not killed.
+- A command that is to outlive jjcn is best handed to a service manager (`launchctl`,
+  `systemd-run`), which starts it outside jjcn's processes.
+
 ## Long command output kept in a file
 
 When a command's output is longer than the model is shown, the model sees its head and its

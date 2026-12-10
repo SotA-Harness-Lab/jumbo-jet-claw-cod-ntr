@@ -319,13 +319,22 @@ async fn start(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.spawn().map_err(|err| {
+    // The server leads a group of its own, killed with what it started whenever this process
+    // dies, a SIGKILL included; when this process ends normally, `shutdown` stops it first.
+    #[cfg(unix)]
+    command.process_group(0);
+    let start_error = |err: std::io::Error| {
         if err.kind() == std::io::ErrorKind::NotFound {
             format!("Executable not found in $PATH: \"{}\"", config.command)
         } else {
             format!("LSP server {name} failed to start: {err}")
         }
-    })?;
+    };
+    codex_utils_lifeline::prepare().map_err(start_error)?;
+    let mut child = command.spawn().map_err(start_error)?;
+    if let Some(pid) = child.id() {
+        codex_utils_lifeline::adopt_or_kill(pid).map_err(start_error)?;
+    }
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         return Err(format!("LSP server {name} process stdio not available"));
     };

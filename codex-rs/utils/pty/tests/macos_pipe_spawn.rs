@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the lifeline guard's one fork is not counted
+
 //! Exercise the public pipe adapter with native spawning and explicit inheritance.
 //! This binary isolates atfork registration from the rest of the test suite.
 
@@ -44,6 +49,9 @@ async fn pipe_commands_avoid_fork() -> anyhow::Result<()> {
             cwd.to_string_lossy().into_owned(),
         ),
     ]);
+    // The lifeline guard is forked once per process, at the first spawn; start it before
+    // counting, so that only the commands' own launches are counted.
+    codex_utils_pty::lifeline::prepare()?;
     // SAFETY: This is the binary's only active test; the permanent parent hook
     // only updates a lock-free atomic and remains valid until process exit.
     assert_eq!(

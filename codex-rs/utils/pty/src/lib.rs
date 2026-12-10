@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; children die with this process
 
 mod child;
 pub use child::Child;
@@ -13,6 +13,8 @@ pub use child_command::ProcessMode;
 pub use child_command::SpawnFallback;
 #[cfg(target_os = "linux")]
 mod linux_fds;
+/// Killing children's process groups whenever this process dies, SIGKILL included.
+pub use codex_utils_lifeline as lifeline;
 pub mod pipe;
 mod process;
 pub mod process_group;

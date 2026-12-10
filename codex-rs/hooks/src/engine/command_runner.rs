@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code;
-// follow more of Claude Code's behaviour
+// follow more of Claude Code's behaviour; a hook still running dies with this process
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -405,6 +405,11 @@ pub(crate) async fn run_command(
     match outcome {
         Ok(Ok(status)) => {
             // Successfully completed hooks may intentionally leave detached helpers running.
+            // They outlive this process too.
+            #[cfg(unix)]
+            if let Some(process_id) = process_tree_guard.process_id {
+                codex_utils_pty::lifeline::release(process_id);
+            }
             // WINDOWS-REMNANT
             #[cfg(windows)]
             if let Some(job) = process_tree_guard.job.as_ref() {

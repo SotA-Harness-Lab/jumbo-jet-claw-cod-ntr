@@ -2662,6 +2662,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "codex-prompt-texts",
+ "codex-utils-lifeline",
  "dirs",
  "futures",
  "globset",
@@ -5758,6 +5759,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-utils-lifeline"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "pretty_assertions",
+ "tempfile",
+]
+
+[[package]]
 name = "codex-utils-model-facing-id"
 version = "0.0.0"
 dependencies = [
@@ -5844,6 +5854,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "codex-utils-cargo-bin",
+ "codex-utils-lifeline",
  "ctor 0.6.3",
  "filedescriptor",
  "lazy_static",

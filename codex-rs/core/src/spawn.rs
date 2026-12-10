@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: a shell tool's command dies with this process on macOS too
+
 use codex_network_proxy::NetworkProxy;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use std::collections::HashMap;
@@ -145,7 +150,17 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
         }
     }
 
-    cmd.kill_on_drop(true).spawn()
+    // A shell tool's command leads a session of its own: its group is killed whenever this
+    // process dies, on macOS too, and descendants in groups of their own with it.
+    let reclaim = cfg!(unix) && matches!(stdio_policy, StdioPolicy::RedirectForShellTool);
+    if reclaim {
+        codex_utils_pty::lifeline::prepare()?;
+    }
+    let child = cmd.kill_on_drop(true).spawn()?;
+    if reclaim && let Some(pid) = child.id() {
+        codex_utils_pty::lifeline::adopt_or_kill(pid)?;
+    }
+    Ok(child)
 }
 
 #[cfg(test)]
