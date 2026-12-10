@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration; read Claude Code's configuration in place; renamed the program; settle the version reported to the service at startup; passed --daemon on to resume and fork; added debug cache-stats
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration; read Claude Code's configuration in place; renamed the program; settle the version reported to the service at startup; passed --daemon on to resume and fork; added debug cache-stats; app-server --attended
 
 use clap::Args;
 use clap::CommandFactory;
@@ -619,6 +619,11 @@ struct AppServerCommand {
     /// Save loaded threads during managed daemon shutdown.
     #[arg(long, hide = true)]
     managed_daemon: bool,
+
+    /// A person works in this server's sessions, so background commands have no time limit.
+    /// Without it the sessions run unattended, as a program's (an SDK's) do.
+    #[arg(long)]
+    attended: bool,
 
     #[command(flatten)]
     plugin_mcp_launch: codex_app_server::PluginMcpLaunchArgs,
@@ -1354,6 +1359,7 @@ async fn dispatch_cli(
                 stdio,
                 remote_control,
                 managed_daemon,
+                attended,
                 plugin_mcp_launch,
                 analytics_default_enabled: _,
                 auth,
@@ -1382,6 +1388,11 @@ async fn dispatch_cli(
             }
             match subcommand {
                 None => {
+                    codex_claude_compat::tools::bash::set_process_attendance(if attended {
+                        codex_claude_compat::tools::bash::Attendance::Attended
+                    } else {
+                        codex_claude_compat::tools::bash::Attendance::Unattended
+                    });
                     let transport = if stdio {
                         codex_app_server::AppServerTransport::Stdio
                     } else {

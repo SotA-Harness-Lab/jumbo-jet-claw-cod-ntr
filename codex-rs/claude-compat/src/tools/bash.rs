@@ -356,6 +356,19 @@ pub enum Attendance {
     UnattendedTextPrompt,
 }
 
+static PROCESS_ATTENDANCE: std::sync::OnceLock<Attendance> = std::sync::OnceLock::new();
+
+/// Settles the attendance of every session this process runs, whatever their source says:
+/// `jjcn app-server` sets it from `--attended`. The first call wins.
+pub fn set_process_attendance(attendance: Attendance) {
+    let _ = PROCESS_ATTENDANCE.set(attendance);
+}
+
+/// The attendance [`set_process_attendance`] settled, if any.
+pub fn process_attendance() -> Option<Attendance> {
+    PROCESS_ATTENDANCE.get().copied()
+}
+
 /// What the model is told when a background command is stopped at its time limit;
 /// `description` is the call's `description`, or the command where it gave none.
 pub fn background_time_limit_notice(description: &str) -> String {

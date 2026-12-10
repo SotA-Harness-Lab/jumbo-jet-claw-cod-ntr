@@ -80,13 +80,16 @@ use crate::tools::registry::function_post_tool_use_payload;
 pub(crate) struct ClientAttendance(pub(crate) bash::Attendance);
 
 impl ClientAttendance {
-    /// The attendance of a process whose sessions `source` starts: `jjcn exec` runs
-    /// unattended with its prompt given as text (`claude -p "<PROMPT>"`); an app-server
-    /// started for a program (`--session-source app-server`) runs unattended. The TUI and
-    /// `jjcn acp` (`cli`) and an editor's app-server (`vscode`, the default) are attended, and
-    /// so is a source that says nothing about a person (a custom one): a command of theirs
-    /// keeps running until it ends or is stopped.
+    /// The attendance of a process whose sessions `source` starts, unless the process settled
+    /// it (`jjcn app-server`, from `--attended`): `jjcn exec` runs unattended with its prompt
+    /// given as text (`claude -p "<PROMPT>"`); an app-server started for a program
+    /// (`--session-source app-server`) runs unattended. The TUI and `jjcn acp` (`cli`) are
+    /// attended, and so is a source that says nothing about a person (a custom one): a
+    /// command of theirs keeps running until it ends or is stopped.
     pub(crate) fn of(source: &SessionSource) -> Self {
+        if let Some(attendance) = bash::process_attendance() {
+            return Self(attendance);
+        }
         Self(match source {
             SessionSource::Exec => bash::Attendance::UnattendedTextPrompt,
             SessionSource::Mcp => bash::Attendance::Unattended,

@@ -33,10 +33,10 @@ the program does. In a session a person works in, background commands have no li
 
 | Session | Attended | Default limit |
 | --- | --- | --- |
-| The TUI, `jjcn acp` | yes | none |
-| An app-server started with `--session-source vscode` (the default: editor extensions, the Python SDK) | yes | none |
+| The TUI (with `--daemon` too), `jjcn acp`, `jjcn remote-control` | yes | none |
+| `jjcn app-server --attended` | yes | none |
 | `jjcn exec` (its prompt is text) | no | 10 minutes |
-| An app-server started with `--session-source app-server` (or `mcp`) | no | 30 minutes |
+| `jjcn app-server` without `--attended` (the Python SDK's, any program's) | no | 30 minutes |
 
 A subagent, and a thread resumed from another kind of session, follow the program they run in.
 

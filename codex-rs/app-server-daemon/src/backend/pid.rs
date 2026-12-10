@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; the
+// server it starts runs attended
 
 //! PID reservations serialize detached launches; process identities protect stale-record cleanup.
 //! PID probes explicitly unlock so concurrent forks cannot retain their transient reservations.
@@ -411,13 +412,19 @@ impl PidBackend {
                 remote_control_enabled: true,
             } => vec![
                 "app-server".into(),
+                "--attended".into(),
                 "--remote-control".into(),
                 "--listen".into(),
                 "unix://".into(),
             ],
             PidCommandKind::AppServer {
                 remote_control_enabled: false,
-            } => vec!["app-server".into(), "--listen".into(), "unix://".into()],
+            } => vec![
+                "app-server".into(),
+                "--attended".into(),
+                "--listen".into(),
+                "unix://".into(),
+            ],
             PidCommandKind::UpdateLoop { restore_release } => {
                 let mut args = vec![
                     "app-server".into(),

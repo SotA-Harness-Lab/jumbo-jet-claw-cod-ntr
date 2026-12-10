@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; its sessions are attended
 
 use std::io::Write;
 use std::time::Duration;
@@ -218,6 +218,10 @@ async fn run_foreground_remote_control(
         ..Default::default()
     };
     let (stop_rx, stop_signal_task) = foreground_stop_signal();
+    // A person drives these sessions from another device.
+    codex_claude_compat::tools::bash::set_process_attendance(
+        codex_claude_compat::tools::bash::Attendance::Attended,
+    );
     let app_server = codex_app_server::run_main_with_transport_options(
         arg0_paths,
         root_config_overrides,

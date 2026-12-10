@@ -2703,6 +2703,7 @@ dependencies = [
  "codex-app-server-test-client",
  "codex-arg0",
  "codex-build-info",
+ "codex-claude-compat",
  "codex-cloud-config",
  "codex-config",
  "codex-core",
