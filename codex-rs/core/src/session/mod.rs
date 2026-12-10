@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks; added Claude Code's tool set; load Claude Code plugins;
 // keep estimating context use when a reply reports zero tokens
-// tell the model to finish the work before ending a turn
+// tell the model to finish the work before ending a turn; history folds
 
 pub(crate) mod startup;
 
@@ -348,6 +348,8 @@ use self::turn::realtime_text_for_event;
 use self::turn_context::TurnContext;
 #[cfg(test)]
 mod rollout_reconstruction_tests;
+#[cfg(test)]
+mod history_fold_tests;
 
 use self::prompts::PendingRequestPermissions;
 use crate::exec_policy::ExecPolicyUpdateError;

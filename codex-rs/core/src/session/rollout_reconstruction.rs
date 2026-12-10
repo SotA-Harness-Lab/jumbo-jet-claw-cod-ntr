@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: replay history folds
+
 use super::*;
 use crate::context::world_state::WorldStateSnapshot;
 use crate::context_manager::is_instruction_turn_boundary;
@@ -101,6 +106,8 @@ struct ActiveReplaySegment<'a> {
     reference_context_item: TurnReferenceContextItem,
     turn_attribution: Option<TurnAttribution>,
     world_state_replay: Vec<&'a RolloutItem>,
+    /// Fold headers written in this segment: a rollback that drops it drops them too.
+    folds: Vec<&'a RolloutItem>,
     history_checkpoint: Option<ReplayCheckpoint<'a>>,
     window: Option<ReconstructedWindow>,
 }
@@ -123,6 +130,10 @@ fn turn_ids_are_compatible(active_turn_id: Option<&str>, item_turn_id: Option<&s
         .is_none_or(|turn_id| item_turn_id.is_none_or(|item_turn_id| item_turn_id == turn_id))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the replay state is passed piece by piece, as upstream's is"
+)]
 fn finalize_active_segment<'a>(
     active_segment: ActiveReplaySegment<'a>,
     history_checkpoint: &mut Option<ReplayCheckpoint<'a>>,
@@ -131,11 +142,13 @@ fn finalize_active_segment<'a>(
     world_state_replay: &mut Vec<&'a RolloutItem>,
     window: &mut Option<ReconstructedWindow>,
     pending_rollback_turns: &mut usize,
+    dropped_folds: &mut Vec<&'a RolloutItem>,
 ) -> Option<TurnAttribution> {
     // Thread rollback drops the newest surviving real user-message boundaries. In replay, that
     // means skipping the next finalized segments that contain a non-contextual
     // `EventMsg::UserMessage`.
     if *pending_rollback_turns > 0 {
+        dropped_folds.extend(active_segment.folds);
         if active_segment.counts_as_user_turn {
             *pending_rollback_turns -= 1;
         }
@@ -338,6 +351,8 @@ impl ContextManager {
             resume_metadata.and_then(|metadata| metadata.turn_attribution.clone());
         let mut late_completed_turn_ids = HashSet::new();
         let mut active_segment: Option<ActiveReplaySegment<'_>> = None;
+        // Folds made in turns a rollback dropped: replay leaves them out.
+        let mut dropped_folds: Vec<&RolloutItem> = Vec::new();
 
         for (index, item) in replay_items.iter().enumerate().rev() {
             let preceding_turn_id = started_turn_ids.peek().copied().or(checkpoint_turn_id);
@@ -493,6 +508,7 @@ impl ContextManager {
                             &mut world_state_replay,
                             &mut window,
                             &mut pending_rollback_turns,
+                            &mut dropped_folds,
                         );
                         turn_attribution = turn_attribution.or(segment_context);
                     }
@@ -502,6 +518,9 @@ impl ContextManager {
                         active_segment.get_or_insert_with(ActiveReplaySegment::default);
                     active_segment.counts_as_user_turn |=
                         is_instruction_turn_boundary(response_item);
+                    if is_fold_header(response_item) {
+                        active_segment.folds.push(item);
+                    }
                 }
                 RolloutItem::InterAgentCommunication(_) => {
                     let active_segment =
@@ -539,6 +558,7 @@ impl ContextManager {
                 &mut world_state_replay,
                 &mut window,
                 &mut pending_rollback_turns,
+                &mut dropped_folds,
             );
             turn_attribution = turn_attribution.or(segment_context);
         }
@@ -609,6 +629,13 @@ impl ContextManager {
                 }
                 RolloutItem::RetainedContext(event) => {
                     history.record_retained_context(event);
+                }
+                RolloutItem::ResponseItem(response_item) if is_fold_header(response_item) => {
+                    // A fold applies where its line is read: the items it covers were
+                    // written before it, so the history matches the live one at that point.
+                    if !dropped_folds.iter().any(|fold| std::ptr::eq(*fold, item)) {
+                        history.apply_fold(response_item.clone());
+                    }
                 }
                 RolloutItem::ResponseItem(response_item) => {
                     history.replay_annotated_item(response_item, truncation_policy);
@@ -722,6 +749,13 @@ impl ContextManager {
             window_id: window.id,
         }
     }
+}
+
+fn is_fold_header(envelope: &ResponseItemEnvelope) -> bool {
+    envelope
+        .metadata
+        .as_ref()
+        .is_some_and(|metadata| metadata.history_fold.is_some())
 }
 
 fn reconstructed_window_from_compaction(compacted: &CompactedItem) -> Option<ReconstructedWindow> {

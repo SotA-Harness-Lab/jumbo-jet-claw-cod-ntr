@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use codex_history::CodexHarnessMetadata;
+use codex_history::HistoryFoldRecord;
 use codex_history::ResponseItemEnvelope;
 use codex_history::RolloutItem;
 use codex_protocol::ThreadId;
@@ -227,4 +228,76 @@ fn overview_lists_each_turn_with_its_range() {
     assert!(lines[1].starts_with("000000aa/2-3: 2 items"), "{lines:?}");
     assert!(lines[1].ends_with("; user: first question"), "{lines:?}");
     assert!(lines[2].ends_with("; user: second"), "{lines:?}");
+}
+
+fn fold(number: u64, first: u64, last: u64, summary: &str) -> RolloutItem {
+    RolloutItem::ResponseItem(fold_header(
+        HistoryFoldRecord {
+            namespace: "000000aa".to_string(),
+            number,
+            first_sequence: first,
+            last_sequence: last,
+            replaces: Vec::new(),
+            topic: "the test run".to_string(),
+            source_tokens: 40,
+            summary_tokens: 8,
+        },
+        summary,
+    ))
+}
+
+#[test]
+fn a_fold_is_read_back_by_its_id_and_its_summary_is_searched() {
+    let mut rollout = session();
+    rollout.push(fold(1, 2, 3, "cargo test: parse fails, Haystack case"));
+    let archive = Archive::new(thread(OWN), &rollout);
+
+    let reference = archive
+        .fold_ref("000000aa/F1")
+        .expect("a fold id")
+        .expect("a known fold");
+    let originals = archive.resolve(&reference).expect("originals");
+    assert_eq!(
+        originals
+            .iter()
+            .map(|(sequence, item)| (*sequence, (*item).clone()))
+            .collect::<Vec<_>>(),
+        vec![
+            (2, call("c1", "Bash", r#"{"command":"cargo test"}"#)),
+            (
+                3,
+                output("c1", "running 3 tests\ntest parse ... FAILED: expected Needle\nok")
+            ),
+        ],
+        "the header does not take the place of the first original"
+    );
+    assert_eq!(archive.fold_ref("F1").map(|found| found.is_ok()), Some(true));
+    assert!(matches!(
+        archive.fold_ref("000000aa/F9"),
+        Some(Err(ResolveError::NoItems(_)))
+    ));
+    assert_eq!(archive.fold_ref("000000aa/3"), None);
+    assert_eq!(archive.next_fold_number(), 2);
+
+    let hits = archive.search("haystack", 10);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(hits[0].line.starts_with("000000aa/F1 fold: "), "{hits:?}");
+}
+
+#[test]
+fn the_overview_lists_the_folds_of_the_window() {
+    let header = match fold(1, 2, 3, "parse fails") {
+        RolloutItem::ResponseItem(envelope) => envelope,
+        _ => unreachable!(),
+    };
+    let history = vec![
+        with_sequence(message("user", "find the failing test"), 1),
+        header,
+        with_sequence(message("assistant", "parse fails on the needle case"), 4),
+    ];
+    let lines = overview("000000aa", &history);
+    assert!(
+        lines[0].starts_with("000000aa/F1: fold of 000000aa/2-3, the test run"),
+        "{lines:?}"
+    );
 }

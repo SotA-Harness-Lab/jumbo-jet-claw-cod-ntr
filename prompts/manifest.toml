@@ -1243,6 +1243,13 @@ item = "reason"
 synced = "ac74b7b0cf490b81"
 
 [[text]]
+path = "core/history_fold/header.md"
+origin = "jjcn"
+source = "codex-rs/core/src/history_fold/mod.rs"
+item = "fold_header"
+synced = "4478c8c8a96e237c"
+
+[[text]]
 path = "core/history_fold/overview_context.md"
 origin = "jjcn"
 source = "codex-rs/core/src/history_fold/mod.rs"
@@ -1250,10 +1257,17 @@ item = "OVERVIEW_CONTEXT"
 synced = "c6c1ee609978e577"
 
 [[text]]
-path = "core/history_fold/overview_turn.md"
+path = "core/history_fold/overview_fold.md"
 origin = "jjcn"
 source = "codex-rs/core/src/history_fold/mod.rs"
 item = "overview"
+synced = "5cdda2712a0c20a6"
+
+[[text]]
+path = "core/history_fold/overview_turn.md"
+origin = "jjcn"
+source = "codex-rs/core/src/history_fold/mod.rs"
+item = "turns"
 synced = "8da1f93a0c58fe9b"
 
 [[text]]

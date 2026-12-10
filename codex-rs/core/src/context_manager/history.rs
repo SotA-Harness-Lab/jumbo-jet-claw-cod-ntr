@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: apply history folds
+
 //! Parent model history and bounded host-owned context facts.
 //! Compaction replaces the model window and can activate thread-owned Guardian review.
 //! Snapshots include reviewer policy and retained facts atomically;
@@ -1315,6 +1320,68 @@ impl ContextManager {
         self.replace_annotated(retained_items);
         self.retained_context = retained_context;
         self.review_history = review_history;
+    }
+
+    /// Puts a fold's header (`crate::history_fold`) in place of the items it covers: those
+    /// from the first whose `history_sequence` lies in the fold's range to the last, earlier
+    /// folds among them included. Nothing before them changes. Returns whether the fold
+    /// covered anything; an item that is not a fold's header changes nothing.
+    ///
+    /// The last reported token count is lowered by the estimate of what left, so that the
+    /// next decision to compact sees the smaller history before a response reports it.
+    pub(crate) fn apply_fold(&mut self, header: ResponseItemEnvelope) -> bool {
+        let Some(fold) = header
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.history_fold.as_deref())
+        else {
+            return false;
+        };
+        let covered = |envelope: &ResponseItemEnvelope| {
+            envelope
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.history_sequence)
+                .is_some_and(|sequence| {
+                    (fold.first_sequence..=fold.last_sequence).contains(&sequence)
+                })
+        };
+        let (Some(start), Some(end)) = (
+            self.items.iter().position(covered),
+            self.items.iter().rposition(covered),
+        ) else {
+            return false;
+        };
+        let removed = self.items[start..=end]
+            .iter()
+            .map(|envelope| {
+                estimate_item_token_count_with_audio(&envelope.item, &self.file_audio_durations)
+            })
+            .fold(0i64, i64::saturating_add)
+            .saturating_sub(estimate_item_token_count(&header.item));
+        // An item count after the splice: the covered items became one.
+        fn shift(index: usize, start: usize, end: usize) -> usize {
+            if index > end {
+                index - (end - start)
+            } else if index > start {
+                start + 1
+            } else {
+                index
+            }
+        }
+        self.last_server_reported_usage_item_count =
+            shift(self.last_server_reported_usage_item_count, start, end);
+        self.last_model_output_item_count = self
+            .last_model_output_item_count
+            .map(|index| shift(index, start, end));
+        Arc::make_mut(&mut self.items).splice(start..=end, std::iter::once(header));
+        if let Some(info) = &mut self.token_info {
+            let usage = &mut info.last_token_usage;
+            usage.total_tokens = usage.total_tokens.saturating_sub(removed.max(0)).max(0);
+        }
+        self.history_version = self.history_version.saturating_add(1);
+        self.guardian_evidence_changes.notify();
+        true
     }
 
     pub(crate) fn update_token_info(

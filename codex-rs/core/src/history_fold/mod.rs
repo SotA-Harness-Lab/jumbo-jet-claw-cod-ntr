@@ -11,6 +11,13 @@
 //! from, whose items it carries with their sequences. A subagent reads its parent's items by
 //! the parent's ids, from the parent's stored history.
 //!
+//! A fold replaces a stretch of the history with a summary the model wrote: an assistant
+//! message, the fold's header, whose metadata records what it covers
+//! (`codex_history::HistoryFoldRecord`). The header is written to the rollout after the items
+//! it covers, and replaying the rollout applies it where it is read, so a resume, a fork or
+//! a rollback rebuilds the history the live session had at that point. A fold is named
+//! `<namespace>/F<number>`.
+//!
 //! The originals are read from the thread's stored history, which keeps every item whole
 //! (the live history keeps tool outputs cut to the model's budget), so a read gives back the
 //! items as they were, even those a compaction has since summarized.
@@ -18,6 +25,8 @@
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 
+use codex_history::CodexHarnessMetadata;
+use codex_history::HistoryFoldRecord;
 use codex_history::ResponseItemEnvelope;
 use codex_history::RolloutItem;
 use codex_protocol::ThreadId;
@@ -56,6 +65,67 @@ pub(crate) fn namespace(thread_id: ThreadId) -> String {
     hex[hex.len().saturating_sub(NAMESPACE_LEN)..]
         .iter()
         .collect()
+}
+
+/// The header that stands for a fold in the history: an assistant message with the fold's
+/// range, id and topic, how to read the originals back, then the summary. It carries the
+/// sequence of the first item it covers, so the history keeps its order.
+#[cfg_attr(not(test), expect(dead_code, reason = "fold_history, which makes folds, is the next step"))]
+pub(crate) fn fold_header(record: HistoryFoldRecord, summary: &str) -> ResponseItemEnvelope {
+    let id = format!("{}/F{}", record.namespace, record.number);
+    let range = format!(
+        "{}/{}",
+        record.namespace,
+        range_text(record.first_sequence, record.last_sequence)
+    );
+    let text = format!(
+        codex_prompt_texts::text!("core/history_fold/header.md"),
+        range = range,
+        id = id,
+        topic = record.topic,
+        summary = summary
+    );
+    ResponseItemEnvelope {
+        item: ResponseItem::Message {
+            encrypted_content: None,
+            status: None,
+            id: None,
+            role: "assistant".to_string(),
+            content: vec![ContentItem::OutputText {
+                text,
+                annotations: None,
+                logprobs: None,
+            }],
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        },
+        metadata: Some(CodexHarnessMetadata {
+            history_sequence: Some(record.first_sequence),
+            history_fold: Some(Box::new(record)),
+            ..Default::default()
+        }),
+    }
+}
+
+/// The fold record an item carries when it is a fold's header.
+pub(crate) fn fold_of(envelope: &ResponseItemEnvelope) -> Option<&HistoryFoldRecord> {
+    envelope.metadata.as_ref()?.history_fold.as_deref()
+}
+
+/// Reads a fold's id, `<namespace>/F<number>` (`F<number>` for this thread's own).
+pub(crate) fn parse_fold_id(text: &str, own: &str) -> Option<(String, u64)> {
+    let trimmed = text.trim();
+    let (namespace, local) = trimmed
+        .split_once('/')
+        .map_or((own.to_string(), trimmed), |(namespace, local)| {
+            (namespace.trim().to_ascii_lowercase(), local.trim())
+        });
+    let number = local
+        .strip_prefix('F')
+        .or_else(|| local.strip_prefix('f'))?
+        .parse::<u64>()
+        .ok()?;
+    (!namespace.is_empty()).then_some((namespace, number))
 }
 
 /// What an id names: the items `first..=last` of the thread whose namespace it carries.
@@ -122,6 +192,8 @@ pub(crate) struct Archive {
     known: Vec<String>,
     items: BTreeMap<u64, ResponseItem>,
     call_names: HashMap<String, String>,
+    /// Each fold once, with its header's text, in the order they were made.
+    folds: Vec<(HistoryFoldRecord, String)>,
 }
 
 impl Archive {
@@ -130,9 +202,13 @@ impl Archive {
     /// its first item, the original.
     pub(crate) fn new(thread_id: ThreadId, history: &[RolloutItem]) -> Self {
         let own = namespace(thread_id);
-        let mut known = vec![own.clone()];
-        let mut items = BTreeMap::new();
-        let mut call_names = HashMap::new();
+        let mut archive = Self {
+            known: vec![own.clone()],
+            own,
+            items: BTreeMap::new(),
+            call_names: HashMap::new(),
+            folds: Vec::new(),
+        };
         for item in history {
             match item {
                 RolloutItem::SessionMeta(meta) => {
@@ -141,43 +217,45 @@ impl Archive {
                         .flatten()
                     {
                         let other = namespace(id);
-                        if !known.contains(&other) {
-                            known.push(other);
+                        if !archive.known.contains(&other) {
+                            archive.known.push(other);
                         }
                     }
                 }
-                RolloutItem::ResponseItem(envelope) => {
-                    Self::collect(envelope, &mut items, &mut call_names);
-                }
+                RolloutItem::ResponseItem(envelope) => archive.collect(envelope),
                 _ => {}
             }
         }
-        Self {
-            own,
-            known,
-            items,
-            call_names,
-        }
+        archive
     }
 
     /// An archive of the live history alone, for a thread that stores none.
     pub(crate) fn from_live(thread_id: ThreadId, history: &[ResponseItemEnvelope]) -> Self {
         let mut archive = Self::new(thread_id, &[]);
         for envelope in history {
-            Self::collect(envelope, &mut archive.items, &mut archive.call_names);
+            archive.collect(envelope);
         }
         archive
     }
 
-    fn collect(
-        envelope: &ResponseItemEnvelope,
-        items: &mut BTreeMap<u64, ResponseItem>,
-        call_names: &mut HashMap<String, String>,
-    ) {
+    /// Takes in an item of the history: a fold's header among the folds, any other item
+    /// among the originals.
+    fn collect(&mut self, envelope: &ResponseItemEnvelope) {
+        if let Some(fold) = fold_of(envelope) {
+            if !self.folds.iter().any(|(known, _)| {
+                known.namespace == fold.namespace && known.number == fold.number
+            }) {
+                let text = item_text(&envelope.item, &self.call_names)
+                    .map(|(_, text)| text)
+                    .unwrap_or_default();
+                self.folds.push((fold.clone(), text));
+            }
+            return;
+        }
         match &envelope.item {
             ResponseItem::FunctionCall { name, call_id, .. }
             | ResponseItem::CustomToolCall { name, call_id, .. } => {
-                call_names
+                self.call_names
                     .entry(call_id.clone())
                     .or_insert_with(|| name.clone());
             }
@@ -188,10 +266,38 @@ impl Archive {
             .as_ref()
             .and_then(|metadata| metadata.history_sequence)
         {
-            items
+            self.items
                 .entry(sequence)
                 .or_insert_with(|| envelope.item.clone());
         }
+    }
+
+    /// The range of originals a fold's id names, when `text` is a fold's id.
+    pub(crate) fn fold_ref(&self, text: &str) -> Option<Result<HistoryRef, ResolveError>> {
+        let (namespace, number) = parse_fold_id(text, &self.own)?;
+        Some(
+            self.folds
+                .iter()
+                .find(|(fold, _)| fold.namespace == namespace && fold.number == number)
+                .map(|(fold, _)| HistoryRef {
+                    namespace: fold.namespace.clone(),
+                    first: fold.first_sequence,
+                    last: fold.last_sequence,
+                })
+                .ok_or_else(|| ResolveError::NoItems(format!("{namespace}/F{number}"))),
+        )
+    }
+
+    /// The number the thread's next fold takes.
+    #[cfg_attr(not(test), expect(dead_code, reason = "fold_history, which makes folds, is the next step"))]
+    pub(crate) fn next_fold_number(&self) -> u64 {
+        self.folds
+            .iter()
+            .filter(|(fold, _)| fold.namespace == self.own)
+            .map(|(fold, _)| fold.number)
+            .max()
+            .unwrap_or(0)
+            + 1
     }
 
     /// This thread's namespace.
@@ -245,25 +351,32 @@ impl Archive {
         if terms.is_empty() {
             return Vec::new();
         }
+        let score = |id: String, label: &str, text: &str, sequence: u64| {
+            let lower = text.to_lowercase();
+            let matched = terms
+                .iter()
+                .filter(|term| lower.contains(term.as_str()))
+                .count();
+            (matched > 0).then(|| {
+                let line = format!("{id} {label}: {}", snippet(text, &lower, &terms));
+                (matched, sequence, line)
+            })
+        };
         let mut scored = self
             .items
             .iter()
             .filter_map(|(sequence, item)| {
                 let (label, text) = item_text(item, &self.call_names)?;
-                let lower = text.to_lowercase();
-                let matched = terms
-                    .iter()
-                    .filter(|term| lower.contains(term.as_str()))
-                    .count();
-                (matched > 0).then(|| {
-                    let line = format!(
-                        "{}/{sequence} {label}: {}",
-                        self.own,
-                        snippet(&text, &lower, &terms)
-                    );
-                    (matched, *sequence, line)
-                })
+                score(format!("{}/{sequence}", self.own), &label, &text, *sequence)
             })
+            .chain(self.folds.iter().filter_map(|(fold, text)| {
+                score(
+                    format!("{}/F{}", fold.namespace, fold.number),
+                    "fold",
+                    text,
+                    fold.last_sequence,
+                )
+            }))
             .collect::<Vec<_>>();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
         scored
@@ -277,6 +390,27 @@ impl Archive {
 /// The current context window turn by turn, oldest first: each turn's range of ids, size
 /// and first words of its user message.
 pub(crate) fn overview(own: &str, history: &[ResponseItemEnvelope]) -> Vec<String> {
+    let folds = history.iter().filter_map(fold_of).map(|fold| {
+        let id = format!("{}/F{}", fold.namespace, fold.number);
+        let range = format!(
+            "{}/{}",
+            fold.namespace,
+            range_text(fold.first_sequence, fold.last_sequence)
+        );
+        format!(
+            codex_prompt_texts::text!("core/history_fold/overview_fold.md"),
+            id = id,
+            range = range,
+            topic = fold.topic,
+            source = fold.source_tokens,
+            summary = fold.summary_tokens
+        )
+    });
+    folds.chain(turns(own, history)).collect()
+}
+
+/// The overview's line for each turn.
+fn turns(own: &str, history: &[ResponseItemEnvelope]) -> Vec<String> {
     struct Turn {
         first: u64,
         last: u64,

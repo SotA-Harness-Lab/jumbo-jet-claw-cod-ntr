@@ -242,18 +242,23 @@ impl ToolExecutor<ToolInvocation> for ReadHistoryHandler {
             let args: ReadHistoryArgs =
                 parse_arguments(&arguments(&invocation.payload, READ_HISTORY)?)?;
             let own = namespace(invocation.session.thread_id());
+            let own_archive = archive(&invocation.session).await;
+            // A fold's id names the originals it covers.
             let references = args
                 .ids
                 .iter()
-                .map(|id| HistoryRef::parse(id, &own))
-                .collect::<Result<Vec<HistoryRef>, String>>()
-                .map_err(|id| {
-                    respond(format!(
-                        codex_prompt_texts::text!("core/tools/handlers/history_fold/bad_id.md"),
-                        id = id
-                    ))
-                })?;
-            let own_archive = archive(&invocation.session).await;
+                .map(|id| match own_archive.fold_ref(id) {
+                    Some(reference) => reference.map_err(resolve_error),
+                    None => HistoryRef::parse(id, &own).map_err(|id| {
+                        respond(format!(
+                            codex_prompt_texts::text!(
+                                "core/tools/handlers/history_fold/bad_id.md"
+                            ),
+                            id = id
+                        ))
+                    }),
+                })
+                .collect::<Result<Vec<HistoryRef>, FunctionCallError>>()?;
             let mut parent: Option<Archive> = None;
             let mut seen = BTreeSet::new();
             let mut parts = Vec::new();

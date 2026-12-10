@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: keep the stamp of a file read in part with its result
+// Modified by Tianyu (Sky) Lu in 2026: keep the stamp of a file read in part with its result; record
+// history folds
 
 //! Model-history and persisted-rollout domain types.
 
@@ -231,6 +232,34 @@ pub struct CodexHarnessMetadata {
     /// session still knows the file was read. Never model-visible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial_read: Option<PartialReadStamp>,
+
+    /// This item is a fold's header: it stands for the items the record names, which
+    /// replaying the rollout takes out of the history where this line is read. Never
+    /// model-visible; an older reader takes the item for an ordinary assistant message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_fold: Option<Box<HistoryFoldRecord>>,
+}
+
+/// A fold: a stretch of the history the model replaced with a summary of its own. The
+/// summary is the text of the item that carries this record; the originals stay in the
+/// rollout under their sequences.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+pub struct HistoryFoldRecord {
+    /// The namespace of the thread that made the fold, which its id and header carry.
+    pub namespace: String,
+    /// The fold's number in that thread: the `7` of `<namespace>/F7`.
+    pub number: u64,
+    /// The `history_sequence` of the first and the last item the fold covers.
+    pub first_sequence: u64,
+    pub last_sequence: u64,
+    /// The numbers of the earlier folds of the same thread this one covers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<u64>,
+    /// A few words on what the folded stretch was about.
+    pub topic: String,
+    /// Estimated tokens of the items folded and of the header that replaced them.
+    pub source_tokens: u64,
+    pub summary_tokens: u64,
 }
 
 /// A file's modification time, in milliseconds since the epoch, and size, in bytes.
