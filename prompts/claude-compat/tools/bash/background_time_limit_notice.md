@@ -1,0 +1,1 @@
+Background command "{description}" was stopped after reaching its background time limit.

@@ -8,7 +8,7 @@
 //! `sandbox_permissions: "require_escalated"` does), the timeout (a one-shot run),
 //! background processes (an interactive run, read and stopped with `write_stdin`), output
 //! truncation, events and the TUI. Added: Claude Code's parameters, its timeout default and
-//! cap, its result text (`Exit code N` for a failed command), and a working directory that
+//! cap, the time limit of background commands in a session nobody attends, its result text (`Exit code N` for a failed command), and a working directory that
 //! carries over from one command to the next (see `shell_cwd`). From `exec_command` it keeps
 //! the `environment_id` of a turn with several environments, the guidance for a Windows
 //! shell, a terminal for a program that reads input (`interactive`), the rule the model
@@ -25,6 +25,7 @@ use codex_claude_compat::tools::bash;
 use codex_claude_compat::tools::bash::BashInput as BashArgs;
 use codex_code_mode::CodeModeToolResult;
 use codex_protocol::models::ResponseInputItem;
+use codex_protocol::protocol::SessionSource;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
@@ -70,6 +71,48 @@ use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::registry::ToolRegistry;
 use crate::tools::registry::function_post_tool_use_payload;
+
+/// Whether a person works in the sessions of this process, which decides the time limit of
+/// background commands: settled by the client that started the process (its
+/// `SessionSource`), so that a subagent or a resumed thread follows it too. Kept in a
+/// thread's extension data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClientAttendance(pub(crate) bash::Attendance);
+
+impl ClientAttendance {
+    /// The attendance of a process whose sessions `source` starts: `jjcn exec` runs
+    /// unattended with its prompt given as text (`claude -p "<PROMPT>"`); an app-server
+    /// started for a program (`--session-source app-server`) runs unattended. The TUI and
+    /// `jjcn acp` (`cli`) and an editor's app-server (`vscode`, the default) are attended, and
+    /// so is a source that says nothing about a person (a custom one): a command of theirs
+    /// keeps running until it ends or is stopped.
+    pub(crate) fn of(source: &SessionSource) -> Self {
+        Self(match source {
+            SessionSource::Exec => bash::Attendance::UnattendedTextPrompt,
+            SessionSource::Mcp => bash::Attendance::Unattended,
+            SessionSource::Cli
+            | SessionSource::VSCode
+            | SessionSource::Custom(_)
+            | SessionSource::Internal(_)
+            | SessionSource::SubAgent(_)
+            | SessionSource::Unknown => bash::Attendance::Attended,
+        })
+    }
+
+    /// The attendance of the session `invocation` runs in: the process's, or where the
+    /// session was started without it, its own source's.
+    fn of_invocation(invocation: &ToolInvocation) -> bash::Attendance {
+        invocation
+            .session
+            .services
+            .thread_extension_data
+            .get::<Self>()
+            .map_or_else(
+                || Self::of(&invocation.turn.session_source).0,
+                |attendance| attendance.0,
+            )
+    }
+}
 
 /// How long a command started with `run_in_background` or `interactive` is watched before
 /// the call returns.
@@ -546,6 +589,28 @@ impl BashHandler {
         })
     }
 
+    /// The time limit of a command `run` leaves running in the background, in this
+    /// session: none where a person works in it; otherwise the `timeout` of a command
+    /// started in the background, within the maximum, or the default, counted for a
+    /// command moved there at its timeout from the move.
+    fn background_time_limit(
+        &self,
+        invocation: &ToolInvocation,
+        run: BashRun,
+        args: &BashArgs,
+    ) -> Option<u64> {
+        let attendance = ClientAttendance::of_invocation(invocation);
+        match run {
+            BashRun::Background | BashRun::Interactive => {
+                self.limits.background_limit_ms(attendance, args.timeout)
+            }
+            BashRun::ForegroundThenBackground => {
+                self.limits.background_default_limit_ms(attendance)
+            }
+            BashRun::Foreground => None,
+        }
+    }
+
     async fn handle_call(
         &self,
         invocation: ToolInvocation,
@@ -601,16 +666,25 @@ impl BashHandler {
                     .unwrap_or_else(|| environment.cwd().inferred_native_path_string());
                 bash::background_cwd_note(&cwd)
             });
+            let time_limit = self.background_time_limit(&invocation, run, &args);
+            let limit_note = time_limit.map(bash::background_time_limit_note);
             let around = notice("").len()
                 + OUTPUT_HEADING_BYTES
-                + cwd_note.as_ref().map_or(0, |note| note.len() + 1);
+                + cwd_note.as_ref().map_or(0, |note| note.len() + 1)
+                + limit_note.as_ref().map_or(0, |note| note.len() + 1);
             // What the command wrote while the call watched it: a later read with
             // `write_stdin` gives only what comes after.
             let (text, history_token_limit) = model_output(&output, &self.limits, around);
             let mut message = notice(&text);
+            if let Some(limit_note) = &limit_note {
+                message = bash::with_note_before_output(&message, limit_note);
+            }
             if let Some(cwd_note) = &cwd_note {
                 message.push('\n');
                 message.push_str(cwd_note);
+            }
+            if let Some(limit) = time_limit {
+                stop_at_time_limit(&invocation, session_id, limit, &args).await;
             }
             let tool_response = json!({
                 "stdout": bash::strip_empty_lines(&text),
@@ -701,6 +775,37 @@ impl BashHandler {
             None => boxed_tool_output(result),
         })
     }
+}
+
+/// Stops the background command `process_id` when `limit_ms` has passed, killing its process
+/// group, and tells the model in Claude Code's words, naming the command by its
+/// `description`.
+async fn stop_at_time_limit(
+    invocation: &ToolInvocation,
+    process_id: i32,
+    limit_ms: u64,
+    args: &BashArgs,
+) {
+    let description = args
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|description| !description.is_empty())
+        .unwrap_or(&args.command);
+    let notice = crate::context::BackgroundCommandNotification {
+        session_id: process_id.to_string(),
+        command: args.command.clone(),
+        exit_code: None,
+        failure: None,
+        time_limit_notice: Some(bash::background_time_limit_notice(description)),
+    };
+    crate::unified_exec::stop_at_time_limit(
+        &invocation.session,
+        process_id,
+        std::time::Duration::from_millis(limit_ms),
+        crate::context::ContextualUserFragment::into(notice),
+    )
+    .await;
 }
 
 /// A `Bash` call whose command was intercepted as an `apply_patch`: the model sees the

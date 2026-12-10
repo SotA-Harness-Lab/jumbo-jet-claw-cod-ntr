@@ -3,6 +3,7 @@
 
 use pretty_assertions::assert_eq;
 
+use super::Attendance;
 use super::BackgroundRuns;
 use super::BashInput;
 use super::BashLimits;
@@ -13,6 +14,8 @@ use super::MAX_TIMEOUT_MS;
 use super::background_cwd_note;
 use super::background_message;
 use super::background_message_with_output;
+use super::background_time_limit_note;
+use super::background_time_limit_notice;
 use super::backgrounds_on_timeout;
 use super::changes_directory;
 use super::cwd_trailer;
@@ -26,6 +29,7 @@ use super::shell_reset_message;
 use super::stdin_closed_message;
 use super::strip_empty_lines;
 use super::timeout_ms;
+use super::with_note_before_output;
 
 fn run(output: &str, exit_code: Option<i32>) -> CommandRun<'_> {
     CommandRun {
@@ -375,5 +379,175 @@ fn the_refusal_of_input_names_what_the_model_has() {
     assert!(
         offered.ends_with("start it again with Bash and `interactive: true`."),
         "{offered}"
+    );
+}
+
+fn limits_from(vars: &[(&str, &str)]) -> BashLimits {
+    let vars = vars
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect::<std::collections::HashMap<_, _>>();
+    BashLimits::from_env(&|name| vars.get(name).cloned())
+}
+
+#[test]
+fn background_commands_of_an_attended_session_have_no_limit() {
+    let limits = BashLimits::default();
+    assert_eq!(
+        limits.background_default_limit_ms(Attendance::Attended),
+        None
+    );
+    assert_eq!(limits.background_max_limit_ms(Attendance::Attended), None);
+    // A `timeout` passed with `run_in_background` has no effect.
+    assert_eq!(
+        limits.background_limit_ms(Attendance::Attended, Some(60_000.0)),
+        None
+    );
+    assert_eq!(
+        limits_from(&[("BASH_DEFAULT_TIMEOUT_MS", "9000000")])
+            .background_limit_ms(Attendance::Attended, None),
+        None
+    );
+}
+
+#[test]
+fn unattended_background_commands_get_thirty_minutes_or_their_timeout_up_to_two_hours() {
+    let limits = BashLimits::default();
+    let unattended = Attendance::Unattended;
+    assert_eq!(
+        limits.background_default_limit_ms(unattended),
+        Some(1_800_000)
+    );
+    assert_eq!(limits.background_max_limit_ms(unattended), Some(7_200_000));
+    assert_eq!(
+        limits.background_limit_ms(unattended, None),
+        Some(1_800_000)
+    );
+    assert_eq!(
+        limits.background_limit_ms(unattended, Some(60_000.0)),
+        Some(60_000)
+    );
+    // Longer than the foreground cap of ten minutes is fine in the background.
+    assert_eq!(
+        limits.background_limit_ms(unattended, Some(3_600_000.0)),
+        Some(3_600_000)
+    );
+    assert_eq!(
+        limits.background_limit_ms(unattended, Some(10_000_000.0)),
+        Some(7_200_000)
+    );
+    for not_a_limit in [0.0, -5.0, 0.5, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            limits.background_limit_ms(unattended, Some(not_a_limit)),
+            Some(1_800_000),
+            "{not_a_limit}"
+        );
+    }
+}
+
+#[test]
+fn a_text_prompt_run_defaults_to_ten_minutes() {
+    let limits = BashLimits::default();
+    let text_prompt = Attendance::UnattendedTextPrompt;
+    assert_eq!(
+        limits.background_default_limit_ms(text_prompt),
+        Some(600_000)
+    );
+    assert_eq!(limits.background_limit_ms(text_prompt, None), Some(600_000));
+    assert_eq!(limits.background_max_limit_ms(text_prompt), Some(7_200_000));
+    assert_eq!(
+        limits.background_limit_ms(text_prompt, Some(5_400_000.0)),
+        Some(5_400_000)
+    );
+}
+
+#[test]
+fn the_environment_only_raises_the_background_limits() {
+    // A default timeout above the background default replaces it; one below changes nothing.
+    for (value, unattended, text_prompt) in [
+        ("300000", 1_800_000, 600_000),
+        ("900000", 1_800_000, 900_000),
+        ("2400000", 2_400_000, 2_400_000),
+    ] {
+        let limits = limits_from(&[("BASH_DEFAULT_TIMEOUT_MS", value)]);
+        assert_eq!(
+            limits.background_default_limit_ms(Attendance::Unattended),
+            Some(unattended),
+            "{value}"
+        );
+        assert_eq!(
+            limits.background_default_limit_ms(Attendance::UnattendedTextPrompt),
+            Some(text_prompt),
+            "{value}"
+        );
+    }
+    // An effective ceiling over two hours becomes the background maximum: the larger of
+    // the two variables.
+    let limits = limits_from(&[("BASH_MAX_TIMEOUT_MS", "10000000")]);
+    assert_eq!(
+        limits.background_max_limit_ms(Attendance::Unattended),
+        Some(10_000_000)
+    );
+    assert_eq!(
+        limits.background_limit_ms(Attendance::Unattended, Some(20_000_000.0)),
+        Some(10_000_000)
+    );
+    let limits = limits_from(&[("BASH_DEFAULT_TIMEOUT_MS", "9000000")]);
+    assert_eq!(
+        limits.background_max_limit_ms(Attendance::Unattended),
+        Some(9_000_000)
+    );
+    assert_eq!(
+        limits.background_default_limit_ms(Attendance::UnattendedTextPrompt),
+        Some(9_000_000)
+    );
+    let limits = limits_from(&[("BASH_MAX_TIMEOUT_MS", "3600000")]);
+    assert_eq!(
+        limits.background_max_limit_ms(Attendance::Unattended),
+        Some(7_200_000)
+    );
+    // Values Claude Code does not read leave the defaults.
+    for invalid in ["", "0", "-5", "abc"] {
+        let limits = limits_from(&[
+            ("BASH_DEFAULT_TIMEOUT_MS", invalid),
+            ("BASH_MAX_TIMEOUT_MS", invalid),
+        ]);
+        assert_eq!(
+            limits.background_default_limit_ms(Attendance::Unattended),
+            Some(1_800_000),
+            "{invalid:?}"
+        );
+        assert_eq!(
+            limits.background_max_limit_ms(Attendance::Unattended),
+            Some(7_200_000),
+            "{invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn the_stop_notice_names_the_command_as_claude_code_does() {
+    assert_eq!(
+        background_time_limit_notice("Run the test suite"),
+        "Background command \"Run the test suite\" was stopped after reaching its background \
+         time limit."
+    );
+    assert_eq!(
+        background_time_limit_note(600_000),
+        "In this session a background command is stopped if it is still running 10m 0s after \
+         it went to the background (its background time limit)."
+    );
+}
+
+#[test]
+fn the_time_limit_note_goes_before_the_output_so_far() {
+    let note = background_time_limit_note(600_000);
+    assert_eq!(
+        with_note_before_output(&background_message_with_output("7", "READY\n"), &note),
+        format!("{}\n{note}\nOutput so far:\nREADY", background_message("7"))
+    );
+    assert_eq!(
+        with_note_before_output(&background_message("7"), &note),
+        format!("{}\n{note}", background_message("7"))
     );
 }

@@ -240,6 +240,20 @@ item = "background_message"
 synced = "df39de146da8cdf5"
 
 [[text]]
+path = "claude-compat/tools/bash/background_time_limit_note.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/bash.rs"
+item = "background_time_limit_note"
+synced = "aed2891f5afbdd39"
+
+[[text]]
+path = "claude-compat/tools/bash/background_time_limit_notice.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/bash.rs"
+item = "background_time_limit_notice"
+synced = "3f34f52426a835a7"
+
+[[text]]
 path = "claude-compat/tools/bash/commit_and_pr_instructions.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/bash.rs"
@@ -1080,6 +1094,13 @@ origin = "jjcn"
 source = "codex-rs/core/src/context/background_command_notification.rs"
 item = "body"
 synced = "ca64e3cdbaa81caf"
+
+[[text]]
+path = "core/context/background_command_notification/time_limit.md"
+origin = "jjcn"
+source = "codex-rs/core/src/context/background_command_notification.rs"
+item = "body"
+synced = "34bf4e8746201d11"
 
 [[text]]
 path = "core/context/environments_instructions/body.md"

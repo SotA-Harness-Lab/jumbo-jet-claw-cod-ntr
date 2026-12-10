@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry; a delegate keeps the
+// attendance of its parent's process
 
 use std::sync::Arc;
 
@@ -104,6 +105,13 @@ pub(crate) async fn run_codex_thread_interactive(
     };
     let mut thread_extension_init = codex_extension_api::ExtensionDataInit::default();
     thread_extension_init.insert(isolation);
+    if let Some(attendance) = parent_session
+        .services
+        .thread_extension_data
+        .get::<crate::tools::claude::ClientAttendance>()
+    {
+        thread_extension_init.insert(*attendance);
+    }
     if config.guardian_model_provider.is_some()
         && Arc::ptr_eq(&auth_manager, &parent_session.services.auth_manager)
         && let Some(context) = parent_session

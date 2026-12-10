@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: wake an idle session when background work ends
+// Modified by Tianyu (Sky) Lu in 2026: wake an idle session when background work ends;
+// stop background commands at their time limit
 
 use codex_protocol::openai_models::CatalogModel;
 use std::pin::Pin;
@@ -169,8 +170,10 @@ pub(crate) fn exit_watcher(
         // With `wake_on_agent_messages`, the model is told of this exit unless a tool call
         // tells it: the call that started the command, while it still waits, or a later one
         // that found the process gone and took it out of the store.
+        // A command stopped at its time limit was told of when it was stopped.
         let notice = if session_ref.enabled(codex_features::Feature::WakeOnAgentMessages)
             && !initial_exec_command_active.load(Ordering::Acquire)
+            && !process.timed_out()
             && session_ref
                 .services
                 .unified_exec_manager
@@ -187,6 +190,7 @@ pub(crate) fn exit_watcher(
                     command: command.join(" "),
                     exit_code: process.exit_code(),
                     failure: process.failure_message(),
+                    time_limit_notice: None,
                 },
             ))
         } else {

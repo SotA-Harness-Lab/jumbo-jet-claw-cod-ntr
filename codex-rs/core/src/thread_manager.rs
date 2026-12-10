@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry; give every thread the
+// attendance of the process's client
 
 mod managed;
 mod model_catalog;
@@ -3183,6 +3184,11 @@ impl ThreadManagerState {
         };
         let registered = Arc::new(AtomicBool::new(false));
         thread_extension_init.insert(ThreadRegistrationReceipt(Arc::clone(&registered)));
+        // Every thread of the process, subagents and resumed threads included, takes the
+        // attendance of the client that started the process.
+        thread_extension_init.insert(crate::tools::claude::ClientAttendance::of(
+            &self.session_source,
+        ));
         let spawn_result = Session::spawn(SessionSpawnArgs {
             child_service_tier,
             attached_thread,

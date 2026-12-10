@@ -1,0 +1,1 @@
+In this session a background command is stopped if it is still running {limit} after it went to the background (its background time limit).

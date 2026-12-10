@@ -6,23 +6,54 @@ in `~/.codex/ccn-config.toml` (see [Configuration](./config.md#the-forks-own-fil
 
 ## Commands that outlast their timeout
 
-A `Bash` command that was not started with `run_in_background`
-used to be stopped at its timeout (2 minutes, or the `timeout` the model gave, at most 10),
-and whatever it had built or downloaded by then was lost. Now it keeps running:
+A `Bash` command that was not started with `run_in_background` keeps running when it reaches
+its timeout (2 minutes, or the `timeout` the model gave, at most 10), so that what it has built
+or downloaded by then is not lost:
 
 - The call returns at the timeout with the command's id, the output it has written so far,
   and how to read the rest (`write_stdin` with that id).
 - The command is then a background command like any other: the model is told when it ends
-  (see [Waking for finished background work](#waking-for-finished-background-work)), and it is stopped with the session.
+  (see [Waking for finished background work](#waking-for-finished-background-work)), and it is stopped with the session,
+  or at its [time limit](#time-limit-of-background-commands) in a session nobody attends.
 - Its `cd` does not carry over to the next command, as with one started with
   `run_in_background`; one that finishes before its timeout carries it over as usual.
-- If the turn is interrupted while the call still waits, the command is stopped, as before.
-- `sleep` as the first word is still stopped at the timeout, as in Claude Code: there is
+- If the turn is interrupted while the call still waits, the command is stopped.
+- `sleep` as the first word is stopped at the timeout, as in Claude Code: there is
   nothing to go on with while a command only waits.
 
 This needs Codex's unified exec, which keeps processes running; without it, and with
-`background_on_timeout = false`, commands are stopped at their timeout as before, and the
-model is told `Command timed out after ...` (it used to read `Exit code 124`).
+`background_on_timeout = false`, commands are stopped at their timeout, and the model is told
+`Command timed out after ...`.
+
+## Time limit of background commands
+
+In a session nobody attends, a command left running in the background is stopped at a time
+limit, as in Claude Code, so that a forgotten server or watcher does not run for as long as
+the program does. In a session a person works in, background commands have no limit.
+
+| Session | Attended | Default limit |
+| --- | --- | --- |
+| The TUI, `jjcn acp` | yes | none |
+| An app-server started with `--session-source vscode` (the default: editor extensions, the Python SDK) | yes | none |
+| `jjcn exec` (its prompt is text) | no | 10 minutes |
+| An app-server started with `--session-source app-server` (or `mcp`) | no | 30 minutes |
+
+A subagent, and a thread resumed from another kind of session, follow the program they run in.
+
+- A command started with `run_in_background` (or `interactive`) gets the default, or the
+  `timeout` passed with it, at most 2 hours. In an attended session that `timeout` has no
+  effect.
+- A command moved to the background at its timeout gets the default, counted from the move.
+- `BASH_DEFAULT_TIMEOUT_MS` above the default replaces it, and when the larger of
+  `BASH_MAX_TIMEOUT_MS` and `BASH_DEFAULT_TIMEOUT_MS` is over 2 hours, it is the maximum
+  instead. Both are read from the environment and the `env` of Claude Code's settings files.
+- The result of the call that leaves the command running says how long it has.
+- At the limit the command's process group is killed, every process descended from it with
+  it, and the model receives a `<background_command_notification>` with the command, its
+  `session_id` and `Background command "<description>" was stopped after reaching its
+  background time limit.` (the command itself where the call gave no description). Output it
+  has not read is still returned by `write_stdin` with that id, with exit code 124. A
+  session nobody attends is woken by it as by any finished background work.
 
 ## Long command output kept in a file
 

@@ -58,6 +58,7 @@ use crate::tools::context::ToolPayload;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolRegistry;
 
+pub(crate) use bash::ClientAttendance;
 pub(crate) use bash::register as register_bash;
 pub(crate) use bash::take_zsh_prelude;
 pub(crate) use file_state::restore as restore_read_files;

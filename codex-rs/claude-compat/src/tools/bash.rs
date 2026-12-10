@@ -299,6 +299,91 @@ impl BashLimits {
             _ => self.default_timeout_ms,
         }
     }
+
+    /// The time limit of a background command that gives none, or of a command moved to
+    /// the background at its timeout (counted from the move): Claude Code's default for
+    /// `attendance`, replaced by a larger `BASH_DEFAULT_TIMEOUT_MS`. `None`: no limit.
+    pub fn background_default_limit_ms(&self, attendance: Attendance) -> Option<u64> {
+        let builtin = match attendance {
+            Attendance::Attended => return None,
+            Attendance::Unattended => BACKGROUND_DEFAULT_LIMIT_MS,
+            Attendance::UnattendedTextPrompt => BACKGROUND_TEXT_PROMPT_DEFAULT_LIMIT_MS,
+        };
+        Some(builtin.max(self.default_timeout_ms))
+    }
+
+    /// The longest time limit a background command may ask for: two hours, or the
+    /// effective ceiling of the timeouts (`max_timeout_ms`) when that is longer.
+    pub fn background_max_limit_ms(&self, attendance: Attendance) -> Option<u64> {
+        (attendance != Attendance::Attended)
+            .then(|| BACKGROUND_MAX_LIMIT_MS.max(self.max_timeout_ms))
+    }
+
+    /// The time limit of a command started with `run_in_background` (or `interactive`):
+    /// the `timeout` it gives, capped at the maximum, or the default. In an attended session
+    /// none, and `timeout` has no effect.
+    pub fn background_limit_ms(
+        &self,
+        attendance: Attendance,
+        requested: Option<f64>,
+    ) -> Option<u64> {
+        let default = self.background_default_limit_ms(attendance)?;
+        let max = self.background_max_limit_ms(attendance)?;
+        Some(match requested {
+            Some(timeout) if timeout.is_finite() && timeout >= 1.0 => (timeout as u64).min(max),
+            _ => default,
+        })
+    }
+}
+
+/// Time limit of a background command in an unattended session, in milliseconds, when the
+/// command gives none (Claude Code's default).
+pub const BACKGROUND_DEFAULT_LIMIT_MS: u64 = 30 * 60 * 1000;
+/// The same in a run whose prompt is passed as text (`claude -p "<PROMPT>"`, `jjcn exec`).
+pub const BACKGROUND_TEXT_PROMPT_DEFAULT_LIMIT_MS: u64 = 10 * 60 * 1000;
+/// Longest time limit a background command may ask for, unless the timeouts' ceiling is
+/// longer.
+pub const BACKGROUND_MAX_LIMIT_MS: u64 = 2 * 60 * 60 * 1000;
+
+/// Whether a person works in the session, which decides whether background commands have a
+/// time limit. Claude Code's terminal, desktop app and editor extensions are attended; a
+/// run with `-p`, an Agent SDK application, a CI job or a cloud session is not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attendance {
+    Attended,
+    Unattended,
+    /// Unattended, with the prompt passed as text (`claude -p "<PROMPT>"`): shorter defaults.
+    UnattendedTextPrompt,
+}
+
+/// What the model is told when a background command is stopped at its time limit;
+/// `description` is the call's `description`, or the command where it gave none.
+pub fn background_time_limit_notice(description: &str) -> String {
+    format!(
+        codex_prompt_texts::text!("claude-compat/tools/bash/background_time_limit_notice.md"),
+        description = description
+    )
+}
+
+/// `message`, the result of a command left running in the background, with `note` on a line
+/// of its own after the result's first part, before the output so far, which stays last.
+pub fn with_note_before_output(message: &str, note: &str) -> String {
+    match message.split_once(OUTPUT_SO_FAR_HEADING) {
+        Some((head, output)) => format!("{head}\n{note}{OUTPUT_SO_FAR_HEADING}{output}"),
+        None => format!("{message}\n{note}"),
+    }
+}
+
+/// The line before the output a command left running in the background has written so far.
+const OUTPUT_SO_FAR_HEADING: &str = "\nOutput so far:\n";
+
+/// The note on the result of a command left running in the background, in a session where
+/// it is stopped after `limit_ms`.
+pub fn background_time_limit_note(limit_ms: u64) -> String {
+    format!(
+        codex_prompt_texts::text!("claude-compat/tools/bash/background_time_limit_note.md"),
+        limit = format_duration(limit_ms)
+    )
 }
 
 /// `parseInt` of JavaScript: the leading digits of `text`, after spaces and a sign.
@@ -708,7 +793,7 @@ pub fn background_message_with_output(id: &str, output: &str) -> String {
     let output = strip_empty_lines(output);
     let mut text = background_message(id);
     if !output.is_empty() {
-        text.push_str("\nOutput so far:\n");
+        text.push_str(OUTPUT_SO_FAR_HEADING);
         text.push_str(&output);
     }
     text
@@ -726,7 +811,7 @@ pub fn moved_to_background_message(id: &str, timeout_ms: u64, output: &str) -> S
     if output.is_empty() {
         text.push_str(" It has written no output so far.");
     } else {
-        text.push_str("\nOutput so far:\n");
+        text.push_str(OUTPUT_SO_FAR_HEADING);
         text.push_str(&output);
     }
     text

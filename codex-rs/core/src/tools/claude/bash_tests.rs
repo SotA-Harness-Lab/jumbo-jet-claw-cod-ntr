@@ -14,6 +14,7 @@ use serde_json::json;
 use super::BashArgs;
 use super::BashHandler;
 use super::BashRun;
+use super::ClientAttendance;
 use super::exec_command_arguments;
 use super::model_output;
 use super::script_result;
@@ -561,4 +562,30 @@ async fn the_exec_call_is_worked_out_for_review_without_running_the_command() {
         handler.delegated_payload(&call).await.err(),
         Some(rejected(bash::INTERACTIVE_UNAVAILABLE_MESSAGE))
     );
+}
+
+#[test]
+fn only_exec_and_programs_driving_the_app_server_are_unattended() {
+    use codex_protocol::protocol::SessionSource;
+    use codex_protocol::protocol::SubAgentSource;
+
+    let attendance = |source: SessionSource| ClientAttendance::of(&source).0;
+    assert_eq!(
+        attendance(SessionSource::Exec),
+        bash::Attendance::UnattendedTextPrompt
+    );
+    assert_eq!(attendance(SessionSource::Mcp), bash::Attendance::Unattended);
+    for attended in [
+        SessionSource::Cli,
+        SessionSource::VSCode,
+        SessionSource::Custom("thread_sample".to_string()),
+        SessionSource::SubAgent(SubAgentSource::Review),
+        SessionSource::Unknown,
+    ] {
+        assert_eq!(
+            attendance(attended.clone()),
+            bash::Attendance::Attended,
+            "{attended:?}"
+        );
+    }
 }

@@ -1028,6 +1028,95 @@ async fn background_command_exit_wakes_the_idle_session() -> Result<()> {
     Ok(())
 }
 
+// `jjcn exec`'s sessions (the test thread manager's source) are unattended: a background
+// command is stopped at its time limit, here the `timeout` it was started with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unattended_background_command_is_stopped_at_its_time_limit() -> Result<()> {
+    skip_if_target_windows!(Ok(()), "uses a POSIX-only command fixture");
+    skip_if_no_network!(Ok(()));
+    skip_if_sandbox!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mut builder = test_codex().with_config(|config| {
+        config
+            .features
+            .enable(Feature::WakeOnAgentMessages)
+            .expect("enable the wake");
+    });
+    let test = builder.build_with_auto_env(&server).await?;
+    let marker = test.cwd_path().join("finished-after-the-limit");
+
+    let call_id = "uexec-background-time-limit";
+    let args = json!({
+        "command": format!("echo STARTED; sleep 4; touch '{}'", marker.display()),
+        "description": "Wait and write a marker",
+        "run_in_background": true,
+        "timeout": 1000,
+    });
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_bash_call_with_args(call_id, &args),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "started"),
+                ev_completed("resp-2"),
+            ]),
+            // The stop starts this turn.
+            sse(vec![
+                ev_response_created("resp-3"),
+                ev_assistant_message("msg-2", "noticed"),
+                ev_completed("resp-3"),
+            ]),
+        ],
+    )
+    .await;
+
+    submit_unified_exec_turn(
+        &test,
+        "run it in the background",
+        PermissionProfile::Disabled,
+    )
+    .await?;
+    for _ in 0..2 {
+        wait_for_event(&test.codex, |event| {
+            matches!(event, EventMsg::TurnComplete(_))
+        })
+        .await;
+    }
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 3);
+    let started = requests[1]
+        .function_call_output_text(call_id)
+        .context("the Bash result")?;
+    assert!(
+        started.contains("still running 1s after it went to the background"),
+        "the result names the time limit: {started}"
+    );
+    assert!(
+        requests[2].has_content_kinds(&["unified_exec.background_command_notification"]),
+        "the stop is told to the model"
+    );
+    let stop = "Background command \"Wait and write a marker\" was stopped after reaching its \
+                background time limit.";
+    assert!(requests[2].body_contains_text(stop), "{stop}");
+    assert!(
+        !requests[2].body_contains_text("The command left running in the background has ended."),
+        "the stop is told once, not again as an exit"
+    );
+
+    // The command's process group was killed: it never gets to write the marker.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!marker.exists(), "the command ran past its time limit");
+
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn monitor_event_wakes_the_idle_session() -> Result<()> {
     skip_if_target_windows!(Ok(()), "uses a POSIX-only command fixture");
