@@ -277,6 +277,8 @@ enable = []
 # file_checkpoints = true
 # Commands that ask to leave the sandbox from the start. []: none.
 # unsandboxed_commands = ["sudo", "su", "doas"]
+# The search_history and read_history tools.
+# context_folding = false
 
 [ui]
 # Language of the terminal interface: "en" or "zh-CN".

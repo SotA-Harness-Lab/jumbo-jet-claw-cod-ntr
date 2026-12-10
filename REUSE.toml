@@ -83,6 +83,7 @@ path = [
     "README/README_CN.md",
     "codex-rs/tui/i18n/zh-CN.json",
     "docs/claude-compat.md",
+    "docs/context-folding.md",
     "docs/jjcn.md",
 ]
 SPDX-FileCopyrightText = "2026 Tianyu (Sky) Lu"

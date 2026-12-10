@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added Claude Code's tool set; the history tools
 
 use crate::agent::exceeds_thread_spawn_depth_limit;
 use crate::agent::next_thread_spawn_depth;
@@ -19,6 +19,8 @@ use crate::tools::handlers::ConfigTool;
 use crate::tools::handlers::CronCreateHandler;
 use crate::tools::handlers::CronDeleteHandler;
 use crate::tools::handlers::CronListHandler;
+use crate::tools::handlers::ReadHistoryHandler;
+use crate::tools::handlers::SearchHistoryHandler;
 use crate::tools::handlers::CurrentTimeHandler;
 use crate::tools::handlers::DynamicToolHandler;
 use crate::tools::handlers::ENVIRONMENT_ID_DESCRIPTION;
@@ -1516,6 +1518,17 @@ fn background_tools_enabled(turn_context: &TurnContext) -> bool {
         .unwrap_or_else(crate::config::refinements_default)
 }
 
+/// Whether the model is offered the history tools: `[harness] context_folding`, off when left
+/// out.
+fn context_folding_enabled(turn_context: &TurnContext) -> bool {
+    turn_context
+        .config
+        .mod_config
+        .harness
+        .context_folding
+        .unwrap_or(false)
+}
+
 #[instrument(level = "trace", skip_all)]
 fn add_mcp_resource_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistry) {
     if context.mcp.has_servers()
@@ -1720,6 +1733,11 @@ fn add_core_utility_tools(
         registry.add(CronCreateHandler);
         registry.add(CronListHandler);
         registry.add(CronDeleteHandler);
+    }
+
+    if context_folding_enabled(turn_context) {
+        registry.add(SearchHistoryHandler);
+        registry.add(ReadHistoryHandler);
     }
 
     if turn_context.supports_elicitation()

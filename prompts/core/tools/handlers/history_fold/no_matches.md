@@ -1,0 +1,1 @@
+No item of the history holds any of these words: {query}

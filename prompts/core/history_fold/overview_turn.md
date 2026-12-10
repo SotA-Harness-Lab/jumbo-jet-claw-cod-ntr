@@ -1,0 +1,1 @@
+{id}: {items} items, about {tokens} tokens; {label}

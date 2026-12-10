@@ -574,3 +574,148 @@ async fn a_skill_that_forbids_a_tool_leaves_the_tool_definitions_alone() -> Resu
     );
     Ok(())
 }
+
+/// The namespace of a thread's history ids, as the history tools write it.
+fn history_namespace(thread_id: codex_protocol::ThreadId) -> String {
+    let hex = thread_id
+        .to_string()
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .collect::<Vec<char>>();
+    hex[hex.len() - 8..].iter().collect()
+}
+
+/// A builder with the history tools on, and tool outputs held to 1,000 tokens, so that a
+/// read of the whole history is saved to a file.
+fn folding_builder(server: &MockServer) -> TestCodexBuilder {
+    let provider = third_party_provider(server);
+    test_codex().with_config(move |config| {
+        config.model = Some("gpt-5.2".to_string());
+        config.model_provider = provider;
+        config.tool_output_token_limit = Some(1_000);
+        config.mod_config.harness.context_folding = Some(true);
+    })
+}
+
+/// The line of a tool's output that names the item `needle` was printed by.
+fn hit_line(output: &str, needle: &str) -> Option<String> {
+    output
+        .lines()
+        .find(|line| line.contains("output of Bash") && line.contains(needle))
+        .map(str::to_string)
+}
+
+/// `search_history` and `read_history` read the history without changing what was sent
+/// before: each request starts with the whole one before it, except after the compaction.
+/// An item keeps its id across the compaction and a resume, and a read too long to show is
+/// saved to a file that holds the items whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_history_tools_keep_the_prefix_and_find_items_by_id() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let test = folding_builder(&server).build(&server).await?;
+    let namespace = history_namespace(test.session_configured.thread_id);
+    let search = |id: &str| {
+        ev_claude_tool_call(id, "search_history", &json!({ "query": "needle-71" }))
+    };
+    let mock = mount_prefix_cache(
+        &server,
+        vec![
+            calls(0, ev_bash_call("call-bash", "seq 1 30000; echo needle-71")),
+            says(1, "Printed."),
+            calls(2, search("call-search")),
+            says(3, "Found it."),
+            calls(
+                4,
+                ev_claude_tool_call(
+                    "call-read",
+                    "read_history",
+                    &json!({ "ids": [format!("{namespace}/1-1000")] }),
+                ),
+            ),
+            says(5, "Read it."),
+            says(6, "SUMMARY: printed a needle and found it."),
+            calls(7, search("call-search-compacted")),
+            says(8, "Found it again."),
+            calls(9, search("call-search-resumed")),
+            says(10, "Still there."),
+        ],
+    )
+    .await;
+    let mut usage = Usage::default();
+
+    plain_turn(&test, "print the needle", &mut usage).await?;
+    plain_turn(&test, "find it", &mut usage).await?;
+    plain_turn(&test, "read everything", &mut usage).await?;
+    compact(&test, &mut usage).await?;
+    plain_turn(&test, "find it after the summary", &mut usage).await?;
+    let rollout = test
+        .session_configured
+        .rollout_path
+        .clone()
+        .context("rollout path")?;
+    test.codex.shutdown_and_wait().await?;
+    let test = folding_builder(&server)
+        .resume(&server, Arc::clone(&test.home), rollout)
+        .await?;
+    plain_turn(&test, "find it after the resume", &mut usage).await?;
+
+    let requests = mock.requests();
+    let bodies: Vec<Value> = requests.iter().map(ResponsesRequest::body_json).collect();
+    let steps = [
+        ("Bash result", Expect::Whole),
+        ("next turn", Expect::Whole),
+        ("search result", Expect::Whole),
+        ("next turn", Expect::Whole),
+        ("read result", Expect::Whole),
+        ("compaction summary request", Expect::Whole),
+        ("turn after compaction", Expect::AfterCompaction),
+        ("search after compaction", Expect::Whole),
+        ("resume", Expect::Whole),
+        ("search after resume", Expect::Whole),
+    ];
+    let (_, mut failures) = measure_script(&bodies, &steps);
+    for body in [0, 7, 9].iter().filter_map(|index| bodies.get(*index)) {
+        for tool in ["search_history", "read_history"] {
+            if !offers(body, tool) {
+                failures.push(format!("{tool} is not offered"));
+            }
+        }
+    }
+
+    let output = |call_id: &str| mock.function_call_output_text(call_id).unwrap_or_default();
+    let found = hit_line(&output("call-search"), "needle-71");
+    match &found {
+        Some(line) if line.starts_with(&format!("{namespace}/")) => {}
+        _ => failures.push(format!(
+            "search did not name the Bash output by an id of this session: {}",
+            output("call-search")
+        )),
+    }
+    for call_id in ["call-search-compacted", "call-search-resumed"] {
+        if found.is_some() && hit_line(&output(call_id), "needle-71") != found {
+            failures.push(format!(
+                "{call_id}: the Bash output changed its id: {}",
+                output(call_id)
+            ));
+        }
+    }
+
+    let read = output("call-read");
+    let saved = read
+        .split_once("saved to ")
+        .and_then(|(_, rest)| rest.split_once(". Read or search"))
+        .map(|(path, _)| path.to_string());
+    match saved.map(fs::read_to_string) {
+        Some(Ok(contents)) => {
+            if !contents.contains("needle-71") || !contents.contains(&format!("=== {namespace}/"))
+            {
+                failures.push(format!("the saved read lacks the items: {contents}"));
+            }
+        }
+        other => failures.push(format!("the read was not saved to a file ({other:?}): {read}")),
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}

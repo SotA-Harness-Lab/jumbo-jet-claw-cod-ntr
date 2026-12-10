@@ -32,9 +32,7 @@ pub(crate) async fn spill_long_output(response: &mut ExecCommandToolOutput, thre
     if text.len() <= response.model_visible_bytes() {
         return;
     }
-    let dir = std::env::temp_dir()
-        .join(SPILL_DIR)
-        .join(thread_id.to_string());
+    let dir = session_dir(thread_id);
     let name = if response.chunk_id.is_empty() {
         uuid::Uuid::new_v4().to_string()
     } else {
@@ -62,6 +60,30 @@ pub(crate) async fn spill_long_output(response: &mut ExecCommandToolOutput, thre
         }
         Err(err) => tracing::warn!("could not keep a long command output: {err}"),
     }
+}
+
+/// Writes a text the model is to read from a file, as a command's long output is, and
+/// returns the file's place: `<name>.txt` in the session's directory.
+pub(crate) async fn keep_text(
+    thread_id: ThreadId,
+    name: &str,
+    contents: String,
+) -> std::io::Result<PathBuf> {
+    let dir = session_dir(thread_id);
+    let path = dir.join(format!("{name}.txt"));
+    tokio::task::spawn_blocking({
+        let path = path.clone();
+        move || write_private(&dir, &path, contents.as_bytes())
+    })
+    .await
+    .map_err(std::io::Error::other)??;
+    Ok(path)
+}
+
+fn session_dir(thread_id: ThreadId) -> PathBuf {
+    std::env::temp_dir()
+        .join(SPILL_DIR)
+        .join(thread_id.to_string())
 }
 
 /// The line that tells the model where the output is.

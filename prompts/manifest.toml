@@ -1243,6 +1243,20 @@ item = "reason"
 synced = "ac74b7b0cf490b81"
 
 [[text]]
+path = "core/history_fold/overview_context.md"
+origin = "jjcn"
+source = "codex-rs/core/src/history_fold/mod.rs"
+item = "OVERVIEW_CONTEXT"
+synced = "c6c1ee609978e577"
+
+[[text]]
+path = "core/history_fold/overview_turn.md"
+origin = "jjcn"
+source = "codex-rs/core/src/history_fold/mod.rs"
+item = "overview"
+synced = "8da1f93a0c58fe9b"
+
+[[text]]
 path = "core/hook_judge/agent_instructions/when_you_are_done_your.md"
 origin = "ccn"
 source = "codex-rs/core/src/hook_judge.rs"
@@ -1394,6 +1408,83 @@ origin = "jjcn"
 source = "codex-rs/core/src/tools/handlers/cron.rs"
 item = "handle"
 synced = "1f0efe60c7c3f0c0"
+
+[[text]]
+path = "core/tools/handlers/history_fold/bad_id.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "handle"
+synced = "f9017c96506982f6"
+
+[[text]]
+path = "core/tools/handlers/history_fold/ids_param.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "spec"
+synced = "8db12db25829308c"
+
+[[text]]
+path = "core/tools/handlers/history_fold/limit_param.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "spec"
+synced = "cc306c75efc05d0b"
+
+[[text]]
+path = "core/tools/handlers/history_fold/no_items.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "resolve_error"
+synced = "6ae3a6b145d9c4d3"
+
+[[text]]
+path = "core/tools/handlers/history_fold/no_matches.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "handle"
+synced = "9263ab7bc83afd19"
+
+[[text]]
+path = "core/tools/handlers/history_fold/query_param.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "spec"
+synced = "15d35806a6ba344b"
+
+[[text]]
+path = "core/tools/handlers/history_fold/read_description.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "spec"
+synced = "4fb7aa6a83b37d9f"
+
+[[text]]
+path = "core/tools/handlers/history_fold/read_saved.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "handle"
+synced = "a48a466c654d0619"
+
+[[text]]
+path = "core/tools/handlers/history_fold/save_failed.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "handle"
+synced = "f1f3fe2ed4847b2b"
+
+[[text]]
+path = "core/tools/handlers/history_fold/search_description.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "spec"
+synced = "0f23e18ca030f9cc"
+
+[[text]]
+path = "core/tools/handlers/history_fold/unknown_namespace.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/handlers/history_fold.rs"
+item = "resolve_error"
+synced = "238ccebb56c368d8"
 
 [[text]]
 path = "core/tools/handlers/list_agent_models/description.md"

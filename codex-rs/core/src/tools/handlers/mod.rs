@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: add the Monitor and Cron tools
+// Modified by Tianyu (Sky) Lu in 2026: add the Monitor and Cron tools and the history tools
 
 pub(crate) mod apply_patch;
 pub(crate) mod apply_patch_spec;
@@ -10,6 +10,7 @@ mod cron;
 mod current_time;
 mod dynamic;
 mod environment_info;
+pub(crate) mod history_fold;
 pub(crate) mod extension_tools;
 mod get_context_remaining;
 pub(crate) mod get_context_remaining_spec;
@@ -74,6 +75,8 @@ pub(crate) use config::ConfigTool;
 pub use cron::CronCreateHandler;
 pub use cron::CronDeleteHandler;
 pub use cron::CronListHandler;
+pub use history_fold::ReadHistoryHandler;
+pub use history_fold::SearchHistoryHandler;
 pub use current_time::CurrentTimeHandler;
 pub use dynamic::DynamicToolHandler;
 pub(crate) use environment_info::EnvironmentInfoHandler;

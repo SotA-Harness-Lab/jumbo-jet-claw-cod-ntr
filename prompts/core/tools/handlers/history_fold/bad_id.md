@@ -1,0 +1,1 @@
+Not a history id: `{id}`. Write `<session>/<number>` or `<session>/<first>-<last>`, as `search_history` shows them.

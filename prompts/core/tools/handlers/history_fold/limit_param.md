@@ -1,0 +1,1 @@
+The most hits to return (default 20, at most 100).

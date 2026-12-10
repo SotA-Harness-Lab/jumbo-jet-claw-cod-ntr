@@ -1,0 +1,1 @@
+No session of this conversation has the namespace `{namespace}`: an id names this session, a session it was forked from, or the session that started it as a subagent.

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; stop
-// background commands at their time limit
+// background commands at their time limit; keep history read back in files
 
 //! Unified Exec: interactive process execution orchestrated with approvals + sandboxing.
 //!
@@ -55,7 +55,7 @@ mod command_sessions;
 mod errors;
 mod oneshot;
 pub(crate) mod output;
-mod output_spill;
+pub(crate) mod output_spill;
 mod process;
 mod process_manager;
 pub(crate) use process_manager::exec_env_policy_from_shell_policy;

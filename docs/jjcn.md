@@ -19,6 +19,8 @@ Each change is described on the page of its subject:
 - [The prompt cache](./prompt-cache.md): each request repeats the one before it byte for byte
   as far as it can, so that the model provider reads it from its cache; `jjcn debug cache-stats`
   shows how much of a session was read from the cache.
+- [Finding and reading back the history](./context-folding.md): the model searches the whole
+  session and reads items of it back by id, also those a compaction summarized.
 - [Rewinding](./rewind.md): going back to an earlier prompt can put back the files the agent's
   edits changed since.
 - [Permission modes](./permissions.md), with [The sandbox and approvals](./sandbox.md): Full

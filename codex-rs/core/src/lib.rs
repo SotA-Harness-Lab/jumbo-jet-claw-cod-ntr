@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: removed Windows support; read Claude Code's configuration in place; write Claude Code auto memory;
-// follow more of Claude Code's behaviour
+// follow more of Claude Code's behaviour; context folding
 
 //! Root of the `codex-core` library.
 
@@ -131,6 +131,7 @@ mod git_info_tests;
 mod guardian;
 pub mod guardian_review;
 mod hook_environment_executor;
+mod history_fold;
 mod hook_judge;
 mod hook_mcp_executor;
 mod hook_runtime;
