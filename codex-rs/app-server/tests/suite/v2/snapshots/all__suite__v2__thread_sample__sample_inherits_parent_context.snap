@@ -17,14 +17,17 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (4; hash=b52890557038e480):
-        - namespace/functions; hash=8a644bc8b76540f0
+00:additional_tools/developer (4; hash=3f7476a1635456a5):
+        - namespace/functions; hash=27f52a1f72322bc5
           - function/Monitor
           - function/Bash
           - function/write_stdin
           - function/CronCreate
           - function/CronList
           - function/CronDelete
+          - function/search_history
+          - function/read_history
+          - function/fold_history
           - function/list_agent_models
           - function/Read
           - function/Write
@@ -92,14 +95,17 @@ Settings:
 ## Window 2 (after request 2: input repeated)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (4; hash=b52890557038e480):
-        - namespace/functions; hash=8a644bc8b76540f0
+00:additional_tools/developer (4; hash=3f7476a1635456a5):
+        - namespace/functions; hash=27f52a1f72322bc5
           - function/Monitor
           - function/Bash
           - function/write_stdin
           - function/CronCreate
           - function/CronList
           - function/CronDelete
+          - function/search_history
+          - function/read_history
+          - function/fold_history
           - function/list_agent_models
           - function/Read
           - function/Write
@@ -166,14 +172,17 @@ Settings: same as window 1
 ## Window 3 (after request 3: input repeated)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (4; hash=b52890557038e480):
-        - namespace/functions; hash=8a644bc8b76540f0
+00:additional_tools/developer (4; hash=3f7476a1635456a5):
+        - namespace/functions; hash=27f52a1f72322bc5
           - function/Monitor
           - function/Bash
           - function/write_stdin
           - function/CronCreate
           - function/CronList
           - function/CronDelete
+          - function/search_history
+          - function/read_history
+          - function/fold_history
           - function/list_agent_models
           - function/Read
           - function/Write

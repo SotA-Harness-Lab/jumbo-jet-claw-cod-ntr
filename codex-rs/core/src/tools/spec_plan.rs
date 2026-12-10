@@ -1519,7 +1519,7 @@ fn background_tools_enabled(turn_context: &TurnContext) -> bool {
         .unwrap_or_else(crate::config::refinements_default)
 }
 
-/// Whether the model is offered the history tools: `[harness] context_folding`, off when left
+/// Whether the model is offered the history tools: `[harness] context_folding`, on when left
 /// out.
 pub(crate) fn context_folding_enabled(turn_context: &TurnContext) -> bool {
     turn_context
@@ -1527,7 +1527,7 @@ pub(crate) fn context_folding_enabled(turn_context: &TurnContext) -> bool {
         .mod_config
         .harness
         .context_folding
-        .unwrap_or(false)
+        .unwrap_or_else(crate::config::refinements_default)
 }
 
 #[instrument(level = "trace", skip_all)]

@@ -3,18 +3,20 @@
 In a long session the context fills with what the model no longer needs: the output of
 commands whose result it has noted, files it read while looking around, attempts that led
 nowhere. A compaction then replaces the whole conversation with one summary, and details are
-lost with it. With `context_folding` on, the model folds such stretches itself, each into a
-summary it writes, well before a compaction would start, and can search the whole history of
-the session and read any item of it back exactly as it was, by an id, instead of running a
-command or reading a file again.
+lost with it. So the model folds such stretches itself, each into a summary it writes, well
+before a compaction would start, and can search the whole history of the session and read any
+item of it back exactly as it was, by an id, instead of running a command or reading a file
+again.
+
+The setting `context_folding` turns this off, and with it the three tools described here:
 
 ```toml
 # ~/.codex/ccn-config.toml
 [harness]
-context_folding = true
+context_folding = false
 ```
 
-It is off when left out.
+It is on when left out.
 
 ## History ids
 

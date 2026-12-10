@@ -278,7 +278,7 @@ enable = []
 # Commands that ask to leave the sandbox from the start. []: none.
 # unsandboxed_commands = ["sudo", "su", "doas"]
 # The fold_history, search_history and read_history tools.
-# context_folding = false
+# context_folding = true
 
 [ui]
 # Language of the terminal interface: "en" or "zh-CN".
