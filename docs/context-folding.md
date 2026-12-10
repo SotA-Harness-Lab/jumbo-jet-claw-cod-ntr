@@ -68,9 +68,27 @@ the cache-read price.
 
 When the model goes on without folding, the next note waits until the stretches have grown by
 another 16,000 tokens. A fold made after a note takes the note out of the history with the
-fold's call. Compaction still runs at its limit as before, whether or not the model folded. A fold is saved in the session's history, so a resumed session
-has the same folds, a session forked from a point before a fold has the items unfolded, and
-a rollback of the turn that folded takes the fold back.
+fold's call.
+
+A fold is saved in the session's history, so a resumed session has the same folds, a session
+forked from a point before a fold has the items unfolded, and a rollback of the turn that
+folded takes the fold back.
+
+## Folds and compaction
+
+Compaction runs at its limit whether or not the model folded. It summarizes the conversation
+and starts a new context window, and the folds stay in that window as they are: each header
+with its summary word for word, in its place among the user messages the compaction keeps. A
+fold's summary is written once and never summarized again, and its id keeps leading to the
+originals.
+
+- The new window takes at most 20,000 tokens of fold headers, the newest first. A header is
+  kept whole or not at all: from the first that does not fit, the older ones go into the
+  compaction's summary with the rest of the conversation. Their originals can still be
+  searched and read by id.
+- When jjcn writes the summary with a request of its own, the request names the folds that
+  stay, so the summary covers the rest of the conversation and does not repeat them. When the
+  model's provider compacts the conversation, the folds are kept beside what it returns.
 
 ## The tools
 

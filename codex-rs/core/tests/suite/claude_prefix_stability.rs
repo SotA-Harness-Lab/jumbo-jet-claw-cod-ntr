@@ -907,3 +907,160 @@ async fn a_fold_changes_the_request_only_from_the_folded_items_on() -> Result<()
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
+
+/// A compaction keeps the fold headers as they are: the request for the summary is told
+/// which folds stay, the next request holds their headers word for word before the summary,
+/// with the rest of the window gone, and a fold's id still reads its originals back. A
+/// resume rebuilds the same history.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compaction_keeps_the_fold_headers_as_they_are() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let test = large_output_builder(&server).build(&server).await?;
+    let ns = history_namespace(test.session_configured.thread_id);
+    let range = |from: u64, to: u64, topic: &str, summary: &str| {
+        json!({
+            "from": format!("{ns}/{from}"),
+            "to": format!("{ns}/{to}"),
+            "topic": topic,
+            "summary": summary,
+        })
+    };
+    // History: 1 instructions, 2 context, 3 the prompt, then each call and its output.
+    let mock = mount_prefix_cache(
+        &server,
+        vec![
+            calls(0, ev_bash_call("call-a", "seq 1 8000")),
+            calls(1, ev_bash_call("call-b", "seq 8001 16000")),
+            calls(2, ev_bash_call("call-s", "echo small")),
+            calls(3, ev_bash_call("call-r1", "seq 1 5000")),
+            calls(4, ev_bash_call("call-r2", "seq 1 5000")),
+            calls(5, ev_bash_call("call-r3", "seq 1 5000")),
+            calls(
+                6,
+                ev_claude_tool_call(
+                    "call-fold",
+                    "fold_history",
+                    &json!({ "folds": [
+                        range(4, 5, "first count", "seq printed 1 to 8000"),
+                        range(6, 7, "second count", "seq printed 8001 to 16000"),
+                    ] }),
+                ),
+            ),
+            says(7, "Folded."),
+            says(8, "SUMMARY: counted, then folded the two long counts."),
+            calls(
+                9,
+                ev_claude_tool_call(
+                    "call-read",
+                    "read_history",
+                    &json!({ "ids": [format!("{ns}/F1")] }),
+                ),
+            ),
+            says(10, "Read it."),
+            says(11, "Resumed."),
+        ],
+    )
+    .await;
+
+    let mut usage = Usage::default();
+    plain_turn(&test, "count", &mut usage).await?;
+    compact(&test, &mut usage).await?;
+    plain_turn(&test, "go on", &mut usage).await?;
+    let rollout = test
+        .session_configured
+        .rollout_path
+        .clone()
+        .context("rollout path")?;
+    test.codex.shutdown_and_wait().await?;
+    let test = large_output_builder(&server)
+        .resume(&server, Arc::clone(&test.home), rollout)
+        .await?;
+    plain_turn(&test, "after resume", &mut usage).await?;
+
+    let requests = mock.requests();
+    let bodies = requests
+        .iter()
+        .map(ResponsesRequest::body_json)
+        .collect::<Vec<_>>();
+    assert_eq!(bodies.len(), 12, "the requests of the script");
+    let mut failures = Vec::new();
+
+    let text = |item: &Value| {
+        item["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let headers = |body: &Value| {
+        body["input"]
+            .as_array()
+            .map(|input| {
+                input
+                    .iter()
+                    .map(text)
+                    .filter(|text| text.starts_with("[Folded "))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let before = headers(&bodies[8]);
+    if before.len() != 2 {
+        failures.push(format!(
+            "the request for the summary holds {} fold headers, not 2",
+            before.len()
+        ));
+    }
+
+    let note = format!("The fold summaries {ns}/F1, {ns}/F2 stay in the conversation");
+    if !requests[8].body_contains_text(&note) {
+        failures.push("the request for the summary does not name the folds that stay".to_string());
+    }
+    let summary_request = report("compaction summary request", &bodies[7], &bodies[8]);
+    if !summary_request.is_whole() {
+        failures.push(format!(
+            "the request for the summary does not start with the turn's: {}",
+            first_difference(&bodies[7], &bodies[8], /*limit*/ 600)
+        ));
+    }
+
+    for (step, index) in [("after the compaction", 9), ("after the resume", 11)] {
+        let body = &bodies[index];
+        if headers(body) != before {
+            failures.push(format!(
+                "{step}: the fold headers are not the ones before the compaction: {:?}",
+                headers(body)
+            ));
+        }
+        let input = body["input"].as_array().cloned().unwrap_or_default();
+        let position = |wanted: &str| input.iter().position(|item| text(item).contains(wanted));
+        match (position("[Folded "), position("SUMMARY: counted")) {
+            (Some(header), Some(summary)) if header < summary => {}
+            other => failures.push(format!(
+                "{step}: the headers do not come before the summary: {other:?}"
+            )),
+        }
+        if input.iter().any(|item| item["call_id"] == "call-s") {
+            failures.push(format!("{step}: the work outside the folds was not summarized"));
+        }
+    }
+    let resumed = report("resume", &bodies[10], &bodies[11]);
+    if !resumed.is_whole() {
+        failures.push(format!(
+            "the request after the resume does not start with the one before it: {}",
+            first_difference(&bodies[10], &bodies[11], /*limit*/ 600)
+        ));
+    }
+
+    let read = mock
+        .function_call_output_text("call-read")
+        .unwrap_or_default();
+    if !read.contains(&format!("{ns}/4")) || !read.contains(&format!("{ns}/5")) {
+        failures.push(format!(
+            "the fold's id did not read its originals back after the compaction: {read}"
+        ));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}

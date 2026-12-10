@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour; the summary request
-// repeats the turn's request, and an overflow of it is retried once
+// repeats the turn's request, and an overflow of it is retried once; the summary is told which
+// history folds stay
 
 use crate::context::UserGoalUpdate;
 use std::collections::HashSet;
@@ -267,10 +268,14 @@ async fn run_compact_task_inner_impl(
             codex_prompt_texts::text!("core/compact/text_only_note.md").to_string(),
         ));
     }
+    let mut history = sess.clone_history().await;
+    // The folds the new window keeps are not for this summary to repeat.
+    if let Some(note) = crate::history_fold::kept_folds_note(history.annotated_items()) {
+        input.push(ResolvedUserInput::text(note));
+    }
     let (initial_input_for_turn, _) =
         ResolvedUserInput::into_message(&input, LocalImagePreparation::Process);
 
-    let mut history = sess.clone_history().await;
     let input_goal_ids = UserGoalUpdate::message_ids(history.raw_items());
     history.record_items(
         &[initial_input_for_turn.into()],

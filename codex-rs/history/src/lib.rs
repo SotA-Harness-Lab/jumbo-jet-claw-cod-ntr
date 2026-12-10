@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep the stamp of a file read in part with its result; record
-// history folds and the notes asking for them
+// history folds and the notes asking for them; keep a fold's header across context windows
 
 //! Model-history and persisted-rollout domain types.
 
@@ -409,11 +409,12 @@ impl ResponseItemEnvelope {
         })
     }
 
-    /// Whether the client requested that this item survive context-window changes.
+    /// Whether this item survives context-window changes: the client requested it, or it is
+    /// a history fold's header, whose summary a compaction does not summarize again.
     pub fn is_always_retained(&self) -> bool {
-        self.metadata
-            .as_ref()
-            .is_some_and(|metadata| metadata.retain_across_windows == Some(true))
+        self.metadata.as_ref().is_some_and(|metadata| {
+            metadata.retain_across_windows == Some(true) || metadata.history_fold.is_some()
+        })
     }
 
     /// Explicitly include or exclude the item when spawning an agent. With no override,

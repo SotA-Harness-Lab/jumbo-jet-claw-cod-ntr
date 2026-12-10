@@ -18,6 +18,9 @@
 //! a rollback rebuilds the history the live session had at that point. A fold is named
 //! `<namespace>/F<number>`.
 //!
+//! A compaction keeps the newest fold headers as they are and summarizes the rest of the
+//! window ([`retain`]).
+//!
 //! The originals are read from the thread's stored history, which keeps every item whole
 //! (the live history keeps tool outputs cut to the model's budget), so a read gives back the
 //! items as they were, even those a compaction has since summarized.
@@ -630,9 +633,12 @@ mod tests;
 
 mod offer;
 mod plan;
+mod retain;
 pub(crate) use offer::maybe_offer;
 pub(crate) use plan::FoldLimits;
 pub(crate) use plan::FoldRequest;
 pub(crate) use plan::Refusal;
 pub(crate) use plan::plan;
+pub(crate) use retain::RetainedFolds;
+pub(crate) use retain::kept_folds_note;
 

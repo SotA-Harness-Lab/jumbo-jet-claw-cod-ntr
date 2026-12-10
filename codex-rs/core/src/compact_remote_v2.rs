@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour
+// Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour; a new window
+// keeps the headers of history folds
 
 use codex_login::AuthOwner;
 use std::collections::BTreeMap;
@@ -732,7 +733,8 @@ fn truncate_retained_messages(
     selected.into_values().collect()
 }
 
-/// Keep explicit pins whole, spend the carryover budget newest first, and restore source order.
+/// Keep explicit pins whole, and the newest fold headers within their budget; spend the
+/// carryover budget newest first, and restore source order.
 fn select_retained_items(
     items: &[ResponseItemEnvelope],
     should_retain: impl Fn(&ResponseItemEnvelope) -> bool,
@@ -743,7 +745,15 @@ fn select_retained_items(
 ) -> BTreeMap<usize, ResponseItemEnvelope> {
     let mut remaining = max_tokens;
     let mut selected = BTreeMap::new();
+    let mut folds = crate::history_fold::RetainedFolds::new();
     for group in newest_history_item_groups(items, is_pinned) {
+        // A fold's header stays whole within the folds' own budget, or goes.
+        if crate::history_fold::fold_of(group.source).is_some() {
+            if is_pinned(group.source) && folds.keeps(group.source) {
+                group.keep(&mut selected, group.source.clone());
+            }
+            continue;
+        }
         if is_pinned(group.source)
             && group.source.has_explicit_retention_pin()
             && should_retain(group.source)
@@ -755,7 +765,10 @@ fn select_retained_items(
         if remaining == 0 {
             break;
         }
-        if selected.contains_key(&group.source_position) || !should_retain(group.source) {
+        if selected.contains_key(&group.source_position)
+            || !should_retain(group.source)
+            || crate::history_fold::fold_of(group.source).is_some()
+        {
             continue;
         }
 
@@ -1166,6 +1179,55 @@ mod tests {
             raw(history),
             vec![message("user", "user", /*phase*/ None), hook, output]
         );
+    }
+
+    #[test]
+    fn build_v2_compacted_history_keeps_fold_headers() {
+        let header = crate::history_fold::fold_header(
+            codex_history::HistoryFoldRecord {
+                namespace: "000000aa".to_string(),
+                number: 1,
+                first_sequence: 2,
+                last_sequence: 3,
+                replaces: Vec::new(),
+                topic: "count".to_string(),
+                source_tokens: 10_000,
+                summary_tokens: 3,
+                call_id: None,
+            },
+            "counted to 8000",
+        );
+        let input = vec![
+            message("user", "count", /*phase*/ None),
+            header.item.clone(),
+            message("assistant", "commentary", Some(MessagePhase::Commentary)),
+        ];
+        let metadata = vec![None, header.metadata.clone(), None];
+        let output = ResponseItem::Compaction {
+            id: None,
+            encrypted_content: "new".to_string(),
+            internal_chat_message_metadata_passthrough: None,
+        };
+
+        let history = build_v2_compacted_history(
+            &Default::default(),
+            (input, metadata),
+            output.clone(),
+            /*quote_guardian_replies*/ false,
+            &Features::with_defaults(),
+            RetainedImageBudget::Disabled,
+            &FileAudioDurations::default(),
+        );
+
+        // The header keeps its metadata; the commentary is left to the checkpoint.
+        assert_eq!(
+            history[..2],
+            [
+                ResponseItemEnvelope::new(message("user", "count", /*phase*/ None)),
+                header,
+            ]
+        );
+        assert_eq!(raw(history[2..].to_vec()), vec![output]);
     }
 
     #[test]
