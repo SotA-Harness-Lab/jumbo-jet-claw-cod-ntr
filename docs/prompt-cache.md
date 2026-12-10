@@ -45,8 +45,9 @@ jjcn debug cache-stats <ROLLOUT>
 `<ROLLOUT>` is the file of a saved session, `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. The
 command prints a tab-separated table: a row for each model request of the session in order,
 with the model, the input tokens, how many of them the provider read from its cache and that
-share as a percentage; a row `compaction` where the conversation was compacted; and a last row
-`total` over the whole session.
+share as a percentage; a row `compaction` where the conversation was compacted; a row `fold`
+with the fold's id where the model folded a stretch of the history
+([Folding the history](./context-folding.md)); and a row `total` over the whole session.
 
 ```text
 request	model	input_tokens	cached_input_tokens	cached_share
@@ -57,7 +58,17 @@ compaction	-	-	-	-
 total	-	30500	17700	58.0%
 ```
 
-The numbers above are only an example of the layout. The first request of a session, and the
+When the session folded, a second table follows, a row for each fold: the tokens it folded,
+its summary's, the input of the next request that the provider did not read from its cache
+(what the fold cost), and the requests after it before the next fold or compaction (each of
+which read the summary instead of the folded tokens).
+
+```text
+fold	folded_tokens	summary_tokens	next_uncached_input	requests_after
+0193ab7c/F1	41230	1480	9000	14
+```
+
+The numbers above are only examples of the layout. The first request of a session, and the
 first after a pause longer than the provider keeps its cache, have a share of 0. A provider that
 reports no cached tokens gives 0 in every row.
 

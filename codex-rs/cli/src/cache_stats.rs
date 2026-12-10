@@ -10,7 +10,11 @@
 //! when the session's running total moved since the one before (the same event is sent again
 //! when only the rate limits changed). A `compacted` line is shown between the requests it
 //! falls between, since the request after a compaction can share no more than the
-//! instructions and the tool definitions with the one before.
+//! instructions and the tool definitions with the one before. A fold of the history
+//! (`fold_history`) is shown the same way, by its id, and a second table after the totals
+//! gives for each fold the tokens it folded, its summary's, the uncached input of the request
+//! after it, which paid for the fold, and the requests that followed before the next fold or
+//! compaction, each of which saved the folded tokens.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -23,6 +27,16 @@ use serde_json::Value;
 pub(crate) enum Entry {
     Request(Request),
     Compaction,
+    Fold(Fold),
+}
+
+/// A fold of the history, as its header's record gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Fold {
+    /// `<namespace>/F<number>`.
+    pub(crate) id: String,
+    pub(crate) source_tokens: i64,
+    pub(crate) summary_tokens: i64,
 }
 
 /// The usage of one completed response.
@@ -70,6 +84,12 @@ impl Collector {
                     self.from_events.push(Entry::Request(request));
                 }
             }
+            Some("response_item") => {
+                if let Some(fold) = fold(&value["metadata"]["history_fold"]) {
+                    self.from_records.push(Entry::Fold(fold.clone()));
+                    self.from_events.push(Entry::Fold(fold));
+                }
+            }
             Some("compacted") => {
                 self.from_records.push(Entry::Compaction);
                 self.from_events.push(Entry::Compaction);
@@ -95,6 +115,18 @@ fn request(usage: &Value, model: Option<&str>) -> Option<Request> {
     })
 }
 
+fn fold(record: &Value) -> Option<Fold> {
+    Some(Fold {
+        id: format!(
+            "{}/F{}",
+            record["namespace"].as_str()?,
+            record["number"].as_u64()?
+        ),
+        source_tokens: record["source_tokens"].as_i64().unwrap_or(0),
+        summary_tokens: record["summary_tokens"].as_i64().unwrap_or(0),
+    })
+}
+
 /// The share of `input_tokens` read from the cache, as a percentage; `-` for a request
 /// without input.
 fn share(cached_input_tokens: i64, input_tokens: i64) -> String {
@@ -108,7 +140,8 @@ fn share(cached_input_tokens: i64, input_tokens: i64) -> String {
 }
 
 /// The report: a tab-separated table with a header, one row for each request in order, a
-/// row for each compaction, and the totals last.
+/// row for each compaction and fold, and the totals; then, when the session folded, a table
+/// of its folds.
 pub(crate) fn render(entries: &[Entry]) -> String {
     let mut out = String::from("request\tmodel\tinput_tokens\tcached_input_tokens\tcached_share\n");
     let mut requests = 0usize;
@@ -131,6 +164,9 @@ pub(crate) fn render(entries: &[Entry]) -> String {
                 );
             }
             Entry::Compaction => out.push_str("compaction\t-\t-\t-\t-\n"),
+            Entry::Fold(fold) => {
+                let _ = writeln!(out, "fold\t{}\t-\t-\t-", fold.id);
+            }
         }
     }
     let _ = writeln!(
@@ -138,6 +174,45 @@ pub(crate) fn render(entries: &[Entry]) -> String {
         "total\t-\t{input_tokens}\t{cached_input_tokens}\t{}",
         share(cached_input_tokens, input_tokens),
     );
+    let folds = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| match entry {
+            Entry::Fold(fold) => Some((index, fold)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if !folds.is_empty() {
+        out.push_str("\nfold\tfolded_tokens\tsummary_tokens\tnext_uncached_input\trequests_after\n");
+        for (index, fold) in folds {
+            let after = &entries[index + 1..];
+            let until = after
+                .iter()
+                .position(|entry| !matches!(entry, Entry::Request(_)))
+                .unwrap_or(after.len());
+            let requests = after[..until]
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Request(request) => Some(request),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let next = requests.first().map_or_else(
+                || "-".to_string(),
+                |request| {
+                    (request.input_tokens - request.cached_input_tokens).to_string()
+                },
+            );
+            let _ = writeln!(
+                out,
+                "{}\t{}\t{}\t{next}\t{}",
+                fold.id,
+                fold.source_tokens,
+                fold.summary_tokens,
+                requests.len(),
+            );
+        }
+    }
     out
 }
 

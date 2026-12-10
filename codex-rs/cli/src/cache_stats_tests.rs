@@ -4,8 +4,16 @@
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
+use codex_history::CodexHarnessMetadata;
+use codex_history::HistoryFoldRecord;
+use codex_history::ResponseItemEnvelope;
+use codex_history::RolloutItem;
+use codex_protocol::models::ContentItem;
+use codex_protocol::models::ResponseItem;
+
 use super::Collector;
 use super::Entry;
+use super::Fold;
 use super::Request;
 use super::render;
 
@@ -132,5 +140,92 @@ fn the_report_lists_each_request_and_the_totals() {
          compaction\t-\t-\t-\t-\n\
          3\tgpt-5.5\t0\t0\t-\n\
          total\t-\t4000\t1500\t37.5%\n"
+    );
+}
+
+/// A fold's header as the rollout writes it.
+fn fold_line(number: u64) -> String {
+    let item = RolloutItem::ResponseItem(ResponseItemEnvelope {
+        item: ResponseItem::Message {
+            encrypted_content: None,
+            status: None,
+            id: None,
+            role: "assistant".to_string(),
+            content: vec![ContentItem::OutputText {
+                text: "summary".to_string(),
+                annotations: None,
+                logprobs: None,
+            }],
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        },
+        metadata: Some(CodexHarnessMetadata {
+            history_fold: Some(Box::new(HistoryFoldRecord {
+                namespace: "0193ab7c".to_string(),
+                number,
+                first_sequence: 3,
+                last_sequence: 40,
+                replaces: Vec::new(),
+                topic: "the test run".to_string(),
+                source_tokens: 41_230,
+                summary_tokens: 1_480,
+                call_id: None,
+            })),
+            ..Default::default()
+        }),
+    });
+    let mut line = serde_json::to_value(&item).expect("serialize");
+    line["timestamp"] = json!("2026-12-09T00:00:00.000Z");
+    line.to_string()
+}
+
+fn fold(number: u64) -> Entry {
+    Entry::Fold(Fold {
+        id: format!("0193ab7c/F{number}"),
+        source_tokens: 41_230,
+        summary_tokens: 1_480,
+    })
+}
+
+#[test]
+fn a_fold_is_read_from_its_header() {
+    let entries = collect(&[
+        record("gpt-5.5", 50_000, 49_000),
+        fold_line(1),
+        record("gpt-5.5", 12_000, 3_000),
+    ]);
+    assert_eq!(
+        entries,
+        vec![
+            request(Some("gpt-5.5"), 50_000, 49_000),
+            fold(1),
+            request(Some("gpt-5.5"), 12_000, 3_000),
+        ]
+    );
+}
+
+#[test]
+fn the_report_gives_each_fold_its_cost_and_the_requests_after_it() {
+    let report = render(&[
+        request(None, 50_000, 49_000),
+        fold(1),
+        request(None, 12_000, 3_000),
+        request(None, 12_500, 12_000),
+        Entry::Compaction,
+        request(None, 9_000, 0),
+    ]);
+    assert_eq!(
+        report,
+        "request\tmodel\tinput_tokens\tcached_input_tokens\tcached_share\n\
+         1\t-\t50000\t49000\t98.0%\n\
+         fold\t0193ab7c/F1\t-\t-\t-\n\
+         2\t-\t12000\t3000\t25.0%\n\
+         3\t-\t12500\t12000\t96.0%\n\
+         compaction\t-\t-\t-\t-\n\
+         4\t-\t9000\t0\t0.0%\n\
+         total\t-\t83500\t64000\t76.6%\n\
+         \n\
+         fold\tfolded_tokens\tsummary_tokens\tnext_uncached_input\trequests_after\n\
+         0193ab7c/F1\t41230\t1480\t9000\t2\n"
     );
 }
