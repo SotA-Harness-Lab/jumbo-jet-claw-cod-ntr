@@ -16,7 +16,6 @@ use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
 use crate::render::renderable::Renderable;
 use crate::tui::Tui;
-use std::time::Instant;
 
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -37,7 +36,7 @@ pub(super) fn dispatch_docked_key(
     view.handle_task_key(key, || {
         widget.set_view_transition_key_guard(ActivationKeyGuard::for_task_action(
             activation.unwrap_or_else(|| KeyBinding::from_event(key)),
-            Instant::now(),
+            crate::tui::input_sentinel::event_instant(),
         ));
     });
 }
@@ -233,7 +232,7 @@ impl App {
                     self.focus_workspace_composer(tui);
                     self.chat_widget.suppress_current_view_key_until_release(
                         activation,
-                        Instant::now(),
+                        crate::tui::input_sentinel::event_instant(),
                         ActivationKeySuppression::ViewTransition,
                     );
                     tui.frame_requester().schedule_frame();
@@ -269,7 +268,7 @@ impl App {
                         .chat_widget
                         .suppress_current_view_key_until_release(
                             activation,
-                            std::time::Instant::now(),
+                            crate::tui::input_sentinel::event_instant(),
                             crate::activation_key_guard::ActivationKeySuppression::ReportedRepeats,
                         );
                 }

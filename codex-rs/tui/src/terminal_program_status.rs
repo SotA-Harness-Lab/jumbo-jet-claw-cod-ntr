@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; cleared on a forced exit
 
 //! Emits Codex lifecycle state through terminal status protocols.
 //!
@@ -254,6 +254,22 @@ pub(crate) fn clear_terminal_program_status() -> io::Result<()> {
             }
         )
     })
+}
+
+/// Clear the program status through `writer`, as [`clear_terminal_program_status`] does through
+/// stdout, for a forced exit that must not wait on the stdout lock.
+pub(crate) fn clear_terminal_program_status_on(writer: &mut impl io::Write) -> io::Result<()> {
+    let support = current_terminal_program_status_support();
+    if !support.osc_7501 {
+        return Ok(());
+    }
+    execute!(
+        writer,
+        ClearTerminalProgramStatus {
+            id: None,
+            emit_iterm_status: support.osc_21337,
+        }
+    )
 }
 
 /// Forgets the cached state after another process has owned the terminal.

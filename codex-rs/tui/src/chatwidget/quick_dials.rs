@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; keys timed from when they were read
 
 //! Numbered reusable inputs with one HUD and pickers for editing, saving, and deleting.
 //! Saving leaves the draft untouched; recall preserves drafts and obeys normal command gates.
@@ -613,7 +613,7 @@ impl ChatWidget {
             self.quick_dial_menu_key_guard =
                 Some(crate::activation_key_guard::ActivationKeyGuard::new_at(
                     KeyBinding::from_event(key),
-                    Instant::now(),
+                    crate::tui::input_sentinel::event_instant(),
                     /*reported_repeats_only*/ false,
                 ));
         }

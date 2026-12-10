@@ -3142,6 +3142,7 @@
     "interrupted with {unanswered} unanswered": "{ $unanswered } 个未回答，已中断",
     "invalid permission request: {err}": "无效的权限请求：{ $err }",
     "io error: {error}": "I/O 错误：{ $error }",
+    "jjcn was not responding and was stopped after Ctrl+C was pressed twice.": "jjcn 没有响应，连按两次 Ctrl+C 后已被结束。",
     "just now": "刚刚",
     "keep & next": "保留并继续",
     "last message": "最后一条消息",

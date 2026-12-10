@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; keys timed from when they were read
 
 //! Lay out paired conversations and handle pointer resizing for both workspace dividers.
 
@@ -317,7 +317,7 @@ impl App {
                 tui.frame_requester().schedule_frame();
                 self.chat_widget.suppress_current_view_key_until_release(
                     crate::key_hint::KeyBinding::from_event(*key),
-                    std::time::Instant::now(),
+                    crate::tui::input_sentinel::event_instant(),
                     crate::activation_key_guard::ActivationKeySuppression::ViewTransition,
                 );
                 return true;

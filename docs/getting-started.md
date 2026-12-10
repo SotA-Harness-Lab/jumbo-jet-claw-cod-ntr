@@ -104,6 +104,10 @@ runs and the changes it makes.
 - Enter while jjcn is working sends your message into the running turn, to steer it.
 - Tab queues the message instead: it is sent when the current turn ends.
 - Esc stops the current turn. Ctrl+C does the same while jjcn works, and quits when it is idle.
+- If jjcn stops responding, press Ctrl+C twice within a second. When jjcn has not taken the
+  second press two seconds later, it ends: the terminal is set back for the shell, jjcn prints
+  how to resume the session, and the commands it started end with it
+  ([When jjcn ends](./long-running-work.md#when-jjcn-ends)).
 - Ctrl+J starts a new line (Shift+Enter and Alt+Enter too).
 
 Commit your work in Git before a larger task, so that you can go back to it.
@@ -225,7 +229,7 @@ Press `?` in an empty input box for the list as it is on your machine.
 | Ctrl+J | New line |
 | Esc | Stop the current turn |
 | Esc Esc | Go back to an earlier message and edit it (with an empty input box). The files the agent changed since can be put back too: see [Rewinding](./rewind.md) |
-| Ctrl+C | Stop the current turn; quit when jjcn is idle |
+| Ctrl+C | Stop the current turn; quit when jjcn is idle. Twice, when jjcn does not respond: end it |
 | Ctrl+D | Quit (with an empty input box) |
 | Up, Down | Go through your earlier messages |
 | Ctrl+R | Search your earlier messages |

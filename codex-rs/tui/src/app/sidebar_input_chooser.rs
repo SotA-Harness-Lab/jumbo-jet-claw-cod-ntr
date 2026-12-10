@@ -419,7 +419,7 @@ impl App {
         if let Some(activation) = activation {
             self.chat_widget.suppress_current_view_key_until_release(
                 activation,
-                Instant::now(),
+                crate::tui::input_sentinel::event_instant(),
                 ActivationKeySuppression::ViewTransition,
             );
         }

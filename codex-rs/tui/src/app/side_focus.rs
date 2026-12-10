@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; keys timed from when they were read
 
 //! Composer and side-conversation focus shortcuts.
 
@@ -264,7 +264,7 @@ impl App {
                     .unwrap_or_else(|| KeyBinding::from_event(key));
                 self.chat_widget.suppress_current_view_key_until_release(
                     activation,
-                    Instant::now(),
+                    crate::tui::input_sentinel::event_instant(),
                     ActivationKeySuppression::ViewTransition,
                 );
                 tui.frame_requester().schedule_frame();
@@ -479,7 +479,7 @@ impl App {
         };
         self.chat_widget.suppress_current_view_key_until_release(
             activation,
-            Instant::now(),
+            crate::tui::input_sentinel::event_instant(),
             suppression,
         );
         true

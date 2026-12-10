@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; input read while the interface is busy
 
 //! Event stream plumbing for the TUI.
 //!
@@ -21,6 +21,11 @@
 //! pause happens before the stream enters a pending state; otherwise the crossterm reader thread may keep reading
 //! from stdin, so the safer approach is to drop and recreate the event stream when we need to hand off the terminal.
 //!
+//! While the interface is busy and polls no input, the input sentinel
+//! ([`super::input_sentinel`]) reads what the user types into [`BrokerInput::unread`], so that a
+//! Ctrl+C pressed twice can still end a stuck interface and every event keeps the moment it was
+//! read; the stream hands those events out first, in order.
+//!
 //! See https://ratatui.rs/recipes/apps/spawn-vim/ and https://www.reddit.com/r/rust/comments/1f3o33u/myterious_crossterm_input_after_running_vim for more details.
 
 use std::collections::VecDeque;
@@ -28,9 +33,11 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
+use std::time::Instant;
 
 use crossterm::event::Event;
 use tokio::sync::broadcast;
@@ -64,6 +71,27 @@ pub struct EventBroker<S: EventSource = CrosstermEventSource> {
     #[cfg(unix)]
     suspend_handoff_timed_out: AtomicBool,
     pub(super) size_monitor: Option<SizeMonitor>,
+    /// When a stream last polled for input, in nanoseconds since [`input_clock_origin`] (at
+    /// least 1); 0 until a stream first polls.
+    last_input_poll: AtomicU64,
+}
+
+/// An input event the sentinel read while the interface polled no input.
+pub(super) struct UnreadEvent {
+    pub(super) seq: u64,
+    pub(super) at: Instant,
+    pub(super) event: Event,
+}
+
+fn input_clock_origin() -> Instant {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *ORIGIN.get_or_init(Instant::now)
+}
+
+fn input_clock_now() -> u64 {
+    u64::try_from(input_clock_origin().elapsed().as_nanos())
+        .unwrap_or(u64::MAX)
+        .max(1)
 }
 
 struct BrokerInput<S: EventSource> {
@@ -75,12 +103,26 @@ struct BrokerInput<S: EventSource> {
     lookahead: Lookahead,
     // Deliver focus changes captured during a thread transition before newer input.
     pending_focus: VecDeque<Event>,
+    // Read by the sentinel while no stream polled; delivered before newer input.
+    unread: VecDeque<UnreadEvent>,
+    next_unread_seq: u64,
+    // The task of the stream that last polled, woken when the sentinel queues input for it.
+    input_waker: Option<std::task::Waker>,
     drain_failed: bool,
 }
 
 type Lookahead = Poll<Option<EventResult>>;
 
 impl<S: EventSource> BrokerInput<S> {
+    /// Drop keys the sentinel read for the screen being left, keeping focus changes.
+    fn discard_unread(&mut self) {
+        for unread in self.unread.drain(..) {
+            if matches!(unread.event, Event::FocusGained | Event::FocusLost) {
+                self.pending_focus.push_back(unread.event);
+            }
+        }
+    }
+
     fn discard_lookahead(&mut self) {
         if let Poll::Ready(Some(Ok(event @ (Event::FocusGained | Event::FocusLost)))) =
             std::mem::replace(&mut self.lookahead, Poll::Pending)
@@ -135,6 +177,9 @@ impl<S: EventSource + Default> EventBroker<S> {
                 #[cfg(unix)]
                 palette: None,
                 pending_focus: VecDeque::new(),
+                unread: VecDeque::new(),
+                next_unread_seq: 0,
+                input_waker: None,
                 lookahead: Poll::Pending,
                 drain_failed: false,
             }),
@@ -142,12 +187,68 @@ impl<S: EventSource + Default> EventBroker<S> {
             #[cfg(unix)]
             suspend_handoff_timed_out: AtomicBool::new(false),
             size_monitor: None,
+            last_input_poll: AtomicU64::new(0),
         }
+    }
+
+    /// How long ago a stream last polled for input; `None` before the first poll.
+    pub(super) fn since_input_poll(&self) -> Option<std::time::Duration> {
+        let last = self.last_input_poll.load(Ordering::Relaxed);
+        (last != 0).then(|| std::time::Duration::from_nanos(input_clock_now().saturating_sub(last)))
+    }
+
+    /// Whether the sentinel's event `seq` still waits for the interface: `None` when the input
+    /// state is locked by another thread.
+    pub(super) fn is_unread(&self, seq: u64) -> Option<bool> {
+        let state = self.state.try_lock().ok()?;
+        Some(state.unread.iter().any(|unread| unread.seq == seq))
+    }
+
+    /// Read the input waiting in the terminal into the queue the streams take first, while the
+    /// source runs and no stream holds the input state. `read` yields the events available now.
+    pub(super) fn read_unpolled_input(
+        &self,
+        mut read: impl FnMut() -> Option<Event>,
+    ) -> Vec<(u64, Instant, Event)> {
+        let mut read_now = Vec::new();
+        let Ok(mut state) = self.state.try_lock() else {
+            return read_now;
+        };
+        // Paused, the terminal belongs to another reader (an editor, a shell after Ctrl+Z).
+        if matches!(state.source, EventBrokerState::Paused) || state.lookahead.is_ready() {
+            return read_now;
+        }
+        while let Some(event) = read() {
+            let seq = state.next_unread_seq;
+            state.next_unread_seq += 1;
+            let at = Instant::now();
+            read_now.push((seq, at, event.clone()));
+            state.unread.push_back(UnreadEvent { seq, at, event });
+        }
+        // A stream waiting on the terminal would not see what was read here until the next key.
+        let waker = if read_now.is_empty() {
+            None
+        } else {
+            state.input_waker.take()
+        };
+        drop(state);
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+        read_now
     }
 
     /// Drop the underlying event source
     pub fn pause_events(&self) {
         self.pause().discard_lookahead();
+    }
+
+    /// Drop the keys the sentinel read and the interface has not taken, keeping focus changes.
+    pub(super) fn discard_unread_input(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .discard_unread();
     }
 
     fn pause(&self) -> std::sync::MutexGuard<'_, BrokerInput<S>> {
@@ -181,6 +282,7 @@ impl<S: EventSource + Default> EventBroker<S> {
             // On timeout the caller resumes with those keys still available.
             crossterm::event::discard_buffered_input()?;
         }
+        state.discard_unread();
         state.discard_lookahead();
         Ok(())
     }
@@ -191,6 +293,7 @@ impl<S: EventSource + Default> EventBroker<S> {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.discard_unread();
         let result = super::input_boundary::drain_pending_input(Some(&mut state.pending_focus));
         state.drain_failed = result
             .as_ref()
@@ -345,6 +448,8 @@ pub struct TuiEventStream<S: EventSource + Default + Unpin = CrosstermEventSourc
     suspend_context: crate::tui::job_control::SuspendContext,
     #[cfg(unix)]
     alt_screen_active: Arc<AtomicBool>,
+    /// When the input event this stream last handed out was read; `None` after other events.
+    read_at: Option<Instant>,
 }
 
 impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
@@ -368,7 +473,14 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
             suspend_context,
             #[cfg(unix)]
             alt_screen_active,
+            read_at: None,
         }
+    }
+
+    /// When the input event this stream last handed out was read, which a busy interface handles
+    /// later; `None` when the last event was not input.
+    pub(crate) fn read_at(&self) -> Option<Instant> {
+        self.read_at
     }
 
     /// Poll the shared crossterm stream for the next mapped `TuiEvent`.
@@ -380,12 +492,22 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
         // Some crossterm events map to None (e.g. mouse); loop so we keep polling
         // until we return a mapped event, hit Pending, or see EOF/error.
         loop {
+            self.broker
+                .last_input_poll
+                .store(input_clock_now(), Ordering::Relaxed);
             let poll_result = {
                 let mut state = self
                     .broker
                     .state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !state
+                    .input_waker
+                    .as_ref()
+                    .is_some_and(|waker| waker.will_wake(cx.waker()))
+                {
+                    state.input_waker = Some(cx.waker().clone());
+                }
                 if !matches!(state.source, EventBrokerState::Paused) {
                     if state.drain_failed {
                         return Poll::Ready(None);
@@ -393,6 +515,14 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
                     if let Some(event) = state.pending_focus.pop_front() {
                         drop(state);
                         return Poll::Ready(self.map_crossterm_event(event));
+                    }
+                    if let Some(unread) = state.unread.pop_front() {
+                        drop(state);
+                        self.read_at = Some(unread.at);
+                        match self.map_crossterm_event(unread.event) {
+                            Some(mapped) => return Poll::Ready(Some(mapped)),
+                            None => continue,
+                        }
                     }
                 }
                 let (events, lookahead) = match state.active() {
@@ -453,8 +583,11 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
                 }
             };
 
-            if let Some(mapped) = poll_result.and_then(|event| self.map_crossterm_event(event)) {
-                return Poll::Ready(Some(mapped));
+            if let Some(event) = poll_result {
+                self.read_at = Some(Instant::now());
+                if let Some(mapped) = self.map_crossterm_event(event) {
+                    return Poll::Ready(Some(mapped));
+                }
             }
         }
     }
@@ -545,6 +678,7 @@ impl<S: EventSource + Default + Unpin> Stream for TuiEventStream<S> {
     type Item = TuiEvent;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.read_at = None;
         // approximate fairness + no starvation via round-robin.
         let draw_first = self.poll_draw_first;
         self.poll_draw_first = !self.poll_draw_first;
@@ -667,6 +801,90 @@ mod tests {
         let (draw_tx, draw_rx) = broadcast::channel(1);
         let terminal_focused = Arc::new(AtomicBool::new(true));
         (broker, handle, draw_tx, draw_rx, terminal_focused)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn input_read_while_unpolled_comes_first_with_its_read_instant() {
+        let (broker, handle, _draw_tx, draw_rx, terminal_focused) = setup();
+        let mut stream = make_stream(broker.clone(), draw_rx, terminal_focused);
+        assert_eq!(broker.since_input_poll(), None);
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        let mut waiting = vec![
+            Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)),
+            Event::Key(ctrl_c),
+        ];
+        let read = broker.read_unpolled_input(|| waiting.pop());
+        assert_eq!(
+            read.iter().map(|(seq, _, _)| *seq).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        assert_eq!(broker.is_unread(0), Some(true));
+        handle.send(Ok(Event::Key(KeyEvent::new(
+            KeyCode::Char('b'),
+            KeyModifiers::NONE,
+        ))));
+
+        assert!(matches!(stream.next().await, Some(TuiEvent::Key(key)) if key == ctrl_c));
+        assert_eq!(stream.read_at(), Some(read[0].1));
+        assert_eq!(broker.is_unread(0), Some(false));
+        assert_eq!(broker.is_unread(1), Some(true));
+        assert!(
+            matches!(stream.next().await, Some(TuiEvent::Key(key)) if key.code == KeyCode::Char('a'))
+        );
+        assert_eq!(stream.read_at(), Some(read[1].1));
+        assert!(
+            matches!(stream.next().await, Some(TuiEvent::Key(key)) if key.code == KeyCode::Char('b'))
+        );
+        assert!(stream.read_at().is_some_and(|at| at >= read[1].1));
+        assert!(broker.since_input_poll().is_some());
+    }
+
+    #[test]
+    fn input_read_for_a_waiting_stream_wakes_it() {
+        struct Woken(AtomicBool);
+        impl std::task::Wake for Woken {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let (broker, _handle, _draw_tx, draw_rx, terminal_focused) = setup();
+        let mut stream = make_stream(broker.clone(), draw_rx, terminal_focused);
+        let woken = Arc::new(Woken(AtomicBool::new(false)));
+        let waker = std::task::Waker::from(woken.clone());
+        let mut cx = Context::from_waker(&waker);
+        assert!(stream.poll_crossterm_event(&mut cx).is_pending());
+        let mut keys = vec![Event::Key(KeyEvent::new(
+            KeyCode::Char('a'),
+            KeyModifiers::NONE,
+        ))];
+        broker.read_unpolled_input(|| keys.pop());
+        assert!(woken.0.load(Ordering::SeqCst));
+        assert!(matches!(
+            stream.poll_crossterm_event(&mut cx),
+            Poll::Ready(Some(TuiEvent::Key(key))) if key.code == KeyCode::Char('a')
+        ));
+    }
+
+    #[test]
+    fn a_paused_broker_reads_no_input_for_the_interface() {
+        let (broker, _handle, _draw_tx, _draw_rx, _terminal_focused) = setup();
+        broker.pause_events();
+        let read = broker.read_unpolled_input(|| panic!("the terminal belongs to another reader"));
+        assert!(read.is_empty());
+    }
+
+    #[test]
+    fn leaving_a_screen_drops_unread_keys_but_keeps_focus_changes() {
+        let (broker, _handle, _draw_tx, _draw_rx, _terminal_focused) = setup();
+        let mut waiting = vec![
+            Event::FocusLost,
+            Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)),
+        ];
+        broker.read_unpolled_input(|| waiting.pop());
+        let mut state = broker.state.lock().unwrap();
+        state.discard_unread();
+        assert!(state.unread.is_empty());
+        assert_eq!(state.pending_focus, VecDeque::from([Event::FocusLost]));
     }
 
     #[tokio::test(flavor = "current_thread")]

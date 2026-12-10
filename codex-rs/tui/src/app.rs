@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; ask before quitting from the prompt while work runs
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; ask before quitting from the prompt while work runs; keys timed from when they were read
 
 //! Top-level TUI application state and runtime wiring.
 //!
@@ -934,7 +934,7 @@ impl App {
             {
                 self.chat_widget.suppress_current_view_key_until_release(
                     KeyBinding::from_event(*key),
-                    Instant::now(),
+                    crate::tui::input_sentinel::event_instant(),
                     crate::activation_key_guard::ActivationKeySuppression::ViewTransition,
                 );
             }

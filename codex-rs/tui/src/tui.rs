@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; Ctrl+C ends a stuck interface
 
 use std::fmt;
 use std::future::Future;
@@ -75,6 +75,7 @@ mod frame_rate_limiter;
 mod frame_requester;
 pub(crate) mod image_cells;
 mod input_boundary;
+pub(crate) mod input_sentinel;
 #[cfg(unix)]
 mod job_control;
 mod link_pointer;
@@ -482,6 +483,31 @@ pub(super) fn restore_after_exit_with_events(events: Option<&EventBroker>) -> Re
     }
 }
 
+/// Restore the terminal for a forced exit while the interface may hold the stdout lock: the
+/// sequences go to the terminal device itself, and raw mode goes first, so that a write that
+/// blocks leaves the shell a working line discipline.
+#[cfg(unix)]
+pub(super) fn restore_for_forced_exit() -> Result<()> {
+    let mut first_error = disable_raw_mode().err();
+    // Stderr carries the notice that follows.
+    if let Err(err) = terminal_stderr::finish() {
+        first_error.get_or_insert(err);
+    }
+    let mut terminal = std::fs::OpenOptions::new().write(true).open("/dev/tty")?;
+    if let Err(err) = ALTERNATE_SCREEN.restore(&mut terminal, KeyboardRestore::ResetAfterExit) {
+        first_error.get_or_insert(err);
+    }
+    let _ = execute!(terminal, DisableBracketedPaste, DisableFocusChange);
+    if custom_terminal::STDOUT_CURSOR_STYLED.load(Ordering::Relaxed) {
+        let _ = crossterm::queue!(terminal, SetCursorStyle::DefaultUserShape);
+    }
+    if let Err(err) = execute!(terminal, crossterm::cursor::Show) {
+        first_error.get_or_insert(err);
+    }
+    flush_terminal_input_buffer();
+    first_error.map_or(Ok(()), Err)
+}
+
 /// Restore the terminal to its original state, but keep raw mode enabled.
 fn restore_keep_raw(handoff: TerminalHandoff) -> Result<()> {
     restore_common(RawModeRestore::Keep, KeyboardRestore::PopStack, handoff)
@@ -845,6 +871,11 @@ impl Tui {
             terminal.last_known_screen_size,
             draw_tx.clone(),
         );
+        let event_broker = Arc::new(event_broker);
+        #[cfg(unix)]
+        if !cfg!(test) {
+            input_sentinel::spawn(Arc::downgrade(&event_broker));
+        }
 
         Self {
             terminal_resume: None,
@@ -853,7 +884,7 @@ impl Tui {
             shortcut_hud: None,
             shortcut_hud_area: None,
             draw_tx,
-            event_broker: Arc::new(event_broker),
+            event_broker,
             terminal_size_tags: Vec::new(),
             terminal,
             pending_history_lines: vec![],
@@ -1093,6 +1124,7 @@ impl Tui {
     /// remains safely framed.
     pub(crate) fn discard_pending_input_before_interactive_screen(&mut self) -> Result<()> {
         self.pause_events();
+        self.event_broker.discard_unread_input();
         let drain_result = discard_pending_terminal_input();
         self.resume_events();
         drain_result

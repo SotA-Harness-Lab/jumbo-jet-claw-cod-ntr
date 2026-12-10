@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; made the interface translatable; ask before quitting from the prompt while work runs;
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; made the interface translatable; ask before quitting from the prompt while work runs; keys timed from when they were read
 // exit when the turn ended while the running-task menu was open; /feedback writes an issue report
 
 //! AppEvent dispatch for the TUI app.
@@ -614,7 +614,7 @@ impl App {
                     self.open_statusline_picker(app_server);
                     self.chat_widget.suppress_current_view_key_until_release(
                         key,
-                        Instant::now(),
+                        crate::tui::input_sentinel::event_instant(),
                         crate::activation_key_guard::ActivationKeySuppression::ViewTransition,
                     );
                 }
@@ -637,7 +637,7 @@ impl App {
                     if self.current_displayed_thread_id() != thread_id {
                         self.chat_widget.suppress_current_view_key_until_release(
                             key,
-                            Instant::now(),
+                            crate::tui::input_sentinel::event_instant(),
                             crate::activation_key_guard::ActivationKeySuppression::PressOnlyFallback,
                         );
                     }

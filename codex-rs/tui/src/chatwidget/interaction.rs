@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; Esc cancels the issue report
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; Esc cancels the issue report; keys timed from when they were read
 
 //! Key routing and composer-adjacent UI interaction for `ChatWidget`.
 
@@ -213,7 +213,7 @@ impl ChatWidget {
         let key = activation_key.unwrap_or_else(|| KeyBinding::from_event(key_event));
         self.suppress_current_view_key_until_release(
             key,
-            Instant::now(),
+            crate::tui::input_sentinel::event_instant(),
             ActivationKeySuppression::ReportedRepeats,
         );
         self.bottom_pane.show_footer_flash(
@@ -907,7 +907,7 @@ impl ChatWidget {
         self.quit_shortcut_key == Some(key)
             && self
                 .quit_shortcut_expires_at
-                .is_some_and(|expires_at| Instant::now() < expires_at)
+                .is_some_and(|expires_at| crate::tui::input_sentinel::event_instant() < expires_at)
     }
 
     /// Arm the double-press quit shortcut and show the footer hint.
@@ -916,9 +916,10 @@ impl ChatWidget {
     /// it is the component that interprets Ctrl+C vs Ctrl+D and decides whether
     /// quitting is currently allowed, while delegating rendering to `BottomPane`.
     pub(super) fn arm_quit_shortcut(&mut self, key: KeyBinding) {
-        self.quit_shortcut_expires_at = Instant::now()
+        let pressed_at = crate::tui::input_sentinel::event_instant();
+        self.quit_shortcut_expires_at = pressed_at
             .checked_add(QUIT_SHORTCUT_TIMEOUT)
-            .or_else(|| Some(Instant::now()));
+            .or(Some(pressed_at));
         self.quit_shortcut_key = Some(key);
         self.bottom_pane.show_quit_shortcut_hint(key);
     }

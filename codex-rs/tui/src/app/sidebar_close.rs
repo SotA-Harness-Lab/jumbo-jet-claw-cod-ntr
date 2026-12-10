@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; keys timed from when they were read
 
 //! Closing a tab keeps saved chats in the picker. Archiving also removes the saved entry.
 //! Confirmation belongs to the parent and does not select the target tab.
@@ -247,7 +247,7 @@ pub(super) async fn handle(
     if let TuiEvent::Key(key) = event {
         app.chat_widget.suppress_current_view_key_until_release(
             KeyBinding::from_event(*key),
-            Instant::now(),
+            crate::tui::input_sentinel::event_instant(),
             crate::activation_key_guard::ActivationKeySuppression::ViewTransition,
         );
     }

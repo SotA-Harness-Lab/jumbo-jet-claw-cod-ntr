@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; resume hint for a forced exit
 
 //! Exit output distinguishes a disconnected client from a stopped embedded server.
 //! After embedded shutdown, a parent-owned sub-agent can only be reopened through its root.
@@ -80,64 +80,85 @@ impl App {
         warnings
     }
 
+    /// The thread the exit summary names, with its name and saved session file.
+    fn exit_thread(&self) -> (Option<ThreadId>, Option<String>, Option<PathBuf>) {
+        let displayed = self.chat_widget.thread_id().or(self.primary_thread_id);
+        if matches!(self.app_server_target, AppServerTarget::Embedded)
+            && displayed.is_some_and(|id| self.threads.agent_navigation.is_parent_owned(id))
+        {
+            // The thread store sees renames after startup. Fall back to the initial session
+            // if the store is busy during shutdown.
+            let store = self
+                .primary_thread_id
+                .and_then(|id| self.threads.thread_event_channels.get(&id))
+                .and_then(|channel| channel.store.try_lock().ok());
+            let primary = store
+                .as_ref()
+                .and_then(|store| store.session.as_ref())
+                .or(self.primary_session_configured.as_ref())
+                .filter(|session| {
+                    !self
+                        .threads
+                        .agent_navigation
+                        .is_parent_owned(session.thread_id)
+                });
+            (
+                self.primary_thread_id.or(displayed),
+                primary.and_then(|session| session.thread_name.clone()),
+                primary.and_then(|session| session.rollout_path.clone()),
+            )
+        } else {
+            (
+                displayed,
+                self.chat_widget.thread_name(),
+                self.chat_widget.rollout_path(),
+            )
+        }
+    }
+
+    /// The command that reaches the server keeping this session, when it outlives the TUI.
+    fn server_command(&self) -> Option<Vec<String>> {
+        Some(match &self.app_server_target {
+            AppServerTarget::Embedded | AppServerTarget::Cloud => return None,
+            AppServerTarget::LocalDaemon { .. } => vec!["jjcn".to_string()],
+            AppServerTarget::Remote { endpoint } => {
+                let address = match endpoint {
+                    RemoteAppServerEndpoint::WebSocket { websocket_url, .. } => {
+                        sanitized_websocket_url(websocket_url)
+                            .and_then(|url| {
+                                let host = url.host()?;
+                                let port = url.port_or_known_default()?;
+                                // The CLI requires an explicit port, including 80/443.
+                                Some(format!("{}://{host}:{port}{}", url.scheme(), url.path()))
+                            })
+                            .unwrap_or_else(|| "<server-address>".to_string())
+                    }
+                    RemoteAppServerEndpoint::UnixSocket { socket_path } => {
+                        format!("unix://{}", socket_path.display())
+                    }
+                };
+                vec!["jjcn".to_string(), "--remote".to_string(), address]
+            }
+        })
+    }
+
+    /// Keep the session this view shows for the notice of a forced exit.
+    pub(super) fn publish_forced_exit_resume_target(&self) {
+        let (thread_id, _, rollout_path) = self.exit_thread();
+        crate::tui::input_sentinel::publish_resume_target(thread_id.map(|thread_id| {
+            crate::tui::input_sentinel::ResumeTarget {
+                thread_id: thread_id.to_string(),
+                rollout_path,
+                reconnect_command: self.server_command(),
+            }
+        }));
+    }
+
     pub(super) fn exit_info(&self, exit_reason: ExitReason) -> AppExitInfo {
         let displayed_thread_id = self.chat_widget.thread_id();
-        let displayed = displayed_thread_id.or(self.primary_thread_id);
-        let (thread_id, thread_name, rollout_path) =
-            if matches!(self.app_server_target, AppServerTarget::Embedded)
-                && displayed.is_some_and(|id| self.threads.agent_navigation.is_parent_owned(id))
-            {
-                // The thread store sees renames after startup. Fall back to the initial session
-                // if the store is busy during shutdown.
-                let store = self
-                    .primary_thread_id
-                    .and_then(|id| self.threads.thread_event_channels.get(&id))
-                    .and_then(|channel| channel.store.try_lock().ok());
-                let primary = store
-                    .as_ref()
-                    .and_then(|store| store.session.as_ref())
-                    .or(self.primary_session_configured.as_ref())
-                    .filter(|session| {
-                        !self
-                            .threads
-                            .agent_navigation
-                            .is_parent_owned(session.thread_id)
-                    });
-                (
-                    self.primary_thread_id.or(displayed),
-                    primary.and_then(|session| session.thread_name.clone()),
-                    primary.and_then(|session| session.rollout_path.clone()),
-                )
-            } else {
-                (
-                    displayed,
-                    self.chat_widget.thread_name(),
-                    self.chat_widget.rollout_path(),
-                )
-            };
+        let (thread_id, thread_name, rollout_path) = self.exit_thread();
         let disconnect_info = thread_id.and_then(|thread_id| {
-            let command = match &self.app_server_target {
-                AppServerTarget::Embedded | AppServerTarget::Cloud => return None,
-                AppServerTarget::LocalDaemon { .. } => vec!["jjcn".to_string()],
-                AppServerTarget::Remote { endpoint } => {
-                    let address = match endpoint {
-                        RemoteAppServerEndpoint::WebSocket { websocket_url, .. } => {
-                            sanitized_websocket_url(websocket_url)
-                                .and_then(|url| {
-                                    let host = url.host()?;
-                                    let port = url.port_or_known_default()?;
-                                    // The CLI requires an explicit port, including 80/443.
-                                    Some(format!("{}://{host}:{port}{}", url.scheme(), url.path()))
-                                })
-                                .unwrap_or_else(|| "<server-address>".to_string())
-                        }
-                        RemoteAppServerEndpoint::UnixSocket { socket_path } => {
-                            format!("unix://{}", socket_path.display())
-                        }
-                    };
-                    vec!["jjcn".to_string(), "--remote".to_string(), address]
-                }
-            };
+            let command = self.server_command()?;
             let turn_may_be_running = match exit_reason {
                 // Only a live view of this thread can confirm that it is idle.
                 ExitReason::UserRequested => {

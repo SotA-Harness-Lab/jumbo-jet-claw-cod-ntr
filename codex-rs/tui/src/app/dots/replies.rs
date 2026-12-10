@@ -182,7 +182,7 @@ impl App {
         };
         self.chat_widget.suppress_current_view_key_until_release(
             KeyBinding::from_event(key),
-            Instant::now(),
+            crate::tui::input_sentinel::event_instant(),
             suppression,
         );
     }

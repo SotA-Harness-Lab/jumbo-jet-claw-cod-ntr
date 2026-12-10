@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; keys timed from when they were read
 
 //! The bottom pane is the interactive footer of the chat UI.
 //!
@@ -1063,7 +1063,7 @@ impl BottomPane {
             if self.queued_prompt_needs_draw() {
                 self.suppress_current_view_key_until_release(
                     routed_key,
-                    Instant::now(),
+                    crate::tui::input_sentinel::event_instant(),
                     ActivationKeySuppression::ViewTransition,
                 );
             }

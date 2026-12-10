@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; keys timed from when they were read
 
 //! Discover providers for the open statusline picker and apply explicit selections.
 
@@ -319,7 +319,7 @@ impl App {
         self.chat_widget.dismiss_provider_view(PICKER);
         self.chat_widget.suppress_current_view_key_until_release(
             key,
-            Instant::now(),
+            crate::tui::input_sentinel::event_instant(),
             crate::activation_key_guard::ActivationKeySuppression::ViewTransition,
         );
     }

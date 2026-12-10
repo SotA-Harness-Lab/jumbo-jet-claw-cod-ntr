@@ -55,7 +55,7 @@ impl ActivationKeyGuard {
     }
 
     pub(crate) fn consume(&mut self, key: KeyBinding, kind: KeyEventKind) -> bool {
-        self.consume_at(key, kind, Instant::now())
+        self.consume_at(key, kind, crate::tui::input_sentinel::event_instant())
     }
 
     fn consume_at(&mut self, key: KeyBinding, kind: KeyEventKind, now: Instant) -> bool {

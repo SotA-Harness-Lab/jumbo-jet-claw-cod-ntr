@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; keys timed from when they were read
 
 //! Startup bootstrap, draft handoff, and protected-input orchestration for the TUI app.
 //!
@@ -1690,6 +1690,7 @@ impl App {
                 if let Some(reporter) = &mut tui.terminal_resume {
                     reporter.update_from_app(&app, &mut std::io::stdout());
                 }
+                app.publish_forced_exit_resume_target();
                 let draw_only = app.defer_input_for_editor();
                 // Sample after queued work and event handlers have applied their state changes.
                 app.chat_widget
@@ -1877,6 +1878,10 @@ impl App {
                     event = tui_events.next_event(draw_only), if can_read_terminal
                         && (app.reconnect.offline || !block_terminal_input_for_pending_startup_events) => {
                         if let Some(event) = event {
+                            // Timing between keys counts from when each key was read.
+                            let read_at = tui_events.read_at();
+                            let _event_instant =
+                                crate::tui::input_sentinel::EventInstantScope::enter(read_at);
                             if (matches!(
                                 &event,
                                 TuiEvent::Key(key)

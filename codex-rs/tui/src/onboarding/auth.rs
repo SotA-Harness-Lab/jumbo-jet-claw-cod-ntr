@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; finished a browser sign-in from a pasted callback address
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; finished a browser sign-in from a pasted callback address; keys timed from when they were read
 
 //! Authentication step UI and state transitions used by onboarding.
 //!
@@ -51,7 +51,6 @@ use codex_protocol::config_types::ForcedLoginMethod;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::RwLock;
-use std::time::Instant;
 use uuid::Uuid;
 
 use crate::LoginStatus;
@@ -521,7 +520,7 @@ impl AuthModeWidget {
         // Enter and printable shortcuts can repeat as plain presses without a release.
         self.activation_key_guard = Some(ActivationKeyGuard::new_at(
             KeyBinding::from_event(key_event),
-            Instant::now(),
+            crate::tui::input_sentinel::event_instant(),
             /*reported_repeats_only*/ false,
         ));
     }
@@ -1483,6 +1482,7 @@ mod tests {
     use codex_utils_absolute_path::AbsolutePathBuf;
     use pretty_assertions::assert_eq;
     use std::sync::Arc;
+    use std::time::Instant;
     use tempfile::TempDir;
 
     const PRODUCTION_LENGTH_AUTH_URL: &str = concat!(
