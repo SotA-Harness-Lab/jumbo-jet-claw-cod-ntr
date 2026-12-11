@@ -85,6 +85,7 @@ path = [
     "docs/claude-compat.md",
     "docs/context-folding.md",
     "docs/jjcn.md",
+    "sdk/python/.python-version",
 ]
 SPDX-FileCopyrightText = "2026 Tianyu (Sky) Lu"
 SPDX-License-Identifier = "Apache-2.0"
