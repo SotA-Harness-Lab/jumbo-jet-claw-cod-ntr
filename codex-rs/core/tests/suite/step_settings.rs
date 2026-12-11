@@ -2879,10 +2879,11 @@ async fn captured_step_controls_exec_completion_and_write_stdin_output() -> Resu
         .expect("exec output");
     // The result names the process `write_stdin` types into.
     assert!(exec.contains("session_id 1000"), "{exec}");
-    // The response budget also reserves space for command metadata and truncation notices.
+    // The response budget also reserves space for command metadata (the session id and the
+    // background time limit) and truncation notices.
     assert_eq!(exec.matches("chars truncated").count(), 1, "{exec}");
     assert!(
-        (15..30).contains(&exec.matches("abcdefghij").count()),
+        (5..20).contains(&exec.matches("abcdefghij").count()),
         "{exec}"
     );
     let stdin = requests[4]
