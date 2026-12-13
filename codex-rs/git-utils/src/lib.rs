@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: no HEAD, worktree or remote observation for request metadata
+// Modified by Tianyu (Sky) Lu in 2026: no HEAD, worktree or remote observation for request metadata;
+// read where HEAD is in one command
 
 mod apply;
 mod baseline;
@@ -41,6 +42,7 @@ pub use fsmonitor::detect_fsmonitor_override;
 pub use info::CommitLogEntry;
 pub use info::GitDiffToRemote;
 pub use info::GitInfo;
+pub use info::HeadRef;
 pub use info::canonicalize_git_remote_url;
 pub use info::collect_git_info;
 pub use info::current_branch_name;
@@ -50,6 +52,7 @@ pub use info::get_git_remote_urls;
 pub use info::get_git_remote_urls_assume_git_repo;
 pub use info::get_git_repo_root;
 pub use info::git_diff_to_remote;
+pub use info::head_ref;
 pub use info::local_git_branches;
 pub use info::recent_commits;
 pub use operations::decode_git_path;

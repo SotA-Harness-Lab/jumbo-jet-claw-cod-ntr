@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: add the section on where HEAD is
+
 mod additional_context;
 mod agents_md;
 mod apps_instructions;
@@ -7,6 +12,7 @@ mod compact_permissions;
 mod context_window_guidance;
 mod environment;
 mod environments_instructions;
+mod git_head;
 mod managed_developer_instructions;
 mod model;
 mod model_catalog;
@@ -60,6 +66,7 @@ use environment::RenderedEnvironments;
 pub(crate) use environment::format_agent_paths;
 pub(crate) use environment::network_from_turn_context;
 pub(crate) use environments_instructions::EnvironmentsInstructionsState;
+pub(crate) use git_head::GitHeadState;
 pub(crate) use managed_developer_instructions::ManagedDeveloperInstructions;
 pub(crate) use managed_developer_instructions::ManagedDeveloperInstructionsState;
 pub(crate) use managed_developer_instructions::validate_managed_developer_instructions;

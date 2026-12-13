@@ -12,7 +12,7 @@ full price. jjcn builds each request so that it repeats the one before it as far
   window. A context window starts with the session and again after each compaction.
 - What changes during a session is said in a message added at the end of the conversation,
   never by changing what was sent before: a new working directory, a change of mode or of
-  reasoning effort, the date.
+  reasoning effort, a branch switched outside the session, the date.
 - The text of the tool definitions that is read from your files (the agent types of the `Agent`
   tool, the limits and Git instructions of `Bash`) is read once for a context window. An edit
   to those files shows in the definitions when the next context window starts.

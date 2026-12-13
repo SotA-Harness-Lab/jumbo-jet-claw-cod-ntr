@@ -279,6 +279,8 @@ enable = []
 # unsandboxed_commands = ["sudo", "su", "doas"]
 # The fold_history, search_history and read_history tools.
 # context_folding = true
+# Tell the model when the branch or HEAD changed under it.
+# git_head_notes = true
 
 [ui]
 # Language of the terminal interface: "en" or "zh-CN".

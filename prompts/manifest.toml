@@ -1208,6 +1208,34 @@ item = "body"
 synced = "42ad00039b7cdefb"
 
 [[text]]
+path = "core/context/world_state/git_head/body.md"
+origin = "jjcn"
+source = "codex-rs/core/src/context/world_state/git_head.rs"
+item = "body"
+synced = "75c71fe19769c6f9"
+
+[[text]]
+path = "core/context/world_state/git_head/branch.md"
+origin = "jjcn"
+source = "codex-rs/core/src/context/world_state/git_head.rs"
+item = "new"
+synced = "9e2f978acce8fd14"
+
+[[text]]
+path = "core/context/world_state/git_head/commit.md"
+origin = "jjcn"
+source = "codex-rs/core/src/context/world_state/git_head.rs"
+item = "new"
+synced = "5950fefdf9a8d41d"
+
+[[text]]
+path = "core/context/world_state/git_head/detached.md"
+origin = "jjcn"
+source = "codex-rs/core/src/context/world_state/git_head.rs"
+item = "branch_label"
+synced = "10672ea2072d9745"
+
+[[text]]
 path = "core/context/world_state/managed_developer_instructions/replacement_notice.md"
 origin = "upstream"
 source = "codex-rs/core/src/context/world_state/managed_developer_instructions.rs"

@@ -22,6 +22,9 @@ Each change is described on the page of its subject:
 - [Folding the history](./context-folding.md): the model folds stretches of its history it no
   longer needs into summaries, searches the whole session and reads items of it back by id,
   also those a fold or a compaction summarized.
+- The model is told when the branch or HEAD changed under it: you switched branches in another
+  window, or a script committed (`git_head_notes` in
+  [Configuration](./config.md#the-forks-own-file-ccn-configtoml)).
 - [Rewinding](./rewind.md): going back to an earlier prompt can put back the files the agent's
   edits changed since.
 - [Permission modes](./permissions.md), with [The sandbox and approvals](./sandbox.md): Full

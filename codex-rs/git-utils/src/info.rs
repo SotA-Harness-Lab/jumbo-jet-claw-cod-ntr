@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no HEAD observation for
-// request metadata
+// request metadata; read where HEAD is in one command
 
 mod remotes;
 
@@ -50,6 +50,8 @@ pub fn get_git_repo_root(base_dir: &Path) -> Option<PathBuf> {
 
 /// Timeout for git commands to prevent freezing on large repositories
 const GIT_COMMAND_TIMEOUT: TokioDuration = TokioDuration::from_secs(5);
+/// For [`head_ref`], which is read before every request to the model.
+const HEAD_REF_TIMEOUT: TokioDuration = TokioDuration::from_secs(1);
 // WINDOWS-REMNANT
 const DISABLED_HOOKS_PATH: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const MAX_CONCURRENT_UNTRACKED_DIFFS: usize = 8;
@@ -82,6 +84,44 @@ pub async fn get_git_origin_url(cwd: &Path) -> Option<SanitizedGitUrl> {
 
     let url = String::from_utf8(output.stdout).ok()?;
     SanitizedGitUrl::try_from(url.trim()).ok()
+}
+
+/// Where HEAD of a checkout is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadRef {
+    /// The checkout's top directory.
+    pub root: String,
+    /// The branch that is checked out; `None` when HEAD is detached.
+    pub branch: Option<String>,
+    /// The full hash of the commit.
+    pub commit: String,
+}
+
+/// Reads where HEAD of the checkout around `cwd` is, with one Git command, and with none where
+/// no directory above has a `.git`. `None` too in a repository without a commit, and when Git
+/// fails or takes over a second.
+pub async fn head_ref(cwd: &Path) -> Option<HeadRef> {
+    get_git_repo_root(cwd)?;
+    let args = [
+        "rev-parse",
+        "--show-toplevel",
+        "HEAD",
+        "--abbrev-ref",
+        "HEAD",
+    ];
+    let output = tokio::time::timeout(HEAD_REF_TIMEOUT, run_git_command_with_timeout(&args, cwd))
+        .await
+        .ok()??;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    let [root, commit, branch] = stdout.lines().collect::<Vec<_>>().try_into().ok()?;
+    Some(HeadRef {
+        root: root.to_string(),
+        branch: (branch != "HEAD").then(|| branch.to_string()),
+        commit: commit.to_string(),
+    })
 }
 
 /// Collect git repository information from the given working directory using command-line git.
@@ -852,6 +892,39 @@ mod tests {
         drop(stdin);
 
         assert!(status.success(), "child test process failed: {status}");
+    }
+
+    #[tokio::test]
+    async fn head_ref_reads_the_branch_and_the_commit() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let git = |args: &'static [&'static str]| {
+            let status = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(dir.path())
+                .stdin(Stdio::null())
+                .status()
+                .expect("run git");
+            assert!(status.success(), "{args:?}");
+        };
+        assert_eq!(head_ref(dir.path()).await, None);
+        git(&["init", "-q"]);
+        git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+        assert_eq!(head_ref(dir.path()).await, None);
+        git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+
+        let on_main = head_ref(dir.path()).await.expect("a head");
+        assert_eq!(on_main.branch.as_deref(), Some("main"));
+        assert_eq!(on_main.commit.len(), 40);
+        git(&["checkout", "-q", "--detach"]);
+        assert_eq!(
+            head_ref(dir.path()).await,
+            Some(HeadRef {
+                branch: None,
+                ..on_main
+            })
+        );
     }
 
     #[test]

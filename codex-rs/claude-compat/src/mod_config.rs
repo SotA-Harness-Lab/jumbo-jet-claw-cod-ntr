@@ -24,6 +24,7 @@
 //! unfinished_judge = true            # a model reads the last answer to tell whether work was left
 //! unsandboxed_commands = ["sudo"]    # commands that ask to leave the sandbox from the start
 //! context_folding = true             # the model folds its history into summaries, reads it back by id
+//! git_head_notes = true              # the model is told when the branch or HEAD changed under it
 //!
 //! [version]                          # the Codex version reported to the service
 //! override = "0.171.0"               # set by the user: reported as it is, never updated
@@ -105,6 +106,10 @@ pub struct HarnessModConfig {
     /// history into summaries, search its history and read items of it back by id, also after
     /// a fold or a compaction. On when left out.
     pub context_folding: Option<bool>,
+    /// `git_head_notes`: whether the model is told, before its next request, that the branch or
+    /// the commit of the checkout it works in changed and no Git command of its own did it.
+    /// On when left out.
+    pub git_head_notes: Option<bool>,
 }
 
 impl HarnessModConfig {

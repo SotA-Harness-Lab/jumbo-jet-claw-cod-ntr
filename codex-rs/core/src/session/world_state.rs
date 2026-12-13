@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: add the note on tool names to a model's instructions
+// Modified by Tianyu (Sky) Lu in 2026: add the note on tool names to a model's instructions; tell
+// the model when the branch or HEAD it works on changed under it
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use crate::context::world_state::ContextWindowGuidanceState;
 use crate::context::world_state::EnvironmentContextMode;
 use crate::context::world_state::EnvironmentsInstructionsState;
 use crate::context::world_state::EnvironmentsState;
+use crate::context::world_state::GitHeadState;
 use crate::context::world_state::ManagedDeveloperInstructionsState;
 use crate::context::world_state::ModelCatalogChange;
 use crate::context::world_state::ModelCatalogState;
@@ -646,6 +648,24 @@ impl Session {
                     .additional_developer_instructions
                     .as_ref(),
             ));
+            if turn_context
+                .config
+                .mod_config
+                .harness
+                .git_head_notes
+                .unwrap_or(true)
+            {
+                let head = match step_context.environments.local_environment_cwd() {
+                    Some(cwd) => codex_git_utils::head_ref(cwd.as_path()).await,
+                    None => None,
+                };
+                let state = self.state.lock().await;
+                world_state.add_section(GitHeadState::new(
+                    head,
+                    state.history.world_state_baseline(),
+                    state.history.raw_items(),
+                ));
+            }
         }
         Ok(world_state)
     }

@@ -101,6 +101,7 @@ mod extension_sandbox;
 mod external_auth;
 mod fork_thread;
 mod gcp;
+mod git_head_notes;
 mod guardian_authorization;
 mod guardian_authorization_refresh;
 #[path = "guardian_cached_score_tests.rs"]
