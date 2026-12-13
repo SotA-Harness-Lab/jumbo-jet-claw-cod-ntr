@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; renamed the program; depends on codex-claude-compat
+# Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; renamed the program; depends on codex-claude-compat and codex-prompts
 
 [package]
 name = "codex-cli"
@@ -71,6 +71,7 @@ codex-mcp = { workspace = true }
 codex-model-provider = { workspace = true }
 codex-models-manager = { workspace = true }
 codex-plugin = { workspace = true }
+codex-prompts = { workspace = true }
 codex-protocol = { workspace = true }
 codex-responses-api-proxy = { workspace = true }
 codex-tcp-tunnel = { workspace = true }

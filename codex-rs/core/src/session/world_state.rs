@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: add the note on tool names to a model's instructions; tell
-// the model when the branch or HEAD it works on changed under it
+// the model when the branch or HEAD it works on changed under it; use the user's text for sections
+// of a model's instructions
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -144,8 +145,7 @@ impl Session {
                 .map_or(0, |roots| roots.len()),
             "building step world state"
         );
-        let render_current_instructions = || {
-            let instructions = render_model_instructions(model_info);
+        let without_unavailable_plan = |instructions: String| {
             if !turn_context.config.update_plan_enabled
                 && turn_context.config.model_catalog.is_none()
                 && (incremental_tools
@@ -160,24 +160,35 @@ impl Session {
                 instructions
             }
         };
+        let render_current_instructions =
+            || without_unavailable_plan(turn_context.config.model_instructions(model_info));
         let model_state = if incremental_tools {
             let base_instructions = self.get_base_instructions().await;
             // A model's instructions carry the note on tool names here as they do in a
             // request's own instructions field (`get_prompt_base_instructions`).
-            let instructions = match base_instructions.provenance {
-                Some(BaseInstructionsProvenance::Model { .. }) => {
-                    super::with_tool_names_note(&render_current_instructions())
-                }
-                Some(BaseInstructionsProvenance::Custom) | None => base_instructions.text,
+            let (instructions, own_instructions) = match base_instructions.provenance {
+                Some(BaseInstructionsProvenance::Model { .. }) => (
+                    super::with_tool_names_note(&render_current_instructions()),
+                    (!turn_context.config.instruction_overrides.is_empty()).then(|| {
+                        super::with_tool_names_note(&without_unavailable_plan(
+                            render_model_instructions(model_info),
+                        ))
+                    }),
+                ),
+                Some(BaseInstructionsProvenance::Custom) | None => (base_instructions.text, None),
             };
-            ModelInstructionsState::for_incremental_tools(
+            let state = ModelInstructionsState::for_incremental_tools(
                 &model_info.slug,
                 instructions,
                 turn_context
                     .config
                     .features
                     .enabled(Feature::SuppressModelChangeAnnouncements),
-            )
+            );
+            match own_instructions {
+                Some(own_instructions) => state.comparing(own_instructions),
+                None => state,
+            }
         } else {
             let model_instructions = render_current_instructions();
             let base_instructions = self.get_prompt_base_instructions().await.text;

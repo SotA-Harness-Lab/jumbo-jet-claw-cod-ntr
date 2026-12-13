@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: compare a model's own instructions, without the user's text for sections of them
+
 //! Owns model context in both window modes. Ordinary windows retain model-switch behavior;
 //! incremental windows record the base and refresh instructions without replacing their prefix.
 
@@ -61,6 +66,19 @@ impl ModelInstructionsState {
             instructions: instructions.0,
             suppress_model_change_announcements,
         }
+    }
+
+    /// Compares `instructions` with the ones recorded, in place of those the window is given:
+    /// the model's own, so that a change of the user's text for sections of them waits for the
+    /// next window and is not sent again in full.
+    pub(crate) fn comparing(mut self, instructions: String) -> Self {
+        if let ModelInstructionsSnapshot::WithInstructions {
+            instructions: hash, ..
+        } = &mut self.snapshot
+        {
+            *hash = WorldStateHash::from_fragment(&BaseInstructionsFragment(instructions));
+        }
+        self
     }
 }
 

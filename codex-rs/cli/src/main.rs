@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration; read Claude Code's configuration in place; renamed the program; settle the version reported to the service at startup; passed --daemon on to resume and fork; added debug cache-stats; app-server --attended
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration; read Claude Code's configuration in place; renamed the program; settle the version reported to the service at startup; passed --daemon on to resume and fork; added debug cache-stats and debug prompt-sections; app-server --attended
 
 use clap::Args;
 use clap::CommandFactory;
@@ -71,6 +71,7 @@ mod mcp_login;
 mod migrate_nfs_db;
 mod migrate_rollouts;
 mod plugin_cmd;
+mod prompt_sections;
 mod queue_cmd;
 mod remote_control_cmd;
 mod sandbox_uninstall;
@@ -104,6 +105,7 @@ use codex_login::AuthManager;
 use codex_memories_write::clear_memory_roots_contents;
 use codex_models_manager::bundled_models_response;
 use codex_models_manager::manager::RefreshStrategy;
+use codex_models_manager::manager::SharedModelsManager;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::user_input::UserInput;
@@ -269,6 +271,20 @@ enum DebugSubcommand {
 
     /// Show how much of each model request of a recorded session came from the prompt cache.
     CacheStats(DebugCacheStatsCommand),
+
+    /// List the sections of a model's instructions, or print one of them.
+    PromptSections(DebugPromptSectionsCommand),
+}
+
+#[derive(Debug, Parser)]
+struct DebugPromptSectionsCommand {
+    /// Print the text of this section as the model has it.
+    #[arg(value_name = "ID")]
+    id: Option<String>,
+
+    /// The model whose instructions to read; the configured one when left out.
+    #[arg(long, short = 'm', value_name = "MODEL")]
+    model: Option<String>,
 }
 
 #[derive(Debug, Parser)]
@@ -1973,6 +1989,14 @@ async fn dispatch_cli(
                 )?;
                 cache_stats::run(&cmd.rollout).await?;
             }
+            DebugSubcommand::PromptSections(cmd) => {
+                reject_remote_mode_for_subcommand(
+                    root_remote.as_deref(),
+                    root_remote_auth_token_env.as_deref(),
+                    "debug prompt-sections",
+                )?;
+                run_debug_prompt_sections_command(cmd, root_config_overrides).await?;
+            }
         },
         Some(Subcommand::Execpolicy(ExecpolicyCommand { sub })) => match sub {
             ExecpolicySubcommand::Check(cmd) => {
@@ -2290,23 +2314,7 @@ async fn run_debug_models_command(
             .cli_overrides(cli_overrides)
             .build()
             .await?;
-        let auth_manager =
-            AuthManager::shared_from_config(&config, /*enable_codex_api_key_env*/ true).await?;
-        let runtime_auth = if config.model_catalog.is_none()
-            && config
-                .features
-                .enabled(codex_features::Feature::RuntimeAgentInstances)
-        {
-            let installation_id = codex_core::resolve_installation_id(&config.codex_home).await?;
-            codex_core::build_runtime_auth_manager(
-                &config,
-                Arc::clone(&auth_manager),
-                &installation_id,
-            )
-        } else {
-            None
-        };
-        let models_manager = build_models_manager(&config, auth_manager, runtime_auth);
+        let models_manager = debug_models_manager(&config).await?;
         models_manager
             .raw_model_catalog(
                 RefreshStrategy::OnlineIfUncached,
@@ -2317,6 +2325,73 @@ async fn run_debug_models_command(
 
     serde_json::to_writer(std::io::stdout(), &catalog)?;
     println!();
+    Ok(())
+}
+
+async fn debug_models_manager(config: &Config) -> anyhow::Result<SharedModelsManager> {
+    let auth_manager =
+        AuthManager::shared_from_config(config, /*enable_codex_api_key_env*/ true).await?;
+    let runtime_auth = if config.model_catalog.is_none()
+        && config
+            .features
+            .enabled(codex_features::Feature::RuntimeAgentInstances)
+    {
+        let installation_id = codex_core::resolve_installation_id(&config.codex_home).await?;
+        codex_core::build_runtime_auth_manager(config, Arc::clone(&auth_manager), &installation_id)
+    } else {
+        None
+    };
+    Ok(build_models_manager(config, auth_manager, runtime_auth))
+}
+
+async fn run_debug_prompt_sections_command(
+    cmd: DebugPromptSectionsCommand,
+    root_config_overrides: CliConfigOverrides,
+) -> anyhow::Result<()> {
+    let cli_overrides = root_config_overrides
+        .parse_overrides()
+        .map_err(anyhow::Error::msg)?;
+    let config = ConfigBuilder::default()
+        .cli_overrides(cli_overrides)
+        .build()
+        .await?;
+    if config.base_instructions.is_some() {
+        anyhow::bail!(
+            "The configuration replaces the model's instructions whole (`model_instructions_file`), so they have no sections to replace."
+        );
+    }
+    let models_manager = debug_models_manager(&config).await?;
+    // Brings in the service's catalog, also for a model that is named.
+    models_manager
+        .raw_model_catalog(
+            RefreshStrategy::OnlineIfUncached,
+            config.http_client_factory(),
+        )
+        .await;
+    let model = models_manager
+        .get_default_model(
+            &cmd.model.or_else(|| config.model.clone()),
+            /*allow_provider_model_fallback*/ false,
+            RefreshStrategy::OnlineIfUncached,
+            config.http_client_factory(),
+        )
+        .await;
+    let model_info = models_manager
+        .get_model_info(&model, &config.to_models_manager_config())
+        .await;
+    let instructions = codex_prompts::render_model_instructions(&model_info);
+    match cmd.id {
+        Some(id) => {
+            let text = prompt_sections::text(&instructions, &id).ok_or_else(|| {
+                anyhow::anyhow!("The instructions of {model} have no section `{id}`; run `jjcn debug prompt-sections` for the list.")
+            })?;
+            println!("{text}");
+        }
+        None => print!(
+            "{}",
+            prompt_sections::list(&instructions, &config.instruction_overrides)
+        ),
+    }
     Ok(())
 }
 

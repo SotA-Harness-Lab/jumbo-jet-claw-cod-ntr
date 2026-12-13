@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; write Claude Code auto memory; load Claude Code plugins;
-// follow more of Claude Code's behaviour
+// follow more of Claude Code's behaviour; the user's text for sections of a model's instructions
 
 use crate::config::edit::ConfigEdit;
 use crate::config::edit::ConfigEditsBuilder;
@@ -117,6 +117,7 @@ use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_model_provider_info::built_in_model_providers;
 use codex_model_provider_info::merge_configured_model_providers;
 use codex_models_manager::ModelsManagerConfig;
+use codex_prompts::InstructionOverrides;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::MemoryVersion;
 use codex_protocol::config_types::AltScreenMode;
@@ -192,6 +193,7 @@ use toml_edit::DocumentMut;
 mod auth_keyring;
 pub mod edit;
 mod guardian_policy;
+mod instruction_overrides;
 mod managed_features;
 mod metrics;
 mod network_config;
@@ -1069,6 +1071,10 @@ pub struct Config {
 
     /// The fork's own settings, read from `$CODEX_HOME/ccn-config.toml` (not from `config.toml`).
     pub mod_config: codex_claude_compat::ModConfig,
+
+    /// The user's own text for sections of a model's instructions, read from
+    /// `$CODEX_HOME/prompt-sections/`.
+    pub instruction_overrides: InstructionOverrides,
 
     /// The plugins installed and enabled in Claude Code that Codex uses (see
     /// [`codex_claude_compat::applicable_plugins`]); handed to Codex's plugin loader at their
@@ -4410,6 +4416,8 @@ impl Config {
         // The fork's own settings, kept out of config.toml.
         let (mod_config, mod_config_warning) = codex_claude_compat::ModConfig::load(codex_home.as_path());
         startup_warnings.extend(mod_config_warning);
+        let instruction_overrides =
+            instruction_overrides::load(codex_home.as_path(), &mut startup_warnings);
         // Claude Code's plugins, those Codex uses; one left out is reported once here.
         let claude_plugins =
             if !cfg!(test) && codex_claude_compat::enabled() && features.enabled(Feature::Plugins)
@@ -5205,6 +5213,7 @@ impl Config {
             agent_max_depth,
             agent_roles,
             mod_config,
+            instruction_overrides,
             claude_plugins,
             max_goal_token_budget: cfg
                 .goals

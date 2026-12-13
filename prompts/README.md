@@ -4,7 +4,9 @@ Every text the program gives a model is a file here: the base and developer inst
 the descriptions of tools, the messages the harness adds to a conversation, and the requests
 it makes of models on its own (compaction, reviews, hook judges). The program reads them
 when it is built, with `codex_prompt_texts::text!("<path>")` (`codex-rs/prompt-texts`), so
-a change here takes effect at the next build, and nothing is read at run time.
+a change here takes effect at the next build, and nothing is read at run time. To change
+a section of a model's instructions without a build, see
+[Replacing sections](../docs/prompt-sections.md).
 
 ## Layout
 

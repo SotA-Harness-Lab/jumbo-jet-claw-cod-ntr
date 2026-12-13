@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test the comparison of a model's own instructions
+
 use super::*;
 use crate::context::world_state::test_support::FragmentSectionTestExt as _;
 use pretty_assertions::assert_eq;
@@ -107,5 +112,24 @@ fn suppressed_model_changes_advance_snapshot_without_repeated_updates() {
     assert_eq!(snapshot, switched.snapshot);
     let (unchanged, updates) = switched.render_diff(PreviousSectionState::Known(&snapshot));
     assert!(unchanged.is_none());
+    assert!(updates.is_empty());
+}
+
+#[test]
+fn a_change_of_the_user_s_sections_waits_for_the_next_window() {
+    let state = |instructions: &str| {
+        ModelInstructionsState::for_incremental_tools(
+            "gpt-test",
+            instructions.into(),
+            /*suppress_model_change_announcements*/ false,
+        )
+        .comparing("the model's own".into())
+    };
+    let (recorded, _) = state("with one text").render_diff(PreviousSectionState::Absent);
+    let recorded = recorded.unwrap();
+
+    let (snapshot, updates) =
+        state("with another text").render_diff(PreviousSectionState::Known(&recorded));
+    assert!(snapshot.is_none());
     assert!(updates.is_empty());
 }

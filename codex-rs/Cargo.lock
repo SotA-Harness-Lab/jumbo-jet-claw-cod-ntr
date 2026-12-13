@@ -2727,6 +2727,7 @@ dependencies = [
  "codex-models-manager",
  "codex-multi-env-copy-file",
  "codex-plugin",
+ "codex-prompts",
  "codex-protocol",
  "codex-responses-api-proxy",
  "codex-rmcp-client",

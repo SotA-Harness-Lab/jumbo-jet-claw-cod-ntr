@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks; keep Claude Code's auto memory
-// writable under a permission profile chosen during the session
+// writable under a permission profile chosen during the session; use the user's text for sections
+// of a model's instructions
 
 use super::environment::environment_has_full_disk_write;
 use super::input_queue::InputQueue;
@@ -41,7 +42,6 @@ use codex_http_client::ClientRouteClass;
 use codex_http_client::RouteAwareClientPool;
 use codex_login::auth::AgentIdentityAuthPolicy;
 use codex_model_provider::SharedModelProvider;
-use codex_prompts::render_model_instructions;
 use codex_protocol::ContextWindowId;
 use codex_protocol::SessionId;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
@@ -953,7 +953,7 @@ impl Session {
         } else if let Some(inherited_base_instructions) = initial_history.get_base_instructions() {
             let BaseInstructions { text, provenance } = inherited_base_instructions;
             provenance.or_else(|| {
-                (text == render_model_instructions(&model_info)).then(|| {
+                (text == config.model_instructions(&model_info)).then(|| {
                     BaseInstructionsProvenance::Model {
                         model: model_info.slug.clone(),
                     }

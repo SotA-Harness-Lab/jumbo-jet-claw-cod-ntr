@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: apply history folds and hide the calls that made them
+// Modified by Tianyu (Sky) Lu in 2026: apply history folds and hide the calls that made them;
+// use the user's text for sections of a model's instructions
 
 //! Parent model history and bounded host-owned context facts.
 //! Compaction replaces the model window and can activate thread-owned Guardian review.
@@ -58,7 +59,6 @@ use codex_history::RetainedContext;
 use codex_history::RetainedContextEntry;
 use codex_history::RetainedContextEvent;
 use codex_history::RetainedInputSource;
-use codex_prompts::render_model_instructions;
 use codex_protocol::DEFAULT_FUNCTION_NAMESPACE;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::AgentMessageInputContent;
@@ -1089,7 +1089,7 @@ impl ContextManager {
     pub(crate) fn estimate_token_count(&self, turn_context: &TurnContext) -> Option<i64> {
         let model_info = &turn_context.model_info();
         let base_instructions = BaseInstructions {
-            text: render_model_instructions(model_info),
+            text: turn_context.config.model_instructions(model_info),
             provenance: None,
         };
         self.estimate_token_count_with_base_instructions(&base_instructions)

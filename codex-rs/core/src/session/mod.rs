@@ -4,6 +4,7 @@
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks; added Claude Code's tool set; load Claude Code plugins;
 // keep estimating context use when a reply reports zero tokens
 // tell the model to finish the work before ending a turn; history folds
+// use the user's text for sections of a model's instructions
 
 pub(crate) mod startup;
 
@@ -110,7 +111,6 @@ use codex_otel::current_span_trace_id;
 use codex_otel::current_span_w3c_trace_context;
 use codex_otel::set_parent_from_w3c_trace_context;
 use codex_prompts::ResolvedModelMessages;
-use codex_prompts::render_model_instructions;
 use codex_protocol::ResponseUsageMetadata;
 use codex_protocol::ThreadId;
 use codex_protocol::approvals::ElicitationRequest;
@@ -1026,7 +1026,7 @@ impl Session {
             .base_instructions
             .clone()
             .or_else(|| conversation_history.get_base_instructions().map(|s| s.text))
-            .unwrap_or_else(|| render_model_instructions(&model_info));
+            .unwrap_or_else(|| config.model_instructions(&model_info));
 
         // A fork records its initial catalog in the new thread's creation metadata.
         let dynamic_tools = if dynamic_tools.is_empty()

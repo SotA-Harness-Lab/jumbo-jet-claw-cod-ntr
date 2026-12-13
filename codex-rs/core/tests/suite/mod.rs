@@ -110,6 +110,7 @@ mod guardian_cached_score;
 mod guardian_checkpoint_migration;
 mod guardian_host;
 mod history_fold_subagent;
+mod prompt_sections;
 mod reasoning_replay_metrics;
 // Uses the same command-approval harness as guardian_review below.
 mod builtin_model_catalog;

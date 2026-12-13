@@ -22,6 +22,8 @@ Each change is described on the page of its subject:
 - [Folding the history](./context-folding.md): the model folds stretches of its history it no
   longer needs into summaries, searches the whole session and reads items of it back by id,
   also those a fold or a compaction summarized.
+- [Replacing sections of the model's instructions](./prompt-sections.md): your own text for one
+  part of the instructions, the rest staying the model's.
 - The model is told when the branch or HEAD changed under it: you switched branches in another
   window, or a script committed (`git_head_notes` in
   [Configuration](./config.md#the-forks-own-file-ccn-configtoml)).

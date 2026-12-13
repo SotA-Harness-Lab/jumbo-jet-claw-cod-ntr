@@ -249,6 +249,7 @@ async fn new_config(
         config_layer_stack,
         plugins: Default::default(),
         mod_config: Default::default(),
+        instruction_overrides: Default::default(),
         claude_plugins: Vec::new(),
         startup_warnings: Vec::new(),
         bypass_hook_trust: false,

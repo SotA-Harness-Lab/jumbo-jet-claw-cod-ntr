@@ -1,5 +1,11 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the sections of a model's instructions
+
 mod compact;
 mod guardian_instructions;
+mod instruction_sections;
 mod model_instructions;
 mod model_messages;
 mod multi_agent_instructions;
@@ -14,6 +20,9 @@ pub use compact::SUMMARY_PREFIX;
 pub use guardian_instructions::GuardianClassifierInstructions;
 pub use guardian_instructions::GuardianPolicyInstructions;
 pub use guardian_instructions::render_guardian_rejection;
+pub use instruction_sections::InstructionOverrides;
+pub use instruction_sections::InstructionSection;
+pub use instruction_sections::instruction_sections;
 pub use model_instructions::render_model_instructions;
 pub use model_messages::ResolvedAppsInstructions;
 pub use model_messages::ResolvedAutoReviewMessages;

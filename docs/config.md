@@ -693,7 +693,7 @@ model, the provider or the platform.
 | `model_auto_compact_token_limit_scope` | string | not set | What counts toward that limit: `total` (the whole context) or `body_after_prefix` (only what came after the part carried over). |
 | `model_post_turn_compact_threshold_percent` | integer 0 to 100 | not set | Percent of the usable context window that triggers compaction after a final answer. `0` or not set turns this off. |
 | `model_catalog_json` | absolute path | not set | A JSON model catalog, read at startup only. |
-| `model_instructions_file` | absolute path | not set | A file that replaces the built-in instructions for the model. This usually makes the model work worse; avoid it. |
+| `model_instructions_file` | absolute path | not set | A file that replaces the built-in instructions for the model. This usually makes the model work worse; to change a part of them, [replace a section](./prompt-sections.md). |
 | `tool_output_token_limit` | integer | not set | Token budget for the output of one tool call kept in the conversation. |
 | `compact_prompt` | string | not set | The prompt used to compact the conversation. |
 | `experimental_compact_prompt_file` | absolute path | not set | The same prompt, read from a file. |
