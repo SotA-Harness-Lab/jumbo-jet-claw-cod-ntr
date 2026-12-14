@@ -1,8 +1,9 @@
 # codex-client
 
-Higher-level request policy layered on `codex-http-client` without any Codex/OpenAI API awareness.
+Request policy on top of `codex-http-client`, with no knowledge of any API.
 
-- Provides retry utilities (`RetryPolicy`, `RetryOn`, `run_with_retry`, `backoff`) that callers plug into for unary and streaming calls.
-- Supplies the `sse_stream` helper to turn byte streams into raw SSE `data:` frames with idle timeouts and surfaced stream errors.
-- Defines the request telemetry callback used by higher-level clients.
-- Re-exports the low-level HTTP types temporarily so consumers can migrate to `codex-http-client` incrementally.
+- Endpoint configuration: `Provider` (base URL, headers, query parameters, retry settings, stream idle timeout) and `RetryConfig`.
+- Retries for unary and streaming calls: `RetryPolicy`, `RetryOn`, `run_with_retry`, `backoff`.
+- `sse_stream` turns a byte stream into raw SSE `data:` frames; an error, an idle timeout or an early close arrives as `Err(StreamError)`.
+- `RequestTelemetry` is the callback a caller implements to observe each request attempt.
+- Every type of `codex-http-client` is re-exported, with `HttpClient` also as `CodexHttpClient` and `RequestBuilder` as `CodexRequestBuilder`.

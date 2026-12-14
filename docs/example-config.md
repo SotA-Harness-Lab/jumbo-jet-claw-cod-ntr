@@ -1,24 +1,17 @@
 # Sample configuration
 
-This page has two files you can copy from: a `config.toml` and a `ccn-config.toml`. Both go in
-`~/.codex/` (or in the directory that `CODEX_HOME` names). [Configuration](./config.md) explains
-every key.
+Two files to copy from, a `config.toml` and a `ccn-config.toml`. Both go in `~/.codex/`, or in the
+directory that `CODEX_HOME` names. [Configuration](./config.md) explains every key.
 
-How to read the samples:
-
-- A line without `#` in front shows a default value or a common choice. You can delete any line:
-  every key is optional.
-- A line that starts with `#` followed by a key is an option you can turn on by removing the `#`.
-- Text in angle brackets, such as `<MODEL>`, is a placeholder. Replace it, brackets included, with
-  your own value. The samples will not load while a placeholder is still there on an active line.
-- Never write an API key or a token into these files. The files only name the environment
-  variable that holds the secret.
+- Every key is optional. Remove the `#` in front of a key to turn it on.
+- Replace the placeholders in angle brackets, such as `<MODEL>`, brackets included.
+- Never write an API key or a token into these files; they only name the environment variable that
+  holds it.
 
 ## `config.toml`
 
-Save as `~/.codex/config.toml`. The same keys work in a profile file
-(`~/.codex/<PROFILE_NAME>.config.toml`) and, with a few exceptions, in a project's
-`.codex/config.toml`.
+Save as `~/.codex/config.toml`. `max_concurrent_threads_per_session = 4`, `timeout = 30` and
+`max_bytes = 104857600` are only examples; the other numbers are the defaults.
 
 ```toml
 # ---------------------------------------------------------------------------
@@ -241,13 +234,10 @@ show_tooltips = true
 # trust_level = "trusted"
 ```
 
-In the sample, `max_concurrent_threads_per_session = 4`, `timeout = 30` and `max_bytes =
-104857600` are only examples, not defaults.
-
 ## `ccn-config.toml`
 
-Save as `~/.codex/ccn-config.toml`. This file holds the settings that only `ccn` has. It is a
-single file: there is no project or profile version of it.
+Save as `~/.codex/ccn-config.toml`. It holds the settings that only `ccn` has
+([what they do](./config.md#the-forks-own-file-ccn-configtoml)).
 
 ```toml
 [claude]
@@ -282,8 +272,3 @@ enable = []
 # ccn writes "upstream" itself (the latest official Codex release).
 # Do not edit it.
 ```
-
-Two environment variables are stronger than this file: `CCN_CLAUDE_COMPAT=0` turns off the
-`[claude]` keys together with the rest of the Claude Code compatibility, and `CCN_LANGUAGE` is
-used in place of `ui.language`. See [Configuration](./config.md#the-forks-own-file-ccn-configtoml)
-and [Claude Code compatibility](./claude-compat.md#the-forks-own-settings-ccn-configtoml).

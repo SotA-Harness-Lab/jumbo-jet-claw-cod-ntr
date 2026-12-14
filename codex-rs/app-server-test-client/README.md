@@ -1,185 +1,138 @@
 # App Server Test Client
 
-Quickstart for running and hitting `ccn app-server`.
+A command-line client for exercising `ccn app-server` by hand.
 
 ## Quickstart
 
 Run from `<reporoot>/codex-rs`.
 
 ```bash
-# 1) Build debug codex binary
+# 1) Build the debug binary
 cargo build -p codex-cli --bin ccn
 
-# 2) Start websocket app-server in background
+# 2) Start a websocket app-server in the background
 cargo run -p codex-app-server-test-client -- \
   --codex-bin ./target/debug/ccn \
   serve --listen ws://127.0.0.1:4222 --kill
 
-# 3) Call app-server (defaults to ws://127.0.0.1:4222)
+# 3) Call it
 cargo run -p codex-app-server-test-client -- model-list
 ```
 
-`send-message` and `send-message-v2` handle `request_user_input` server requests interactively.
-When Codex asks a question, choose a numbered option (or `o` for a free-form answer when offered)
-and the client will send the response and continue streaming the same turn.
+`serve` writes the server's log to
+`/tmp/codex-app-server-test-client/app-server.log`; `--kill` first kills any
+process listening on the same port.
 
-## Testing Codex-managed Amazon Bedrock login
+## Options
 
-`test-login --amazon-bedrock` initializes the experimental app-server API, sends an
-`account/login/start` request with an Amazon Bedrock API key, and waits for the
-`account/login/completed` and `account/updated` notifications. Login replaces the current primary
-credential and sets `model_provider = "amazon-bedrock"`, so use an isolated `CODEX_HOME` when
-testing.
+| Option | Effect |
+| --- | --- |
+| `--codex-bin <PATH>` (`CODEX_BIN`) | Spawn `<PATH> app-server` as a child and talk to it over stdio. `serve` without it starts the `codex` on `PATH`. |
+| `--url <URL>` (`CODEX_APP_SERVER_URL`) | Connect to a running websocket server. Without either option: `ws://127.0.0.1:4222`. |
+| `-c`, `--config <key=value>` | Passed on to the spawned CLI. Repeatable. |
+| `--dynamic-tools <JSON-or-@FILE>` | Dynamic tool specs for the commands that start a turn, except `send-message` and `resume-message-v2`; `send-message-v2` then needs `--experimental-api`. |
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `serve [--listen <URL>] [--kill]` | Starts `ccn app-server` on a websocket in the background. |
+| `send-message <MESSAGE>`, `send-message-v2 [--experimental-api] <MESSAGE>` | Sends one user message and streams the turn. |
+| `send-follow-up-v2 <FIRST> <FOLLOW_UP>` | Sends two turns in one thread. |
+| `resume-message-v2 <THREAD_ID> <MESSAGE>` | Resumes a thread, then sends a message. |
+| `thread-resume <THREAD_ID>` | Resumes a thread and prints its events until interrupted. |
+| `watch` | Initializes a connection and prints every inbound message until interrupted. |
+| `thread-list [--limit <N>]` | Lists stored threads (20 by default). |
+| `model-list` | Lists models. |
+| `get-account-rate-limits` | Reads the account's rate limits. |
+| `trigger-cmd-approval [<PROMPT>]`, `trigger-patch-approval [<PROMPT>]`, `no-trigger-cmd-approval` | Start a turn that should, or should not, ask for an approval. |
+| `thread-increment-elicitation <THREAD_ID>`, `thread-decrement-elicitation <THREAD_ID>` | Change the thread's out-of-band elicitation counter. |
+| `live-elicitation-timeout-pause` | Checks that a paused elicitation keeps a 10 s command timeout from killing a 15 s script. |
+| `test-login [--device-code]` | Runs a ChatGPT login. |
+| `test-login --amazon-bedrock --api-key <BEDROCK_API_KEY> --region <REGION>` | Logs in with an Amazon Bedrock API key. |
+| `test-logout` | Sends `account/logout` and waits for `account/updated`. |
+| `plugin-analytics-smoke`, `plugin-analytics-mutation-smoke`, `plugin-remote-uninstall` | [Plugin analytics](#plugin-analytics). |
+
+When a turn asks a question (`item/tool/requestUserInput`), type an option's
+number, or `o` for a free-form answer where offered.
+
+## Login and logout
+
+Login replaces the primary credential, and the Bedrock login also sets
+`model_provider = "amazon-bedrock"`; logout removes the credential. Test them
+in a `CODEX_HOME` of their own:
 
 ```bash
 export CODEX_HOME="$(mktemp -d)"
 printf 'cli_auth_credentials_store = "file"\n' > "$CODEX_HOME/config.toml"
 
-cargo build -p codex-cli --bin ccn
 cargo run -p codex-app-server-test-client -- \
   --codex-bin ./target/debug/ccn \
-  test-login \
-  --amazon-bedrock \
-  --api-key "<BEDROCK_API_KEY>" \
-  --region us-west-2
+  test-login --amazon-bedrock --api-key "<BEDROCK_API_KEY>" --region <REGION>
 ```
 
-The test client redacts `apiKey` from its outbound request log. After login, start a fresh Codex
-process with the same `CODEX_HOME` to verify that it uses the persisted managed credential.
+The client prints `<redacted>` for `apiKey` in its request log.
 
-## Testing logout
+## Rejoining a thread during a turn
 
-`test-logout` initializes the app-server, sends an `account/logout` request, and waits for the
-resulting `account/updated` notification. It uses the active `CODEX_HOME`, so point it at an
-isolated directory when testing credential cleanup.
+```bash
+cargo run -p codex-app-server-test-client -- send-message-v2 "seed thread for rejoin test"
+cargo run -p codex-app-server-test-client -- thread-list --limit 5
+
+# Terminal A
+cargo run -p codex-app-server-test-client -- \
+  resume-message-v2 <THREAD_ID> "respond with thorough docs on the rust core"
+
+# Terminal B, while A is still streaming
+cargo run -p codex-app-server-test-client -- thread-resume <THREAD_ID>
+```
+
+## Plugin analytics
+
+These commands check the analytics events of plugins. The events go to a local
+JSONL file (`--capture-file <FILE>`, by default one in the system's temporary
+directory) and not to OpenAI. They need a debug build given with `--codex-bin`
+and a signed-in account.
+
+### Use, enable and disable
 
 ```bash
 cargo run -p codex-app-server-test-client -- \
   --codex-bin ./target/debug/ccn \
-  test-logout
+  plugin-analytics-smoke --plugin-id <PLUGIN>@<MARKETPLACE>
 ```
 
-## Testing Plugin Analytics
+The plugin must already be installed and enabled remotely. The command checks
+one `codex_plugin_disabled`, `codex_plugin_enabled` and `codex_plugin_used`
+event and prints them. It changes neither your configuration nor the account's
+plugins, and the turn runs against a local mock of the Responses API.
 
-The `plugin-analytics-smoke` command exercises `plugin/installed`, plugin
-enable/disable config writes, and a structured plugin mention through one
-app-server connection. Analytics are captured to a local JSONL file and are
-not sent to the analytics backend. The model turn uses a loopback Responses
-API server.
+### Install and uninstall
 
-The selected plugin must already be installed and enabled remotely, and the
-active Codex profile must be authenticated. On a fresh local cache, the command
-retries ephemeral turns while the installed remote bundle finishes syncing.
-
-```bash
-# Build a debug Codex binary; analytics capture is unavailable in release builds.
-cargo build -p codex-cli --bin ccn
-
-cargo run -p codex-app-server-test-client -- \
-  --codex-bin ./target/debug/ccn \
-  plugin-analytics-smoke \
-  --plugin-id linear@openai-curated-remote
-```
-
-Use `--capture-file /tmp/plugin-analytics.jsonl` to select the output path.
-The command validates one `codex_plugin_disabled`, `codex_plugin_enabled`, and
-`codex_plugin_used` event with the expected local and remote plugin identities
-and capability metadata. Each event includes the local ID in `plugin_id` and the
-backend ID in `remote_plugin_id`. The enabled and disabled events come from
-successful writes to the temporary config; the command does not mutate the
-remote enabled state. It prints the events and leaves the JSONL file in place
-for inspection. It does not install or uninstall plugins and does not modify
-the profile's persistent config.
-
-### Testing remote install and uninstall analytics
-
-`plugin-analytics-mutation-smoke` is a manually invoked live smoke test. It
-contacts the configured remote plugin API and temporarily changes the active
-account's installed-plugin state. It is not run by `cargo test`, `just test`,
-or CI.
-
-Choose a remote plugin that is available to the active account and is not
-currently installed. The command refuses to run when the plugin is already
-installed, installs it, validates `codex_plugin_installed`, uninstalls it, and
-validates `codex_plugin_uninstalled`, and verifies that the original
-uninstalled state was restored.
-
-The mutation events include the local Codex ID in `plugin_id` and the backend ID
-in `remote_plugin_id`.
-
-`--remote-plugin-id` takes the backend ID, such as `plugins~Plugin_...`, not the
-local `<plugin>@<marketplace>` ID.
+This one installs a plugin on the active account and uninstalls it again. The
+plugin must be available to the account and not installed.
+`<REMOTE_PLUGIN_ID>` is the backend's ID, such as `plugins~Plugin_...`.
 
 ```bash
 cargo run -p codex-app-server-test-client -- \
   --codex-bin ./target/debug/ccn \
   plugin-analytics-mutation-smoke \
-  --remote-plugin-id <REMOTE_PLUGIN_ID> \
-  --confirm-account-mutation \
-  --capture-file /tmp/plugin-mutation-analytics.jsonl
+  --remote-plugin-id <REMOTE_PLUGIN_ID> --confirm-account-mutation
 ```
 
-Analytics use the normal queue, reduction, batching, and serialization path,
-but the debug capture destination suppresses analytics network delivery. The
-command prints one of these final states:
+| Result | Meaning |
+| --- | --- |
+| `PASS` | Both events are right and the plugin is uninstalled. |
+| `FAIL-CLEAN` | The check failed; the plugin is uninstalled. |
+| `FAIL-LOCAL-CACHE` | The plugin is uninstalled on the account, but the local cleanup failed. |
+| `FAIL-DIRTY` | The plugin still appears installed. |
+| `FAIL-UNKNOWN` | The final state could not be read. |
 
-- `PASS`: the install and uninstall events validated and the plugin is uninstalled.
-- `FAIL-CLEAN`: validation failed, but the original uninstalled state was
-  restored.
-- `FAIL-LOCAL-CACHE`: the backend is uninstalled, but local cleanup reported
-  an error.
-- `FAIL-DIRTY`: cleanup failed and the plugin still appears installed.
-- `FAIL-UNKNOWN`: the command could not verify the final installed state.
-
-For a dirty or uncertain result, retry cleanup with:
+After the last two, uninstall it with:
 
 ```bash
 cargo run -p codex-app-server-test-client -- \
   --codex-bin ./target/debug/ccn \
   plugin-remote-uninstall \
-  --remote-plugin-id <REMOTE_PLUGIN_ID> \
-  --confirm-account-mutation
-```
-
-Cleanup does not require analytics capture or a debug Codex binary. When the
-smoke uses global `--config` overrides, its printed recovery command preserves
-them so cleanup targets the same backend and account.
-
-## Watching Raw Inbound Traffic
-
-Initialize a connection, then print every inbound JSON-RPC message until you stop it with
-`Ctrl+C`:
-
-```bash
-cargo run -p codex-app-server-test-client -- watch
-```
-
-## Testing Thread Rejoin Behavior
-
-Build and start an app server using commands above. The app-server log is written to `/tmp/codex-app-server-test-client/app-server.log`
-
-### 1) Get a thread id
-
-Create at least one thread, then list threads:
-
-```bash
-cargo run -p codex-app-server-test-client -- send-message-v2 "seed thread for rejoin test"
-cargo run -p codex-app-server-test-client -- thread-list --limit 5
-```
-
-Copy a thread id from the `thread-list` output.
-
-### 2) Rejoin while a turn is in progress (two terminals)
-
-Terminal A:
-
-```bash
-cargo run --bin codex-app-server-test-client -- \
-  resume-message-v2 <THREAD_ID> "respond with thorough docs on the rust core"
-```
-
-Terminal B (while Terminal A is still streaming):
-
-```bash
-cargo run --bin codex-app-server-test-client -- thread-resume <THREAD_ID>
+  --remote-plugin-id <REMOTE_PLUGIN_ID> --confirm-account-mutation
 ```

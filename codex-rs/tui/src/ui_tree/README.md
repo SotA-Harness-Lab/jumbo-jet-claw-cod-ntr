@@ -1,98 +1,81 @@
 # UI Tree renderer review
 
-Each [fixture][fixtures] is a Markdown file discovered by the Rust test runner.
-The filename identifies the fixture. Start with a fenced JSON `# Input`, then
-add one or more `# Render(width,height) @ <blake3>` sections. The fenced text
-under each Render heading is the expected terminal output, including blank
-lines. Leading spaces and blank lines between rows matter. You can omit
-trailing spaces and blank rows at the bottom. Styled spans still include
-their exact whitespace.
+## Fixture format
 
-Use `# Render(width,height) name @ <blake3>` to name another variant in the same
-file. An optional fenced JSON `## Input` below a render overrides the shared
-input for that variant. An optional fenced JSON `## Styles` lists styled spans
-using `at: [column, row]` and the exact `text` at that position. The text
-determines the span width. Optional style properties are `fg`, `bg`,
-`modifiers`, and `href`. The digest covers the generated preview's dimensions
-and decoded RGB pixels. For a new variant, start with a digest of 64 zeroes
-and an empty text fence, then run the regeneration command below.
+Each [fixture][fixtures] is a Markdown file, found by the Rust test and named
+by its filename (lowercase letters and digits, joined by hyphens).
 
-Run the fixtures and generate a local HTML report from the repository root:
+| Section | Content |
+| --- | --- |
+| `# Input` | Fenced JSON: the tree all variants share. |
+| `# Render(width,height) @ <blake3>` | Fenced text: the expected terminal output. Add `name` before `@` for a further variant. |
+| `## Input` under a render | Optional fenced JSON that replaces the shared input for that variant. |
+| `## Styles` under a render | Optional fenced JSON: styled spans as `at: [column, row]` and the exact `text` there, with optional `fg`, `bg`, `modifiers` and `href`. |
 
-```sh
-python3 codex-rs/tui/tools/ui_tree/ui_tree_review.py /tmp/ui-tree-review.html
-```
+- In the expected output, leading spaces and blank lines between rows count.
+  Trailing spaces and blank rows at the bottom may be left out, except inside a
+  styled span, whose `text` sets its width.
+- The digest covers the generated preview's dimensions and decoded RGB pixels.
+- For a new variant, write a digest of 64 zeroes and an empty text fence, then
+  regenerate.
 
-The report uses `uv` with the same pinned rasterizer as regeneration.
-It embeds the PNGs, lists changed variants first and exits unsuccessfully
-on a cell or digest mismatch. A failed test run still reports the other
-variants. Use `--bazel-testlogs bazel-testlogs` to inspect existing captures.
-Rust lists the variants discovered in this run in `expected.json` alongside
-the captures. Missing, duplicate or unexpected captures make the report
-incomplete and fail verification. This inventory is generated locally and
-does not restrict adding or removing fixtures.
+## Regenerate
 
-CI reuses captures from the GNU Linux Bazel tests of the candidate merge
-revision. The same required job verifies its snapshots and
-digests. For the optional before images, CI reconstructs the checked-in
-base cells and verifies their pixel digests. A missing or broken base
-preview leaves the candidate checks in force. No base build is required.
-
-The HTML report and PR comment share per-variant failures and the first
-changed cell property. For example, a changed link destination remains
-visible after regeneration even when its pixels match the base. An
-incomplete run records its errors in `incomplete.json` and cannot supply a
-verified `captures.json`. Keep failures distinct from intentional changes.
-
-The publisher runs on the default branch and treats artifacts as untrusted
-data. It checks the live PR revisions, tested merge parents and run attempt
-before updating one comment. A clean run retires earlier warnings.
-
-After changing the input, viewport, or renderer, regenerate the expected text,
-styles, and digest from the actual terminal cells. Review the generated diff
-and rerun the tests normally to check the new expectations:
+After changing an input, a viewport or the renderer, write the expected text,
+styles and digests from the actual terminal cells. It needs `uv`:
 
 ```sh
 UI_TREE_REGENERATE=1 just test -p codex-tui --lib ui_tree::visual_fixture_tests::render_fixtures
 ```
 
-Only `UI_TREE_REGENERATE=1` accepts new expectations. Leave the variable unset
-or set it to `0` for comparison. Other values fail before rendering. Regeneration
-still checks glyph widths, viewport translation and containment before writing.
+Review the diff, then run the same test without the variable. Only `1`
+regenerates; unset or `0` compares, and any other value fails before rendering.
+Regeneration writes nothing unless glyph widths, viewport translation and
+containment check out.
 
-The Rust test extracts text and style runs in both modes. In regeneration
-mode it uses `uv` to run the preview rasterizer for the pixel digests, then
-writes the Markdown fixtures. Both modes use a fixed dark truecolor palette
-so that theme-dependent styles are reproducible in a terminal and in CI.
-In both modes each variant also checks measure-then-render, resize away
-and back, and rendering at a nonzero viewport origin.
+Both modes paint with a fixed dark truecolor palette, and check for every
+variant that measuring then rendering, resizing away and back, and rendering at
+a nonzero viewport origin give the same cells.
 
-### Automatic React comparisons
+## Review report
 
-Every Markdown variant participates. Rust resolves the input and viewport,
-paints the terminal and exports the actual cells. A normal Cargo fixture run
-uses Python 3 (standard library only) to compare those cells offline. GNU Linux
-Bazel CI runs the same verifier on the collected captures. The browser runs
-only during a deliberate reference refresh.
+From the repository root, run the fixtures and write an HTML report (needs
+`uv`, `just` and Git):
 
-`web-parity.json` pins the browser profile, viewport, tree, measured glyphs
-and preview identity for each variant. Terminal regeneration cannot rewrite
-it or the two files in `fixture-layout/`. The assertion inventory records
-the rules executed per case and path. The exception baseline pins both
-sides of each known difference and any limits on the available evidence.
-New, changed and resolved differences, lost or gained checks, mismatched
-inputs and missing captures all require review.
+```sh
+python3 codex-rs/tui/tools/ui_tree/ui_tree_review.py <REPORT_HTML>
+```
 
-The verifier compares visible text in screen order, line membership and
-starts, comparable cell positions, whitespace, emphasis and link destinations.
-Terminal cells do not identify which child painted them. Root checks protect
-the final screen, including indented continuations. Independent verification
-of child rectangles and ownership requires renderer tracing. Uncertain
-clipping and non-cell glyph advances are reported as limits.
+The report embeds the preview PNGs and lists changed variants first. The
+command fails on a cell or digest mismatch, and on a missing, duplicate or
+unexpected capture; a failed test still reports the other variants.
 
-The rasterizer uses the [GNU Unifont 16.0.04 bitmaps][source].
-The [font directory][font] includes the upstream README and SIL Open Font
-License 1.1 with its copyright notice.
+## React comparison
+
+Every variant is also compared with a pinned React render. The fixture test
+exports the painted cells and runs `tools/ui_tree/fixture_layout.py` on them
+with Python 3 (standard library only, no browser).
+
+| File in the fixture directory | Pins |
+| --- | --- |
+| `web-parity.json` | Browser profile, viewport, tree, measured glyphs and preview identity of each variant. |
+| `fixture-layout/cell-assertions.json` | The rules executed for each case and path. |
+| `fixture-layout/cell-exceptions.json` | Both sides of each known difference, and the limits of the evidence. |
+
+Regeneration never rewrites these three files. A new, changed or resolved
+difference, a lost or gained check, a mismatched input or a missing capture
+fails the comparison and needs review.
+
+The comparison covers visible text in screen order, line membership and starts,
+comparable cell positions, whitespace, emphasis and link destinations. It
+cannot tell which child painted a cell; uncertain clipping and glyph advances
+that are not whole cells are reported as limits.
+
+## Font
+
+The rasterizer uses the [GNU Unifont 16.0.04 bitmaps][source]. The
+[font directory][font] holds the upstream README and the SIL Open Font License
+1.1 with its copyright notice.
 
 [fixtures]: ../../tests/fixtures/ui_tree
 [font]: ../../tools/ui_tree/vendor/unifont

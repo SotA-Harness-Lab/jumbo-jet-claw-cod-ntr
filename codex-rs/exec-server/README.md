@@ -1,142 +1,108 @@
 # codex-exec-server
 
-`codex-exec-server` is the library backing `ccn exec-server` and the standalone
-`codex-exec-server` executable, a small
-JSON-RPC server for spawning and controlling subprocesses through
-`codex-utils-pty`.
+`codex-exec-server` is the library behind `ccn exec-server` and the standalone
+`codex-exec-server` executable: a JSON-RPC server that starts and controls
+subprocesses (through `codex-utils-pty`) and serves filesystem requests.
 
-It provides:
+This crate holds the transport, the handlers and the Rust client
+(`ExecServerClient`); the message types are in `codex-exec-server-protocol`, and
+`codex-exec-server-cli` holds the startup the two executables share. Build the
+standalone one with:
 
-- CLI entrypoints: `ccn exec-server` and `codex-exec-server`
-- a Rust client: `ExecServerClient`
-- a small protocol module with shared request/response types
+```sh
+cargo build -p codex-exec-server-cli --bin codex-exec-server
+```
 
-This crate owns the transport, protocol, and filesystem/process handlers. The
-`codex-exec-server-cli` crate shares startup between the two executables. Both
-use `codex-arg0` for hidden filesystem, process, and platform sandbox dispatch.
-The standalone executable accepts the same executor arguments and `-c` config
-overrides, including `--listen stdio`. Build it with
-`cargo build -p codex-exec-server-cli --bin codex-exec-server`.
-Canonical packages place it in `bin/` beside the entrypoint, with platform
-sandbox resources in `codex-resources/`.
+Packages place it in `bin/` beside the entrypoint, with platform sandbox
+resources in `codex-resources/`.
 
-## Command metadata
+## Running
 
-Launches expose `metadata.threadId` as `CODEX_THREAD_ID` and `metadata.toolCallId`
-as `CODEX_TOOL_CALL_ID` in the initial child environment. `exec_command` supplies
-the originating execution call ID, unchanged by later input. Code-mode uses the
-nested execution call ID, not the outer cell ID.
+```sh
+ccn exec-server [--listen <URL>]
+ccn exec-server --remote <URL> --environment-id <ID> [--name <NAME>]
+ccn exec-server forward --connect ws://<HOST>:<PORT> --remote <URL> --environment-id <ID>
+```
 
-These reserved labels override inherited values, policy settings, overlays, and
-cached snapshots. Present metadata clears omitted fields; absent metadata preserves
-thread-only context and unsets the call ID. Snapshot capture and validation helpers
-keep available thread context but omit the call ID; newly captured snapshots exclude
-both ID exports.
-Call IDs are copied unchanged, including empty values; NUL-containing IDs are
-omitted. Platform process-environment size limits apply.
+`codex-exec-server` takes the same arguments and `-c` config overrides.
 
-Labels support correlation, not authorization. Shell startup, commands, and
-descendants can change or remove them; consumers must handle missing or unusable
-labels. These guarantees require an updated executor: older executors may ignore
-metadata or restore stale snapshot values.
-
-## Transport
-
-The server speaks the exec-specific `codex-exec-server-protocol` message
-envelope on the wire.
-
-The CLI entrypoint supports:
-
-- `ws://IP:PORT` (default)
-- `--remote URL --environment-id ID [--name NAME]`
-- `forward --connect ws://HOST:PORT --remote URL --environment-id ID`
+| Option | Meaning |
+| --- | --- |
+| `--listen <URL>` | `ws://IP:PORT` (default `ws://127.0.0.1:0`), `stdio`, `stdio://` or `stdio-mux`. With `--remote`: only `ws://IP:PORT`, Noise transport, no `forward`. |
+| `--concurrent-requests <COUNT>` | Requests processed at once on a connection (default `1`). |
+| `--strict-config` | Fail on fields of `config.toml` that are not recognized. |
+| `--remote <URL>` | Register as a remote environment at this registry; needs `--environment-id <ID>`. |
+| `--name <NAME>` | Human-readable environment name. |
+| `--remote-transport noise\|direct` | Default `noise`; `direct` needs `--aws-sigv4` and cannot be used with `forward`. |
+| `--use-agent-identity-auth` | Register with the Agent Identity JWT in `CODEX_ACCESS_TOKEN`. |
+| `--registration-bearer-stdin` | Read one newline-terminated registration bearer from stdin; the registry URL must be HTTPS or HTTP loopback. |
+| `--executor-credential-stdin` | Read rotating executor credentials from stdin; exit when the pipe closes. |
+| `--chatgpt-token-stdin` | Read a ChatGPT access token from stdin; HTTPS registry only, not with `forward`. `--chatgpt-account-id <ID>` must match the token's account claim when it has one. |
+| `--aws-sigv4` | Sign Direct registration and the WebSocket handshake with SigV4. `--aws-profile <PROFILE>` and `--aws-region <REGION>` default to the AWS SDK's chains, `--aws-service <SERVICE>` to `execute-api`. |
+| `--exit-on-stdin-close` | Exit when the parent's stdin pipe closes (`CODEX_EXEC_SERVER_EXIT_ON_STDIN_CLOSE`). |
+| `--linux-sandbox-pid-namespace isolate\|inherit` | Default `isolate`. `inherit` lets commands signal other processes of the same user. |
+| `--linux-sandbox-transparent-tcp`, `--tcp-upstream-proxy <HOST:PORT>` | See [Transparent TCP](#transparent-tcp). |
+| `--proxy-private-ips-via-upstream` | See [Upstream proxy](#upstream-proxy). |
 
 ## Authentication
 
-Direct WebSocket listeners support app-server's opt-in auth flags, including `--ws-auth capability-token --ws-token-sha256 HEX`, token files, and signed bearer tokens; clients send `Authorization: Bearer TOKEN` on each connection.
-Use a protected transport or TLS proxy for remote access; authentication is checked at connection time and these flags do not apply to stdio, remote registration, or forwarding.
+A WebSocket listener is unauthenticated unless started with `--ws-auth`:
 
-App-server clients can supply the raw token through `environment/add.authBearerToken` or `auth_bearer_token` in an `environments.toml` URL entry; omission preserves unauthenticated behavior.
-Tokens require `wss://` or a loopback destination, are redacted in diagnostics, and are reused on reconnect without automatic refresh.
+| Option | Meaning |
+| --- | --- |
+| `--ws-auth capability-token` | With `--ws-token-file <PATH>` or `--ws-token-sha256 <HEX>`. |
+| `--ws-auth signed-bearer-token` | With `--ws-shared-secret-file <PATH>`; optional `--ws-issuer <ISSUER>`, `--ws-audience <AUDIENCE>`, `--ws-max-clock-skew-seconds <SECONDS>`. |
 
-## Remote connections
+Clients send `Authorization: Bearer <TOKEN>` on each connection. The token is
+checked when the connection is made, so put remote access behind TLS. These
+flags cannot be combined with `--remote` or `forward`.
 
-Remote mode registers the local exec-server with the environment registry,
-then reconnects to the service-provided rendezvous websocket as the environment.
-To supply registration credentials independently of Codex login, pass
-`--registration-bearer-stdin` and write one newline-terminated bearer to the
-executor's stdin. Exec-server reads it once and requires an HTTPS registry URL
-or an HTTP loopback address. For rotating credentials, use
-`--executor-credential-stdin`. Local configuration
-and plugins still come from the usual Codex home.
-Remote communication uses the Noise relay contract; the registry and harness
-must support it.
-Forward mode uses the same registration and Noise relay, but opens an independent
-WebSocket connection to the destination exec-server for each authenticated
-harness stream. Complete message payloads pass unchanged in both directions;
-the forwarder does not parse RPCs, initialize sessions, or execute requests.
-The destination owns session IDs, processes, and session resumption.
-Disconnecting either side closes its peer and resets the remote stream. The
-existing harness reconnect flow can then resume a retained destination session.
-The forwarder does not replay requests or persist execution state, so recovery
-is limited by the destination's session and process-output retention.
-It uses the standard Codex ChatGPT sign-in state; run `ccn login` first when
-remote registration needs authentication. Containerized callers that receive an
-Agent Identity JWT in `CODEX_ACCESS_TOKEN` can opt into that auth path with
-`--use-agent-identity-auth`; Codex then registers an Agent task and sends the
-derived AgentAssertion headers on the registry request.
+App-server clients give the token as `environment/add.authBearerToken`, or as
+`auth_bearer_token` in a URL entry of `environments.toml`. A token is sent only
+to `wss://` or a loopback destination, and is reused on reconnect without
+refresh.
 
-Alternatively, API users can instead use `CODEX_API_KEY`;
-Codex sends it as a bearer token on the registration request. For example:
+## Remote mode
 
-```sh
-CODEX_API_KEY="$OPENAI_API_KEY" \
-ccn exec-server \
-  --remote ... \
-  --environment-id "$ENVIRONMENT_ID"
-```
+`--remote` registers the exec-server with the environment registry, then
+connects to the rendezvous WebSocket the registry returns. Registration uses,
+in this order of precedence: `--executor-credential-stdin`,
+`--chatgpt-token-stdin`, `--aws-sigv4`, `--registration-bearer-stdin`, and
+otherwise the sign-in state of `ccn login`, `CODEX_API_KEY` (sent as a bearer
+token) or `--use-agent-identity-auth`.
 
-AWS-hosted registries can use SigV4 for registry requests and the executor
-WebSocket handshake. Select the transport and authentication with executor
-arguments rather than `config.toml` settings:
+`forward` registers the same way, but opens one WebSocket connection to the
+destination exec-server for each harness stream and passes message payloads
+through unchanged. The destination owns sessions and processes; when either
+side disconnects, the other is closed and the stream is reset. The forwarder
+replays nothing.
+
+With `--remote-transport direct` (AWS-hosted registries) the executor registers
+`direct_jsonrpc_v1` at `/cloud/environment/<ENVIRONMENT_ID>/direct/register` and
+carries plain JSON-RPC over the signed WebSocket:
 
 ```sh
 ccn exec-server \
-  --remote https://example.com \
-  --environment-id "$ENVIRONMENT_ID" \
+  --remote <URL> \
+  --environment-id <ID> \
   --remote-transport direct \
   --aws-sigv4 \
-  --aws-profile development \
-  --aws-region us-west-2 \
-  --aws-service bedrock-mantle
+  --aws-profile <PROFILE> \
+  --aws-region <REGION> \
+  --aws-service <SERVICE>
 ```
 
-Noise remains the default transport. Direct requires `--aws-sigv4`, which
-conflicts with `--use-agent-identity-auth` and is not supported for Noise.
-The AWS options require `--aws-sigv4`; Direct forwarding remains unsupported.
-The AWS SDK default credential and region chains are used when `--aws-profile`
-or `--aws-region` is omitted. The signing service defaults to `execute-api`.
-Direct mode registers `direct_jsonrpc_v1` through the AWS-owned
-`/cloud/environment/{environment_id}/direct/register` endpoint and carries plain
-exec-server JSON-RPC over the authenticated WebSocket. The existing Codex Noise
-registration endpoint remains unchanged. Production deployments must use TLS
-(`https`/`wss`).
-
-Direct registration URLs must remain reusable across disconnects and temporary
-connection failures. The executor only refreshes its registration when the
-WebSocket handshake returns `409 Conflict`. Handshake `408`, `429`, and `5xx`
-responses retry with backoff using the current registration; other `4xx` responses
-stop the executor. A backend that issues single-use connection URLs must adapt to
-this contract. If the initial registration or a registration refresh fails, the
-executor returns the error without retrying registration, matching Noise.
+A Direct registration URL must stay usable across disconnects: the executor
+registers again only when the handshake returns `409`. On `408`, `429` and
+`5xx` it retries with backoff on the same registration; any other `4xx` stops
+it. A failed registration is returned as an error and not retried.
 
 Wire framing:
 
-- local websocket: one JSON-RPC message per websocket message
-- direct remote websocket: one JSON-RPC message per websocket message
-- Noise remote websocket: binary protobuf relay frames carrying encrypted payloads
+- local and Direct WebSocket: one JSON-RPC message per WebSocket message
+- Noise WebSocket: binary protobuf relay frames carrying encrypted payloads
 
-## Remote Relay Message Format
+## Relay message format
 
 In remote mode, the harness and environment communicate through rendezvous using
 `codex.exec_server.relay.v1.RelayMessageFrame`; the checked-in schema is in
@@ -164,36 +130,13 @@ environment websocket. The harness generates a UUIDv4 `stream_id`; the environme
 demuxes frames by `stream_id` and runs an independent `ConnectionProcessor` per
 stream.
 
-Use segment-level sequence numbers for reliability:
-
-```text
-seq = 0, 1, 2, 3, ...
-```
-
-Use contiguous segment sequence ranges to identify and stitch a segmented
-application message:
-
-```text
-message_start_seq = seq - segment_index
-segment_index = 0
-segment_count = 1
-```
-
-`message_start_seq` is derived by the receiver, not sent on the wire. For
-unsplit messages, `message_start_seq == seq`, `segment_index == 0`, and
-`segment_count == 1`.
-
-Use cumulative `ack` plus fixed-size `ack_bits` instead of variable ack ranges:
-
-```text
-ack = highest contiguous received segment seq
-bit i in ack_bits acknowledges seq = ack + 1 + i
-```
-
-Send `ack` and `ack_bits` redundantly on every outbound frame. Acks are not
-themselves acked. Acks, retries, duplicate suppression, segmentation, and
-reassembly are endpoint responsibilities; rendezvous only routes relay frames
-by `stream_id`.
+- `seq` counts segments from 0. A message split into segments takes a contiguous
+  range, which starts at `seq - segment_index`; an unsplit message has
+  `segment_index` 0 and `segment_count` 1.
+- Bit `i` of `ack_bits` acknowledges `seq = ack + 1 + i`. Send `ack` and
+  `ack_bits` on every outbound frame; acks are not themselves acked.
+- Acks, retries, duplicate suppression and reassembly are the endpoints' work;
+  rendezvous only routes frames by `stream_id`.
 
 ## Lifecycle
 
@@ -204,14 +147,23 @@ Each connection follows this sequence:
 3. Send `initialized`.
 4. Call process or filesystem RPCs.
 
-Requests run sequentially by default. Pass `--concurrent-requests <COUNT>` to
-enable concurrent processing.
-
 If the server receives any notification other than `initialized`, it replies
 with an error using request id `-1`.
 
-If the websocket connection closes, the server terminates any remaining managed
-processes for that client connection.
+If the connection closes, the session and its processes are kept for 80 seconds.
+To take it up again, send its id as `resumeSessionId` in `initialize`; otherwise
+its processes are terminated. `process/read` returns the output missed meanwhile.
+
+## Command metadata
+
+`process/start` takes an optional `metadata` object. Its `threadId` reaches the
+child's environment as `CODEX_THREAD_ID` and its `toolCallId` as
+`CODEX_TOOL_CALL_ID`, overriding inherited values, policy settings and shell
+snapshots. When `metadata` is present, a field it omits is unset; without
+`metadata` the call ID is unset. A call ID containing NUL is omitted.
+
+The labels are for correlation, not authorization: the command and its
+descendants can change or remove them.
 
 ## API
 
@@ -244,25 +196,16 @@ Response:
 `environmentInfo` contains the same executor metadata returned by
 `environment/info`, so clients can use it without a second request.
 
-`executorVersion` is the executor's package release version, or `0.0.0` when unknown.
-
-The executor caches optional `providerId` at startup using
-`codex_build_info::build_id(commit, target)`, which CI can also call for an
-explicit build target. This opaque compatibility key excludes package version
-and requires no manifest. It identifies a standard build configuration, not exact
-executable bytes. Unstamped and legacy executors may omit it.
-
-Rust clients cache this metadata for the client's lifetime, including session
-resumption. If initialization omits it, the first metadata request fetches and
-caches `environment/info`.
+`executorVersion` is the executor's package release version, or `0.0.0` when
+unknown. The optional `providerId` is `codex_build_info::build_id(commit, target)`:
+an opaque key for the build configuration, not for the executable's bytes.
 
 ### `initialized`
 
 Handshake acknowledgement notification sent by the client after a successful
 `initialize` response.
 
-Params are currently ignored. Sending any other notification method is treated
-as an invalid request.
+Params are ignored.
 
 ### `process/start`
 
@@ -293,6 +236,9 @@ Field definitions:
 - `tty`: when `true`, spawn a PTY-backed interactive process.
 - `pipeStdin`: when `true`, keep non-PTY stdin writable via `process/write`.
 - `arg0`: optional argv0 override forwarded to `codex-utils-pty`.
+- Optional: `metadata` ([Command metadata](#command-metadata)), `envPolicy`,
+  `shellSnapshot`, `sandbox`, `enforceManagedNetwork`, `managedNetwork`,
+  `networkProxy`.
 
 Response:
 
@@ -342,7 +288,8 @@ Response:
   "exited": false,
   "exitCode": null,
   "closed": false,
-  "failure": null
+  "failure": null,
+  "sandboxDenied": false
 }
 ```
 
@@ -355,11 +302,14 @@ Request params:
 ```json
 {
   "processId": "proc-1",
-  "chunk": "aGVsbG8K"
+  "chunk": "aGVsbG8K",
+  "writeId": "write-1"
 }
 ```
 
 `chunk` is base64-encoded raw bytes. In the example above it is `hello\n`.
+`writeId` is a non-empty id the caller chooses: a write repeated with an id
+already accepted (the last 4096 are kept for each process) is not written again.
 
 Response:
 
@@ -369,10 +319,25 @@ Response:
 }
 ```
 
-Behavior notes:
+`status` is one of:
 
-- Writes to an unknown `processId` are rejected.
-- Writes to a non-PTY process are rejected unless it started with `pipeStdin`.
+- `accepted`
+- `unknownProcess`
+- `starting`: the process has not finished starting
+- `stdinClosed`: a non-PTY process started without `pipeStdin`
+
+### `process/signal`
+
+Sends a signal to a managed process. `signal` is `interrupt`.
+
+```json
+{
+  "processId": "proc-1",
+  "signal": "interrupt"
+}
+```
+
+The response is `{}`.
 
 ### `process/terminate`
 
@@ -380,7 +345,7 @@ Terminates a running managed process immediately by default. On Unix, set
 `graceful` to `true` to send the process group `SIGTERM` and give it 50 ms to
 clean up before sending `SIGKILL`. The server can handle other requests during
 that wait, even with sequential dispatch. It replies after the final kill
-attempt. Older servers ignore `graceful` and terminate immediately.
+attempt.
 
 Request params:
 
@@ -398,7 +363,7 @@ Response:
 }
 ```
 
-If the process is already unknown or already removed, the server responds with:
+If the process is unknown or has exited, the server responds with:
 
 ```json
 {
@@ -445,9 +410,7 @@ Params:
 }
 ```
 
-`sandboxDenied` lets streaming clients preserve executor-side sandbox denial
-detection without issuing a final `process/read` request. Clients recover it
-with `process/read` when an older server omits the field.
+`sandboxDenied` is optional; when it is absent, `process/read` returns it.
 
 ### `process/closed`
 
@@ -478,90 +441,83 @@ callers must convert them to `file:` URIs before sending requests:
 - `fs/getMetadata`
 - `fs/canonicalize`
 - `fs/readDirectory`
+- `fs/walk`
 - `fs/remove`
 - `fs/copy`
+- `fs/watchMissing`, with the notification `fs/missingChanged`
 
 `fs/open.mode` is `read` (default) or `replace` (create or truncate for writing).
 Writable handles require `fileWriteStreaming`; `fs/writeBlock` writes a nonempty
 base64 `chunk` of up to 1 MiB at an explicit `offset`.
 
-Path-based filesystem requests accept an optional `sandbox` object. When `sandbox`
-contains a `ReadOnly` or `WorkspaceWrite` policy, the operation runs in a
-hidden helper process launched from the top-level `codex` executable and
-prepared through the shared sandbox transform path. Helper requests and
-responses are passed over stdin/stdout.
+Path-based filesystem requests accept an optional `sandbox` object. When its
+`permissions` restrict the operation, it runs in a sandboxed helper process.
+
+## Other methods
+
+- `environment/info`, `environment/status`
+- `environmentConfig/read`
+- `capabilityRoots/discoverV1`, `capabilities/discoverV2`
+- `network/policyRequest`, `network/policyDecision`
+- `http/request`, with the notification `http/request/bodyDelta`
+
+Their params and responses are in `codex-exec-server-protocol`
+(`../exec-server-protocol/src/protocol.rs`).
 
 ## Errors
 
 The server returns JSON-RPC errors with these codes:
 
 - `-32600`: invalid request
+- `-32601`: method not found
 - `-32602`: invalid params
 - `-32603`: internal error
 
-Typical error cases:
-
-- unknown method
-- malformed params
-- empty `argv`
-- duplicate `processId`
-- writes to unknown processes
-- writes to non-PTY processes
-- sandbox-denied filesystem operations
-
 ## Rust surface
 
-The crate exports:
+The crate exports, among others:
 
-- `ExecServerClient`
-- `ExecServerError`
-- `ExecServerClientConnectOptions`
-- `RemoteExecServerConnectArgs`
-- protocol request/response structs for process and filesystem RPCs
+- `ExecServerClient`, `ExecServerError`, `ExecServerClientConnectOptions`,
+  `RemoteExecServerConnectArgs`
+- the protocol's request and response structs
 - `DEFAULT_LISTEN_URL` and `ExecServerListenUrlParseError`
 - `ExecServerRuntimeOptions`
-- `run_main()` for embedding the websocket server
-- `RemoteEnvironmentConfig` and `run_remote_environment()` for embedding remote
-  registration mode
+- `run_main()`, which runs the listener; the caller passes
+  `ExecServerRuntimeOptions` and an `HttpClientFactory`
+- `RemoteEnvironmentConfig` and `run_remote_environment()` for remote mode;
+  `RemoteEnvironmentConfig::new(...)` takes the auth provider and the
+  `HttpClientFactory` used for registration
 
-Callers must pass `ExecServerRuntimeOptions` and an explicitly configured
-`HttpClientFactory` to `run_main()`. The top-level `ccn exec-server` command
-builds the runtime options from the `codex` arg0 dispatch state and startup flags,
-and resolves its HTTP client factory from the effective Codex configuration.
-`RemoteEnvironmentConfig::new(...)` also takes the auth provider and HTTP client
-factory that remote registration mode should use; the CLI builds the auth
-provider from Codex auth state before starting remote mode.
+## Upstream proxy
 
 `--proxy-private-ips-via-upstream` (or
-`CODEX_EXEC_SERVER_PROXY_PRIVATE_IPS_VIA_UPSTREAM=true`) allows permitted private IP
-destinations to use an inherited upstream proxy. If no valid proxy configuration
-applies to the request protocol, routing falls back to a direct connection. This
-includes unset, malformed, or unsupported proxy settings. Setting
-`allow_upstream_proxy=false` also keeps routing direct; loopback always stays local.
-Destination policy still applies to every route. Enforcing mandatory upstream routing
-would require a separate fail-closed mode. A connection failure after selecting an
-upstream proxy is returned as an error, without retrying directly.
+`CODEX_EXEC_SERVER_PROXY_PRIVATE_IPS_VIA_UPSTREAM=true`) lets permitted private
+IP destinations go through an inherited upstream proxy. Without a valid proxy
+setting for the request's protocol, or with `allow_upstream_proxy=false`, the
+connection is direct; loopback always stays local. A connection that fails
+after an upstream proxy was chosen is an error and is not retried directly.
 
-### Transparent TCP
+## Transparent TCP
 
-In managed `requirements.toml`, set `enabled = true` and `transparent_tcp = true` in the
-network policy table you already use (`[permissions.network]`, `[network_proxy]`, or
-`[experimental_network]`). Use one table. Managed SOCKS5 must be enabled.
-
-Capture defaults to off. When requested through configuration, the controller requires a Linux
-executor advertising `networkProxyTransparentTcp`. If the sandbox cannot open or configure
-`/dev/net/tun`, the launch fails before the command runs. To opt in at executor startup:
+In managed `requirements.toml`, set `enabled = true` and `transparent_tcp = true`
+in one network policy table (`[permissions.network]`, `[network_proxy]` or
+`[experimental_network]`), with managed SOCKS5 enabled. The executor must run
+on Linux and advertise `networkProxyTransparentTcp`; if the sandbox cannot open
+or configure `/dev/net/tun`, the launch fails before the command runs. To turn
+it on when the executor starts:
 
 ```sh
-ccn exec-server --linux-sandbox-transparent-tcp --tcp-upstream-proxy proxy:8088
+ccn exec-server --linux-sandbox-transparent-tcp --tcp-upstream-proxy <HOST>:<PORT>
 ```
 
-The executor chooses the mandatory plaintext HTTP CONNECT next hop for opaque SOCKS traffic.
-HTTP clients retain their existing proxy configuration. A failed CONNECT never retries directly.
-The upstream resolves hostnames; named tunnels are refused if local binding is disabled or
-an IP deny/review rule requires local resolution. Private IP literals additionally require
-`--proxy-private-ips-via-upstream`; loopback, link-local and the upstream itself are rejected.
-The upstream must enforce policy on the address it dials. See the [Linux host requirements](../linux-sandbox/README.md#transparent-tcp).
+`--tcp-upstream-proxy` names the plaintext HTTP CONNECT proxy that raw TCP from
+the SOCKS listener must go through; a failed CONNECT is never retried directly.
+The upstream resolves hostnames and must enforce policy on the address it
+dials. Named tunnels are refused if local binding is disabled or an IP deny or
+review rule requires local resolution. Private IP literals also need
+`--proxy-private-ips-via-upstream`; loopback, link-local addresses and the
+upstream itself are rejected. Host requirements:
+[linux-sandbox](../linux-sandbox/README.md#transparent-tcp).
 
 ## Example session
 
@@ -584,7 +540,7 @@ Start a process:
 Write to the process:
 
 ```json
-{"id":3,"method":"process/write","params":{"processId":"proc-1","chunk":"aGVsbG8K"}}
+{"id":3,"method":"process/write","params":{"processId":"proc-1","chunk":"aGVsbG8K","writeId":"write-1"}}
 {"id":3,"result":{"status":"accepted"}}
 {"method":"process/output","params":{"processId":"proc-1","seq":2,"stream":"stdout","chunk":"ZWNobzpoZWxsbwo="}}
 ```

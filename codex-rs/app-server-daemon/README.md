@@ -1,202 +1,90 @@
 # codex-app-server-daemon
 
-> `codex-app-server-daemon` is experimental and its lifecycle contract may
-> change while the remote-management flow is still being developed.
+Keeps one app server running in the background for a `CODEX_HOME`, behind
+`ccn app-server daemon`. `ccn` runs its sessions in it unless it is started with
+[`--no-daemon`](../../docs/getting-started.md#the-background-server).
 
-`codex-app-server-daemon` backs the machine-readable `ccn app-server`
-lifecycle commands used by remote clients such as the desktop and mobile apps.
-It is intended for Codex instances launched over SSH, including fresh developer
-machines that should expose app-server with `remote_control` enabled.
-
-## Platform support
-
-The daemon supports Linux, macOS, and Windows using platform-specific process
-and file-locking primitives. Windows startup requires a non-elevated terminal
-whose host permits detached child processes.
-
-Windows automatic attachment requires the canonical socket address to fit the
-108-byte AF_UNIX limit (including its terminator). A short junction alias whose
-resolved address exceeds that limit falls back to the embedded server. Use a
-shorter `CODEX_HOME` to share the daemon; discovery does not trust a mutable alias.
-
-Shared clients use the environment inherited when the daemon started. Opening a
-new terminal or clearing variables there does not clear the running daemon's
-environment; per-client environment isolation is not provided.
-An invocation that sets `CODEX_EXEC_SERVER_URL` skips implicit daemon attachment
-so its executor selection is preserved. If an implicitly discovered daemon cannot
-initialize the connection, the TUI starts an embedded server instead. Explicit
-`--remote` endpoints remain authoritative and report connection failures.
+> Experimental: commands and their JSON may change.
 
 ## Commands
 
 ```sh
 ccn app-server daemon start
-ccn app-server daemon restart
-ccn app-server daemon update
-ccn app-server daemon enable-remote-control
-ccn app-server daemon disable-remote-control
-ccn app-server daemon stop
-ccn app-server daemon version
-ccn app-server daemon bootstrap --remote-control
 ```
 
-On success, every command writes exactly one JSON object to stdout. Consumers
-should parse that JSON rather than relying on human-readable text. Lifecycle
-responses report the resolved backend, socket path, local CLI version, and
-running app-server version when applicable.
+| Command | Effect |
+| --- | --- |
+| `start` | Starts the server unless it runs. Returns once it answers `initialize` on the control socket. |
+| `restart` | Stops the server and starts it again. |
+| `stop` | Asks the server to exit, and kills it after `shutdownGraceSeconds`. |
+| `version` | Reports the CLI's version and the running server's. |
+| `enable-remote-control`, `disable-remote-control` | Saves the setting for later starts, and restarts a running server. |
+| `bootstrap [--remote-control]` | Installs the package if missing, saves the remote-control setting (off without the flag) and starts the server. |
+| `update --from-cli [--yes]` | Replaces the daemon's package with the invoking CLI's. A running server restarts, which may interrupt active or queued work. |
 
-Eligible managed daemons check for updates after five minutes, then hourly by
-default. Edit `CODEX_HOME/app-server-daemon/settings.json` to change this:
+On success each command prints one JSON object to stdout: `status`, and the
+paths and versions that apply. The commands that change the daemon run one at a
+time per `CODEX_HOME`.
 
-```json
-{
-  "remoteControlEnabled": false,
-  "shutdownGraceSeconds": 60,
-  "updater": { "autoUpdateEnabled": false, "updateIntervalMinutes": 120 }
-}
-```
+`ccn remote-control start` turns remote control on, saves it and starts the
+daemon. `ccn remote-control stop` stops the daemon and keeps the setting.
+`ccn remote-control --no-daemon` runs a server in the foreground.
 
-Positive minute intervals have no configured cap. `daemon restart` applies the
-enabled state; the next updater wait reads a new interval. The preference does
-not affect an explicit `ccn update` command or `daemon update`. Administrators
-can prohibit both automatic and explicit daemon updates through managed
-`requirements.toml` (or local MDM policy; cloud-delivered requirements cannot set this flag):
+## Package
+
+The daemon runs its own copy of the CLI,
+`$CODEX_HOME/packages/ccn-app-server-daemon/current/bin/codex`. `start`,
+`restart` and `bootstrap` copy the invoking CLI's package there when none is
+installed, without asking. The CLI must come from a
+[complete package](../../docs/install.md), not a bare executable.
+
+After a new build, run `ccn app-server daemon update --from-cli`; without `--yes`
+it asks before copying. `update` without `--from-cli` and the scheduled updater
+install nothing, since ccn has no installer to download.
+
+Managed `requirements.toml` on the machine can forbid updates:
 
 ```toml
 [features]
 daemon_updates = false
 ```
 
-`daemon update` selects the latest stable release, even with automatic updates
-disabled. It also returns pinned or local managed packages to production update
-eligibility, preserving the automatic-update preference. Legacy installations
-migrate to the dedicated root once the published installer and release support
-migration. JSON reports `updated`, `noUpdate`, or `unsupported`, with installed
-and running versions. A running daemon restarts, so active or queued work may be
-interrupted; a stopped daemon stays stopped. Installer errors return nonzero.
-The updater uses saved network settings; CLI `-c` overrides do not reach it.
+## Settings
 
-For all managed app-server shutdowns, including explicit stop and restart and
-updater-triggered restarts, `shutdownGraceSeconds` defaults to 60 and accepts
-an integer from 0 through 300. Zero forces shutdown immediately after requesting
-a graceful exit; the five-minute maximum bounds the wait even if a turn is still
-running.
+`$CODEX_HOME/ccn-app-server-daemon/settings.json`:
 
-## Bootstrap flow
-
-For a new Linux or macOS machine:
-
-```sh
-curl -fsSL https://chatgpt.com/codex/install.sh | sh
-$HOME/.codex/packages/standalone/current/codex app-server daemon bootstrap --remote-control
+```json
+{
+  "remoteControlEnabled": false,
+  "shutdownGraceSeconds": 60,
+  "updater": { "autoUpdateEnabled": true, "updateIntervalMinutes": 60 }
+}
 ```
 
-On Windows, use a non-elevated PowerShell terminal whose host allows breakaway:
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `remoteControlEnabled` | `false` | Start the server with remote control. |
+| `shutdownGraceSeconds` | `60` | Seconds a stopping server gets before it is killed, 0 to 300. Applies to every stop and restart. |
+| `updater.autoUpdateEnabled` | `true` | Run the scheduled updater. |
+| `updater.updateIntervalMinutes` | `60` | Minutes between its checks; the first comes after 5 minutes. |
 
-```powershell
-irm https://chatgpt.com/codex/install.ps1 | iex
-$codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-& "$codexHome\packages\standalone\current\bin\codex.exe" app-server daemon bootstrap --remote-control
-```
+## Files
 
-`bootstrap` can use any complete CLI package. If no daemon package is installed,
-it copies the invoking package into `CODEX_HOME/packages/app-server-daemon` and
-prints an installation message without asking for confirmation. Existing daemon
-packages are reused, including legacy installations; a broken selection is not
-silently replaced. A bare executable cannot supply a new installation.
+Under `$CODEX_HOME/ccn-app-server-daemon/`:
 
-It records the daemon settings under `CODEX_HOME/app-server-daemon/`, starts app-server as a
-pidfile-backed detached process. It launches a detached updater loop when
-automatic updates are enabled, the installer selected the stable `latest`
-channel, and the managed binary supports the updater command.
+| File | Holds |
+| --- | --- |
+| `settings.json` | The settings above. |
+| `daemon.pid`, `daemon-updater.pid` | The server's and the updater's process records. |
+| `daemon.stderr.log` | The server's stderr. |
+| `daemon.lock` | The lock that serializes commands. |
+| `loaded-threads.json` | The threads to load again after a restart. |
 
-## Installation and update cases
+The control socket is
+`$CODEX_HOME/ccn-app-server-control/app-server-control.sock`.
 
-New daemons use `CODEX_HOME/packages/app-server-daemon/current/bin/codex`
-(`codex.exe` on Windows). The package contains the executable and its helpers.
-Daemon-only installer updates leave the user's CLI command and shell setup alone.
+## Limits
 
-Previously launched legacy daemons retain `CODEX_HOME/packages/standalone/current`,
-including its flat binary layout when present. Starts and scheduled updates keep
-using that location. An explicit production update prepares and validates a
-compatible dedicated package before stopping the legacy updater and daemon,
-selecting the new package, and restarting only a previously running daemon.
-The old CLI package files and selection remain unchanged.
-
-| Situation                                                                                       | What starts                                                            | Does this daemon fetch new binaries?                                      | Does a running app-server eventually move to a newer binary on its own?                                                                       |
-| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Latest-channel installer has run; `start` or `bootstrap` is used with automatic updates enabled | Managed binary and detached updater when supported                     | When supported, the platform's installer runs on the configured cadence.  | When supported, the running server restarts with the new binary before the updater replaces itself.                                           |
-| Installer selected an explicit release; `bootstrap` is used                                     | Managed binary only                                                    | No; the selected release stays pinned.                                    | No; an explicit restart uses the selected binary.                                                                                             |
-| Another tool updates the managed binary                                                         | A fresh start or explicit restart uses it; a running server is reused. | Yes, when a latest-channel updater is running, on the configured cadence. | An updater that was running through the change compares binary contents on its next successful installer pass and refreshes the server first. |
-
-### Managed packages
-
-For dedicated and retained legacy daemon installations:
-
-- lifecycle commands use the selected daemon package, regardless of the invoking
-  CLI version; they do not implicitly replace an existing package
-- `bootstrap` is supported
-- managed `start`, `restart`, and `bootstrap` ensure a single detached pid-backed
-  updater loop only when automatic updates are enabled for a stable latest-channel
-  release whose managed binary supports the updater command
-- the installer records the latest-channel selection alongside `current`;
-  selecting an explicit release clears it, even if that version is currently
-  latest. The updater checks the selection again while holding the install lock
-  so an in-flight update cannot override a new pin
-- installs made before the installer recorded channel selections need one new
-  `latest` installation to opt into automatic updates; until then the daemon
-  continues to serve app-server without updating the selected release
-- after a successful refresh, if app-server is running and the managed binary
-  contents changed, the updater restarts app-server with that binary first and
-  only then replaces its own process image
-- the updater loop is not reboot-persistent; a managed start after reboot
-  starts it again
-
-### Out-of-band updates
-
-This daemon does not watch arbitrary executable files for replacement. If some
-other tool updates the managed binary path:
-
-- an updater that was already running notices a changed managed
-  binary on its next successful scheduled installer pass; if
-  app-server is running, it refreshes app-server first and then refreshes itself
-  once that replacement starts successfully
-- if the updater was absent during a same-version binary replacement, a later
-  managed start recovers it but cannot infer the running server's previous
-  executable identity; use `ccn app-server daemon restart` to refresh the server
-
-## Lifecycle semantics
-
-`start` is idempotent and returns after app-server is ready to answer the normal
-JSON-RPC initialize handshake on the Unix control socket.
-
-`restart` stops any managed daemon and starts it again.
-
-`enable-remote-control` and `disable-remote-control` persist the launch setting
-for future starts. If a managed app-server is already running, they restart it
-so the new setting takes effect immediately.
-
-Top-level `ccn remote-control start` enables and persists remote control for
-the managed daemon, overriding a saved disabled value. It starts or bootstraps
-the daemon as needed. Plain `ccn remote-control` uses the managed daemon when
-eligible; `ccn remote-control --no-daemon` runs a separate foreground server.
-`ccn remote-control stop` stops the managed daemon without clearing its saved
-remote-control preference.
-`daemon start` and `daemon restart` use that saved preference. `daemon bootstrap`
-sets it according to `--remote-control` (disabled when omitted).
-
-`stop` sends a graceful termination request first, then force-terminates the
-process after the configured grace window if it is still alive.
-
-All mutating lifecycle commands are serialized per `CODEX_HOME`, so a concurrent
-`start`, `restart`, `enable-remote-control`, `disable-remote-control`, `stop`,
-or `bootstrap` does not race another in-flight lifecycle operation.
-
-## State
-
-The daemon stores its local state under `CODEX_HOME/app-server-daemon/`:
-
-- `settings.json` for remote-control launch settings and updater preferences
-- `app-server.pid` for the app-server process record
-- `app-server-updater.pid` for the pid-backed standalone updater loop
-- `daemon.lock` for daemon-wide lifecycle serialization
+- Clients share the environment the daemon was started with. A new terminal's
+  variables do not reach it.
+- A session with `CODEX_EXEC_SERVER_URL` set does not join the daemon.

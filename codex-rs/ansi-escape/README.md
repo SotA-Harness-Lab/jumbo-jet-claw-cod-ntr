@@ -1,15 +1,14 @@
-# oai-codex-ansi-escape
+# codex-ansi-escape
 
-Small helper functions that wrap functionality from
+Turns text with ANSI escape codes into ratatui text, with
 <https://crates.io/crates/ansi-to-tui>:
 
 ```rust
 pub fn ansi_escape_line(s: &str) -> Line<'static>
-pub fn ansi_escape<'a>(s: &'a str) -> Text<'a>
+pub fn ansi_escape(s: &str) -> Text<'static>
 ```
 
-Advantages:
-
-- `ansi_to_tui::IntoText` is not in scope for the entire TUI crate
-- we `panic!()` and log if `IntoText` returns an `Err` and log it so that
-  the caller does not have to deal with it
+- `ansi_escape` logs the error and panics when the text cannot be parsed, so
+  callers handle no `Result`.
+- `ansi_escape_line` replaces each tab with four spaces and returns the first
+  line, with a logged warning when there are more.

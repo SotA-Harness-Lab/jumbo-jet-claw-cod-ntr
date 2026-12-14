@@ -1,106 +1,77 @@
 # Codex package builder
 
-This package contains the implementation behind `scripts/build_codex_package.py`.
-The top-level script is the stable executable entry point; these modules keep the
-package-building logic split by responsibility.
-
-Run the builder through `just`:
+The implementation behind `scripts/build_codex_package.py`. Run it through `just`,
+which sets `CODEX_REPO_ROOT`:
 
 ```bash
-just assemble-codex-package --help
+just assemble-codex-package
 just assemble-codex-package --variant codex-app-server
 just assemble-codex-package --target x86_64-unknown-linux-gnu
 ```
 
-The builder creates a canonical Codex package directory:
+It builds a package directory and prints its path:
 
 ```text
 .
 ├── codex-package.json
 ├── bin
-│   ├── <entrypoint>[.exe]
-│   ├── codex-code-mode-host[.exe]
-│   └── codex-exec-server[.exe]
+│   ├── <entrypoint>
+│   ├── codex-code-mode-host
+│   └── codex-exec-server
 ├── codex-resources
-│   ├── bwrap                             # Linux only
-│   ├── codex-command-runner.exe          # Windows only
-│   └── codex-windows-sandbox-setup.exe   # Windows only
+│   └── bwrap                             # Linux only
 └── codex-path
-    └── rg[.exe]
+    └── rg
 ```
 
-The package directory is the primary artifact. Archive formats such as
-`.tar.gz`, `.tar.zst`, and `.zip` are serializations of that directory.
-The `execServer` field in `codex-package.json` advertises the packaged executor.
-Installers use its presence to repair a missing executor while accepting older
-packages that predate the standalone binary.
+The entrypoint of the `codex` variant is Cargo's `ccn` binary, named `codex` inside
+the package. The `execServer` field of `codex-package.json` gives the path of the
+packaged executor.
 
-If `--target` is omitted, the builder uses the release target for the current
-host platform. On Linux, that default is a musl target to match Codex release
-artifacts; pass a GNU Linux target explicitly for native glibc local builds. If
-`--package-dir` is omitted, the builder creates a new temporary directory and
-prints its path after the package is built.
+## Options
 
-The `--variant` flag selects the package entrypoint. Supported variants are
-`codex` and `codex-app-server`. The `--package-version` flag sets the version in
-`codex-package.json`; it defaults to `[workspace.package].version` in
-`codex-rs/Cargo.toml`.
+| Option | Meaning |
+| --- | --- |
+| `--target <TRIPLE>` | macOS or Linux Rust target. Default: the host's release target, which on Linux is musl; pass a `-gnu` target for a glibc build. |
+| `--variant <NAME>` | `codex` (default) or `codex-app-server`. |
+| `--package-version <VERSION>` | Version in `codex-package.json`. Default: `[workspace.package].version` of `codex-rs/Cargo.toml`. |
+| `--package-dir <DIR>` | Package directory to create. Default: a new temporary directory. |
+| `--archive-output <FILE>` | Also write an archive (`.tar.gz`, `.tgz`, `.tar.zst`, `.zip`); repeat for several. |
+| `--force` | Replace an existing package directory or archive. |
+| `--cargo <PROGRAM>` | Cargo executable (default `cargo`). |
+| `--cargo-profile <PROFILE>` | Cargo profile (default `dev-small`); use `release` for release packages. |
+| `--strip auto\|all\|none` | Which package binaries are stripped (default `auto`); see [Stripping](#stripping). |
+| `--strip-tool <PROGRAM>` | Strip executable to use. |
+| `--entrypoint-bin <FILE>` | Prebuilt entrypoint. |
+| `--code-mode-host-bin <FILE>` | Prebuilt `codex-code-mode-host`. |
+| `--exec-server-bin <FILE>` | Prebuilt `codex-exec-server`. |
+| `--bwrap-bin <FILE>` | Prebuilt `bwrap` (Linux targets). |
+| `--rg-bin <FILE>` | Local ripgrep executable. |
 
-## Source-built artifacts
+Every binary without a prebuilt file is built in one `cargo build` command. To package
+binaries already signed or notarized, pass them through the prebuilt options.
 
-Artifacts built from this repository are built by the package builder in one
-grouped `cargo build` command per package when they are needed and no prebuilt
-override was provided:
+## Downloads
 
-- all targets: the selected entrypoint, unless `--entrypoint-bin` is provided
-- all targets: `codex-code-mode-host`, unless `--code-mode-host-bin` is provided
-- all targets: `codex-exec-server`, unless `--exec-server-bin` is provided
-- Linux targets: `bwrap`, unless `--bwrap-bin` is provided
-- Windows targets: `codex-command-runner` and `codex-windows-sandbox-setup`,
-  unless the corresponding prebuilt helper flags are provided
+- Before building with Cargo, the builder downloads and verifies the matching prebuilt V8 pair and
+  sets `RUSTY_V8_ARCHIVE` and `RUSTY_V8_SRC_BINDING_PATH`. If both variables are already set, it
+  uses them. Set `V8_FROM_SOURCE=1` to build V8 from source.
+- Without `--rg-bin`, `rg` comes from the DotSlash manifest `scripts/codex_package/rg`.
 
-The default cargo profile is `dev-small` because local iteration should favor
-fast, small builds. Release jobs should pass `--cargo-profile release` and an
-explicit target. Release jobs that already built and signed/notarized the
-entrypoint should pass `--entrypoint-bin` so the package contains that exact
-binary instead of rebuilding it.
+Both are cached under `<TMPDIR>/codex-package/`.
 
-Release jobs should likewise pass `--code-mode-host-bin` and `--exec-server-bin`
-so the package preserves the signed host and executor beside the entrypoint.
+## Stripping
 
-On Linux and macOS, the builder strips symbols from the **package copies** of
-source-built release-profile entrypoint, code-mode host, and executor binaries. Cargo outputs
-retain their symbols for debugging. The default `--strip auto` also preserves
-development/profiling builds and prebuilt inputs
-byte-for-byte, including signatures. Use `--strip all` to also strip prebuilt
-first-party executable copies, or `--strip none` to keep symbols in every package copy.
-Strip before production signing; `--strip all` is not appropriate for inputs
-whose release signatures must be preserved. Windows MSVC symbols are separate
-PDB files and are not included in the package.
+The builder strips the package copies of the entrypoint, the code-mode host and the
+executor, never Cargo's outputs, `bwrap` or `rg`.
 
-macOS uses `xcrun strip -S -x`, matching the release pipeline and preserving
-executable ad-hoc signatures. Linux uses `llvm-strip`, a target-prefixed GNU
-strip, or native GNU strip when the host architecture matches. For cross builds,
-install `llvm-strip` or pass `--strip-tool /path/to/target-strip`. Missing tools
-or strip failures fail the build; use `--strip none` to deliberately opt out.
-Third-party resources are copied unchanged. In particular, never strip `bwrap`
-after its integrity digest has been embedded in Codex.
+| `--strip` | Stripped |
+| --- | --- |
+| `auto` | Binaries built here with `--cargo-profile release`. |
+| `all` | Those of any profile, and prebuilt ones. This breaks a prebuilt binary's signature. |
+| `none` | Nothing. |
 
-Release jobs that already built package resource binaries should also pass the
-corresponding resource flags: `--bwrap-bin` for Linux packages, and
-`--codex-command-runner-bin` plus `--codex-windows-sandbox-setup-bin` for
-Windows packages. This keeps package archive creation as a pure staging step
-after signing instead of rebuilding resources.
-
-When the builder source-builds an entrypoint for a Darwin or Linux target, it
-downloads and verifies the matching Codex-built V8 release pair before invoking
-Cargo and sets `RUSTY_V8_ARCHIVE` plus `RUSTY_V8_SRC_BINDING_PATH` for that
-build. Windows targets keep Cargo's release-build MSVC artifact path. Explicit
-overrides remain authoritative when both variables are already set. Set
-`V8_FROM_SOURCE=1` to leave the build with the `v8` crate source-build path.
-
-`rg` is not built from this repository, so the builder fetches it from the
-DotSlash manifest at `scripts/codex_package/rg`. Downloaded archives are cached
-under `$TMPDIR/codex-package/<target>-rg` and are reused only after the recorded
-size and SHA-256 digest have been verified. Pass `--rg-bin` to use a local
-ripgrep executable instead.
+macOS uses `xcrun strip`. Linux uses `llvm-strip`, a target-prefixed GNU strip, or
+the native `strip` when the host architecture matches; for a cross build, install
+`llvm-strip` or pass `--strip-tool <PROGRAM>`. A missing tool or a failed strip
+fails the build.

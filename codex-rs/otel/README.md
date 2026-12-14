@@ -1,62 +1,64 @@
 # codex-otel
 
-`codex-otel` is the OpenTelemetry integration crate for Codex. It provides:
+Exports logs, traces and metrics over OpenTelemetry (OTLP). The crate root exports:
 
-- Provider wiring for log/trace/metric exporters (`codex_otel::OtelProvider`
-  and `codex_otel::provider`).
-- Session-scoped business event emission via `codex_otel::SessionTelemetry`.
-- Low-level metrics APIs via `codex_otel::metrics`.
-- Trace-context helpers via `codex_otel::trace_context` and crate-root re-exports.
+- `OtelProvider`, built from `OtelSettings`: the log, trace and metric exporters.
+- `SessionTelemetry`: session events and metrics with the session's metadata attached.
+- `MetricsClient` and `MetricsConfig`: counters, histograms, gauges and timers.
+- Trace-context helpers such as `current_span_w3c_trace_context` and
+  `set_parent_from_w3c_trace_context`.
 
-## Send telemetry to a managed gateway
+## Exporters
 
-With a managed `[gateway]` enrollment and OAuth header delivery,
-select the gateway independently for each signal in the OTEL configuration.
+`[otel]` in `config.toml` has a key per signal: `exporter` (logs), `trace_exporter` and
+`metrics_exporter`. The other `[otel]` keys are in [docs/config.md](../../docs/config.md).
+
+| Value | Destination |
+| --- | --- |
+| `"none"` | Nothing is exported. The default of `exporter` and `trace_exporter`. |
+| `"statsig"` | OpenAI's Statsig, for metrics only. The default of `metrics_exporter`; it sends nothing unless `analytics.enabled = true`, and never from a debug build. |
+| `otlp-http` | A collector at `endpoint`, with `protocol` `"binary"` or `"json"`. |
+| `otlp-grpc` | A collector at `endpoint`. |
+| `"gateway"` | The gateway of a managed `[gateway]` enrollment, with its saved OAuth login. |
 
 ```toml
 [otel]
-exporter = "gateway"
-metrics_exporter = "gateway"
-trace_exporter = "gateway"
+exporter = { otlp-http = { endpoint = "<LOGS_URL>", protocol = "json" } }
+trace_exporter = { otlp-grpc = { endpoint = "<COLLECTOR_URL>" } }
+metrics_exporter = "none"
 ```
 
-Codex sends binary OTLP/HTTP to `/v1/logs`, `/v1/metrics` and `/v1/traces`
-under the enrolled Gateway URL. It uses the saved Gateway OAuth session
-even when another provider handles inference. The default is `Authorization: Bearer`.
-If your Gateway uses a custom header, set the same header in managed
-`requirements.toml` for inference and telemetry.
+`otlp-http` and `otlp-grpc` also take `headers` and `tls`.
+
+### Gateway
+
+`"gateway"` sends binary OTLP/HTTP to `/v1/logs`, `/v1/metrics` and `/v1/traces` under the
+enrolled gateway URL, also when another provider handles inference. It needs gateway OAuth with
+header delivery, `Authorization: Bearer` unless managed `requirements.toml` names another header:
 
 ```toml
 [gateway.auth.delivery]
 kind = "header"
-name = "X-Gateway-Authorization"
+name = "<HEADER_NAME>"
 ```
 
-Codex sends only the Gateway credential on telemetry requests. Bundle fetches
-continue to use `Authorization: Bearer`. The exporter requires header delivery.
+Sign in to the gateway first: a background export never opens a browser. A 401 allows one token
+refresh and one replay of the batch. Redirects are refused.
 
-While managed OAuth discovery is pending, the signal stays
-off until the resolved configuration loads. Sign in to the gateway normally.
-Background exports never open a browser and require a usable login. A 401
-permits one refresh and replay of the original batch. Redirects are disabled.
-
-Use a conventional `otlp-http` exporter for a separate collector. It never
-receives the gateway login. A headers helper and gateway OAuth cannot supply
-credentials to the same exporter. Existing prompt and response logging
-preferences still apply.
+While managed OAuth discovery is pending the signal stays off. An exporter cannot take both the
+gateway login and `otel.headers_helper`.
 
 ## Tracing and logs
 
-Create an OTEL provider from `OtelSettings`. The provider also configures
-metrics (when enabled), then attach its layers to your `tracing_subscriber`
-registry:
+Build an `OtelProvider` from `OtelSettings` and attach its layers to the `tracing_subscriber`
+registry. `try_new` returns `None` when no exporter is enabled.
 
 ```rust
 use codex_http_client::{HttpClientFactory, OutboundProxyPolicy};
 use codex_otel::OtelExporter;
 use codex_otel::OtelHttpProtocol;
-use codex_otel::OtelSettings;
 use codex_otel::OtelProvider;
+use codex_otel::OtelSettings;
 use tracing_subscriber::prelude::*;
 
 let settings = OtelSettings {
@@ -67,18 +69,12 @@ let settings = OtelSettings {
     service_version: env!("CARGO_PKG_VERSION").to_string(),
     exporter: OtelExporter::OtlpHttp {
         auth: None,
-        endpoint: "https://otlp.example.com".to_string(),
+        endpoint: "https://otlp.example.com/v1/logs".to_string(),
         headers: std::collections::HashMap::new(),
         protocol: OtelHttpProtocol::Binary,
         tls: None,
     },
-    trace_exporter: OtelExporter::OtlpHttp {
-        auth: None,
-        endpoint: "https://otlp.example.com".to_string(),
-        headers: std::collections::HashMap::new(),
-        protocol: OtelHttpProtocol::Binary,
-        tls: None,
-    },
+    trace_exporter: OtelExporter::None,
     metrics_exporter: OtelExporter::None,
     runtime_metrics: false,
     span_attributes: std::collections::HashMap::new(),
@@ -93,8 +89,9 @@ if let Some(provider) = OtelProvider::try_new(&settings)? {
 }
 ```
 
-Configured span attributes and W3C tracestate member fields are applied to
-exported trace spans and propagated trace context:
+`[otel.span_attributes]` adds attributes to every exported span. Each `[otel.tracestate.<MEMBER>]`
+table is encoded as semicolon-separated `key:value` fields in that W3C tracestate member, and
+merged into a member the propagated context already has:
 
 ```toml
 [otel.span_attributes]
@@ -105,19 +102,11 @@ alpha = "one"
 beta = "two"
 ```
 
-Configured tracestate members and encoded values must be valid W3C tracestate.
-Each nested table is encoded as semicolon-separated `key:value` fields inside
-that member. If propagated trace context already has the named member, Codex
-upserts configured fields and preserves other fields in that member. This
-config shape does not support setting opaque tracestate member values. Invalid
-trace metadata entries are ignored during config load and reported as startup
-warnings.
+An entry that is not valid W3C tracestate is ignored at config load, with a startup warning.
 
-## SessionTelemetry (events)
+## Session events
 
-`SessionTelemetry` adds consistent metadata to tracing events and helps record
-Codex-specific session events. Rich session/business events should go through
-`SessionTelemetry`; subsystem-owned audit events can stay with the owning subsystem.
+`SessionTelemetry` attaches the session's metadata to each event it records:
 
 ```rust
 use codex_otel::SessionTelemetry;
@@ -138,103 +127,50 @@ let manager = SessionTelemetry::new(
 manager.user_prompt(&prompt_items);
 ```
 
+The three events below go to the log exporter only: not to traces, local state logs or the
+feedback log buffer.
+
 ### Skill invocation logs
 
-`codex.skill_invocation` records explicit skill injection and detected implicit use,
-including reads through the skills tools. It contains `skill.name`,
-`skill.invocation_type` (`explicit` or `implicit`), `conversation.id`, `turn.id`,
-model and client metadata, and available `skill.scope`, `skill.plugin_id`,
-`user.id`, and `user.account_id`. The user ID identifies the authenticated ChatGPT
-user; the account ID identifies the workspace. Missing identity fields are omitted,
-including the user ID for API-key authentication.
+`codex.skill_invocation` is logged for each explicit skill injection and each detected implicit
+use, once per skill in a turn for implicit use through the shell. It needs no opt-in beyond the log
+exporter.
 
-The event excludes skill contents, descriptions, resource paths, email addresses,
-prompts, tool arguments, and tool output. It reports detected use, not successful
-task completion. Shell-based implicit detection is best effort and is deduplicated
-per skill within a turn; explicit injection and later implicit access are distinct
-events. Skill-tool reads retain their existing invocation behavior.
-
-Skill events use the existing OTEL log exporter and are included automatically
-when `otel.exporter` points to an OTLP HTTP or gRPC destination. The default
-`otel.exporter = "none"` exports no logs. No additional configuration or skill-event
-opt-in is required; the destination also receives the other existing log events.
-
-```toml
-[otel]
-exporter = { otlp-http = { endpoint = "https://collector.example.com/v1/logs", protocol = "json" } }
-```
+It carries `skill.name`, `skill.invocation_type` (`explicit` or `implicit`), `conversation.id`,
+`turn.id`, `model`, `app.version`, `originator`, and where known `skill.scope`, `skill.plugin_id`,
+`auth_mode`, `user.id` and `user.account_id`. It carries no skill contents, paths, prompts, tool
+arguments or tool output.
 
 ### Agent response logs
 
-Set `otel.log_agent_responses = true` with an OTLP HTTP or gRPC log exporter to
-emit `codex.agent_response` for completed assistant messages explicitly marked
-`final_answer`. The default is false, independent of `otel.log_user_prompt`;
-disabled response logging emits no event. Main agents and spawned task agents
-are included. Internal/review/compaction/memory agents, commentary, untagged
-messages, streaming deltas, tool-generated async messages, and history replay
-are excluded. Plans are preserved and memory-citation markup is removed from
-the exported copy without changing the stored answer.
+`otel.log_agent_responses = true` (default `false`) logs `codex.agent_response` for each completed
+assistant message marked `final_answer`, of main agents and spawned task agents. Internal, review,
+compaction and memory agents, commentary, streaming deltas and history replay are left out.
 
-Opting in exports potentially sensitive response text, including subagent work
-absent from the main answer, to your log destination. Text is sent only to logs,
-capped at 65,536 UTF-8 bytes at a character boundary, without a truncation notice.
-`response_length` is the original byte count after citation removal, and
-`response_truncated` indicates whether the cap removed text.
-The log-only target is excluded from trace export, local state logs, and the
-feedback log buffer.
+The response text can be sensitive. It is exported without memory-citation markup, cut to 65,536
+UTF-8 bytes at a character boundary: `response_length` is the byte count before the cut and
+`response_truncated` says whether text was cut.
 
-Events include standard session attributes, `agent.type` (`main` or `subagent`),
-`turn.id`, and `item.id`. `conversation.id` identifies the emitting thread.
-Available lineage includes `parent.conversation.id`, `parent.turn.id`,
-`root.turn.id`, and `initiating.agent.path`. The parent conversation is the
-structural owner; the parent turn is the trigger and may belong to another
-agent. They are not a guaranteed matching pair or a supported Compliance API join.
-Completion is logged even if the turn later fails. Duplicate item completions
-are suppressed within a turn; delivery retains the existing best-effort exporter
-behavior, without an exactly-once guarantee.
-
-`AgentResponseLogger` owns filtering, text preparation, and per-turn deduplication.
-Core supplies completed raw items and step attribution, retaining the logger in
-the existing turn extension data; it does not own response-logging policy.
+Events also carry `agent.type` (`main` or `subagent`), `turn.id`, `item.id`, `conversation.id`,
+and where known `parent.conversation.id`, `parent.turn.id`, `root.turn.id` and
+`initiating.agent.path`. An item is logged once per turn, also when the turn fails later.
 
 ### Guardian assessment logs
 
-Set `otel.log_guardian_assessments = true` with an OTLP HTTP or gRPC log exporter
-to emit `codex.guardian_assessment` once a synchronous Guardian review finishes.
-The default is false. Events include the reviewed conversation, turn, review and
-target item IDs, status, risk level, user authorization and rationale. `outcome`
-is `allow` or `deny` for a completed model assessment and absent for review errors,
-timeouts and cancellations, including fail-closed denials. Low-risk approvals
-may contain the reviewer's generic fallback explanation.
+`otel.log_guardian_assessments = true` (default `false`) logs `codex.guardian_assessment` when a
+synchronous Guardian review finishes: the conversation, turn, review and target item IDs, status,
+risk level, user authorization and rationale. `outcome` is `allow` or `deny` for a completed
+assessment and absent for errors, timeouts and cancellations.
 
-Rationales can contain sensitive content. The exported copy is capped at 65,536
-UTF-8 bytes at a character boundary; `rationale_length` records the original byte
-count and `rationale_truncated` indicates truncation. The log-only target is
-excluded from trace export, local state logs and the feedback log buffer. This
-does not add content to the main model's conversation or grant it log read access.
-Cached V2 approvals do not create a synchronous assessment and are not included.
-Delivery uses the existing best-effort OTLP exporter.
+The rationale can be sensitive. It is cut like a response, with `rationale_length` and
+`rationale_truncated`.
 
-## Metrics (OTLP or in-memory)
+## Metrics
 
-Modes:
-
-- OTLP: exports metrics via the OpenTelemetry OTLP exporter (HTTP or gRPC).
-- In-memory: records via `opentelemetry_sdk::metrics::InMemoryMetricExporter` for tests/assertions; call `shutdown()` to flush.
-
-Configured OTLP metrics exporters (HTTP or gRPC) default to delta temporality. Set
-`OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative` for backends that require
-cumulative metrics. The values `delta`, `cumulative`, and `lowmemory` are case-insensitive;
-unset, empty, or unrecognized values retain the delta default. This setting does not change
-the built-in Statsig exporter or on-demand runtime snapshots.
-
-`codex-otel` also provides `OtelExporter::Statsig`, a shorthand for exporting OTLP/HTTP JSON metrics
-to Statsig using Codex-internal defaults.
-
-Statsig ingestion (OTLP/HTTP JSON) example:
+`MetricsConfig::otlp` exports through an `OtelExporter`:
 
 ```rust
-use codex_otel::config::{OtelExporter, OtelHttpProtocol};
+use codex_otel::{MetricsClient, MetricsConfig, OtelExporter, OtelHttpProtocol};
 
 let metrics = MetricsClient::new(MetricsConfig::otlp(
     "dev",
@@ -242,11 +178,8 @@ let metrics = MetricsClient::new(MetricsConfig::otlp(
     env!("CARGO_PKG_VERSION"),
     OtelExporter::OtlpHttp {
         auth: None,
-        endpoint: "https://api.statsig.com/otlp".to_string(),
-        headers: std::collections::HashMap::from([(
-            "statsig-api-key".to_string(),
-            std::env::var("STATSIG_SERVER_SDK_SECRET")?,
-        )]),
+        endpoint: "https://collector.example.com/v1/metrics".to_string(),
+        headers: std::collections::HashMap::new(),
         protocol: OtelHttpProtocol::Json,
         tls: None,
     },
@@ -256,7 +189,7 @@ metrics.counter("codex.session_started", 1, &[("source", "tui")])?;
 metrics.histogram("codex.request_latency", 83, &[("route", "chat")])?;
 ```
 
-In-memory (tests):
+For tests, `MetricsConfig::in_memory` records into an `InMemoryMetricExporter`:
 
 ```rust
 let exporter = InMemoryMetricExporter::default();
@@ -267,43 +200,36 @@ let metrics = MetricsClient::new(MetricsConfig::in_memory(
     exporter.clone(),
 ))?;
 metrics.counter("codex.turns", 1, &[("model", "gpt-5.1")])?;
-metrics.shutdown()?; // flushes in-memory exporter
+metrics.shutdown()?; // flushes the in-memory exporter
 ```
+
+OTLP metrics use delta temporality. For a backend that needs another, set
+`OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` to `cumulative` or `lowmemory`. It does not
+affect `"statsig"`.
 
 ## WebSocket continuation
 
-`codex.websocket.continuation` counts `response.create` send attempts, including
-failed sends. It carries existing session tags plus `mode` (`incremental`/`full`),
-`phase` (`warmup`/`generation`), and `reason`:
+`codex.websocket.continuation` counts `response.create` send attempts, failed sends included.
+Its tags are `mode` (`incremental` or `full`), `phase` (`warmup` or `generation`), `after_prewarm`
+(`true` or `false`), `previous_item_type`, `current_item_type` and `reason`:
 
-| Reason                | Meaning                                                                                      |
-| --------------------- | -------------------------------------------------------------------------------------------- |
-| `incremental`         | Send the previous response ID and new input.                                                 |
-| `no_previous_request` | First request from a fresh client.                                                           |
-| `restored_history`    | First request after loading resumed or forked history.                                       |
-| `connection_closed`   | Full input after observing the previous socket closed.                                       |
-| `other`               | Full input for another reason, such as changed input/settings or unavailable response state. |
+| Reason | Meaning |
+| --- | --- |
+| `incremental` | The previous response ID and the new input were sent. |
+| `no_previous_request` | First request of a fresh client. |
+| `restored_history`, `restored_history_warmup` | First request after loading resumed or forked history. |
+| `connection_closed` | The previous socket was found closed. |
+| `no_previous_response`, `no_previous_response_id` | The previous response or its ID is not available. |
+| `input_shortened`, `input_mismatch` | The input does not extend the previous request's input. |
+| `<FIELD>_changed` | A request field changed, such as `model` or `tools`. |
+| `guardian_replay`, `audio_retry` | Full input was forced for a Guardian replay or a retry. |
+| `other` | Any other cause. |
 
-Per-socket backend metrics label a resend after reconnect as `initial`; this client
-metric retains the first reset reason through reconnect failures and turn boundaries.
-Include warmups (`generate=false`), which can send full input before an incremental
-generation. Closes may be intentional; restored history includes manual resumes/forks.
-This measures client send attempts, not disconnect rates or engine cache reuse.
-
-## Trace context
-
-Trace propagation helpers remain separate from the session event emitter:
-
-```rust
-use codex_otel::current_span_w3c_trace_context;
-use codex_otel::set_parent_from_w3c_trace_context;
-```
+Every reason but `incremental` has `mode = full`. A reset reason is kept through reconnect
+failures and turn boundaries until the next send.
 
 ## Shutdown
 
-- `OtelProvider::shutdown()` stops the OTEL exporter.
-- `SessionTelemetry::shutdown_metrics()` flushes and shuts down the metrics provider.
-
-Both are optional because drop performs best-effort shutdown, but calling them
-explicitly gives deterministic flushing (or a shutdown error if flushing does
-not complete in time).
+`OtelProvider::shutdown()` flushes and stops the exporters; `SessionTelemetry::shutdown_metrics()`
+does so for the metrics provider alone. Dropping either shuts down best-effort; call these to flush
+before exit.

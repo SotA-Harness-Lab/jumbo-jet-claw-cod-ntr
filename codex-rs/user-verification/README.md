@@ -1,20 +1,25 @@
 # Native hardware test
 
 `tests/hardware.rs` exercises the macOS provider with a real persisted Secure
-Enclave key: create and reload it, verify a signature, cancel an authentication
-request, and sign a new challenge with the same key. It is ignored by default.
+Enclave key: it creates and reloads the key, verifies a signature, cancels an
+authentication request, and signs a new challenge with the same key. It is
+ignored by default.
 
-Run on a physical Touch ID Mac with fingerprints enrolled and the lid open. Use
-an existing **isolated development app** with a valid provisioning profile and
-Keychain Sharing entitlements, plus its Apple Development signing identity.
-The test does not use a Wallet account or submit a purchase. Run only one copy at
-a time; it reserves the `codex-user-verification-hardware-test` key namespace and
-removes that namespace's key before and after the test.
+You need:
 
-From the repository root, set `TEMPLATE_APP` to that signed development `.app`
-and `SIGNING_IDENTITY` to its signing identity, then run in Bash. Signing the
-runner is insufficient: the test executable itself needs the profile and
-entitlements.
+- a physical Touch ID Mac with fingerprints enrolled and the lid open;
+- a signed development `.app` used for nothing else, with a valid provisioning
+  profile and Keychain Sharing entitlements, and its Apple Development signing
+  identity.
+
+Run one copy at a time: the test reserves the key namespace
+`codex-user-verification-hardware-test` and removes that namespace's key before
+and after.
+
+The test executable itself needs the profile and the entitlements, so it is
+packed into a bundle of its own. From the repository root, in Bash, with
+`TEMPLATE_APP` set to the development `.app` and `SIGNING_IDENTITY` to its
+signing identity:
 
 ```bash
 set -euo pipefail
@@ -39,21 +44,24 @@ echo "Test bundle: $app"
   persisted_key_signing_cancellation_and_retry --nocapture --test-threads=1
 ```
 
-Use Touch ID for the first prompt, then remove your finger. Leave the
-**cancellation** prompt untouched and observe that it appears and closes on its
-own. Authenticate the **retry signing** prompt once. Passing assertions verify
-both signatures, the cancellation result, and key removal; confirming visible
-prompt dismissal is the operator's part of the test. An early interruption fails
-the test rather than counting as cancellation.
+Three prompts appear:
 
-If cancellation has not returned ten seconds after it is issued, the watchdog
-exits with a failure instead of hanging. After a forced exit, stop any remaining
-test process and remove the reserved key with the same signed bundle:
+1. Authenticate the first with Touch ID, then remove your finger.
+2. Leave the **cancellation** prompt untouched, and watch that it appears and
+   closes on its own. Interrupting it early fails the test.
+3. Authenticate the **retry signing** prompt once.
+
+The test asserts both signatures, the cancellation result and the key's
+removal. That the prompt was visibly dismissed is for you to confirm.
+
+If cancellation has not returned ten seconds after it was issued, the test
+exits with a failure. Then stop any test process still running and remove the
+reserved key with the same bundle:
 
 ```bash
 CODEX_HARDWARE_TEST_CLEANUP=1 "$app/Contents/MacOS/hardware" --ignored --exact \
   persisted_key_signing_cancellation_and_retry --nocapture --test-threads=1
 ```
 
-This test covers the native provider. It does not exercise app-server routing,
-UI state, closed-lid recovery, or hosted Wallet completion.
+The test covers the native provider only, not app-server routing, UI state or
+recovery with the lid closed.
