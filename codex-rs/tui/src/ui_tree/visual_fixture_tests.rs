@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Bazel branches
+
 #![cfg(test)]
 //! Compare or update fixture snapshots of rendered UI Tree text and styling.
 
@@ -212,31 +217,13 @@ fn parse_fixture(source: &str) -> Result<Fixture, String> {
 }
 
 fn fixture_names(directory: &str) -> Vec<String> {
-    let mut names: Vec<_> = if codex_utils_cargo_bin::runfiles_available() {
-        // Bazel's manifest lists files, including on Windows where no runfiles
-        // directory is available. Resolve paths through the normal runfile helper.
-        let Some(package) = option_env!("BAZEL_PACKAGE") else {
-            panic!("Bazel runfiles require a Bazel package");
-        };
-        let prefix = format!("_main/{package}/{directory}/");
-        let manifest = std::env::var_os("RUNFILES_MANIFEST_FILE").expect("Bazel runfiles manifest");
-        std::fs::read_to_string(manifest)
-            .unwrap()
-            .lines()
-            .filter_map(|line| line.split_whitespace().next())
-            .filter_map(|key| key.strip_prefix(&prefix))
-            .filter(|name| name.ends_with(".md") && !name.contains('/'))
-            .map(str::to_owned)
-            .collect()
-    } else {
-        let directory = codex_utils_cargo_bin::find_resource!(directory).unwrap();
-        std::fs::read_dir(directory)
-            .unwrap()
-            .map(|entry| entry.unwrap())
-            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "md"))
-            .map(|entry| entry.file_name().into_string().unwrap())
-            .collect()
-    };
+    let directory = codex_utils_cargo_bin::find_resource!(directory).unwrap();
+    let mut names: Vec<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "md"))
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect();
     names.sort_unstable();
     assert!(!names.is_empty(), "no UI Tree fixtures found");
     names
@@ -333,21 +320,11 @@ fn export_react_inputs() {
 #[test]
 fn render_fixtures() {
     let update = regeneration_requested(std::env::var_os("UI_TREE_REGENERATE").as_deref());
-    let temporary = update.then(|| {
-        assert!(
-            !codex_utils_cargo_bin::runfiles_available(),
-            "regenerate fixtures with `just test` from a Cargo checkout"
-        );
-        tempfile::tempdir().unwrap()
-    });
+    let temporary = update.then(|| tempfile::tempdir().unwrap());
     let output = temporary
         .as_ref()
         .map(|dir| dir.path().join("captures"))
-        .or_else(|| std::env::var_os("UI_TREE_REVIEW_OUTPUT").map(PathBuf::from))
-        .or_else(|| {
-            std::env::var_os("TEST_UNDECLARED_OUTPUTS_DIR")
-                .map(|dir| PathBuf::from(dir).join("ui-tree-review"))
-        });
+        .or_else(|| std::env::var_os("UI_TREE_REVIEW_OUTPUT").map(PathBuf::from));
     let mode = if update {
         Mode::Update
     } else if output.is_some() && std::env::var_os("UI_TREE_BASELINE_PREVIEWS").is_some() {
@@ -355,8 +332,7 @@ fn render_fixtures() {
     } else {
         Mode::Compare
     };
-    // Bazel hands these same captures to the read-only CI verifier.
-    let local = mode == Mode::Compare && !codex_utils_cargo_bin::runfiles_available();
+    let local = mode == Mode::Compare;
     let scratch = (local && output.is_none()).then(|| tempfile::tempdir().unwrap());
     let output = output.or_else(|| scratch.as_ref().map(|dir| dir.path().to_owned()));
     if let Some(dir) = &output {

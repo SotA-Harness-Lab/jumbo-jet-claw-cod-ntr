@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: followed capture_files losing its Bazel sources
+
 """Offline verification of every Rust-discovered variant against pinned React paint."""
 
 import argparse
@@ -86,7 +91,7 @@ def main():
     args = parser.parse_args()
     if args.write_proposals:
         args.write_proposals.mkdir(parents=True, exist_ok=False)
-    cases, errors = read_captures(capture_files(args.captures, None))
+    cases, errors = read_captures(capture_files(args.captures))
     if errors:
         raise SystemExit("\n".join(errors))
     _, problems = verify(cases, proposals=args.write_proposals)

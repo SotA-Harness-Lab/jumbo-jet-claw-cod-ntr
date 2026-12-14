@@ -51,14 +51,6 @@ macro_rules! skip_if_mxc_unavailable {
 #[ctor::ctor]
 pub static TEST_BINARY_DISPATCH_GUARD: Option<TestBinaryDispatchGuard> = { dispatch() };
 
-// On musl, Rust's argv is unavailable in a constructor. Bazel builds the
-// same dispatch code as a child executable so it runs after Rust initializes.
-#[cfg(not(test))]
-fn main() {
-    let _guard = dispatch();
-    panic!("expected an exec-server test helper command");
-}
-
 fn dispatch() -> Option<TestBinaryDispatchGuard> {
     let guard = configure_test_binary_dispatch("codex-exec-server-tests", |exe_name, argv1| {
         if argv1 == Some(CODEX_ARG0_EXEC_HELPER_ARG1) {
@@ -82,11 +74,6 @@ fn dispatch() -> Option<TestBinaryDispatchGuard> {
 
 #[cfg(test)]
 pub(crate) fn current_test_binary_helper_paths() -> anyhow::Result<(PathBuf, Option<PathBuf>)> {
-    #[cfg(target_env = "musl")]
-    if option_env!("BAZEL_PACKAGE").is_some() {
-        let helper = codex_utils_cargo_bin::find_resource!("exec-server-test-helper")?;
-        return Ok((helper.clone(), Some(helper)));
-    }
     let current_exe = env::current_exe()?;
     let codex_linux_sandbox_exe = if cfg!(target_os = "linux") {
         TEST_BINARY_DISPATCH_GUARD

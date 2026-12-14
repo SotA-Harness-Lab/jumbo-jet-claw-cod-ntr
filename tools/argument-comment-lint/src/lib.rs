@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Bazel feature
+
 #![feature(rustc_private)]
 
 mod comment_parser;
@@ -32,7 +37,6 @@ use rustc_span::Span;
 use crate::comment_parser::parse_argument_comment;
 use crate::comment_parser::parse_argument_comment_prefix;
 
-#[cfg(not(feature = "bazel_native"))]
 dylint_linting::dylint_library!();
 
 #[unsafe(no_mangle)]

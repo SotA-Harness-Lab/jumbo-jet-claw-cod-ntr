@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: removed the Bazel build; renamed the program; made the interface translatable
+# Modified by Tianyu (Sky) Lu in 2026: removed the Bazel build; renamed the program; made the interface translatable; the argument-comment lint is built from source
 
 set working-directory := "codex-rs"
 set positional-arguments
@@ -124,12 +124,7 @@ write-hooks-schema:
 
 # Run the argument-comment Dylint checks across codex-rs.
 [no-cd]
-[unix]
 argument-comment-lint *args:
-    {{ justfile_directory() }}/tools/argument-comment-lint/run-prebuilt-linter.py "$@"
-
-[no-cd]
-argument-comment-lint-from-source *args:
     {{ python }} {{ justfile_directory() }}/tools/argument-comment-lint/run.py {args}
 
 # Tail logs from the state SQLite database
