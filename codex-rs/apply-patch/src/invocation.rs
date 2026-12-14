@@ -253,7 +253,8 @@ pub async fn checked_patch_cwd(
     };
     // An absolute cd does not depend on the starting directory, which may be gone: `Bash` has
     // no working directory of its own to give, so the model names one with cd.
-    let absolute = cwd.infer_path_convention() != Some(PathConvention::Windows) && cd.starts_with('/');
+    let absolute =
+        cwd.infer_path_convention() != Some(PathConvention::Windows) && cd.starts_with('/');
     if !absolute {
         checked_directory(cwd.clone(), fs, sandbox).await?;
     }
