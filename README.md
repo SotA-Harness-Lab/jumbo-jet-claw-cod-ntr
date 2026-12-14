@@ -205,8 +205,6 @@ as what it adds, so there is no need to read Codex's own documentation beside it
 - [**Skills**](./docs/skills.md) and [**slash commands**](./docs/slash_commands.md)
 - [**Claude Code compatibility**](./docs/claude-compat.md): every Claude Code feature and how it
   is treated here
-- [**Contributing**](./docs/contributing.md)
-- [**Open source fund**](./docs/open-source-fund.md)
 
 ## Disclaimer
 

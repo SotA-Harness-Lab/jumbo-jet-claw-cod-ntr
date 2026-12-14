@@ -148,8 +148,6 @@ tools = true
 - [**Instruction files**](../docs/agents_md.md)：`AGENTS.md` 与 `CLAUDE.md`
 - [**Skills**](../docs/skills.md) 和 [**slash commands**](../docs/slash_commands.md)
 - [**Claude Code compatibility**](../docs/claude-compat.md)：Claude Code 的每项功能在这里怎么处理
-- [**Contributing**](../docs/contributing.md)
-- [**Open source fund**](../docs/open-source-fund.md)
 
 ## 免责声明
 
