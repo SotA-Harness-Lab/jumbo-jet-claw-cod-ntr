@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 #![cfg(test)]
 
@@ -58,12 +58,7 @@ fn config_stack_for_dot_codex_folder(dot_codex_folder: &Path) -> ConfigLayerStac
 }
 
 fn host_absolute_path(segments: &[&str]) -> String {
-    // WINDOWS-REMNANT
-    let mut path = if cfg!(windows) {
-        PathBuf::from(r"C:\")
-    } else {
-        PathBuf::from("/")
-    };
+    let mut path = PathBuf::from("/");
     for segment in segments {
         path.push(segment);
     }
@@ -71,13 +66,7 @@ fn host_absolute_path(segments: &[&str]) -> String {
 }
 
 fn host_program_path(name: &str) -> String {
-    // WINDOWS-REMNANT
-    let executable_name = if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_string()
-    };
-    host_absolute_path(&["usr", "bin", &executable_name])
+    host_absolute_path(&["usr", "bin", name])
 }
 
 fn starlark_string(value: &str) -> String {
@@ -885,8 +874,6 @@ async fn heredoc_prompt_replaces_inner_requested_prefix_with_full_command() {
 }
 
 #[tokio::test]
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 async fn heredoc_with_variable_assignment_is_not_reduced_to_allowed_prefix() {
     assert_exec_approval_requirement_for_command(
         ExecApprovalRequirementScenario {
@@ -1105,13 +1092,7 @@ prefix_rule(pattern=["git"], decision="allow")
 #[tokio::test]
 async fn absolute_path_exec_approval_requirement_ignores_disallowed_host_executable_paths() {
     let allowed_git_path = host_program_path("git");
-    let disallowed_git_path = host_absolute_path(&[
-        "opt",
-        "homebrew",
-        "bin",
-        // WINDOWS-REMNANT
-        if cfg!(windows) { "git.exe" } else { "git" },
-    ]);
+    let disallowed_git_path = host_absolute_path(&["opt", "homebrew", "bin", "git"]);
     let allowed_git_path_literal = starlark_string(&allowed_git_path);
     let policy_src = format!(
         r#"
@@ -1203,7 +1184,6 @@ fn unmatched_granular_policy_still_prompts_for_restricted_sandbox_escalation() {
                     mcp_elicitations: true,
                 }),
                 permission_profile: &PermissionProfile::read_only(),
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 sandbox_permissions: SandboxPermissions::RequireEscalated,
                 command_origin: ExecPolicyCommandOrigin::Generic,
             },
@@ -1222,7 +1202,6 @@ fn unmatched_on_request_uses_permission_profile_file_system_policy_for_escalatio
             UnmatchedCommandContext {
                 approval_policy: AskForApproval::OnRequest,
                 permission_profile: &PermissionProfile::read_only(),
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 sandbox_permissions: SandboxPermissions::RequireEscalated,
                 command_origin: ExecPolicyCommandOrigin::Generic,
             },
@@ -1241,7 +1220,6 @@ fn known_safe_on_request_still_prompts_for_restricted_sandbox_escalation() {
             UnmatchedCommandContext {
                 approval_policy: AskForApproval::OnRequest,
                 permission_profile: &PermissionProfile::workspace_write(),
-                windows_sandbox_level: WindowsSandboxLevel::RestrictedToken,
                 sandbox_permissions: SandboxPermissions::RequireEscalated,
                 command_origin: ExecPolicyCommandOrigin::Generic,
             },
@@ -2267,8 +2245,6 @@ async fn forced_rm_requires_approval_or_specific_rejection_on_all_platforms() {
     );
 }
 
-/// Note this test behaves differently on Windows because it exercises an
-/// `if cfg!(windows)` code path in render_decision_for_unmatched_command().
 #[tokio::test]
 async fn verify_approval_requirement_for_unsafe_powershell_command() {
     // `brew install powershell` to run this test on a Mac!
@@ -2289,25 +2265,9 @@ async fn verify_approval_requirement_for_unsafe_powershell_command() {
         "-Command",
         "echo hi @(calc)",
     ])));
-    // WINDOWS-REMNANT
-    let (pwsh_approval_reason, expected_req) = if cfg!(windows) {
-        (
-            r#"On Windows, SandboxPolicy::ReadOnly should be assumed to mean
-                that no sandbox is present, so anything that is not "provably
-                safe" should require approval."#,
-            ExecApprovalRequirement::NeedsApproval {
-                reason: None,
-                proposed_execpolicy_amendment: expected_amendment.clone(),
-            },
-        )
-    } else {
-        (
-            "On non-Windows, rely on the read-only sandbox to prevent harm.",
-            ExecApprovalRequirement::Skip {
-                bypass_sandbox: false,
-                proposed_execpolicy_amendment: expected_amendment.clone(),
-            },
-        )
+    let expected_req = ExecApprovalRequirement::Skip {
+        bypass_sandbox: false,
+        proposed_execpolicy_amendment: expected_amendment,
     };
     assert_eq!(
         expected_req,
@@ -2323,7 +2283,7 @@ async fn verify_approval_requirement_for_unsafe_powershell_command() {
                 allow_prefix_rules: AllowPrefixRules::Honor,
             })
             .await,
-        "{pwsh_approval_reason}"
+        "Rely on the read-only sandbox to prevent harm."
     );
 }
 

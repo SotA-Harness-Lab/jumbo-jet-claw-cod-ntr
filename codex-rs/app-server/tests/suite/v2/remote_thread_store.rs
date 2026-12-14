@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; test through Claude Code's tool set
 
 //! Regression coverage for app-server thread operations backed by a non-local
 //! `ThreadStore`.
@@ -842,13 +842,9 @@ fn assert_no_local_persistence_artifacts(codex_home: &Path) -> Result<()> {
         "non-local thread persistence should not create sqlite artifacts: {sqlite_artifacts:?}"
     );
     let mut entries = codex_home_entries(codex_home)?;
-    // Host startup may leave sandbox migration markers or Windows sandbox logs,
-    // and Bazel test runs may initialize shell snapshot storage. None is thread
-    // persistence.
+    // Host startup may leave sandbox migration markers, and Bazel test runs may
+    // initialize shell snapshot storage. None is thread persistence.
     entries.remove(".sandbox_migration");
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    entries.remove(".sandbox");
     entries.remove("shell_snapshots");
     // Loading the configuration writes the built-in subagent files to `ccn/claude-agents`,
     // which is not thread persistence either.

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set; no usage analytics
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set; no usage analytics
 
 //! Exercises remote command hooks, network approval cleanup, and interruption.
 
@@ -81,23 +81,20 @@ enum ProxyOwner {
     Executor,
 }
 
-#[test_case(SandboxType::WindowsRestrictedToken, "allow_local_binding = true", Ok(true), false; "explicit_local_binding")]
-#[test_case(SandboxType::WindowsMxc, "", Ok(true), false; "mxc_default_local_binding")]
-#[test_case(SandboxType::WindowsMxc, "allow_local_binding = false", Err("MXC cannot enforce allow_local_binding=false"), false; "mxc_rejects_false")]
-#[test_case(SandboxType::WindowsRestrictedToken, "", Ok(false), false; "non_mxc_default_local_binding")]
-#[test_case(SandboxType::WindowsRestrictedToken, "", Ok(false), true; "local_mxc_preference_keeps_remote_legacy")]
+#[test_case(SandboxType::WindowsRestrictedToken, "allow_local_binding = true", Ok(true); "explicit_local_binding")]
+#[test_case(SandboxType::WindowsMxc, "", Ok(true); "mxc_default_local_binding")]
+#[test_case(SandboxType::WindowsMxc, "allow_local_binding = false", Err("MXC cannot enforce allow_local_binding=false"); "mxc_rejects_false")]
+#[test_case(SandboxType::WindowsRestrictedToken, "", Ok(false); "non_mxc_default_local_binding")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_local_binding_policy_and_review_cleanup(
     sandbox_type: SandboxType,
     local_binding: &'static str,
     expected_local_binding: Result<bool, &'static str>,
-    prefer_mxc: bool,
 ) -> Result<()> {
     run_remote_review_cleanup(
         sandbox_type,
         ProxyOwner::Controller(local_binding),
         expected_local_binding,
-        prefer_mxc,
     )
     .await
 }
@@ -108,7 +105,6 @@ async fn exec_command_returns_before_denial_grace_for_executor_owned_proxy() -> 
         SandboxType::WindowsRestrictedToken,
         ProxyOwner::Executor,
         Ok(false),
-        /*prefer_mxc*/ false,
     )
     .await
 }
@@ -117,7 +113,6 @@ async fn run_remote_review_cleanup(
     sandbox_type: SandboxType,
     proxy_owner: ProxyOwner,
     expected_local_binding: Result<bool, &'static str>,
-    prefer_mxc: bool,
 ) -> Result<()> {
     let server = start_mock_server().await;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -284,20 +279,10 @@ mode = "full"
             config.project_doc_max_bytes = 0;
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
             config.permissions.windows_sandbox_type = sandbox_type;
-            config.prefer_mxc = prefer_mxc;
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            config.set_windows_sandbox_enabled(/*value*/ true);
         })
         // This test supplies its own fake executor and must not select a CI executor.
         .build(&server)
         .await?;
-    if prefer_mxc {
-        assert_eq!(
-            test.config.effective_local_windows_sandbox_type(),
-            SandboxType::WindowsMxc
-        );
-    }
     let selection = test
         .codex
         .environment_selections()
@@ -576,7 +561,6 @@ async fn cancel_during_stdin_review_preserves_the_terminal(code_mode: bool) -> R
     use core_test_support::responses::ev_custom_tool_call;
     use core_test_support::responses::mount_sse_sequence;
 
-    core_test_support::skip_if_host_windows!(Ok(()));
     core_test_support::skip_if_no_network!(Ok(()));
     core_test_support::skip_if_sandbox!(Ok(()));
     let gate = Arc::new(HistoryGate::default());
@@ -933,8 +917,6 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
                 .expect("set workspace-write profile");
             config.project_doc_max_bytes = 0;
             config.approvals_reviewer = ApprovalsReviewer::User;
-            #[cfg(windows)]
-            config.set_windows_sandbox_enabled(/*value*/ true);
         })
         // The existing fake executor provides a deterministic RPC boundary for interruption.
         .build(&server)
@@ -1137,8 +1119,6 @@ mode = "full"
             // The raw HTTP client has no restricted-token identity for shared Windows ingress.
             config.permissions.windows_sandbox_type = SandboxType::WindowsMxc;
             config.approvals_reviewer = ApprovalsReviewer::User;
-            #[cfg(windows)]
-            config.set_windows_sandbox_enabled(/*value*/ true);
         })
         // Supply the existing fake executor so process/start can remain pending.
         .build(&server)

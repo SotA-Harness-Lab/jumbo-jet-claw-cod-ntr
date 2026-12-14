@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
+
 //! Claim a fresh directory on the local filesystem. Only an explicitly named prefix
 //! may be redirected. Every operation below it uses no-follow traversal.
 
@@ -153,7 +158,6 @@ fn validate_path(path: &Path) -> io::Result<&str> {
     let raw = path
         .to_str()
         .ok_or_else(|| invalid_input("expected a UTF-8 path"))?;
-    // Windows namespace normalization can turn '/' into a separator.
     if !path.is_absolute()
         || raw.split(std::path::is_separator).any(|part| part == "..")
         || raw.contains('\0')
@@ -162,63 +166,11 @@ fn validate_path(path: &Path) -> io::Result<&str> {
             "expected an absolute path without parent traversal",
         ));
     }
-    #[cfg(windows)]
-    for part in path.components() {
-        use std::path::Component;
-        use std::path::Prefix;
-        match part {
-            Component::Prefix(prefix)
-                if !matches!(
-                    prefix.kind(),
-                    Prefix::Disk(_)
-                        | Prefix::UNC(..)
-                        | Prefix::VerbatimDisk(_)
-                        | Prefix::VerbatimUNC(..)
-                ) =>
-            {
-                return Err(invalid_input("unsupported path prefix"));
-            }
-            Component::Normal(name) if !name.to_str().is_some_and(valid_name) => {
-                return Err(invalid_input("invalid path component"));
-            }
-            _ => {}
-        }
-    }
     Ok(raw)
 }
 
 fn valid_name(name: &str) -> bool {
-    if matches!(name, "" | "." | "..") || name.contains(['/', '\\', ':', '\0']) {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        if name.ends_with([' ', '.'])
-            || name.contains(['<', '>', '"', '|', '?', '*'])
-            || name.bytes().any(|b| b < 32)
-        {
-            return false;
-        }
-        let stem = name
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches(' ')
-            .to_ascii_uppercase();
-        if matches!(
-            stem.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || stem
-            .strip_prefix("COM")
-            .or_else(|| stem.strip_prefix("LPT"))
-            .is_some_and(|port| {
-                matches!(port.as_bytes(), [b'1'..=b'9']) || matches!(port, "¹" | "²" | "³")
-            })
-        {
-            return false;
-        }
-    }
-    true
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', ':', '\0'])
 }
 
 async fn verify_directory(fs: &dyn ExecutorFileSystem, path: &PathUri) -> io::Result<()> {

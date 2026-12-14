@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 mod execution;
 
@@ -317,25 +317,6 @@ impl RouteAwareClientPool {
             client_build: Arc::default(),
             rustls_clients: None,
         }
-    }
-
-    /// Builds the first transport now so fixed-destination callers still receive setup errors.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub(crate) fn with_builder_and_initial_route(
-        http_client_factory: HttpClientFactory,
-        route_class: ClientRouteClass,
-        client_builder: HttpClientBuilder,
-        route: OutboundProxyRoute,
-    ) -> Result<Self, BuildRouteAwareHttpClientError> {
-        let mut pool = Self::with_builder(http_client_factory, route_class, client_builder);
-        let client = pool.client_builder_for_route().build_for_resolved_route(
-            &pool.http_client_factory,
-            pool.route_class,
-            &route,
-        )?;
-        pool.clients = Arc::new(Mutex::new(HashMap::from([(route, client)])));
-        Ok(pool)
     }
 
     /// Starts a new account-scoped operation while sharing the existing connection cache.

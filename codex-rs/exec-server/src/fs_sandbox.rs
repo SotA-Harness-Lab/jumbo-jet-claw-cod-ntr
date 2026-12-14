@@ -1,13 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; removed the Bazel environment allowlist
 
 use std::collections::HashMap;
 use std::path::Path;
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-use std::time::Duration;
 
 use codex_exec_server_protocol::JSONRPCErrorError;
 use codex_protocol::permissions::FileSystemPath;
@@ -24,12 +21,6 @@ use codex_utils_pty::Command;
 #[cfg(target_os = "macos")]
 use codex_utils_pty::DescriptorPolicy;
 use codex_utils_pty::SpawnFallback;
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-use tokio::io::AsyncBufReadExt;
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 
 use crate::ExecServerRuntimeOptions;
@@ -42,21 +33,6 @@ use crate::rpc::internal_error;
 use crate::rpc::invalid_request;
 
 const FS_HELPER_ENV_ALLOWLIST: &[&str] = &["PATH", "TMPDIR", "TMP", "TEMP"];
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-const FS_HELPER_EXIT_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 2);
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-const MAX_FS_HELPER_STDERR_BYTES: u64 = 4096;
-#[cfg(debug_assertions)]
-const FS_HELPER_BAZEL_BWRAP_ENV_ALLOWLIST: &[&str] = &[
-    "CARGO_BIN_EXE_bwrap",
-    "RUNFILES_DIR",
-    "RUNFILES_MANIFEST_FILE",
-    "RUNFILES_MANIFEST_ONLY",
-    "TEST_SRCDIR",
-    "TEST_WORKSPACE",
-];
 
 #[derive(Clone, Debug)]
 pub(crate) struct FileSystemSandboxRunner {
@@ -108,10 +84,9 @@ impl FileSystemSandboxRunner {
         let sandbox_manager = sandbox_manager.with_allowed_symlinked_codex_home(
             self.runtime_paths.allowed_symlinked_codex_home.clone(),
         );
-        let (selection, windows_sandbox_level) =
-            crate::sandbox_selection::sandbox_selection(sandbox);
+        let selection = crate::sandbox_selection::sandbox_selection(sandbox);
         // Requests use absolute paths. Start at the filesystem root even if the policy cwd was
-        // removed, retaining its drive or share on Windows and handling opaque native paths.
+        // removed, handling opaque native paths.
         let helper_cwd = sandbox
             .cwd
             .to_abs_path()
@@ -177,7 +152,6 @@ impl FileSystemSandboxRunner {
                     arg0: None,
                 },
                 use_legacy_landlock: sandbox.use_legacy_landlock,
-                windows_sandbox_level,
             })
             .map_err(|err| match err {
                 codex_sandboxing::SandboxTransformError::SandboxUnavailable => invalid_request(
@@ -219,24 +193,6 @@ fn helper_env_key_is_allowed(key: &str) -> bool {
     FS_HELPER_ENV_ALLOWLIST.contains(&key)
         // CoreFoundation consults this before falling back to user lookup during helper startup.
         || (cfg!(target_os = "macos") && key == "__CF_USER_TEXT_ENCODING")
-        || bazel_bwrap_env_key_is_allowed(key)
-        // MXC needs SystemDrive to resolve platform directories, and SystemRoot and
-        // LOCALAPPDATA to create the sandboxed helper process.
-        // WINDOWS-REMNANT
-        || (cfg!(windows)
-            && ["PATH", "SystemDrive", "SystemRoot", "LOCALAPPDATA"]
-                .iter()
-                .any(|allowed| key.eq_ignore_ascii_case(allowed)))
-}
-
-#[cfg(debug_assertions)]
-fn bazel_bwrap_env_key_is_allowed(key: &str) -> bool {
-    option_env!("BAZEL_PACKAGE").is_some() && FS_HELPER_BAZEL_BWRAP_ENV_ALLOWLIST.contains(&key)
-}
-
-#[cfg(not(debug_assertions))]
-fn bazel_bwrap_env_key_is_allowed(_key: &str) -> bool {
-    false
 }
 
 #[tracing::instrument(name = "fs.sandbox_execute", skip_all)]
@@ -250,31 +206,8 @@ async fn run_command(
         .take()
         .ok_or_else(|| internal_error("failed to open fs sandbox helper stdin".to_string()))?;
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let mut request_json = request_json;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    request_json.push(b'\n');
     stdin.write_all(&request_json).await.map_err(io_error)?;
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let response = {
-        stdin.flush().await.map_err(io_error)?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| internal_error("failed to open fs sandbox helper stdout".to_string()))?;
-        let stderr = drain_helper_stderr(&mut child);
-        let response = read_helper_response(stdout).await;
-        drop(stdin);
-        reap_helper_after_response(child, stderr).await?;
-        response?
-    };
-
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let response = {
         stdin.shutdown().await.map_err(io_error)?;
         drop(stdin);
@@ -288,79 +221,6 @@ async fn run_command(
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-pub(crate) async fn read_helper_response(
-    stdout: impl tokio::io::AsyncRead + Unpin,
-) -> Result<Vec<u8>, JSONRPCErrorError> {
-    let mut response = Vec::new();
-    let bytes_read = tokio::io::BufReader::new(stdout)
-        .read_until(b'\n', &mut response)
-        .await
-        .map_err(io_error)?;
-    if bytes_read == 0 {
-        return Err(internal_error(
-            "fs sandbox helper closed stdout without responding".to_string(),
-        ));
-    }
-    Ok(response)
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-pub(crate) fn drain_helper_stderr(
-    child: &mut Child,
-) -> tokio::task::JoinHandle<Result<Vec<u8>, std::io::Error>> {
-    let stderr_pipe = child.stderr.take();
-    tokio::spawn(async move {
-        let mut stderr = Vec::new();
-        if let Some(mut stderr_pipe) = stderr_pipe {
-            (&mut stderr_pipe)
-                .take(MAX_FS_HELPER_STDERR_BYTES)
-                .read_to_end(&mut stderr)
-                .await?;
-            tokio::io::copy(&mut stderr_pipe, &mut tokio::io::sink()).await?;
-        }
-        Ok::<_, std::io::Error>(stderr)
-    })
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-pub(crate) async fn reap_helper_after_response(
-    mut child: Child,
-    stderr: tokio::task::JoinHandle<Result<Vec<u8>, std::io::Error>>,
-) -> Result<(), JSONRPCErrorError> {
-    let (status, stderr) = match tokio::time::timeout(FS_HELPER_EXIT_TIMEOUT, async {
-        tokio::try_join!(child.wait(), async {
-            stderr.await.map_err(std::io::Error::other)?
-        })
-    })
-    .await
-    {
-        Ok(result) => result.map_err(io_error)?,
-        Err(_) => {
-            tokio::time::timeout(FS_HELPER_EXIT_TIMEOUT, child.kill())
-                .await
-                .map_err(|_| {
-                    internal_error("fs sandbox helper did not stop after its response".to_string())
-                })?
-                .map_err(io_error)?;
-            return Ok(());
-        }
-    };
-    if status.success() {
-        return Ok(());
-    }
-
-    Err(internal_error(format!(
-        "fs sandbox helper failed with status {status}: {stderr}",
-        stderr = String::from_utf8_lossy(&stderr).trim()
-    )))
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 pub(crate) async fn wait_for_helper_output(
     child: Child,
 ) -> Result<std::process::Output, JSONRPCErrorError> {
@@ -412,10 +272,6 @@ fn json_error(err: serde_json::Error) -> JSONRPCErrorError {
         "failed to encode or decode fs sandbox helper message: {err}"
     ))
 }
-
-#[cfg(test)]
-#[path = "fs_sandbox_windows_tests.rs"]
-mod windows_tests;
 
 #[cfg(test)]
 mod tests {
@@ -502,42 +358,11 @@ mod tests {
         );
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    #[test]
-    fn helper_env_preserves_windows_runtime_variables_without_leaking_secrets() {
-        let env = helper_env_from_vars(
-            [
-                ("Path", r"C:\Windows\System32"),
-                ("LocalAppData", r"C:\Users\test\AppData\Local"),
-                ("SystemDrive", "C:"),
-                ("systemROOT", r"C:\Windows"),
-                ("PATH_INJECTION", "bad"),
-                ("OPENAI_API_KEY", "secret"),
-            ]
-            .map(|(key, value)| (OsString::from(key), OsString::from(value))),
-        );
-
-        assert_eq!(
-            env,
-            HashMap::from([
-                ("Path".to_string(), r"C:\Windows\System32".to_string()),
-                (
-                    "LocalAppData".to_string(),
-                    r"C:\Users\test\AppData\Local".to_string()
-                ),
-                ("SystemDrive".to_string(), "C:".to_string()),
-                ("systemROOT".to_string(), r"C:\Windows".to_string()),
-            ])
-        );
-    }
-
     #[test]
     fn sandbox_exec_request_carries_helper_env() {
         let Some((path_key, path)) = std::env::vars_os().find(|(key, _)| {
             let key = key.to_string_lossy();
-            // WINDOWS-REMNANT
-            key == "PATH" || (cfg!(windows) && key.eq_ignore_ascii_case("PATH"))
+            key == "PATH"
         }) else {
             return;
         };
@@ -550,29 +375,9 @@ mod tests {
         let runner = FileSystemSandboxRunner::new(runtime_paths);
         let native_cwd = AbsolutePathBuf::current_dir().expect("cwd");
         let cwd = PathUri::from_abs_path(&native_cwd);
-        let file_system_policy = restricted_policy(vec![
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            special_entry(FileSystemSpecialPath::Root, FileSystemAccessMode::Read),
-            path_entry(native_cwd, FileSystemAccessMode::Write),
-        ]);
+        let file_system_policy =
+            restricted_policy(vec![path_entry(native_cwd, FileSystemAccessMode::Write)]);
         let sandbox_context = sandbox_context_with_cwd(&file_system_policy, cwd);
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let sandbox_context = {
-            let Err(error) = runner.sandbox_command(&sandbox_context) else {
-                panic!("disabled Windows sandbox must not run the helper unsandboxed");
-            };
-            assert_eq!(
-                error.message,
-                "filesystem sandbox cannot be enforced on this executor"
-            );
-            crate::FileSystemSandboxContext {
-                windows_sandbox_selection:
-                    codex_file_system::WindowsSandboxSelection::RestrictedToken,
-                ..sandbox_context
-            }
-        };
 
         let request = runner
             .sandbox_command(&sandbox_context)
@@ -585,9 +390,6 @@ mod tests {
     fn sandbox_command_rejects_non_native_policy_cwd() {
         #[cfg(unix)]
         let foreign_uri = "file://server/share/checkout";
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let foreign_uri = "file:///usr/local/checkout";
         let cwd = PathUri::parse(foreign_uri).expect("valid foreign URI");
         let sandbox = sandbox_context_with_cwd(&FileSystemSandboxPolicy::read_only(), cwd.clone());
         let paths = ExecServerRuntimeOptions::new(
@@ -626,12 +428,6 @@ mod tests {
         let mut sandbox_context =
             sandbox_context_with_cwd(&policy, PathUri::from_abs_path(&selected_cwd));
         sandbox_context.sandbox_override = SandboxOverride::EscalatedSandboxWithRestrictions;
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let sandbox_context = crate::FileSystemSandboxContext {
-            windows_sandbox_selection: codex_file_system::WindowsSandboxSelection::RestrictedToken,
-            ..sandbox_context
-        };
         selected.close().expect("remove selected directory");
 
         let request = runner
@@ -650,194 +446,6 @@ mod tests {
                 SandboxOverride::EscalatedSandboxWithRestrictions,
             )
         );
-    }
-
-    /// Windows wrapper policy checks must keep cwd-relative denials anchored to the selection.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    #[test]
-    fn sandbox_exec_request_binds_windows_relative_globs_to_policy_cwd() {
-        let codex_self_exe = std::env::current_exe().expect("current exe");
-        let runtime_paths =
-            ExecServerRuntimeOptions::new(codex_self_exe, /*codex_linux_sandbox_exe*/ None)
-                .expect("runtime paths");
-        let runner = FileSystemSandboxRunner::new(runtime_paths);
-        let selected = tempfile::tempdir().expect("selected directory");
-        let selected_cwd = AbsolutePathBuf::from_absolute_path(selected.path()).expect("cwd");
-        let cwd_uri = PathUri::from_abs_path(&selected_cwd);
-        let pattern = "hidden/*.env";
-        let absolute_pattern = cwd_uri
-            .join(pattern)
-            .expect("absolute glob")
-            .inferred_native_path_string();
-        let policy = restricted_policy(vec![
-            special_entry(FileSystemSpecialPath::Root, FileSystemAccessMode::Read),
-            FileSystemSandboxEntry::new(
-                FileSystemPath::GlobPattern {
-                    pattern: pattern.to_string(),
-                },
-                FileSystemAccessMode::Deny,
-            ),
-        ]);
-        let sandbox_context = crate::FileSystemSandboxContext {
-            windows_sandbox_selection: codex_file_system::WindowsSandboxSelection::RestrictedToken,
-            ..sandbox_context_with_cwd(&policy, cwd_uri)
-        };
-        selected.close().expect("remove selected directory");
-
-        let request = runner
-            .sandbox_command(&sandbox_context)
-            .expect("sandbox command");
-
-        assert_eq!(request.sandbox, codex_sandboxing::SandboxType::None);
-        assert_eq!(request.command[1], "--run-as-windows-sandbox");
-        assert!(
-            request
-                .command
-                .iter()
-                .any(|arg| arg == "--preserve-proxy-settings")
-        );
-        assert_eq!(
-            request
-                .command
-                .windows(2)
-                .filter(|args| args[0] == "--workspace-root")
-                .map(|args| std::path::Path::new(&args[1]))
-                .collect::<Vec<_>>(),
-            [selected_cwd.as_path()],
-        );
-        let profile = request
-            .command
-            .windows(2)
-            .find(|args| args[0] == "--permission-profile")
-            .expect("serialized helper policy");
-        assert_eq!(
-            serde_json::from_str::<PermissionProfile>(&profile[1])
-                .expect("decode helper policy")
-                .file_system_sandbox_policy()
-                .entries
-                .into_iter()
-                .filter(|entry| matches!(entry.path, FileSystemPath::GlobPattern { .. }))
-                .collect::<Vec<_>>(),
-            [FileSystemSandboxEntry::new(
-                FileSystemPath::GlobPattern {
-                    pattern: absolute_pattern,
-                },
-                FileSystemAccessMode::Deny,
-            )]
-        );
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    #[test]
-    fn windows_helper_binds_executable_and_workspace_grants() {
-        const CHILD: &str = "CODEX_TEST_WINDOWS_HELPER_GRANTS_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            // Preparing the token wrapper persists capability SIDs under CODEX_HOME.
-            let home = tempfile::tempdir().expect("isolated Codex home");
-            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-                .args([
-                    "--exact",
-                    "fs_sandbox::tests::windows_helper_binds_executable_and_workspace_grants",
-                ])
-                .env(CHILD, "1")
-                .env("CODEX_HOME", home.path())
-                .output()
-                .expect("run isolated Windows helper test");
-            assert!(
-                output.status.success()
-                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-                "isolated helper test: {output:?}"
-            );
-            return;
-        }
-
-        let workspace = tempfile::tempdir().expect("workspace");
-        let other = tempfile::tempdir().expect("other workspace");
-        let roots = [workspace.path(), other.path()].map(|path| {
-            AbsolutePathBuf::from_absolute_path(path.canonicalize().expect("canonical workspace"))
-                .expect("absolute workspace")
-        });
-        let drive = roots[0].ancestors().last().expect("workspace drive");
-        // An unused drive also avoids resolving a mapped drive back into the workspace.
-        let helper = ('D'..='Z')
-            .rev()
-            .map(|letter| std::path::PathBuf::from(format!(r"{letter}:\")))
-            .find(|root| !root.exists())
-            .expect("unused drive for the helper policy")
-            .join(r"codex-test-runtime\helper.exe");
-        let helper = AbsolutePathBuf::from_absolute_path(helper).expect("helper");
-        let helper_dir = helper.parent().expect("helper directory");
-        let runtime_paths = ExecServerRuntimeOptions::new(
-            helper.to_path_buf(),
-            /*codex_linux_sandbox_exe*/ None,
-        )
-        .expect("runtime paths");
-        let runner = FileSystemSandboxRunner {
-            runtime_paths,
-            helper_env: HashMap::new(),
-        };
-        let policy = restricted_policy(vec![
-            special_entry(FileSystemSpecialPath::Root, FileSystemAccessMode::Read),
-            special_entry(
-                FileSystemSpecialPath::project_roots(/*subpath*/ None),
-                FileSystemAccessMode::Write,
-            ),
-        ]);
-        for (grants, policy_cwd, wrapper_roots, writable) in [
-            (&roots[..], &roots[0], &roots[..], [true, true]),
-            // The wrapper encodes the command's drive root when no write roots were granted.
-            (
-                &roots[..0],
-                &roots[0],
-                std::slice::from_ref(&drive),
-                [false, false],
-            ),
-            (&roots[1..], &roots[1], &roots[1..], [false, true]),
-        ] {
-            let sandbox = crate::FileSystemSandboxContext {
-                workspace_roots: grants.iter().map(PathUri::from_abs_path).collect(),
-                windows_sandbox_selection:
-                    codex_file_system::WindowsSandboxSelection::RestrictedToken,
-                ..sandbox_context_with_cwd(&policy, PathUri::from_abs_path(policy_cwd))
-            };
-            let request = runner
-                .sandbox_command(&sandbox)
-                .expect("prepare Windows helper");
-            let args = &request.command;
-            assert_eq!(
-                args.windows(2)
-                    .filter(|pair| pair[0] == "--workspace-root")
-                    .map(|pair| std::path::Path::new(&pair[1]))
-                    .collect::<Vec<_>>(),
-                wrapper_roots
-                    .iter()
-                    .map(AbsolutePathBuf::as_path)
-                    .collect::<Vec<_>>()
-            );
-            let profile = args
-                .windows(2)
-                .find(|pair| pair[0] == "--permission-profile")
-                .expect("serialized helper policy");
-            let profile: PermissionProfile =
-                serde_json::from_str(&profile[1]).expect("helper policy");
-            let fs = profile.file_system_sandbox_policy();
-            assert_eq!(
-                roots
-                    .each_ref()
-                    .map(|root| fs.can_write_local_path_with_cwd(root, policy_cwd)),
-                writable
-            );
-            assert_eq!(
-                fs.resolve_access_for_local_path_with_cwd(&helper, policy_cwd),
-                FileSystemAccessMode::Read
-            );
-            assert!(!fs.can_read_local_path_with_cwd(&helper_dir, policy_cwd));
-            assert!(
-                !fs.can_read_local_path_with_cwd(&helper_dir.join("credentials.json"), policy_cwd)
-            );
-        }
     }
 
     #[cfg(unix)]

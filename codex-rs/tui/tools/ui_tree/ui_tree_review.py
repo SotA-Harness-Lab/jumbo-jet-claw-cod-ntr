@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the option that read Bazel's test outputs
+
 """Render the Rust UI Tree acceptance cases in an HTML report."""
 
 import argparse
@@ -222,9 +227,6 @@ details {{margin-top: 12px;}}
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="HTML report destination")
-    parser.add_argument(
-        "--bazel-testlogs", type=Path, help="Read existing Bazel test outputs"
-    )
     parser.add_argument("--web-references", type=Path)
     args = parser.parse_args()
     revision = subprocess.check_output(
@@ -257,34 +259,30 @@ def main():
         ]
         if args.web_references:
             command.extend(["--web-references", str(args.web_references)])
-        status = 0
-        if args.bazel_testlogs is not None:
-            command.extend(["--bazel-testlogs", str(args.bazel_testlogs)])
-        else:
-            command.append("--parity")
-            env = dict(os.environ, UI_TREE_REVIEW_OUTPUT=directory)
-            env.pop("UI_TREE_REGENERATE", None)
-            status = subprocess.run(
-                [
-                    "just",
-                    "test",
-                    "-p",
-                    "codex-tui",
-                    "--lib",
-                    "ui_tree::visual_fixture_tests::render_fixtures",
-                ],
-                cwd=ROOT,
-                env=env,
-                check=False,
-            ).returncode
-            command.extend(
-                [
-                    "--captures",
-                    directory,
-                    "--status",
-                    "acceptance tests failed" if status else "acceptance tests passed",
-                ]
-            )
+        command.append("--parity")
+        env = dict(os.environ, UI_TREE_REVIEW_OUTPUT=directory)
+        env.pop("UI_TREE_REGENERATE", None)
+        status = subprocess.run(
+            [
+                "just",
+                "test",
+                "-p",
+                "codex-tui",
+                "--lib",
+                "ui_tree::visual_fixture_tests::render_fixtures",
+            ],
+            cwd=ROOT,
+            env=env,
+            check=False,
+        ).returncode
+        command.extend(
+            [
+                "--captures",
+                directory,
+                "--status",
+                "acceptance tests failed" if status else "acceptance tests passed",
+            ]
+        )
         report = subprocess.run(command, check=False)
         print(args.output.resolve())
         return status or report.returncode

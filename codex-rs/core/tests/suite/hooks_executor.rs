@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program;
-// test through Claude Code's tool set; MCP hook servers get only ids and routing metadata
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; renamed the program;
+// test through Claude Code's tool set; MCP hook servers get only ids and routing metadata;
+// no Wine test environment
 
 use anyhow::Context;
 use anyhow::Result;
@@ -39,7 +40,6 @@ use codex_protocol::user_input::UserInput;
 use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 use core_test_support::AnswerPrompt;
-use core_test_support::TestTargetOs;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::apps_enabled_builder;
 use core_test_support::apps_test_server::recorded_apps_tool_calls;
@@ -57,13 +57,11 @@ use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_remote;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::submit_thread_settings;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::TestCodexBuilder;
 use core_test_support::test_codex::environment_config_for_selection;
 use core_test_support::test_codex::test_codex;
-use core_test_support::test_target_os;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use core_test_support::wait_for_mcp_server;
@@ -152,7 +150,6 @@ async fn pre_tool_use_preserves_request_permissions_environment(
 async fn mcp_resource_hooks_follow_server_ownership(
     hook_environment: HookEnvironment,
 ) -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let server = start_mock_server().await;
     let command = remote_aware_stdio_server_bin()?;
     let test = test_codex()
@@ -329,12 +326,7 @@ async fn mcp_hooks_preserve_ownership_with_same_named_servers() -> Result<()> {
             "updatedInput": updated_input
         }});
         // Both executors run on this host, including in remote-executor test runs.
-        // WINDOWS-REMNANT
-        let command = if cfg!(target_os = "windows") {
-            format!("ForEach-Object {{ '{output}' }}")
-        } else {
-            format!("printf '%s' '{output}'")
-        };
+        let command = format!("printf '%s' '{output}'");
         let mut hooks = json!({"PreToolUse": [{
             "matcher": "^ReadMcpResourceTool$",
             "hooks": [{"type": "command", "command": command}]
@@ -405,7 +397,6 @@ enum HookEnvironment {
     Secondary,
 }
 
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nested_command_metadata_considers_other_selected_environments() -> Result<()> {
     let server = start_mock_server().await;
@@ -494,10 +485,7 @@ async fn environments_with_pre_tool_use_hook(
     };
     hook_output["hookEventName"] = json!("PreToolUse");
     let output = json!({"hookSpecificOutput": hook_output});
-    let command = match test_target_os() {
-        TestTargetOs::Windows => format!("ForEach-Object {{ '{output}' }}"),
-        TestTargetOs::Linux | TestTargetOs::MacOs => format!("printf '%s' '{output}'"),
-    };
+    let command = format!("printf '%s' '{output}'");
     let mut config = environment_config_for_selection(&test.config, owner);
     config.environment_hooks = serde_json::from_value(json!({
         "PreToolUse": [{

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
+
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ModelProviderError;
 use codex_app_server_protocol::SandboxPolicy;
@@ -607,10 +612,6 @@ impl ConfigManager {
             cwd,
         )
         .await
-        .and_then(|config| {
-            config.validate_windows_mxc_requirement()?;
-            Ok(config)
-        })
     }
 
     /// Validates saved and requested providers before resume overrides or policy can replace them.
@@ -661,10 +662,6 @@ impl ConfigManager {
             },
         )
         .await
-        .and_then(|config| {
-            config.validate_windows_mxc_requirement()?;
-            Ok(config)
-        })
     }
 
     /// Match a legacy selector against the same requirements used to admit the request.
@@ -758,10 +755,6 @@ impl ConfigManager {
             Some(cwd.to_path_buf()),
         )
         .await
-        .and_then(|config| {
-            config.validate_windows_mxc_requirement()?;
-            Ok(config)
-        })
     }
 
     #[instrument(level = "trace", skip_all)]

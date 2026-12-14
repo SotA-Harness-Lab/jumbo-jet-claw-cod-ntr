@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Launch MCP stdio servers and return the transport rmcp should use.
 //!
@@ -21,9 +21,6 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::future::Future;
 use std::io;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use std::os::windows::io::OwnedHandle;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -83,7 +80,6 @@ use tracing::warn;
 
 use crate::executor_process_transport::ExecutorProcessTransport;
 use crate::local_stdio_transport::LocalStdioTransport;
-use crate::program_resolver;
 use crate::protocol_mode::McpProtocolMode;
 use crate::utils::create_env_for_mcp_server;
 use crate::utils::create_env_overlay_for_remote_mcp_server;
@@ -417,18 +413,7 @@ fn kill_process_group_and_warn(pid: u32) -> io::Result<()> {
         .inspect_err(|error| warn!("Failed to kill MCP process group {pid}: {error}"))
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-enum LocalProcessTerminator {
-    Job {
-        job: codex_utils_pty::JobObject,
-        discovery_root: Option<OwnedHandle>,
-    },
-    Process(OwnedHandle),
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 struct LocalProcessTerminator;
 
 pub(crate) struct StdioServerProcessHandle {
@@ -473,39 +458,17 @@ impl LocalStdioServerLauncher {
         let program_name = program.to_string_lossy().into_owned();
         let envs = create_env_for_mcp_server(env, &env_vars).map_err(io::Error::other)?;
         let cwd = cwd.map(PathBuf::from).unwrap_or(fallback_cwd);
-        let resolved_program =
-            program_resolver::resolve(program, &envs, &cwd).map_err(io::Error::other)?;
-
         let build_command = || {
-            let mut command = Command::new(&resolved_program);
+            let mut command = Command::new(&program);
             command.current_dir(&cwd).envs(&envs).args(&args);
             command.process_mode(ProcessMode::NewGroup);
             // MCP uses only stdio; select Explicit to exclude unrelated
             // orchestrator descriptors from the server and commands it launches.
-            // Descriptor allowlisting is Unix-only. Windows can still inherit unrelated
-            // handles and needs a handle allowlist in the shared spawn backend.
             #[cfg(unix)]
             command.descriptor_policy(DescriptorPolicy::Explicit);
             command
         };
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let mut command = build_command();
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
         let command = build_command();
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let job = match codex_utils_pty::JobObject::create_without_breakaway() {
-            Ok(job) => {
-                command.prepare_suspended_spawn(&job);
-                Some(job)
-            }
-            Err(error) => {
-                warn!("Windows MCP process job containment unavailable: {error}");
-                None
-            }
-        };
 
         // The async caller can be cancelled while this blocking worker is inside spawn.
         let slot = replacement_slot.as_ref().map(|slot| slot.blocking_lock());
@@ -516,37 +479,6 @@ impl LocalStdioServerLauncher {
             ));
         }
         let stdio = local_stdio_io::spawn(command)?;
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let (stdio, job) = match job {
-            Some(job) => match stdio
-                .child
-                .id()
-                .ok_or_else(|| io::Error::other("missing suspended MCP server process id"))
-                .and_then(|process_id| job.assign_and_resume_process(process_id))
-            {
-                Ok(Some(root)) => (stdio, Some((job, root))),
-                Ok(None) => (stdio, None),
-                Err(error) => {
-                    warn!(
-                        "Windows MCP process job containment failed; retrying without it: {error}"
-                    );
-                    drop(stdio);
-                    drop(job);
-                    (local_stdio_io::spawn(build_command())?, None)
-                }
-            },
-            None => (stdio, None),
-        };
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let protocol_mode = if job.is_none() && protocol_mode == McpProtocolMode::DiscoverLocalStdio
-        {
-            // A probe can require a restart. Without a job we cannot stop its descendants.
-            McpProtocolMode::Legacy
-        } else {
-            protocol_mode
-        };
         let process_id = stdio.child.id();
         // A legacy replacement still belongs to the discovery startup that launched it.
         let discovery_owned = (protocol_mode == McpProtocolMode::DiscoverLocalStdio
@@ -554,23 +486,6 @@ impl LocalStdioServerLauncher {
             && process_id.is_some();
         let (transport, stderr) =
             LocalStdioTransport::new(stdio, program_name.clone(), protocol_mode);
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let terminator = match job {
-            Some((job, root)) => Some(LocalProcessTerminator::Job {
-                job,
-                discovery_root: discovery_owned.then_some(root),
-            }),
-            None => process_id.and_then(|process_id| {
-                match codex_utils_pty::JobObject::open_process_handle(process_id) {
-                    Ok(handle) => Some(LocalProcessTerminator::Process(handle)),
-                    Err(error) => {
-                        warn!("Windows MCP process handle unavailable: {error}");
-                        None
-                    }
-                }
-            }),
-        };
         #[cfg(unix)]
         let (transport, terminator) = {
             let mut transport = transport;
@@ -586,8 +501,7 @@ impl LocalStdioServerLauncher {
             });
             (transport, terminator)
         };
-        // WINDOWS-REMNANT
-        #[cfg(not(any(unix, windows)))]
+        #[cfg(not(unix))]
         let terminator = process_id.map(|_| LocalProcessTerminator);
         let stderr_reader = stderr.map(|stderr| {
             let program_name = program_name.clone();
@@ -729,42 +643,12 @@ impl LocalProcessTerminator {
         }
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn terminate_discovery(&self, _reason: StdioTermination) -> io::Result<()> {
-        match self {
-            Self::Job {
-                job,
-                discovery_root: Some(root),
-            } => job.terminate_and_wait(root, Duration::from_secs(1)),
-            _ => Err(io::Error::other(
-                "cannot restart an uncontained Windows MCP server",
-            )),
-        }
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn terminate(&self) {
-        let result = match self {
-            Self::Job { job, .. } => job.terminate(),
-            Self::Process(process_handle) => {
-                codex_utils_pty::JobObject::terminate_process_handle(process_handle)
-            }
-        };
-        if let Err(error) = result {
-            warn!("Failed to terminate Windows MCP process: {error}");
-        }
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(unix))]
     fn terminate_discovery(&self, _reason: StdioTermination) -> io::Result<()> {
         Err(io::Error::other("MCP stdio restart is unsupported"))
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(unix))]
     fn terminate(&self) {}
 }
 
@@ -1057,45 +941,6 @@ mod tests {
     use codex_protocol::shell_environment;
     use pretty_assertions::assert_eq;
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    #[test]
-    fn idle_local_mcp_pipe_reads_leave_blocking_io_available() -> anyhow::Result<()> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .max_blocking_threads(1)
-            .enable_all()
-            .build()?;
-        runtime.block_on(async {
-            let cwd = std::env::current_dir()?;
-            let launcher = LocalStdioServerLauncher::new(cwd.clone());
-            for mode in [McpProtocolMode::Legacy, McpProtocolMode::V20260728] {
-                // set /p waits for stdin and leaves both output pipes open and quiet.
-                let command = StdioServerCommand::new(
-                    "cmd.exe".into(),
-                    ["/d", "/q", "/c", "set /p idle="]
-                        .map(OsString::from)
-                        .into(),
-                    None,
-                    Vec::new(),
-                    None,
-                    mode,
-                );
-                let mut transport = launcher.launch(command).await?;
-                // Poll the stdout read before scheduling the filesystem operation. The
-                // launcher also drains stderr. A blocking read can occupy the only slot.
-                let pending = transport.receive().now_or_never().is_none();
-                let metadata =
-                    tokio::time::timeout(Duration::from_secs(5), tokio::fs::metadata(&cwd)).await;
-                // Release the child even on the failing, pre-fix path.
-                transport.close().await?;
-                anyhow::ensure!(pending, "helper exited before its idle read");
-                metadata??;
-            }
-            Ok(())
-        })
-    }
-
     #[test]
     fn remote_env_policy_uses_core_env_without_remote_source_vars() {
         let policy = ExecutorStdioServerLauncher::remote_env_policy(&[], &HashMap::new());
@@ -1215,11 +1060,6 @@ mod tests {
         // Older executors apply the final overlay with a case-sensitive merge.
         child_env.extend(overrides.clone());
         let mut expected = env;
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            expected.remove("SystemDrive");
-            expected.remove("LocalAppData");
-        }
         expected.extend(overrides);
         assert_eq!(child_env, expected);
     }

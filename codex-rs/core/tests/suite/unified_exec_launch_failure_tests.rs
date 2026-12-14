@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; no Windows test skips
 
 //! Exercises interruption and sibling timeouts while a command completion is waiting to reach history.
 
@@ -90,7 +90,6 @@ async fn interrupt_during_decline_stops_running_sibling_and_preserves_completed_
     pending_calls: &[&str],
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    core_test_support::skip_if_target_windows!(Ok(()), "runs a POSIX sleep command");
 
     #[derive(Default)]
     struct SiblingResults {
@@ -525,7 +524,6 @@ async fn sibling_finishes_while_a_decline_is_being_recorded(
     expected_output: &str,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    core_test_support::skip_if_target_windows!(Ok(()), "runs a POSIX sleep command");
 
     let gate = Arc::new(PauseCommandCompletion::default());
     let mut extensions = ExtensionRegistryBuilder::<Config>::new();

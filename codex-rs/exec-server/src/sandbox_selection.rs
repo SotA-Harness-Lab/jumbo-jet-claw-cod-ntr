@@ -1,8 +1,12 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox
+
 //! Translates Windows sandbox selection and validates explicit remote MXC requests.
 
 use codex_file_system::FileSystemSandboxContext;
 use codex_file_system::WindowsSandboxSelection;
-use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_sandboxing::SandboxSelection;
 use codex_sandboxing::SandboxType;
 use codex_sandboxing::SandboxablePreference;
@@ -17,36 +21,11 @@ pub(crate) fn validate_remote_mxc(info: &crate::EnvironmentInfo) -> std::io::Res
     Ok(())
 }
 
-pub(crate) fn windows_sandbox_backend(selection: WindowsSandboxSelection) -> SandboxType {
-    match selection {
-        WindowsSandboxSelection::Disabled => SandboxType::None,
-        WindowsSandboxSelection::RestrictedToken | WindowsSandboxSelection::Elevated => {
-            SandboxType::WindowsRestrictedToken
-        }
-        WindowsSandboxSelection::Mxc => SandboxType::WindowsMxc,
+pub(crate) fn sandbox_selection(context: &FileSystemSandboxContext) -> SandboxSelection {
+    if context.windows_sandbox_selection == WindowsSandboxSelection::Mxc {
+        return SandboxSelection::Explicit(SandboxType::WindowsMxc);
     }
-}
-
-pub(crate) fn sandbox_selection(
-    context: &FileSystemSandboxContext,
-) -> (SandboxSelection, WindowsSandboxLevel) {
-    let windows_sandbox = windows_sandbox_backend(context.windows_sandbox_selection);
-    let level = match context.windows_sandbox_selection {
-        WindowsSandboxSelection::Disabled => WindowsSandboxLevel::Disabled,
-        WindowsSandboxSelection::RestrictedToken => WindowsSandboxLevel::RestrictedToken,
-        WindowsSandboxSelection::Elevated => WindowsSandboxLevel::Elevated,
-        WindowsSandboxSelection::Mxc => {
-            return (
-                SandboxSelection::Explicit(windows_sandbox),
-                WindowsSandboxLevel::Disabled,
-            );
-        }
-    };
-    (
-        SandboxSelection::Platform {
-            preference: SandboxablePreference::Require,
-            windows_sandbox,
-        },
-        level,
-    )
+    SandboxSelection::Platform {
+        preference: SandboxablePreference::Require,
+    }
 }

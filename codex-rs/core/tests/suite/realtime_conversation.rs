@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: requests carry no workspace or usage data
+// Modified by Tianyu (Sky) Lu in 2026: requests carry no workspace or usage data;
+// no Wine test environment; removed the Windows-only code
 
 use anyhow::Context;
 use anyhow::Result;
@@ -4237,14 +4238,9 @@ async fn inbound_handoff_request_starts_turn_and_promotes_its_artifact() -> Resu
     Ok(())
 }
 
-#[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn realtime_handoff_hook_rejection_has_no_acceptance_receipt() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    core_test_support::skip_if_wine_exec!(
-        Ok(()),
-        "the prompt hook requires host-native Python and filesystem paths"
-    );
     realtime_handoff_history_scenario(/*block_prompt*/ true).await?;
     Ok(())
 }
@@ -4312,7 +4308,6 @@ async fn realtime_handoff_history_scenario_inner(
                 };
             }
         });
-    #[cfg(not(target_os = "windows"))]
     {
         builder = builder.with_pre_build_hook(move |home| {
             if block_prompt {

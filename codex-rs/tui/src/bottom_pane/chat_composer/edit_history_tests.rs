@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only test
 
 //! Composer undo/redo transactions preserve rich draft data and active Vim commands.
 
@@ -1041,22 +1041,6 @@ fn disabling_ordinary_undo_discards_vim_redo_on_mode_change() {
     composer.set_vim_enabled(/*enabled*/ true);
     ctrl_r(&mut composer);
     assert_eq!(composer.current_text(), answer);
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-#[test]
-fn altgr_delete_word_is_an_undoable_deletion() {
-    let (mut composer, _) = new_test_composer();
-    composer.set_disable_paste_burst(/*disabled*/ true);
-    keys(&mut composer, "hello world");
-    composer.handle_key_event(KeyEvent::new(
-        KeyCode::Char('h'),
-        KeyModifiers::CONTROL | KeyModifiers::ALT,
-    ));
-    assert_eq!(composer.current_text(), "hello ");
-    composer.handle_key_event(KeyCode::F(7).into());
-    assert_eq!(composer.current_text(), "hello world");
 }
 
 #[test]

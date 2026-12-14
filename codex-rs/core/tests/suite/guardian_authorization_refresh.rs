@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; failed reviews are not retained
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; failed reviews are not retained;
+// no Wine test environment
 
 //! Reproduces parent input racing a subagent's in-flight Guardian assessment.
 
@@ -22,7 +23,6 @@ use codex_protocol::user_input::UserInput;
 use core_test_support::responses::*;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_sandbox;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::test_codex::test_codex;
@@ -59,10 +59,6 @@ enum Change {
 async fn guardian_refreshes_subagent_authorization(change: Change) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
 
     let (attempts, updates, expected_status) = match change {
         Change::None => (1, 0, GuardianAssessmentStatus::Approved),

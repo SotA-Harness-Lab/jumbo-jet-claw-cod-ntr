@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: analytics and feedback settings are ignored and no built-in metrics exporter exists
+// Modified by Tianyu (Sky) Lu in 2026: no analytics or feedback settings and no built-in metrics exporter
 
 use codex_utils_absolute_path::AbsolutePathBuf;
 use schemars::JsonSchema;
@@ -9,9 +9,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use crate::config_toml::ToolsToml;
-use crate::types::AnalyticsConfigToml;
 use crate::types::ApprovalsReviewer;
-use crate::types::FeedbackConfigToml;
 use crate::types::Personality;
 use crate::types::SessionPickerViewMode;
 use crate::types::WindowsToml;
@@ -65,14 +63,6 @@ pub struct ConfigProfile {
     pub experimental_use_unified_exec_tool: Option<bool>,
     pub tools: Option<ToolsToml>,
     pub web_search: Option<WebSearchMode>,
-    /// Compatibility-only settings retained so a profile's `analytics`
-    /// table still loads. They have no effect.
-    #[serde(default)]
-    pub analytics: Option<AnalyticsConfigToml>,
-    /// Compatibility-only settings retained so a profile's `feedback`
-    /// table still loads. They have no effect.
-    #[serde(default)]
-    pub feedback: Option<FeedbackConfigToml>,
     /// TUI settings scoped to this profile.
     #[serde(default)]
     pub tui: Option<ProfileTui>,

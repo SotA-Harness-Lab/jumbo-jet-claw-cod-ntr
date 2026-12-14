@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: tests no longer conditional on Windows; made the interface translatable
 
 //! App-server session facade used by the TUI event loop.
 //!
@@ -3571,7 +3571,7 @@ async fn thread_session_state_from_thread_response(
         read_only_history: false,
         thread_settings_confirmed: true,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::windows_sandbox::host_from_environments(environments),
+        executor_host: crate::session_state::ExecutorHost::from_environments(environments),
         default_environment_cwd: crate::session_state::default_environment_cwd(
             environments.unwrap_or_default(),
         ),
@@ -4741,12 +4741,7 @@ mod tests {
     async fn remote_resume_params_keep_cwd_without_overriding_saved_permissions() {
         let temp_dir = tempfile::tempdir().expect("tempdir");
         let config = build_config(&temp_dir).await;
-        // WINDOWS-REMNANT
-        let remote_cwd = if cfg!(windows) {
-            std::path::PathBuf::from("/srv/remote/project")
-        } else {
-            std::path::PathBuf::from(r"C:\remote\project")
-        };
+        let remote_cwd = std::path::PathBuf::from(r"C:\remote\project");
 
         let resume = thread_resume_params_from_config(
             LaunchOverrides::for_session(&config, ThreadParamsMode::Remote),

@@ -14,4 +14,4 @@ expression: "screen.lines().map(str::trim_end).join(\"\\n\")"
 › 1. Trust and continue
   2. Quit
 
-  enter continue and create sandbox · esc quit
+  enter continue · esc quit

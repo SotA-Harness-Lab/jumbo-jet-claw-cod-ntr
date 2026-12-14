@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; test through Claude Code's tool set;
+// no Wine test environment
 
 use anyhow::Context;
 use anyhow::Result;
@@ -10,10 +11,7 @@ use app_test_support::TestAppServer;
 use app_test_support::create_final_assistant_message_sse_response;
 use app_test_support::create_request_permissions_sse_response;
 use app_test_support::write_models_cache_with_models;
-use codex_app_server_protocol::AdditionalPermissionProfile;
 use codex_app_server_protocol::ClientRequest;
-use codex_app_server_protocol::CommandExecutionApprovalDecision;
-use codex_app_server_protocol::CommandExecutionRequestApprovalResponse;
 use codex_app_server_protocol::ErrorNotification;
 use codex_app_server_protocol::FileChangeApprovalDecision;
 use codex_app_server_protocol::FileChangeRequestApprovalResponse;
@@ -44,7 +42,6 @@ use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 use core_test_support::responses;
-use core_test_support::skip_if_wine_exec;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use test_case::test_case;
@@ -62,10 +59,6 @@ async fn code_mode_uses_permissions_approved_in_the_same_cell(
     scope: PermissionGrantScope,
     strict_auto_review: bool,
 ) -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
     let codex_home = tempfile::TempDir::new()?;
     let server = responses::start_mock_server().await;
     MockResponsesConfig::new(&server.uri())
@@ -148,50 +141,8 @@ text(await tools.Bash({{command: "{command}"}}));"#,
         }),
     )
     .await?;
-    let mut command_approved = false;
     loop {
         match timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await?? {
-            JSONRPCMessage::Request(request)
-                // WINDOWS-REMNANT
-                if cfg!(windows) && !strict_auto_review && !command_approved =>
-            {
-                // Without a Windows sandbox backend, command approval is still required.
-                // Check the grant before approving so stale same-cell permissions still fail.
-                let ServerRequest::CommandExecutionRequestApproval {
-                    request_id,
-                    params: command_params,
-                } = ServerRequest::try_from(request)?
-                else {
-                    anyhow::bail!("expected Windows command approval");
-                };
-                assert_eq!(
-                    (
-                        command_params.thread_id,
-                        command_params.turn_id,
-                        command_params.environment_id,
-                        command_params.cwd,
-                        command_params.additional_permissions,
-                    ),
-                    (
-                        thread.id.clone(),
-                        turn.id.clone(),
-                        params.environment_id.clone(),
-                        Some(params.cwd.clone()),
-                        Some(AdditionalPermissionProfile {
-                            network: params.permissions.network.clone(),
-                            file_system: params.permissions.file_system.clone(),
-                        }),
-                    ),
-                );
-                app.send_response(
-                    request_id,
-                    serde_json::to_value(CommandExecutionRequestApprovalResponse {
-                        decision: CommandExecutionApprovalDecision::Accept,
-                    })?,
-                )
-                .await?;
-                command_approved = true;
-            }
             JSONRPCMessage::Request(request) => {
                 anyhow::bail!(
                     "the approved command must not ask for another approval: {request:?}"
@@ -261,10 +212,6 @@ text(await tools.Bash({{command: "{command}"}}));"#,
 async fn steps_capture_permission_grants_and_preserve_their_scope(
     scope: PermissionGrantScope,
 ) -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
     let codex_home = tempfile::TempDir::new()?;
     let server = responses::start_mock_server().await;
     MockResponsesConfig::new(&server.uri())
@@ -518,10 +465,6 @@ async fn background_cell_uses_permissions_requested_after_next_turn_starts(
     reply: BackgroundReply,
 ) -> Result<()> {
     let strict_auto_review = matches!(reply, BackgroundReply::StrictReview);
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
     let codex_home = tempfile::TempDir::new()?;
     let server = responses::start_mock_server().await;
     MockResponsesConfig::new(&server.uri())

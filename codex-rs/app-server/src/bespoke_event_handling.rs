@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; reported language server diagnostics
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; reported language server diagnostics
 
 use crate::notification_media::without_notification_media;
 use crate::outgoing_message::ClientRequestResult;
@@ -2838,24 +2838,9 @@ mod tests {
 
     #[test]
     fn request_permissions_response_deserializes_network_and_file_system_grants() {
-        // WINDOWS-REMNANT
-        let input_path = if cfg!(target_os = "windows") {
-            r"C:\tmp\input"
-        } else {
-            "/tmp/input"
-        };
-        // WINDOWS-REMNANT
-        let output_path = if cfg!(target_os = "windows") {
-            r"C:\tmp\output"
-        } else {
-            "/tmp/output"
-        };
-        // WINDOWS-REMNANT
-        let extra_path = if cfg!(target_os = "windows") {
-            r"C:\tmp\extra"
-        } else {
-            "/tmp/extra"
-        };
+        let input_path = "/tmp/input";
+        let output_path = "/tmp/output";
+        let extra_path = "/tmp/extra";
         let absolute_path = |path: &str| {
             AbsolutePathBuf::try_from(std::path::PathBuf::from(path)).expect("absolute path")
         };

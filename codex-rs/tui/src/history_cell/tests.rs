@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 //! Coverage for history-cell rendering, wrapping, and transcript behavior.
 
 use super::*;
@@ -570,7 +575,7 @@ fn session_configured_event(model: &str) -> ThreadSessionState {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id: ThreadId::new(),
         forked_from_id: None,
         fork_parent_title: None,
@@ -1722,10 +1727,6 @@ fn session_header_clamps_to_narrow_width() {
 }
 
 #[test]
-#[cfg_attr(
-    target_os = "windows",
-    ignore = "snapshot path rendering differs on Windows"
-)]
 fn session_header_indicates_yolo_mode() {
     let cell = SessionHeaderHistoryCell::new(
         "gpt-5".to_string(),

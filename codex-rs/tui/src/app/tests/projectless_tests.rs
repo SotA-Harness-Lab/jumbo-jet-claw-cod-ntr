@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: tests no longer conditional on Windows
 
 //! Exercise implicit defaults and permission inheritance through TUI session requests.
 
@@ -279,9 +279,6 @@ async fn local_projectless_defaults_respect_trust_scope_and_explicit_settings() 
     use codex_protocol::protocol::AskForApproval as Approval;
     for (settings, project_marker, expected_profile, expected_approval, sandbox_ready) in [
         ("", false, ":workspace", None, true),
-        // WINDOWS-REMNANT
-        #[cfg(target_os = "windows")]
-        ("", false, ":read-only", None, false),
         ("", true, ":read-only", None, true),
         (
             "sandbox_mode = \"read-only\"\n",
@@ -390,11 +387,6 @@ async fn local_projectless_defaults_respect_trust_scope_and_explicit_settings() 
                 Some(Approval::Granular(_))
             ));
         }
-        assert_eq!(
-            startup.prompt_windows_sandbox,
-            // WINDOWS-REMNANT
-            cfg!(target_os = "windows") && !sandbox_ready && settings.is_empty() && !project_marker
-        );
         assert_eq!(
             (
                 config.permissions.permission_profile(),

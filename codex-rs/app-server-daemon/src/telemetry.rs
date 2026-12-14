@@ -1,16 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! Bounded observations for foreground callers. This module never exports telemetry;
 //! in particular, the detached updater must not create a telemetry provider.
 
 use std::io::ErrorKind;
 use std::path::Path;
-
-/// Shared reason for the failed daemon attempt and a confirmed embedded launch.
-pub const WINDOWS_DETACH_RESTRICTED: &str = "windows_detach_restricted";
 
 /// Failure of a foreground auto-start, with the original diagnostic kept separate from the metric.
 #[derive(Debug)]
@@ -55,11 +52,6 @@ impl StartError {
     }
 
     fn classification(&self) -> (&'static str, &'static str) {
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        if self.error.is::<crate::DetachedLaunchRestricted>() {
-            return (WINDOWS_DETACH_RESTRICTED, "process_spawn");
-        }
         match self.error.downcast_ref::<StartFailure>() {
             Some(StartFailure::Spawn(_)) => ("spawn", "process_spawn"),
             Some(StartFailure::EarlyChildExit(stage, _)) => ("early_child_exit", stage),

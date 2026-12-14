@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 //! Conservative outbound proxy selection for resolver-aware HTTP clients.
 //!
@@ -18,8 +18,7 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::Instant;
-// WINDOWS-REMNANT
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 use tokio::sync::Semaphore;
 
 use http::HeaderValue;
@@ -35,8 +34,7 @@ use thiserror::Error;
 const SYSTEM_PROXY_SUCCESS_CACHE_TTL: Duration = Duration::from_secs(60);
 const SYSTEM_PROXY_UNAVAILABLE_CACHE_TTL: Duration = Duration::from_secs(5);
 const SYSTEM_PROXY_CACHE_MAX_ENTRIES: usize = 256;
-// WINDOWS-REMNANT
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 static ASYNC_SYSTEM_PROXY_RESOLUTION_PERMIT: Semaphore = Semaphore::const_new(1);
 
 #[cfg(target_os = "macos")]
@@ -281,7 +279,7 @@ impl HttpClientFactory {
     /// WebSocket schemes are resolved through their HTTP equivalents so platform PAC and system
     /// proxy APIs apply the same policy to `ws`/`wss` and `http`/`https` destinations. When system
     /// resolution is unavailable, explicit environment settings are resolved before falling back
-    /// to a direct route. Ordered PAC candidates are collapsed to one route on Windows and macOS;
+    /// to a direct route. Ordered PAC candidates are collapsed to one route on macOS;
     /// later proxy or `DIRECT` candidates are not retried after a connection failure.
     pub fn resolve_proxy_route(&self, request_url: &str) -> OutboundProxyRoute {
         resolve_proxy_route(
@@ -308,12 +306,10 @@ impl HttpClientFactory {
             return Ok(route);
         }
 
-        // WINDOWS-REMNANT
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        #[cfg(not(target_os = "macos"))]
         return Ok(self.resolve_proxy_route(&request_url));
 
-        // WINDOWS-REMNANT
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        #[cfg(target_os = "macos")]
         {
             let permit = ASYNC_SYSTEM_PROXY_RESOLUTION_PERMIT
                 .acquire()
@@ -322,7 +318,7 @@ impl HttpClientFactory {
             let factory = self.clone();
             tokio::task::spawn_blocking(move || {
                 // Keep the permit with the blocking task: cancelling the caller must not allow a
-                // second PAC/WinHTTP lookup to start while this one is still running.
+                // second PAC lookup to start while this one is still running.
                 let _permit = permit;
                 factory.resolve_proxy_route(&request_url)
             })
@@ -542,7 +538,7 @@ impl RequestOrigin {
 }
 
 #[cfg_attr(
-    not(any(target_os = "windows", target_os = "macos")),
+    not(target_os = "macos"),
     allow(
         dead_code,
         reason = "Direct and Proxy are constructed only by platform-specific resolvers"
@@ -590,14 +586,7 @@ fn resolve_platform_system_proxy(request_url: &str, origin: &RequestOrigin) -> S
     macos::resolve(request_url, origin)
 }
 
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-fn resolve_platform_system_proxy(request_url: &str, origin: &RequestOrigin) -> SystemProxyDecision {
-    windows::resolve(request_url, origin)
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 fn resolve_platform_system_proxy(
     _request_url: &str,
     _origin: &RequestOrigin,
@@ -695,200 +684,6 @@ fn system_proxy_cache_key(request_url: &str) -> String {
     hasher.update(b"system-proxy-cache-v1\0");
     hasher.update(request_url.as_bytes());
     format!("{:x}", hasher.finalize())
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(test, target_os = "windows"))]
-fn no_proxy_matches_origin(no_proxy: &str, origin: &RequestOrigin) -> bool {
-    no_proxy
-        .split(',')
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .any(|entry| no_proxy_entry_matches_origin(entry, origin))
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(test, target_os = "windows"))]
-fn no_proxy_entry_matches_origin(entry: &str, origin: &RequestOrigin) -> bool {
-    if entry == "*" {
-        return true;
-    }
-
-    let mut entry = entry
-        .strip_prefix("http://")
-        .or_else(|| entry.strip_prefix("https://"))
-        .unwrap_or(entry)
-        .trim_matches(['[', ']'])
-        .to_ascii_lowercase();
-    let mut port = None;
-    let parsed_host_port = entry.rsplit_once(':').and_then(|(host, candidate_port)| {
-        if host.contains(':') {
-            return None;
-        }
-        candidate_port
-            .parse::<u16>()
-            .ok()
-            .map(|parsed_port| (host.to_string(), parsed_port))
-    });
-    if let Some((host, parsed_port)) = parsed_host_port {
-        entry = host;
-        port = Some(parsed_port);
-    }
-    if port.is_some_and(|port| port != origin.port) {
-        return false;
-    }
-
-    if let Some(suffix) = entry.strip_prefix('.') {
-        return origin.host == suffix || origin.host.ends_with(&format!(".{suffix}"));
-    }
-
-    if entry.contains('*') {
-        return wildcard_host_match(&entry, &origin.host);
-    }
-
-    origin.host == entry
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(test, target_os = "windows"))]
-fn wildcard_host_match(pattern: &str, host: &str) -> bool {
-    let mut remaining = host;
-    let mut first = true;
-    for part in pattern.split('*') {
-        if part.is_empty() {
-            continue;
-        }
-        if first && !pattern.starts_with('*') {
-            let Some(stripped) = remaining.strip_prefix(part) else {
-                return false;
-            };
-            remaining = stripped;
-        } else {
-            let Some(index) = remaining.find(part) else {
-                return false;
-            };
-            remaining = &remaining[index + part.len()..];
-        }
-        first = false;
-    }
-    pattern.ends_with('*') || remaining.is_empty()
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(test, target_os = "windows"))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ParsedProxyListDecision {
-    Direct,
-    Proxy(String),
-    UnsupportedScheme,
-    Unavailable,
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(test, target_os = "windows"))]
-fn parse_proxy_list(input: &str, target_scheme: &str) -> ParsedProxyListDecision {
-    let mut saw_unsupported = false;
-
-    {
-        let mut process_token = |token: &str| {
-            let decision = parse_proxy_token(token, target_scheme);
-            match decision {
-                ParsedProxyListDecision::Direct => Some(ParsedProxyListDecision::Direct),
-                ParsedProxyListDecision::Proxy(url) => Some(ParsedProxyListDecision::Proxy(url)),
-                ParsedProxyListDecision::UnsupportedScheme => {
-                    saw_unsupported = true;
-                    None
-                }
-                ParsedProxyListDecision::Unavailable => None,
-            }
-        };
-
-        for segment in input
-            .split(';')
-            .map(str::trim)
-            .filter(|segment| !segment.is_empty())
-        {
-            let mut parts = segment.split_whitespace();
-            let directive = parts.next();
-            let hostport = parts.next();
-            let extra = parts.next();
-            let is_proxy_directive = matches!(
-                directive.map(str::to_ascii_lowercase).as_deref(),
-                Some("proxy" | "http" | "https" | "socks" | "socks4" | "socks5")
-            ) && hostport.is_some()
-                && extra.is_none();
-
-            if is_proxy_directive {
-                if let Some(decision) = process_token(segment) {
-                    return decision;
-                }
-            } else {
-                for token in segment.split_whitespace() {
-                    if let Some(decision) = process_token(token) {
-                        return decision;
-                    }
-                }
-            }
-        }
-    }
-
-    if saw_unsupported {
-        ParsedProxyListDecision::UnsupportedScheme
-    } else {
-        ParsedProxyListDecision::Unavailable
-    }
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(test, target_os = "windows"))]
-fn parse_proxy_token(token: &str, target_scheme: &str) -> ParsedProxyListDecision {
-    if token.eq_ignore_ascii_case("DIRECT") {
-        return ParsedProxyListDecision::Direct;
-    }
-
-    if let Some(decision) = parse_proxy_key_token(token, target_scheme) {
-        return decision;
-    }
-    if token.contains('=') {
-        return ParsedProxyListDecision::Unavailable;
-    }
-
-    let mut parts = token.split_whitespace();
-    let directive = parts.next();
-    let hostport = parts.next();
-    if let (Some(directive), Some(hostport), None) = (directive, hostport, parts.next()) {
-        return match directive.to_ascii_lowercase().as_str() {
-            "proxy" | "http" => proxy_url_from_hostport("http", hostport),
-            "https" => proxy_url_from_hostport("https", hostport),
-            "socks" | "socks4" | "socks5" => ParsedProxyListDecision::UnsupportedScheme,
-            _ => ParsedProxyListDecision::Unavailable,
-        };
-    }
-
-    proxy_url_from_hostport("http", token)
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(test, target_os = "windows"))]
-fn parse_proxy_key_token(token: &str, target_scheme: &str) -> Option<ParsedProxyListDecision> {
-    let (key, value) = token.split_once('=')?;
-    if key.trim().eq_ignore_ascii_case(target_scheme) {
-        Some(proxy_url_from_hostport("http", value.trim()))
-    } else {
-        Some(ParsedProxyListDecision::Unavailable)
-    }
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(test, target_os = "windows"))]
-fn proxy_url_from_hostport(proxy_scheme: &str, hostport: &str) -> ParsedProxyListDecision {
-    if hostport.is_empty() {
-        return ParsedProxyListDecision::Unavailable;
-    }
-    if hostport.contains("://") {
-        return ParsedProxyListDecision::Proxy(hostport.to_string());
-    }
-    ParsedProxyListDecision::Proxy(format!("{proxy_scheme}://{hostport}"))
 }
 
 trait EnvSource {

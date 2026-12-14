@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set;
-// scaled the catalog tests' context windows to ccn's skill budget
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// scaled the catalog tests' context windows to ccn's skill budget; no Wine test environment
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -113,8 +113,6 @@ use core_test_support::responses::sse;
 use core_test_support::responses::start_websocket_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_remote;
-use core_test_support::skip_if_target_windows;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::TestCodexHarness;
 use core_test_support::test_codex::environment_config_for_selection;
 use core_test_support::test_codex::test_codex;
@@ -589,17 +587,7 @@ enum RepositoryReadAccess {
 async fn capability_sections_render_in_order_with_host_repo_and_plugin_skills(
     repository_read_access: RepositoryReadAccess,
 ) -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "executor-backed repo skills require matching host and executor path conventions"
-    );
     skip_if_no_network!(Ok(()));
-    if !matches!(repository_read_access, RepositoryReadAccess::Full) {
-        skip_if_target_windows!(
-            Ok(()),
-            "restricted reads require the elevated Windows sandbox backend"
-        );
-    }
 
     const HOST_SKILL_BODY: &str = "Use the host skill instructions.";
     const REPO_SKILL_BODY: &str = "Use the repository skill instructions.";
@@ -853,14 +841,6 @@ enum CachedRepositorySkillChange {
 async fn repository_skill_cache_cannot_read_inaccessible_files(
     change: CachedRepositorySkillChange,
 ) -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "executor-backed repo skills require matching host and executor path conventions"
-    );
-    skip_if_target_windows!(
-        Ok(()),
-        "restricted reads require the elevated Windows sandbox backend, unavailable in this fixture"
-    );
     skip_if_no_network!(Ok(()));
 
     const GATED_BODY: &str = "The gated skill's private instructions.";
@@ -1150,10 +1130,6 @@ pub(super) async fn repository_skill_grant_history(
     case: RepositoryGrant,
 ) -> Result<Option<(Vec<responses::ResponsesRequest>, PathUri)>> {
     skip_if_no_network!(Ok(None));
-    skip_if_target_windows!(
-        Ok(None),
-        "restricted reads require the elevated Windows sandbox backend, unavailable in this fixture"
-    );
     let scope = match case {
         RepositoryGrant::Turn | RepositoryGrant::NewNestedRepository => PermissionGrantScope::Turn,
         RepositoryGrant::Session => PermissionGrantScope::Session,
@@ -1544,10 +1520,6 @@ async fn production_turn_aliases_executor_skill_roots() -> Result<()> {
 async fn opted_in_executor_provider_skips_host_discovery_but_injects_discovered_skill() -> Result<()>
 {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "executor-backed repo skills require matching host and executor path conventions"
-    );
 
     const AMBIENT_SKILL_NAME: &str = "ambient-repo";
     const AMBIENT_SKILL_BODY: &str = "AMBIENT_REPO_SKILL_SHOULD_NOT_BE_LOADED";
@@ -1796,11 +1768,6 @@ async fn opted_in_executor_provider_skips_host_discovery_but_injects_discovered_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn executor_only_provider_preserves_structured_repo_skill_without_discovery_opt_out()
 -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "structured host skill inputs require matching host and executor path conventions"
-    );
-
     const AMBIENT_SKILL_NAME: &str = "ambient-repo";
     const AMBIENT_SKILL_BODY: &str = "AMBIENT_REPO_SKILL_REMAINS_AVAILABLE";
 
@@ -1927,17 +1894,6 @@ async fn executor_skill_tool_reads_references_under_current_permissions(
     read: ExecutorReferenceRead,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    if matches!(
-        read,
-        ExecutorReferenceRead::Denied
-            | ExecutorReferenceRead::Granted
-            | ExecutorReferenceRead::DeniedContinuation
-    ) {
-        skip_if_target_windows!(
-            Ok(()),
-            "restricted reads require the elevated Windows sandbox backend, unavailable in this fixture"
-        );
-    }
 
     const REFERENCE_CONTENTS: &str = "Live executor reference instructions.";
     let contents = match read {
@@ -2499,12 +2455,7 @@ async fn executor_skill_invocation_is_environment_scoped_and_deduplicated() -> R
         ],
         warnings: Vec::new(),
     };
-    // WINDOWS-REMNANT
-    let read_command = if cfg!(windows) {
-        format!("Get-Content -LiteralPath \"{}\"", skill_path.display())
-    } else {
-        format!("cat {}", skill_path.display())
-    };
+    let read_command = format!("cat {}", skill_path.display());
     let response = responses::mount_sse_sequence(
         &server,
         vec![
@@ -3866,13 +3817,7 @@ async fn production_turn_keeps_rebalanced_catalogs_stable_after_compaction_and_r
     }
 
     insta::assert_snapshot!(
-        // The in-process executor uses the host OS. Windows guidance appears when it is ready.
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            "cloud_skills_across_executor_readiness_windows"
-        } else {
-            "cloud_skills_across_executor_readiness"
-        },
+        "cloud_skills_across_executor_readiness",
         context_snapshot::format_request_history_snapshot(
             "Cloud skills rebalance once to retain every executor skill. Post-turn compaction installs both catalogs and their allocation before resume; the saved catalogs remain visible while the executor reconnects.",
             &requests,

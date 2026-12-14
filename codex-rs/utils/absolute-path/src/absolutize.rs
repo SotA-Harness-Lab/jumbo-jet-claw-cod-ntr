@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 // Adapted from path-absolutize 3.1.1:
 // Copyright (c) 2018 magiclen.org (Ron Li)
@@ -49,45 +49,12 @@ fn normalize_path(path: &Path) -> PathBuf {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 fn path_with_base(path: &Path, base_path: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_path_buf()
     } else {
         base_path.join(path)
     }
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn path_with_base(path: &Path, base_path: &Path) -> PathBuf {
-    if path.is_absolute() || path.has_root() {
-        return base_path.join(path);
-    }
-
-    let mut components = path.components();
-    let Some(Component::Prefix(prefix)) = components.next() else {
-        return base_path.join(path);
-    };
-
-    let mut path = PathBuf::new();
-    path.push(prefix.as_os_str());
-
-    if components.clone().next().is_none() {
-        path.push(std::path::MAIN_SEPARATOR_STR);
-        return path;
-    }
-
-    let skip_base_prefix = matches!(base_path.components().next(), Some(Component::Prefix(_)));
-    for component in base_path
-        .components()
-        .skip(usize::from(skip_base_prefix))
-        .chain(components)
-    {
-        path.push(component.as_os_str());
-    }
-    path
 }
 
 #[cfg(test)]
@@ -155,26 +122,6 @@ mod tests {
         assert_eq!(
             absolutize_from(Path::new(""), Path::new("/base/cwd")),
             PathBuf::from("/base/cwd")
-        );
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    #[test]
-    fn windows_root_relative_path_uses_base_prefix() {
-        assert_eq!(
-            absolutize_from(Path::new(r"\path\to\file"), Path::new(r"C:\base\cwd")),
-            PathBuf::from(r"C:\path\to\file")
-        );
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    #[test]
-    fn windows_drive_relative_path_uses_path_prefix_and_base_tail() {
-        assert_eq!(
-            absolutize_from(Path::new(r"D:path\to\file"), Path::new(r"C:\base\cwd")),
-            PathBuf::from(r"D:\base\cwd\path\to\file")
         );
     }
 }

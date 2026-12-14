@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 //! Multi-turn Astra scenarios snapshot the model-visible request history of shipped features.
 
@@ -129,7 +130,6 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::stdio_server_bin;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
@@ -268,12 +268,9 @@ mod mcp_sharing;
 #[path = "scenarios_guardian_agent_messages_tests.rs"]
 mod guardian_agent_messages;
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 #[path = "scenarios_guardian_handoff.rs"]
 mod guardian_handoff;
 
-#[cfg(not(target_os = "windows"))]
 #[path = "scenarios_guardian_hosted.rs"]
 mod guardian_hosted;
 
@@ -298,9 +295,6 @@ mod web_search;
 
 #[path = "scenarios_shared_instructions.rs"]
 mod shared_instructions;
-
-#[path = "scenarios_mxc.rs"]
-mod mxc;
 
 #[path = "scenarios_tools_namespace_budget.rs"]
 mod tools_namespace_budget;
@@ -840,17 +834,11 @@ async fn heartbeat_compaction_after_answered_user_turn() -> Result<()> {
     Ok(())
 }
 
-// The shared MCP scenario is compiled only on non-Windows hosts.
-#[cfg(not(target_os = "windows"))]
 #[test_case::test_case("PreToolUse"; "pre_tool_use")]
 #[test_case::test_case("PostToolUse"; "post_tool_use")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hook_failure_blocks_tool_execution(event: &'static str) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     let requests =
         super::hooks_mcp::failed_mcp_hook_scenario(event, "block", "unavailable-scanner").await?;
     let (name, description) = if event == "PreToolUse" {
@@ -875,7 +863,6 @@ async fn hook_failure_blocks_tool_execution(event: &'static str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "windows"))]
 #[tokio::test]
 async fn hook_failure_blocks_completion_until_recovery() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -932,7 +919,6 @@ async fn hook_failure_blocks_completion_until_recovery() -> Result<()> {
 #[tokio::test]
 async fn cached_stdio_stays_dormant_in_a_new_chat_until_first_use() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let requests = super::mcp_tool_cache::cached_stdio_first_use_scenario().await?;
     let entries = requests.iter().map(SnapshotEntry::body).collect::<Vec<_>>();
     insta::assert_snapshot!(context_snapshot::format_context_snapshot(
@@ -1117,7 +1103,6 @@ async fn unavailable_images_are_rechecked_without_rewriting_history() -> Result<
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_forwards_mixed_mcp_content() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let server = start_mock_server().await;
     let (_test, response) = super::code_mode::run_code_mode_turn_with_rmcp_model(
         &server,
@@ -1160,7 +1145,6 @@ async fn code_mode_mcp_schema_limits_preserve_explicit_overrides() -> Result<()>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_tool_discovery_in_same_turn(tool_mode: ToolMode) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let requests = super::rmcp_client::mcp_tool_discovery_scenario(
         tool_mode, /*invalidation*/ None, /*enabled*/ true,
     )
@@ -2631,12 +2615,9 @@ async fn multi_agent_catalog_parameters(
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "the fixture uses a Unix shell command")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn astra_settings_release_check_with_direct_and_code_mode_tools() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the fixture uses a Unix shell command");
 
     let server = start_mock_server().await;
     let rmcp_server_bin = stdio_server_bin()?;
@@ -3403,7 +3384,6 @@ async fn astra_refreshes_plugin_tools_and_skills_in_an_existing_thread(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn subagent_browser_auth_resolves_user_prompt() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
     use super::mcp_subagent_elicitation::Caller;
     use super::mcp_subagent_elicitation::RequestKind;
     use super::mcp_subagent_elicitation::mcp_server_elicitation_scenario;
@@ -3427,7 +3407,6 @@ async fn subagent_browser_auth_resolves_user_prompt() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_nested_elicitation_request_history() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     let requests = super::guardian_mcp_elicitation::nested_elicitation_request_history().await?;
     assert_eq!(requests.len(), 5);
@@ -3446,8 +3425,6 @@ async fn guardian_nested_elicitation_request_history() -> Result<()> {
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 #[tokio::test]
 async fn guardian_elastic_budgeting_request_history() -> Result<()> {
     use codex_config::test_support::CloudConfigBundleFixture;
@@ -3612,15 +3589,9 @@ max_total_section_tokens = {SELECTED_EXEC_TOKENS}
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_code_mode_messaging_request_history() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
     let mut requests =
         super::guardian_subagent_authorization::code_mode_guardian_request_history().await?;
     let root =
@@ -3719,14 +3690,7 @@ async fn subagent_waits_for_its_inherited_environment_configuration() -> Result<
             .replace_all(&snapshot, replacement)
             .into_owned();
     }
-    // Windows guidance appears when the executor is ready, including under Wine.
-    let snapshot_name =
-        if core_test_support::test_target_os() == core_test_support::TestTargetOs::Windows {
-            "subagent_inherits_pending_environment_windows"
-        } else {
-            "subagent_inherits_pending_environment"
-        };
-    insta::assert_snapshot!(snapshot_name, snapshot);
+    insta::assert_snapshot!("subagent_inherits_pending_environment", snapshot);
     Ok(())
 }
 
@@ -4178,8 +4142,6 @@ async fn app_tool_exposure_request_history() -> Result<()> {
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 #[test_case::test_case(false, "list_agent_models_without_tiers"; "default")]
 #[test_case::test_case(true, "list_agent_models_returns_spawn_choices"; "selectable tiers")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4245,7 +4207,6 @@ async fn list_agent_models_returns_spawn_choices(expose_tiers: bool, snapshot: &
     Ok(())
 }
 
-#[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_catalog_refresh_preserves_tools_and_history() -> Result<()> {
     let requests = super::spawn_agent_description::model_catalog_refresh_requests(
@@ -4473,12 +4434,6 @@ async fn catalog_permission_paths_follow_selected_model(
     scenario: PermissionPathScenario,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    if matches!(scenario, PermissionPathScenario::DeniedReads) {
-        core_test_support::skip_if_target_windows!(
-            Ok(()),
-            "Windows restricted-token sandbox cannot enforce deny-read policies"
-        );
-    }
     let requests =
         super::permissions_messages::catalog_permission_paths_model_change_requests(scenario)
             .await?;

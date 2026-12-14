@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -154,23 +154,10 @@ async fn search_matches_selected_rollout_across_path_spellings_and_compression()
         .expect("write unselected rollout");
 
         let home_paths = [home.path().to_path_buf()];
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let home_paths = {
-            let verbatim = std::fs::canonicalize(&home_paths[0]).expect("canonicalize home");
-            let ordinary =
-                codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(&verbatim)
-                    .expect("normalize home")
-                    .into_path_buf();
-            [ordinary, verbatim]
-        };
         let relative_path = selected_path
             .strip_prefix(home.path())
             .expect("relative rollout path");
         let selected_paths = home_paths.each_ref().map(|home| home.join(relative_path));
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        assert_ne!(selected_paths[0], selected_paths[1]);
 
         if compressed {
             let contents = std::fs::read(&selected_path).expect("read selected rollout");

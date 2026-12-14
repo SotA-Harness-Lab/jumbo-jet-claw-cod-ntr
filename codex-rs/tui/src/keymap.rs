@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Runtime keymap resolution for the TUI.
 //!
@@ -2001,12 +2001,7 @@ impl RuntimeKeymap {
     /// both `?` and `shift-?`) because terminals disagree on whether SHIFT is
     /// preserved for certain printable/control chords.
     fn built_in_defaults() -> Self {
-        // WINDOWS-REMNANT
-        let undo_modifier = if cfg!(windows) {
-            KeyModifiers::CONTROL
-        } else {
-            KeyModifiers::ALT
-        };
+        let undo_modifier = KeyModifiers::ALT;
         let mut undo = vec![KeyBinding::new(KeyCode::Char('z'), undo_modifier)];
         if cfg!(target_os = "macos") {
             undo.push(KeyBinding::new(KeyCode::Char('z'), KeyModifiers::SUPER));
@@ -2480,7 +2475,6 @@ on another keyboard layout. Choose an ASCII key for consent actions."
             if bindings.iter().any(|binding| {
                 let (code, modifiers) = binding.parts();
                 crate::key_hint::is_plain_text_key_event(KeyEvent::new(code, modifiers))
-                    || matches!(code, KeyCode::Char(_)) && crate::key_hint::is_altgr(modifiers)
             }) {
                 return Err(format!(
                     "tui.keymap.{action}: printable keys are reserved for text input"
@@ -2530,15 +2524,6 @@ on another keyboard layout. Choose an ASCII key for consent actions."
                     "tui.keymap.{action}: ctrl-z is reserved for suspend"
                 ));
             }
-        }
-        if self.app.open_agents.iter().any(|binding| {
-            matches!(binding.parts(), (KeyCode::Char(_), modifiers)
-                if crate::key_hint::is_altgr(modifiers))
-        }) {
-            return Err(
-                "tui.keymap.global.open_agents: AltGr characters are reserved for text input"
-                    .to_string(),
-            );
         }
         let mut side_toggle_bindings = self.app.toggle_side_conversation.clone();
         let slash_binding = key_hint::ctrl(KeyCode::Char('/'));
@@ -3047,13 +3032,10 @@ on another keyboard layout. Choose an ASCII key for consent actions."
             }
             if bindings.iter().any(|binding| {
                 let (code, modifiers) = binding.normalized_parts();
-                (action != "delete"
-                    && code == KeyCode::Backspace
-                    && modifiers == KeyModifiers::NONE)
-                    || (matches!(code, KeyCode::Char(_)) && crate::key_hint::is_altgr(modifiers))
+                action != "delete" && code == KeyCode::Backspace && modifiers == KeyModifiers::NONE
             }) {
                 return Err(format!(
-                    "tui.keymap.agents.{action}: AltGr and backspace are reserved for editing"
+                    "tui.keymap.agents.{action}: backspace is reserved for editing"
                 ));
             }
         }
@@ -3626,19 +3608,6 @@ mod tests {
             assert!(RuntimeKeymap::from_config(&keymap).is_err());
             keymap.chat.skip_question = None;
             keymap.chat.prompt_stack_back = Some(one(binding));
-            assert!(RuntimeKeymap::from_config(&keymap).is_err());
-        }
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            let mut keymap = TuiKeymap::default();
-            keymap.chat.next_permission_mode = Some(one("ctrl-alt-q"));
-            assert!(RuntimeKeymap::from_config(&keymap).is_err());
-            keymap.chat.next_permission_mode = None;
-            keymap.chat.skip_question = Some(one("ctrl-alt-q"));
-            assert!(RuntimeKeymap::from_config(&keymap).is_err());
-            keymap.chat.skip_question = None;
-            keymap.chat.prompt_stack_back = Some(one("ctrl-alt-q"));
             assert!(RuntimeKeymap::from_config(&keymap).is_err());
         }
         let mut keymap = TuiKeymap::default();
@@ -4473,20 +4442,6 @@ mod tests {
                 .contains("backspace")
         );
 
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            keymap.agents.stop = Some(one("ctrl-alt-@"));
-            assert!(RuntimeKeymap::from_config(&keymap).is_err());
-            keymap.agents.stop = Some(one("f10"));
-            keymap.global.open_agents = Some(one("ctrl-alt-@"));
-            assert!(
-                RuntimeKeymap::from_config(&keymap)
-                    .unwrap_err()
-                    .contains("AltGr")
-            );
-            keymap.global.open_agents = Some(one("f12"));
-        }
         keymap.agents.stop = Some(one("backspace f10"));
         assert!(
             RuntimeKeymap::from_config(&keymap)

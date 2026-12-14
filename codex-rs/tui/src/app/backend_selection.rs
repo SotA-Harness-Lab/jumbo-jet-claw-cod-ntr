@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; removed the Windows sandbox setup flow
 
 //! Prepare conversations through their owning backend before replacing the UI.
 
@@ -170,9 +170,7 @@ impl App {
         let slot = backends.listening_slot(owner).ok_or(tr!(
             "That connection is unavailable. Choose another and try again."
         ))?;
-        if self.windows_sandbox_blocks_thread_switch()
-            || self.reject_pending_permission_root_switch()
-        {
+        if self.reject_pending_permission_root_switch() {
             return Ok(());
         }
         if self.voice_owner_thread_id().is_some() {
@@ -750,9 +748,7 @@ impl App {
                     )
                     .await;
             }
-            if self.windows_sandbox_blocks_thread_switch()
-                || self.reject_pending_permission_root_switch()
-            {
+            if self.reject_pending_permission_root_switch() {
                 return Ok(AppRunControl::Continue);
             }
             if self.voice_owner_thread_id().is_some() {

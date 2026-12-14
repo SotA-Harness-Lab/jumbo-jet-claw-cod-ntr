@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 #![cfg(test)]
 
@@ -829,18 +829,8 @@ command = "low"
 
 #[test]
 fn permissions_deny_read_unions_while_profiles_use_regular_toml_merge() {
-    // WINDOWS-REMNANT
-    let high_path = if cfg!(windows) {
-        "C:\\secret"
-    } else {
-        "/secret"
-    };
-    // WINDOWS-REMNANT
-    let low_path = if cfg!(windows) {
-        "C:\\other-secret"
-    } else {
-        "/other-secret"
-    };
+    let high_path = "/secret";
+    let low_path = "/other-secret";
     let low = format!(
         r#"
 [permissions.filesystem]
@@ -876,12 +866,7 @@ extends = ":workspace"
 
 #[test]
 fn permissions_network_merges_with_higher_precedence_filesystem_requirements() {
-    // WINDOWS-REMNANT
-    let denied_path = if cfg!(windows) {
-        "C:\\secret"
-    } else {
-        "/secret"
-    };
+    let denied_path = "/secret";
     let low = layer(
         "req_low",
         "Low",
@@ -948,12 +933,7 @@ extends = ":workspace"
 
 #[test]
 fn deny_read_only_layers_do_not_leave_empty_permissions_tables() {
-    // WINDOWS-REMNANT
-    let path = if cfg!(windows) {
-        "C:\\secret"
-    } else {
-        "/secret"
-    };
+    let path = "/secret";
     let composed = compose(vec![layer(
         "req_high",
         "High",

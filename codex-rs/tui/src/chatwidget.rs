@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; /feedback writes an issue report
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable; /feedback writes an issue report
 
 //! The main Codex TUI chat surface.
 //!
@@ -120,7 +120,6 @@ use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnPlanStepStatus;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
-use codex_app_server_protocol::WindowsSandboxSetupMode;
 use codex_config::Constrained;
 use codex_config::ConstraintResult;
 use codex_config::types::ApprovalsReviewer;
@@ -145,9 +144,6 @@ use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::Settings;
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageItem;
 use codex_protocol::models::MessagePhase;
@@ -407,7 +403,6 @@ mod settings_popups;
 mod side;
 use self::safety_buffering::SafetyBufferingState;
 mod status_state;
-mod windows_sandbox_prompts;
 use self::status_state::StatusIndicatorState;
 use self::status_state::StatusState;
 use self::status_state::TerminalTitleStatusKind;
@@ -632,12 +627,6 @@ pub(crate) struct ChatWidget {
     pub(crate) thread_params_mode: crate::app_server_session::ThreadParamsMode,
     pending_image_submission: Option<image_submission::PendingImageSubmission>,
     pub(crate) local_worktree_operations: bool,
-    pub(crate) windows_sandbox_local_server: bool,
-    pub(crate) windows_sandbox_config: crate::windows_sandbox::WindowsSandboxConfig,
-    pub(crate) windows_sandbox_host: crate::app::WindowsSandboxHost,
-    // WINDOWS-REMNANT
-    #[cfg(any(target_os = "windows", test))]
-    pub(crate) windows_sandbox_elevated_setup_complete: bool,
     token_info: Option<TokenUsageInfo>,
     token_usage_pending: bool,
     // Status and polling use account usage reads; response streams may identify meters differently.

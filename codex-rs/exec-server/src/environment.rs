@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 mod connect_options;
 mod discovery_recovery;
@@ -2013,9 +2013,6 @@ mod tests {
         let environment = Environment::local(test_runtime_paths(), legacy_http_client_factory());
         #[cfg(unix)]
         let uri = "file://server/share/checkout";
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let uri = "file:///usr/local/checkout";
         let sandbox_cwd = PathUri::parse(uri).expect("non-native sandbox cwd URI");
         let source = sandbox_cwd
             .to_abs_path()

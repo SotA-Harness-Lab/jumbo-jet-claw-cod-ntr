@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 #![allow(clippy::expect_used)]
 use std::any::Any;
@@ -46,12 +46,7 @@ fn absolute_path(path: &str) -> AbsolutePathBuf {
 }
 
 fn host_absolute_path(segments: &[&str]) -> String {
-    // WINDOWS-REMNANT
-    let mut path = if cfg!(windows) {
-        PathBuf::from(r"C:\")
-    } else {
-        PathBuf::from("/")
-    };
+    let mut path = PathBuf::from("/");
     for segment in segments {
         path.push(segment);
     }
@@ -59,12 +54,7 @@ fn host_absolute_path(segments: &[&str]) -> String {
 }
 
 fn host_executable_name(name: &str) -> String {
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_string()
-    }
+    name.to_string()
 }
 
 fn starlark_string(value: &str) -> String {
@@ -912,7 +902,7 @@ fn canonical_host_executable_resolution_uses_only_relevant_declarations() -> Res
         "bin",
         &host_executable_name("bash"),
     ]));
-    // The long s keeps the executable lookup keys distinct on Windows too.
+    // The long s keeps the executable lookup keys distinct.
     let long_s_bash_path = starlark_string(&host_absolute_path(&[
         "usr",
         "bin",

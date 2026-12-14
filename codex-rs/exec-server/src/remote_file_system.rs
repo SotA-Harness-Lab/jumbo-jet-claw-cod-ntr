@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -668,8 +668,7 @@ pub(crate) fn map_remote_error(error: ExecServerError) -> io::Error {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(test)]
 #[path = "remote_file_system_path_uri_tests.rs"]
 mod path_uri_tests;
 

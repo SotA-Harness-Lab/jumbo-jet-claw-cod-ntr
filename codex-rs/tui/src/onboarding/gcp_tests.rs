@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 #![cfg(test)]
 
@@ -155,12 +155,7 @@ async fn gcp_menu_gating_and_setup_flow() {
     snapshot(&widget, "gcp_setup_error_narrow", Rect::new(0, 0, 40, 18));
 
     // Configure the existing command-auth boundary to avoid invoking gcloud in the test.
-    // WINDOWS-REMNANT
-    let (command, args) = if cfg!(windows) {
-        ("cmd", vec!["/C", "echo setup-token"])
-    } else {
-        ("echo", vec!["setup-token"])
-    };
+    let (command, args) = ("echo", vec!["setup-token"]);
     widget
         .app_server_request_handle
         .request_typed::<ConfigWriteResponse>(ClientRequest::ConfigBatchWrite {

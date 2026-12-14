@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -609,11 +609,6 @@ async fn run_process(params: RunProcessParams) {
             }),
         )
         .await;
-
-    // On older Windows, ClosePseudoConsole can block until surviving clients disconnect.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    tokio::task::spawn_blocking(move || drop(session));
 }
 
 fn collect_spawn_process_output(

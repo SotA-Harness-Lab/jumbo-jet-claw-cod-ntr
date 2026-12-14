@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 //! Clipboard text paste from keyboard shortcuts, right-click, or middle-click PRIMARY.
 //! The policy also reports why a configured mode is unavailable in this terminal.
@@ -37,8 +37,7 @@ pub(crate) struct PasteEnvironment {
 impl PasteEnvironment {
     pub(crate) fn detect() -> Self {
         Self {
-            // WINDOWS-REMNANT
-            platform_default: cfg!(any(target_os = "windows", target_os = "linux")),
+            platform_default: cfg!(target_os = "linux"),
             ssh: crate::terminal_capabilities::is_ssh_session(),
             wsl: crate::terminal_capabilities::is_wsl_session(),
             owner: crate::terminal_capabilities::paste_owner(),

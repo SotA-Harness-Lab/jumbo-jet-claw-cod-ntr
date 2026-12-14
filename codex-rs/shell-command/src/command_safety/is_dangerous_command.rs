@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use crate::bash::parse_shell_lc_literal_commands;
 #[path = "windows_dangerous_commands.rs"]
@@ -20,12 +20,7 @@ pub enum DangerousCommandPlatform {
 impl DangerousCommandPlatform {
     /// Returns the platform where the classifier is running.
     pub fn host() -> Self {
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            Self::Windows
-        } else {
-            Self::Posix
-        }
+        Self::Posix
     }
 }
 
@@ -320,20 +315,12 @@ mod tests {
     }
 
     #[test]
-    fn direct_powershell_words_return_other_match_on_windows() {
+    fn direct_powershell_words_do_not_match_on_the_host() {
         let command = vec_str(&["Remove-Item", "test", "-Force"]);
 
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            assert_eq!(
-                dangerous_powershell_words_match(&command, DangerousCommandPlatform::host()),
-                Some(DangerousCommandMatch::Other)
-            );
-        } else {
-            assert_eq!(
-                dangerous_powershell_words_match(&command, DangerousCommandPlatform::host()),
-                None
-            );
-        }
+        assert_eq!(
+            dangerous_powershell_words_match(&command, DangerousCommandPlatform::host()),
+            None
+        );
     }
 }

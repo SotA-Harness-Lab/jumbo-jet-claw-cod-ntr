@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no analytics or feedback fields
+
 //! Frozen field names from the config schema, including serde aliases, flattened maps,
 //! and accepted fields omitted from the schema. Do not regenerate with new config fields.
 //! The last addition preserves per-launch revocation of MCP helper environment grants.
@@ -6,7 +11,7 @@
 pub(super) fn fields(path: &str) -> &'static str {
     match path {
         "" => concat!(
-            "agents allow_login_shell allow_symlinked_codex_home analytics approval_policy approvals_reviewer
+            "agents allow_login_shell allow_symlinked_codex_home approval_policy approvals_reviewer
             apps apps_mcp_product_sku audio auto_review background_terminal_max_timeout browser_use
             chatgpt_base_url check_for_update_on_startup cli_auth_credentials_store cloud code_mode
             compact_prompt computer_use daybreak default_permissions desktop developer_instructions
@@ -14,7 +19,7 @@ pub(super) fn fields(path: &str) -> &'static str {
             experimental_realtime_webrtc_call_base_url experimental_realtime_ws_backend_prompt
             experimental_realtime_ws_base_url experimental_realtime_ws_model
             experimental_realtime_ws_startup_context experimental_thread_store
-            experimental_thread_store_endpoint experimental_use_unified_exec_tool features feedback file_opener
+            experimental_thread_store_endpoint experimental_use_unified_exec_tool features file_opener
             forced_chatgpt_workspace_id forced_login_method ghost_snapshot goals hide_agent_reasoning history
             hooks include_apps_instructions include_collaboration_mode_instructions include_environment_context
             include_environment_context_time include_permissions_instructions instructions
@@ -34,8 +39,7 @@ pub(super) fn fields(path: &str) -> &'static str {
         "agents" => "* default_subagent_model default_subagent_reasoning_effort enabled interrupt_message
             job_max_runtime_seconds max_concurrent_threads_per_session max_depth max_threads",
         "agents.*" => "config_file description nickname_candidates",
-        "analytics" | "cloud.skills" | "feedback" | "orchestrator.mcp" | "orchestrator.skills"
-        | "plugins._default" | "profiles.*.analytics"
+        "cloud.skills" | "orchestrator.mcp" | "orchestrator.skills" | "plugins._default"
         | "profiles.*.tools.experimental_request_user_input" | "profiles.*.tools.update_plan"
         | "skills.bundled" | "tools.experimental_request_user_input" | "tools.update_plan" => "enabled",
         "approval_policy" | "profiles.*.approval_policy" => "granular",
@@ -285,7 +289,7 @@ pub(super) fn fields(path: &str) -> &'static str {
         "permissions.*.network.mitm.hooks.*" => "action body headers host methods path_prefixes ports query schemes",
         "plugins.*" => "apps auto_provision enabled mcp_servers release_id remote_plugin_id",
         "plugins.*.mcp_servers.*" => "default_tools_approval_mode disabled_tools ema_auth enabled enabled_tools tools",
-        "profiles.*" => "analytics approval_policy approvals_reviewer chatgpt_base_url experimental_compact_prompt_file
+        "profiles.*" => "approval_policy approvals_reviewer chatgpt_base_url experimental_compact_prompt_file
             experimental_use_unified_exec_tool features include_apps_instructions
             include_collaboration_mode_instructions include_environment_context include_environment_context_time
             include_permissions_instructions js_repl_node_module_dirs js_repl_node_path model model_catalog_json

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: renamed the program; accepted the callback address pasted from a browser on another computer
+// no Windows code
 
 //! CLI login commands and their direct-user observability surfaces.
 //!
@@ -334,7 +335,6 @@ where
                 .cloud_config_bundle(loader)
                 .build_with_validation(|_, _, stack| stack.ensure_config_server_applied())
                 .await?;
-            loaded.validate_windows_mxc_requirement()?;
             loaded.auth_config().validate()?;
             ensure_config_server_resolution_current(&cli_config_overrides, &resolution).await?;
             Ok(loaded)

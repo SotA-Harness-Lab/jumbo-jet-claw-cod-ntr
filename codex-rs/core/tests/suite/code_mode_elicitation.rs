@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 #![allow(clippy::unwrap_used)]
 
@@ -32,7 +33,6 @@ use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::test_codex;
 use core_test_support::test_codex::turn_permission_fields;
@@ -151,14 +151,8 @@ async fn submit_turn(test: &TestCodex, permission_profile: PermissionProfile) ->
     .await)
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_holds_yielded_result_during_command_approval() -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "command approvals currently require a host-native cwd"
-    );
     skip_if_no_network!(Ok(()));
 
     let harness = CodeModeElicitationHarness::start(

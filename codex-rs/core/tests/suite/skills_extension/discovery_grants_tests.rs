@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows test skips
+
 #![cfg(test)]
 //! Exercises skill and plugin discovery before approval, after approval, and next turn.
 
@@ -38,10 +43,6 @@ async fn executor_discovery_uses_current_environment_grants(
     scope: PermissionGrantScope,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_target_windows!(
-        Ok(()),
-        "restricted reads require the elevated Windows sandbox backend, unavailable in this fixture"
-    );
     let v2 = matches!(discovery, Discovery::ExecutorV2);
     let plugin_enabled = !matches!(
         discovery,

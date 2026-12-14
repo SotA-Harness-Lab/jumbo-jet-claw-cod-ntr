@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read the
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; read the
 // target of a symbolic link
 
 use bytes::Bytes;
@@ -1079,17 +1079,7 @@ fn copy_symlink(source: &Path, target: &Path) -> io::Result<()> {
     {
         std::os::unix::fs::symlink(&link_target, target)
     }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        if symlink_points_to_directory(source)? {
-            std::os::windows::fs::symlink_dir(&link_target, target)
-        } else {
-            std::os::windows::fs::symlink_file(&link_target, target)
-        }
-    }
-    // WINDOWS-REMNANT
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(unix))]
     {
         let _ = link_target;
         let _ = target;
@@ -1100,16 +1090,6 @@ fn copy_symlink(source: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn symlink_points_to_directory(source: &Path) -> io::Result<bool> {
-    use std::os::windows::fs::FileTypeExt;
-
-    Ok(std::fs::symlink_metadata(source)?
-        .file_type()
-        .is_symlink_dir())
-}
-
 fn system_time_to_unix_ms(time: SystemTime) -> i64 {
     time.duration_since(UNIX_EPOCH)
         .ok()
@@ -1117,8 +1097,7 @@ fn system_time_to_unix_ms(time: SystemTime) -> i64 {
         .unwrap_or(0)
 }
 
-// WINDOWS-REMNANT
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(test)]
 #[path = "local_file_system_path_uri_tests.rs"]
 mod path_uri_tests;
 
@@ -1149,32 +1128,6 @@ mod tests {
             resolved,
             resolve_existing_path(temp_dir.path())?.join("secret.txt")
         );
-        Ok(())
-    }
-}
-
-// WINDOWS-REMNANT
-#[cfg(all(test, windows))]
-mod tests {
-    use super::*;
-    use pretty_assertions::assert_eq;
-
-    #[test]
-    fn symlink_points_to_directory_handles_dangling_directory_symlinks() -> io::Result<()> {
-        use std::os::windows::fs::symlink_dir;
-
-        let temp_dir = tempfile::TempDir::new()?;
-        let source_dir = temp_dir.path().join("source");
-        let link_path = temp_dir.path().join("source-link");
-        std::fs::create_dir(&source_dir)?;
-
-        if symlink_dir(&source_dir, &link_path).is_err() {
-            return Ok(());
-        }
-
-        std::fs::remove_dir(&source_dir)?;
-
-        assert_eq!(symlink_points_to_directory(&link_path)?, true);
         Ok(())
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: no managed feedback requirement, no Statsig exporter, no analytics switch
+// Modified by Tianyu (Sky) Lu in 2026: no managed feedback requirement, no Statsig exporter, no analytics settings
 
 #![cfg(test)]
 
@@ -1488,16 +1488,8 @@ async fn otel_requirements_resolve_config(
 }
 
 #[tokio::test]
-async fn analytics_table_leaves_managed_metrics_exporter_in_place() -> std::io::Result<()> {
+async fn managed_metrics_exporter_builds_a_provider() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
-    std::fs::write(
-        codex_home.path().join(CONFIG_TOML_FILE),
-        r#"
-[analytics]
-enabled = false
-"#,
-    )?;
-
     let config = load_with_enterprise_requirement(
         &codex_home,
         r#"

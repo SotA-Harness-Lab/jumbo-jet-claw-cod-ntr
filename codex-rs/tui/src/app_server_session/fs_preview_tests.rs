@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tests use one foreign path whatever the host system
+
 #![cfg(test)]
 
 use super::*;
@@ -202,11 +207,7 @@ async fn remote_preview_validates_workspace_text_and_file_size() -> Result<()> {
         assert!(format!("{error:#}").contains(expected), "{error:#}");
     }
     // No fs/watch should reach the server for a path its client can't decode in fs/changed.
-    let foreign = if cfg!(windows) {
-        "/workspace"
-    } else {
-        r"C:\workspace"
-    };
+    let foreign = r"C:\workspace";
     let watch = session
         .file_system()
         .watch_document(&AppServerPath::from_app_server(foreign), Uuid::new_v4())

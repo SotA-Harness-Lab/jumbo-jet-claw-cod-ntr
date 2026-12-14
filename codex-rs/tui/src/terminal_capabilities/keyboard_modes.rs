@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Terminal keyboard enhancement setup and teardown helpers.
 //!
@@ -82,19 +82,6 @@ fn parse_bool_env(value: Option<&str>) -> Option<bool> {
         Some(value) if value.eq_ignore_ascii_case("no") => Some(false),
         _ => None,
     }
-}
-
-/// Check immediately after a task activation press. With legacy VT input,
-/// ConPTY writes a down/up pair together for each repeated character.
-/// With Win32 input enabled, the physical release normally arrives later.
-/// A buffered tap can look like a pair, so keep the guard when ambiguous.
-pub(crate) fn activation_release_may_be_paired() -> bool {
-    #[cfg(windows)]
-    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        use std::os::windows::io::AsRawHandle;
-        return super::terminal_probe::release_may_be_queued(std::io::stdin().as_raw_handle());
-    }
-    false
 }
 
 pub(super) fn running_in_vscode_terminal() -> bool {
@@ -322,21 +309,6 @@ impl Command for ResetKeyboardEnhancementFlags {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
         f.write_str("\x1b[<u")
     }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> std::io::Result<()> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "keyboard enhancement reset is not implemented for the legacy Windows API",
-        ))
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        false
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,21 +318,6 @@ impl Command for EnableModifyOtherKeys {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
         f.write_str("\x1b[>4;2m")
     }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> std::io::Result<()> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "modifyOtherKeys enable is not implemented for the legacy Windows API",
-        ))
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        false
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -369,21 +326,6 @@ pub(crate) struct DisableModifyOtherKeys;
 impl Command for DisableModifyOtherKeys {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
         f.write_str("\x1b[>4;0m")
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> std::io::Result<()> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "modifyOtherKeys reset is not implemented for the legacy Windows API",
-        ))
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        false
     }
 }
 

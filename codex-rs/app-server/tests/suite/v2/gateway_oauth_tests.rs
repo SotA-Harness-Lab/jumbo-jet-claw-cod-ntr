@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! Gateway OAuth RPCs expose login progress, cancellation, and initialization policy.
 
@@ -151,12 +151,7 @@ async fn working_gateway_exporter_allows_model_list_without_an_oauth_session() -
     let token_file = home.path().join("exported-token");
     std::fs::write(&token_file, "")?;
     let file_arg = serde_json::to_string(&token_file)?;
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        format!("command = 'cmd.exe', args = ['/D', '/C', 'type', {file_arg}]")
-    } else {
-        format!("command = 'cat', args = [{file_arg}]")
-    };
+    let command = format!("command = 'cat', args = [{file_arg}]");
     std::fs::write(
         home.path().join("config.toml"),
         format!(

@@ -1,22 +1,19 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 //! Same-build helper lifecycle with privately owned runtime, transport and opt-in local devices.
 //! Queued privacy controls take priority over starting another capture batch.
 
 // Non-native helper targets negotiate transport but have no device backend to send audio.
 #[cfg_attr(
-    not(any(
-        target_os = "macos",
-        all(target_os = "linux", target_env = "gnu"),
-        all(windows, target_env = "msvc")
-    )),
+    not(any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))),
     allow(dead_code)
 )]
 mod audio_track;
 #[cfg_attr(
-    not(any(
-        target_os = "macos",
-        all(target_os = "linux", target_env = "gnu"),
-        all(windows, target_env = "msvc")
-    )),
+    not(any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))),
     path = "devices_unavailable.rs"
 )]
 mod devices;

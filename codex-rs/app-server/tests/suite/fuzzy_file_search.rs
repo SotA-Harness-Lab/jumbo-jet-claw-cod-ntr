@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use anyhow::Result;
 use anyhow::anyhow;
@@ -16,13 +16,11 @@ use std::path::Path;
 use tempfile::TempDir;
 use tokio::time::timeout;
 
-// macOS arm64 and Windows Bazel CI can spend tens of seconds in app-server
+// macOS arm64 Bazel CI can spend tens of seconds in app-server
 // startup before the initialize response or fuzzy-search notifications arrive.
-// WINDOWS-REMNANT
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(target_os = "macos")]
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-// WINDOWS-REMNANT
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(target_os = "macos"))]
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const SHORT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
 const STOP_GRACE_PERIOD: std::time::Duration = std::time::Duration::from_millis(250);

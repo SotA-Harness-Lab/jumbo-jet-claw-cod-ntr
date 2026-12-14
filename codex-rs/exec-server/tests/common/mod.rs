@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; removed the Bazel test helper
 
 use std::env;
 use std::io::Write;
@@ -34,30 +34,11 @@ pub(crate) const SYSTEM_PROXY_REQUEST_URL_ENV: &str =
     "CODEX_EXEC_SERVER_TEST_SYSTEM_PROXY_REQUEST_URL";
 pub(crate) const SYSTEM_PROXY_URL_ENV: &str = "CODEX_EXEC_SERVER_TEST_SYSTEM_PROXY_URL";
 
-const CODEX_WINDOWS_SANDBOX_ARG1: &str = "--run-as-windows-sandbox";
 const DELAYED_OUTPUT_AFTER_EXIT_CHILD_ARG: &str = "--codex-test-delayed-output-after-exit-child";
-
-#[macro_export]
-macro_rules! skip_if_mxc_unavailable {
-    ($return_value:expr $(,)?) => {{
-        if !codex_sandboxing::windows_mxc_available() {
-            eprintln!("skipping test: native MXC is unavailable on this host");
-            return $return_value;
-        }
-    }};
-}
 
 #[cfg(test)]
 #[ctor::ctor]
 pub static TEST_BINARY_DISPATCH_GUARD: Option<TestBinaryDispatchGuard> = { dispatch() };
-
-// On musl, Rust's argv is unavailable in a constructor. Bazel builds the
-// same dispatch code as a child executable so it runs after Rust initializes.
-#[cfg(not(test))]
-fn main() {
-    let _guard = dispatch();
-    panic!("expected an exec-server test helper command");
-}
 
 fn dispatch() -> Option<TestBinaryDispatchGuard> {
     let guard = configure_test_binary_dispatch("codex-exec-server-tests", |exe_name, argv1| {
@@ -65,9 +46,6 @@ fn dispatch() -> Option<TestBinaryDispatchGuard> {
             return TestBinaryDispatchMode::DispatchArg0Only;
         }
         if argv1 == Some(CODEX_FS_HELPER_ARG1) {
-            return TestBinaryDispatchMode::DispatchArg0Only;
-        }
-        if argv1 == Some(CODEX_WINDOWS_SANDBOX_ARG1) {
             return TestBinaryDispatchMode::DispatchArg0Only;
         }
         if exe_name == CODEX_LINUX_SANDBOX_ARG0 {
@@ -82,11 +60,6 @@ fn dispatch() -> Option<TestBinaryDispatchGuard> {
 
 #[cfg(test)]
 pub(crate) fn current_test_binary_helper_paths() -> anyhow::Result<(PathBuf, Option<PathBuf>)> {
-    #[cfg(target_env = "musl")]
-    if option_env!("BAZEL_PACKAGE").is_some() {
-        let helper = codex_utils_cargo_bin::find_resource!("exec-server-test-helper")?;
-        return Ok((helper.clone(), Some(helper)));
-    }
     let current_exe = env::current_exe()?;
     let codex_linux_sandbox_exe = if cfg!(target_os = "linux") {
         TEST_BINARY_DISPATCH_GUARD

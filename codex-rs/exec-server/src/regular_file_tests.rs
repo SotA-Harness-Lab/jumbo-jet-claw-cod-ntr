@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::read_sensitive_file_to_string;
 use tempfile::TempDir;
@@ -33,8 +33,6 @@ async fn read_sensitive_file_rejects_directory() {
     );
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 #[tokio::test]
 async fn read_sensitive_file_rejects_symlink() {
     let directory = TempDir::new().expect("temporary directory");
@@ -46,9 +44,6 @@ async fn read_sensitive_file_rejects_symlink() {
 
     #[cfg(unix)]
     std::os::unix::fs::symlink(&target, &link).expect("create symlink");
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(&target, &link).expect("create symlink");
 
     assert!(read_sensitive_file_to_string(&link).await.is_err());
 }

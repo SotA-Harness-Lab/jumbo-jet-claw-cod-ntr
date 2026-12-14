@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 use core_test_support::test_codex::local_requests;
 use std::sync::Arc;
@@ -3128,12 +3128,7 @@ async fn steered_user_input_follows_compact_when_only_the_steer_needs_follow_up(
 async fn steered_user_input_waits_when_tool_output_triggers_compact_before_next_request() {
     let (gate_first_completed_tx, gate_first_completed_rx) = oneshot::channel();
 
-    // WINDOWS-REMNANT
-    let large_output_command = if cfg!(windows) {
-        "[Console]::Out.Write([string]::new([char]'0', 4000))"
-    } else {
-        "printf '%04000d' 0"
-    };
+    let large_output_command = "printf '%04000d' 0";
 
     let first_chunks = vec![
         chunk(ev_response_created("resp-1")),

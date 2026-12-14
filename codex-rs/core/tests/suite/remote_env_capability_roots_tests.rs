@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 //! Capability discovery stays within the environments captured by the current turn.
 
@@ -15,8 +15,6 @@ use pretty_assertions::assert_eq;
 use test_case::test_case;
 
 /// A Linux/macOS executor can exercise the old Windows enum boundary without launching MXC.
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn host_skill_discovery_reports_unsupported_remote_sandbox() -> Result<()> {
     let executor = core_test_support::exec_server::ExecServerProcess::start().await?;

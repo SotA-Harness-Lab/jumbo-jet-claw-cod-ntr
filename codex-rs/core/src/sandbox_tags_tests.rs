@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox
+
 use super::permission_profile_policy_tag;
 use super::permission_profile_sandbox_tag;
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -45,7 +50,7 @@ fn default_linux_sandbox_uses_platform_sandbox_tag() {
         WindowsSandboxLevel::Disabled,
         /*enforce_managed_network*/ false,
     );
-    let expected = get_platform_sandbox(/*windows_sandbox_enabled*/ false)
+    let expected = get_platform_sandbox()
         .map(SandboxType::as_metric_tag)
         .unwrap_or("none");
     assert_eq!(actual, expected);
@@ -122,7 +127,7 @@ fn managed_network_enforcement_tags_unrestricted_profiles_as_sandboxed() {
         file_system: ManagedFileSystemPermissions::Unrestricted,
         network: NetworkSandboxPolicy::Enabled,
     };
-    let expected = get_platform_sandbox(/*windows_sandbox_enabled*/ false)
+    let expected = get_platform_sandbox()
         .map(SandboxType::as_metric_tag)
         .unwrap_or("none");
 

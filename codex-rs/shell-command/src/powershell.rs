@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::path::PathBuf;
 
@@ -166,9 +166,6 @@ fn is_powershellish_executable_available(powershell_or_pwsh_exe: &std::path::Pat
 mod tests {
     use super::UTF8_OUTPUT_PREFIX;
     use super::extract_powershell_command;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    use super::parse_powershell_command_into_plain_commands;
     use super::parse_powershell_script_into_plain_commands;
     use super::prefix_powershell_script_with_utf8;
 
@@ -197,12 +194,7 @@ mod tests {
 
     #[test]
     fn extracts_full_path_powershell_command() {
-        // WINDOWS-REMNANT
-        let command = if cfg!(windows) {
-            "C:\\windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe".to_string()
-        } else {
-            "/usr/local/bin/powershell.exe".to_string()
-        };
+        let command = "/usr/local/bin/powershell.exe".to_string();
         let cmd = vec![command, "-Command".to_string(), "Write-Host hi".to_string()];
         let (_shell, script) = extract_powershell_command(&cmd).expect("extract");
         assert_eq!(script, "Write-Host hi");
@@ -260,41 +252,5 @@ mod tests {
         ];
 
         assert_eq!(prefix_powershell_script_with_utf8(&cmd), cmd);
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    #[test]
-    fn parses_plain_powershell_commands() {
-        let commands = parse_powershell_command_into_plain_commands(&[
-            "powershell.exe".to_string(),
-            "-NoProfile".to_string(),
-            "-Command".to_string(),
-            "echo hi".to_string(),
-        ])
-        .expect("parse");
-
-        assert_eq!(commands, vec![vec!["echo".to_string(), "hi".to_string()]]);
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    #[test]
-    fn parses_multiple_plain_powershell_commands() {
-        let commands = parse_powershell_command_into_plain_commands(&[
-            "powershell.exe".to_string(),
-            "-NoProfile".to_string(),
-            "-Command".to_string(),
-            "Write-Output foo | Measure-Object".to_string(),
-        ])
-        .expect("parse");
-
-        assert_eq!(
-            commands,
-            vec![
-                vec!["Write-Output".to_string(), "foo".to_string()],
-                vec!["Measure-Object".to_string()],
-            ]
-        );
     }
 }

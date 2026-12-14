@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 [package]
 name = "codex-login"
@@ -51,10 +51,6 @@ tracing = { workspace = true }
 url = { workspace = true }
 urlencoding = { workspace = true }
 webbrowser = { workspace = true }
-
-# WINDOWS-REMNANT
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 codex-utils-cargo-bin = { workspace = true }

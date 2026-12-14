@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::io;
 use std::path::Path;
@@ -144,35 +144,7 @@ fn available_space(path: &Path) -> io::Result<u64> {
         .map_err(|_| io::Error::other("available disk space exceeds u64"))
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn available_space(path: &Path) -> io::Result<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-
-    let mut path = path.as_os_str().encode_wide().collect::<Vec<_>>();
-    if path.last() != Some(&u16::from(b'\\')) {
-        path.push(u16::from(b'\\'));
-    }
-    path.push(0);
-    let mut available = 0;
-    if unsafe {
-        GetDiskFreeSpaceExW(
-            path.as_ptr(),
-            &mut available,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-
-    Ok(available)
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 fn available_space(_path: &Path) -> io::Result<u64> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: tests cover macOS and Linux input only
 
 //! Composer input resumes after transcript selection without changing search or keymap ownership.
 
@@ -839,14 +839,10 @@ async fn raw_multiline_paste_defers_rendering_and_submits_once() -> Result<()> {
     app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
         .await?;
     let early = screen(&tui);
-    if cfg!(windows) {
-        assert_eq!(early, before_draw);
-    } else {
-        let cursor = tui.terminal.last_known_cursor_pos;
-        let line = early.lines().nth(usize::from(cursor.y)).unwrap();
-        insta::assert_snapshot!(line, @"› D");
-        assert_eq!(cursor.x, 3);
-    }
+    let cursor = tui.terminal.last_known_cursor_pos;
+    let line = early.lines().nth(usize::from(cursor.y)).unwrap();
+    insta::assert_snapshot!(line, @"› D");
+    assert_eq!(cursor.x, 3);
     let before = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal).clone();
     app.transcript_cells = vec![Arc::new(PlainHistoryCell::new(vec!["After paste".into()]))];
     let rest = "ebug\t한국어\tASCII\t0123456789\n".repeat(80) + "end";
@@ -856,21 +852,10 @@ async fn raw_multiline_paste_defers_rendering_and_submits_once() -> Result<()> {
             '\t' => KeyCode::Tab,
             ch => KeyCode::Char(ch),
         };
-        // Windows reports AltGr text as Ctrl+Alt, including with Shift held.
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let modifiers = match ch {
-            '한' => KeyModifiers::CONTROL | KeyModifiers::ALT,
-            '국' => KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT,
-            _ => KeyModifiers::NONE,
-        };
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
-        let modifiers = KeyModifiers::NONE;
         app.handle_tui_event(
             &mut tui,
             &mut server,
-            TuiEvent::Key(KeyEvent::new(code, modifiers)),
+            TuiEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)),
         )
         .await?;
     }
@@ -879,7 +864,7 @@ async fn raw_multiline_paste_defers_rendering_and_submits_once() -> Result<()> {
         &before
     );
     assert!(app.chat_widget.queued_user_message_texts().is_empty());
-    // Wait out Windows' active-paste timeout and accidental-Enter suppression window.
+    // Wait out the active-paste timeout and accidental-Enter suppression window.
     tokio::time::advance(Duration::from_secs(/*secs*/ 1)).await;
     // The draw that flushes the paste should also display it.
     app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)

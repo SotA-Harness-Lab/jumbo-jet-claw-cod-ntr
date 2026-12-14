@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 //! Pair alternate-screen transitions with that screen's independent keyboard-mode stack.
 //!
@@ -17,9 +17,6 @@ use std::sync::atomic::Ordering;
 
 use crossterm::Command;
 use crossterm::event::DisableMouseCapture;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use crossterm::event::EnableMouseCapture;
 use crossterm::event::PopKeyboardEnhancementFlags;
 use crossterm::execute;
 use crossterm::queue;
@@ -69,18 +66,6 @@ impl Command for EnablePointerCapture {
     fn write_ansi(&self, writer: &mut impl std::fmt::Write) -> std::fmt::Result {
         writer.write_str("\x1b[?1000h\x1b[?1002h\x1b[?1003h")
     }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> Result<()> {
-        EnableMouseCapture.execute_winapi()
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        false
-    }
 }
 
 impl AlternateScreen {
@@ -117,8 +102,7 @@ impl AlternateScreen {
             .store(keyboard_modes::reports_key_releases(), Ordering::Relaxed);
         let mouse_capture = keyboard_modes::enable_keyboard_enhancement(writer).mouse_capture;
         self.keyboard_active.store(
-            // WINDOWS-REMNANT
-            !cfg!(windows) && !keyboard_modes::keyboard_enhancement_disabled(),
+            !keyboard_modes::keyboard_enhancement_disabled(),
             Ordering::Relaxed,
         );
         self.set_mouse_policy(mouse_capture);
@@ -180,20 +164,9 @@ impl AlternateScreen {
         );
         if self.is_mouse_active() {
             let result = execute!(writer, DisableMouseCapture);
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            let result = {
-                // Attempt this even when restoring the console mode fails.
-                let encoding_result = writer
-                    .write_all(b"\x1b[?1006l")
-                    .and_then(|()| writer.flush());
-                result.and(encoding_result)
-            };
             if result.is_err() {
                 // A partial combined write must not skip the remaining mode resets. Keep the
                 // cleanup flag armed because delivery of these best-effort writes is uncertain.
-                // WINDOWS-REMNANT
-                #[cfg(not(windows))]
                 for sequence in [
                     b"\x1b[?1003l",
                     b"\x1b[?1002l",

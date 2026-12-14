@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 //! Semantic Vim editing transactions, character find/till motions, and complete-change replay.
 //!
 //! `f`/`F` land on a matching grapheme; `t`/`T` stop just before/after it. Forward operator
@@ -806,7 +811,6 @@ fn vim_command_char(event: KeyEvent) -> Option<char> {
         } else {
             ch
         }),
-        modifiers if crate::key_hint::is_altgr(modifiers) => Some(ch),
         _ => None,
     }
 }

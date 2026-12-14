@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name
+// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; removed the Windows sandbox setup flow
 
 //! Slash-command input parsing, cursor detection, and completion helpers.
 
@@ -208,7 +208,6 @@ impl<'a> SlashInput<'a> {
                 dots_enabled: self.command_flags.dots_enabled,
                 voice_command_enabled: self.command_flags.voice_command_enabled,
                 worktrees_enabled: self.command_flags.worktrees_enabled,
-                windows_degraded_sandbox_active: self.command_flags.allow_elevate_sandbox,
                 side_conversation_active: self.command_flags.side_conversation_active,
             },
             self.service_tier_commands.to_vec(),
@@ -295,7 +294,6 @@ impl ChatComposer {
             dots_enabled: self.dots_enabled,
             voice_command_enabled: self.voice_command_enabled,
             worktrees_enabled: self.worktrees_enabled,
-            allow_elevate_sandbox: self.windows_degraded_sandbox_active,
             side_conversation_active: self.side_conversation_active,
         }
     }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use core::fmt;
 use std::io;
@@ -18,8 +18,6 @@ use anyhow::anyhow;
 #[cfg(not(unix))]
 use portable_pty::MasterPty;
 use portable_pty::PtySize;
-#[cfg(windows)]
-use portable_pty::SlavePty;
 use tokio::sync::Semaphore;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
@@ -95,8 +93,6 @@ impl From<TerminalSize> for PtySize {
 }
 
 pub struct PtyHandles {
-    #[cfg(windows)]
-    pub _slave: Box<dyn SlavePty + Send>,
     #[cfg(not(unix))]
     pub master: Box<dyn MasterPty + Send>,
     #[cfg(unix)]
@@ -246,13 +242,7 @@ impl ProcessHandle {
             return Ok(());
         };
 
-        let result = killer.signal(signal);
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        if result.is_ok() {
-            killer_opt.take();
-        }
-        result
+        killer.signal(signal)
     }
 
     /// Give the whole group time to handle TERM, even if its leader exits first.
@@ -311,19 +301,10 @@ impl Drop for ProcessHandle {
 /// Adapts a closure into a `ChildTerminator` implementation.
 struct ClosureTerminator {
     inner: Option<Box<dyn FnMut() + Send + Sync>>,
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    interrupt_terminates: bool,
 }
 
 impl ChildTerminator for ClosureTerminator {
     fn signal(&mut self, signal: ProcessSignal) -> io::Result<()> {
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        if self.interrupt_terminates {
-            return self.kill();
-        }
-
         Err(unsupported_signal(signal))
     }
 
@@ -403,10 +384,6 @@ pub struct ProcessDriver {
     pub terminator: Option<Box<dyn FnMut() + Send + Sync>>,
     pub writer_handle: Option<JoinHandle<()>>,
     pub resizer: Option<ResizeFn>,
-    /// Whether this Windows process is attached to a pseudo-console.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub tty: bool,
 }
 
 /// Build a `SpawnedProcess` from a driver that supplies stdin/output/exit channels.
@@ -419,14 +396,7 @@ pub fn spawn_from_driver(driver: ProcessDriver) -> SpawnedProcess {
         terminator,
         writer_handle,
         resizer,
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        tty,
     } = driver;
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let interrupt_terminates = terminator.is_some() && !tty;
 
     let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(256);
     let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(256);
@@ -486,12 +456,7 @@ pub fn spawn_from_driver(driver: ProcessDriver) -> SpawnedProcess {
 
     let handle = ProcessHandle::new(
         writer_tx,
-        Box::new(ClosureTerminator {
-            inner: terminator,
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            interrupt_terminates,
-        }),
+        Box::new(ClosureTerminator { inner: terminator }),
         Some(reader_handle),
         stderr_reader_handle,
         writer_handle,

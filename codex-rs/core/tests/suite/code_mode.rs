@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 #![allow(clippy::unwrap_used)]
 
@@ -102,7 +103,6 @@ use core_test_support::responses::namespace_child_tool;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_sandbox;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::stdio_server_bin;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
@@ -859,8 +859,6 @@ async fn run_code_mode_turn_with_rmcp_config(
     Ok((test, second_mock))
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_can_return_bash_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -1151,10 +1149,6 @@ text(JSON.stringify(results));"#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_excludes_mcp_servers_using_their_configured_identity() -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     for omit_tools_from in [
@@ -1375,10 +1369,6 @@ async fn mcp_code_mode_exclusion_does_not_change_direct_mode_tool_exposure(
     non_prefixed_mcp_tool_names: bool,
     direct_only_namespace: bool,
 ) -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let namespace = if non_prefixed_mcp_tool_names {
@@ -2171,8 +2161,6 @@ text("done");"#,
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_resumed_wait_does_not_certify_a_reused_runtime_cell() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -2971,8 +2959,6 @@ text(JSON.stringify({{
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_only_can_call_nested_tools() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -2980,14 +2966,7 @@ async fn code_mode_only_can_call_nested_tools() -> Result<()> {
     #[cfg(unix)]
     let recorder = CodeModeHostRecorder::new()?;
     let server = responses::start_mock_server().await;
-    let command = match core_test_support::test_target_os() {
-        core_test_support::TestTargetOs::Windows => {
-            "[Console]::Write('code_mode_only_nested_tool_marker')"
-        }
-        core_test_support::TestTargetOs::Linux | core_test_support::TestTargetOs::MacOs => {
-            "printf code_mode_only_nested_tool_marker"
-        }
-    };
+    let command = "printf code_mode_only_nested_tool_marker";
     let source = format!(
         r#"
 const output = await tools.Bash({{ command: {command:?} }});
@@ -3300,8 +3279,6 @@ text({{ id, status, cwd, roots: filesystem.workspace_roots, workspace, access: n
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "flaky on windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_nested_tool_calls_can_run_in_parallel() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -3326,8 +3303,6 @@ text(JSON.stringify(results));
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_write_stdin_calls_run_in_parallel_across_sessions() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -3373,16 +3348,9 @@ const TOKEN_POLICY_TEST_MODEL: &str = "gpt-5.5";
 
 // A script receives all of a nested command's output in `result.stdout`. The outer
 // code-mode and history budgets apply after the script calls `text`.
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_exec_without_nested_limit_preserves_result_variable_before_default_history_truncation()
 -> Result<()> {
-    // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
-    skip_if_wine_exec!(
-        Ok(()),
-        "only part of nested Bash stdout reaches the code-mode result"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3411,16 +3379,9 @@ text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Vari
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_exec_without_nested_limit_preserves_result_variable_before_configured_history_truncation()
 -> Result<()> {
-    // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
-    skip_if_wine_exec!(
-        Ok(()),
-        "only part of nested Bash stdout reaches the code-mode result"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3460,8 +3421,6 @@ text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Vari
 
 // The outer directive limits output after JavaScript emits it; it does not
 // limit `result.stdout` returned by the nested command.
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[test_case(&[]; "default_grpc")]
 #[test_case(&[Feature::CodeModeHostOutputTruncation]; "client_grpc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3581,8 +3540,6 @@ text("end");
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_exec_surfaces_handler_errors_as_exceptions() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -3676,8 +3633,6 @@ impl ToolLifecycleContributor for ResponseIdObserver {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[test_case::test_case(None; "without_probe")]
 #[test_case::test_case(Some(false); "low_risk_probe")]
 #[test_case::test_case(Some(true); "review_required_probe")]
@@ -3903,8 +3858,6 @@ text((await tools.Bash({{command: "printf 'phase 3'"}})).stdout);
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_yield_and_termination_are_not_starved_by_runtime_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -4001,8 +3954,6 @@ for (let index = 0; index < 256; index++) {{
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_can_run_multiple_yielded_sessions() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -4211,8 +4162,6 @@ text("session b done");
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_concurrent_cells_merge_only_the_stored_values_they_write() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -4385,8 +4334,6 @@ impl ToolLifecycleContributor for TerminationOutputReady {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[test_case(&[]; "default_grpc")]
 #[test_case(&[Feature::CodeModeHostOutputTruncation]; "client_grpc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4584,8 +4531,6 @@ async fn code_mode_wait_returns_error_for_unknown_session() -> Result<()> {
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_wait_terminate_returns_completed_session_if_it_finished_after_yield_control()
 -> Result<()> {
@@ -4803,8 +4748,6 @@ impl ToolLifecycleContributor for BackgroundApprovalGate {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[test_case(false; "wait_after_approval")]
 #[test_case(true; "wait_during_approval")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -6084,10 +6027,6 @@ async fn code_mode_records_mcp_completion_even_when_result_is_not_printed() -> R
 async fn code_mode_node_repl_screenshots_can_be_captured_without_guardian_transcript_flags(
     repl_server: &'static str,
 ) -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     const SCREENSHOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
@@ -6156,8 +6095,6 @@ async fn code_mode_node_repl_screenshots_can_be_captured_without_guardian_transc
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_case("node_repl"; "node_repl")]
 #[test_case("cua_repl"; "cua_repl")]
@@ -6166,10 +6103,6 @@ async fn code_mode_node_repl_image_flag_without_enhanced_stays_disabled(
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
 
     let server = responses::start_mock_server().await;
     let mcp_server_bin = remote_aware_stdio_server_bin()?;
@@ -6257,8 +6190,6 @@ await tools.Bash({ command: "true", dangerouslyDisableSandbox: true, description
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[test_case("node_repl", false, false, false, None; "disabled")]
 #[test_case("node_repl", true, false, false, None; "manually_enabled_text_only")]
@@ -6286,10 +6217,6 @@ async fn code_mode_node_repl_text_evidence_is_visible_only_to_guardian(
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
     const NODE_REPL_DOM_MIDDLE: &str = "guardian-visible-dom-middle";
     const DIRECT_NODE_REPL_MIDDLE: &str = "direct-node-repl-visible-middle";
     const DIRECT_UNRELATED_MIDDLE: &str = "direct-unrelated-hidden-middle";
@@ -6622,7 +6549,6 @@ async fn direct_cua_screenshots_reach_synchronous_guardian(
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "request_permissions needs a host-native cwd");
     const SCREENSHOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
     // This image uses 10,000 original-detail patches before counting prompt text.
     const IMAGE_SIDE_AT_CAP: u32 = 3_200;
@@ -8069,10 +7995,6 @@ text(JSON.stringify({
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_omits_configured_mcp_server_tools() -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -8162,10 +8084,6 @@ text(JSON.stringify({
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_only_keeps_mcp_tools_direct_when_nested_exposure_is_omitted() -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -8259,10 +8177,6 @@ async fn code_mode_only_keeps_mcp_tools_direct_when_nested_exposure_is_omitted()
 async fn exec_describes_and_calls_mcp_tools_omitted_from_direct_and_deferred(
     mode: ToolMode,
 ) -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;

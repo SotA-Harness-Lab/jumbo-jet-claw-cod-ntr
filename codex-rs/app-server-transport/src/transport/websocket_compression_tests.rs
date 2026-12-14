@@ -2,14 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep the background server's files
-// apart from Codex's
+// apart from Codex's; no Windows code
 
 //! Exercise negotiated and legacy peers through the TCP and local socket listeners.
 
 use super::*;
 use crate::OutgoingError;
 use crate::OutgoingMessage;
-use crate::transport::DaemonShutdownAccess;
 use crate::transport::start_control_socket_acceptor;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::JSONRPCMessage;
@@ -98,7 +97,6 @@ async fn local_socket_compression_negotiates_and_retains_history() -> Result<(),
             socket_path.clone(),
             transport_event_tx,
             shutdown.clone(),
-            DaemonShutdownAccess::Disabled,
             compression,
         )
         .await?;

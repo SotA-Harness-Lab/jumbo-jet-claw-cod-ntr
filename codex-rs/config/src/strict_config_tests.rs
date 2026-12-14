@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test that analytics and feedback tables are unknown fields
+
 use super::*;
 use crate::ConfigLayerEntry;
 use crate::ConfigLayerSource;
@@ -214,6 +219,33 @@ foo = true"#;
             "unknown configuration field `profiles.work.features.foo`",
         )
     );
+}
+
+#[test]
+fn strict_config_rejects_analytics_and_feedback_tables() {
+    let path = Path::new("/tmp/config.toml");
+
+    for (contents, field) in [
+        ("[analytics]\nenabled = false\n", "analytics"),
+        ("[feedback]\nenabled = false\n", "feedback"),
+        (
+            "[profiles.work.analytics]\nenabled = false\n",
+            "profiles.work.analytics",
+        ),
+        (
+            "[profiles.work.feedback]\nenabled = false\n",
+            "profiles.work.feedback",
+        ),
+    ] {
+        let error = config_error_from_ignored_toml_fields::<ConfigToml>(path, contents)
+            .expect("unknown field error");
+
+        assert_eq!(
+            error.message,
+            format!("unknown configuration field `{field}`"),
+            "{contents}"
+        );
+    }
 }
 
 #[test]

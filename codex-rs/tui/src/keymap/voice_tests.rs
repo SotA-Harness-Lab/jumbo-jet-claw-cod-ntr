@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Voice-keymap regressions for defaults, custom bindings, unbinding, and conflicts.
 //! Voice shortcuts preserve ordinary chat bindings and unrelated chords.
@@ -218,11 +218,7 @@ fn voice_toggle_chord_dispatches_in_overview_without_an_active_voice_session() {
 
 #[test]
 fn voice_toggle_reserves_text_input() {
-    for binding in ["v", "shift-v", "2", "space"]
-        .into_iter()
-        // WINDOWS-REMNANT
-        .chain(cfg!(windows).then_some("ctrl-alt-q"))
-    {
+    for binding in ["v", "shift-v", "2", "space"] {
         let config =
             toml::from_str::<TuiKeymap>(&format!("[chat]\ntoggle_voice = '{binding}'")).unwrap();
         assert!(

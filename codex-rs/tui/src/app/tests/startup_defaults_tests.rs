@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 //! Startup boundary coverage for server defaults and connection ownership.
 
 use super::*;
@@ -53,7 +58,6 @@ pub(super) async fn run_startup_for_test(
         /*initial_permission_config*/ None,
         codex_feedback::CodexFeedback::new(),
         /*is_first_run*/ false,
-        /*should_prompt_windows_sandbox_nux_at_startup*/ false,
         app_server_target,
         /*state_db*/ None,
         Arc::new(EnvironmentManager::default_for_tests()),
@@ -851,7 +855,7 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         )
         .await?;
         assert!(!statusline_enabled(&defaults.config));
-        let defaults_read = prepare_fresh_startup_config(
+        prepare_fresh_startup_config(
             &mut config,
             &server,
             &defaults,
@@ -859,7 +863,6 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
             &ConfigOverrides::default(),
             &EnvironmentManager::default_for_tests(),
         );
-        assert!(!defaults_read.prompt_windows_sandbox);
         assert_eq!(
             config.model_reasoning_summary,
             Some(codex_protocol::config_types::ReasoningSummary::Concise)

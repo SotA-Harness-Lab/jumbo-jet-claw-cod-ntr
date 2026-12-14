@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test that feedback, analytics and Statsig settings load and send nothing
+// Modified by Tianyu (Sky) Lu in 2026: test that the Statsig exporter setting loads and sends nothing
 
 #![cfg(test)]
 
@@ -22,7 +22,6 @@ use codex_config::config_toml::RealtimeTransport;
 use codex_config::config_toml::RealtimeWsMode;
 use codex_config::config_toml::RealtimeWsVersion;
 use codex_config::config_toml::ToolsToml;
-use codex_config::types::FeedbackConfigToml;
 use codex_config::types::HistoryPersistence;
 use codex_config::types::MemoriesConfig;
 use codex_config::types::MemoriesToml;
@@ -966,40 +965,6 @@ async fn log_dir_routes_logs_without_moving_state() -> std::io::Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn feedback_tables_load_and_are_ignored() -> std::io::Result<()> {
-    let codex_home = TempDir::new()?;
-    let cfg: ConfigToml = toml::from_str(
-        r#"
-[feedback]
-enabled = false
-
-[profiles.work.feedback]
-enabled = false
-"#,
-    )
-    .expect("config with feedback tables should parse");
-    assert_eq!(
-        cfg.feedback,
-        Some(FeedbackConfigToml {
-            enabled: Some(false),
-        })
-    );
-
-    let config = load_base_config(codex_home.abs(), cfg).await?;
-
-    assert!(
-        config
-            .startup_warnings
-            .iter()
-            .all(|warning| !warning.contains("feedback")),
-        "unexpected warnings: {:?}",
-        config.startup_warnings
-    );
-
-    Ok(())
-}
-
 #[test_case::test_case(None, None, WebSearchMode::Cached; "defaults_to_cached_if_unset")]
 #[test_case::test_case(
     Some(WebSearchMode::Live), Some(Feature::WebSearchCached), WebSearchMode::Live;
@@ -1891,13 +1856,10 @@ async fn async_compaction_config() {
 }
 
 #[tokio::test]
-async fn analytics_table_and_statsig_exporter_load_and_export_nothing() -> std::io::Result<()> {
+async fn statsig_exporter_loads_and_exports_nothing() -> std::io::Result<()> {
     let codex_home = tempdir()?;
     let cfg: ConfigToml = toml::from_str(
         r#"
-[analytics]
-enabled = true
-
 [otel]
 metrics_exporter = "statsig"
 "#,
@@ -1915,7 +1877,7 @@ metrics_exporter = "statsig"
         config
             .startup_warnings
             .iter()
-            .all(|warning| !warning.contains("analytics") && !warning.contains("statsig")),
+            .all(|warning| !warning.contains("statsig")),
         "unexpected warnings: {:?}",
         config.startup_warnings
     );

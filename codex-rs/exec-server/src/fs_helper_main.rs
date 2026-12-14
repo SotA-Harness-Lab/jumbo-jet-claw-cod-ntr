@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::error::Error;
 
@@ -52,20 +52,7 @@ async fn run_main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 // Unix can hand the opened fd directly to the parent.
                 #[cfg(unix)]
                 crate::sandboxed_file_open::transfer_file(&file)?;
-                let response = FsHelperOpenResponse {
-                    // Windows duplicates from the helper process instead.
-                    // WINDOWS-REMNANT
-                    #[cfg(windows)]
-                    process_id: std::process::id(),
-                    // The parent needs the raw handle to duplicate it.
-                    // WINDOWS-REMNANT
-                    #[cfg(windows)]
-                    file_handle: {
-                        use std::os::windows::io::AsRawHandle;
-
-                        file.as_raw_handle() as usize as u64
-                    },
-                };
+                let response = FsHelperOpenResponse {};
                 opened_file = Some(file);
                 Ok(FsHelperPayload::Open(response))
             }
@@ -85,15 +72,6 @@ async fn run_main() -> Result<(), Box<dyn Error + Send + Sync>> {
     stdout.write_all(b"\n").await?;
     stdout.flush().await?;
 
-    // Keep the Windows handle alive until the parent duplicates it.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    if opened_file.is_some() {
-        use tokio::io::AsyncReadExt;
-
-        let mut acknowledgement = Vec::new();
-        stdin.read_to_end(&mut acknowledgement).await?;
-    }
     drop(opened_file);
     Ok(())
 }

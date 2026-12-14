@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: reported language server diagnostics; finished a browser sign-in from a pasted callback address
+// Modified by Tianyu (Sky) Lu in 2026: reported language server diagnostics; finished a browser sign-in from a pasted callback address; removed the Windows sandbox setup methods
 
 #[cfg(test)]
 use std::path::Path;
@@ -1422,17 +1422,6 @@ client_request_definitions! {
         response: v2::McpServerToolCallResponse,
     },
 
-    WindowsSandboxSetupStart => "windowsSandbox/setupStart" {
-        params: v2::WindowsSandboxSetupStartParams,
-        serialization: global("windows-sandbox-setup"),
-        response: v2::WindowsSandboxSetupStartResponse,
-    },
-    WindowsSandboxReadiness => "windowsSandbox/readiness" {
-        params: #[ts(type = "undefined")] #[serde(skip_serializing_if = "Option::is_none")] Option<()>,
-        serialization: global("config"),
-        response: v2::WindowsSandboxReadinessResponse,
-    },
-
     LoginAccount => "account/login/start" {
         params: v2::LoginAccountParams,
         inspect_params: true,
@@ -2239,10 +2228,6 @@ server_notification_definitions! {
     ThreadRealtimeError => "thread/realtime/error" (v2::ThreadRealtimeErrorNotification),
     #[experimental("thread/realtime/closed")]
     ThreadRealtimeClosed => "thread/realtime/closed" (v2::ThreadRealtimeClosedNotification),
-
-    /// Notifies the user of world-writable directories on Windows, which cannot be protected by the sandbox.
-    WindowsWorldWritableWarning => "windows/worldWritableWarning" (v2::WindowsWorldWritableWarningNotification),
-    WindowsSandboxSetupCompleted => "windowsSandbox/setupCompleted" (v2::WindowsSandboxSetupCompletedNotification),
 
     #[serde(rename = "account/login/completed")]
     #[ts(rename = "account/login/completed")]

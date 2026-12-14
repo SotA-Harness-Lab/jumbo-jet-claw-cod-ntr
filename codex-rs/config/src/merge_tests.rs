@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use super::*;
 use crate::config_toml::AgentsToml;
@@ -375,8 +375,7 @@ fn higher_priority_credential_provider_replaces_overlapping_sources() {
             "VENDOR_TOKEN",
             false,
         ),
-        // WINDOWS-REMNANT
-        ("features", "vendor_token", "VENDOR_TOKEN", !cfg!(windows)),
+        ("features", "vendor_token", "VENDOR_TOKEN", true),
     ] {
         let default_provider = format!(
             "[{feature_path}.network_proxy.credentials.default]\n\

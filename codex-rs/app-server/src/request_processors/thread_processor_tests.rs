@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; test through Claude Code's tool set
 
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_thread_store::ThreadStoreError;
@@ -100,12 +100,7 @@ mod thread_list_cwd_filter_tests {
 
     #[test]
     fn normalize_thread_list_cwd_filter_preserves_absolute_paths() {
-        // WINDOWS-REMNANT
-        let cwd = if cfg!(windows) {
-            String::from(r"C:\srv\repo-b")
-        } else {
-            String::from("/srv/repo-b")
-        };
+        let cwd = String::from("/srv/repo-b");
 
         assert_eq!(
             normalize_thread_list_cwd_filters(Some(ThreadListCwdFilter::One(cwd.clone())))
@@ -137,8 +132,7 @@ mod background_terminal_pagination_tests {
     use pretty_assertions::assert_eq;
 
     fn terminal(process_id: &str) -> ThreadBackgroundTerminal {
-        // WINDOWS-REMNANT
-        let cwd = if cfg!(windows) { r"C:\tmp" } else { "/tmp" };
+        let cwd = "/tmp";
 
         ThreadBackgroundTerminal {
             item_id: format!("item-{process_id}"),

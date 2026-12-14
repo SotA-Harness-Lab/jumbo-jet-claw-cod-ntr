@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only timeout
 
 //! Paste-burst detection for terminals without bracketed paste.
 //!
@@ -169,13 +169,7 @@ const PASTE_ENTER_SUPPRESS_WINDOW: Duration = Duration::from_millis(120);
 const PASTE_BURST_CHAR_INTERVAL: Duration = Duration::from_millis(8);
 
 // Idle timeout before flushing buffered paste content.
-// Slower paste bursts have been observed in Windows environments.
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 const PASTE_BURST_ACTIVE_IDLE_TIMEOUT: Duration = Duration::from_millis(8);
-// WINDOWS-REMNANT
-#[cfg(windows)]
-const PASTE_BURST_ACTIVE_IDLE_TIMEOUT: Duration = Duration::from_millis(60);
 
 #[derive(Clone, Default)]
 pub(crate) struct PasteBurst {

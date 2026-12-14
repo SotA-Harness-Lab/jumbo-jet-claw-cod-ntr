@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -57,19 +57,6 @@ use toml::Value;
 
 pub(crate) const TEST_CURATED_PLUGIN_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 pub(crate) const TEST_CURATED_PLUGIN_CACHE_VERSION: &str = "01234567";
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-/// Model redirected directories without requiring Windows symlink privileges.
-pub(crate) fn create_directory_junction(target: &Path, alias: &Path) {
-    let output = codex_utils_process::background_command("cmd")
-        .args(["/D", "/C", "mklink", "/J"])
-        .arg(alias)
-        .arg(target)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "mklink /J failed: {output:?}");
-}
 
 pub(crate) fn test_plugins_manager(codex_home: PathBuf) -> PluginsManager {
     PluginsManager::new(

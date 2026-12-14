@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Metrics derived from loaded configuration at session start.
 
@@ -28,9 +28,6 @@ pub(crate) fn emit_session_start_metrics(config: &Config, telemetry: &SessionTel
             );
         }
     }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    crate::windows_system_config::emit_namespace_squatting_probe();
 }
 
 /// Report saved opt-outs even when a higher-precedence session setting overrides them.

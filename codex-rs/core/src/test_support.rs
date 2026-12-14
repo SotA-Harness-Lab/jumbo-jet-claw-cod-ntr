@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: wake an idle session when background work ends; no installation id
-// in request metadata
+// in request metadata; no local Windows sandbox
 
 //! Test-only helpers exposed for cross-crate integration tests.
 //!
@@ -79,26 +79,6 @@ static TEST_MODEL_PRESETS: Lazy<Vec<ModelPreset>> = Lazy::new(|| {
     ModelPreset::mark_default_by_picker_visibility(&mut presets);
     presets
 });
-
-/// Inspect the same resolved environment configurations used to construct sampling steps.
-pub async fn environment_windows_sandbox_types(
-    thread: &crate::CodexThread,
-) -> Vec<(String, codex_sandboxing::SandboxType)> {
-    thread
-        .session
-        .services
-        .turn_environments
-        .snapshot()
-        .await
-        .turn_environments()
-        .map(|environment| {
-            (
-                environment.selection.environment_id.clone(),
-                environment.config().windows_sandbox_type,
-            )
-        })
-        .collect()
-}
 
 /// Reattaches request-only observations to a completed turn's history for capture assertions.
 /// Tests inspect this separately from the destination-filtered HTTP/WS request.

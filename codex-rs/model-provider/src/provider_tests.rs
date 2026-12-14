@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Unit tests for the provider module.
 
@@ -535,29 +535,6 @@ printf '%s\n' '{"AccessKeyId":"exported","SecretAccessKey":"secret"}'
             "export-credentials".to_string(),
         ],
     );
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let (command, mut args) = {
-        let script = fixture.path().join("export.cmd");
-        std::fs::write(
-            &script,
-            concat!(
-                "@echo off\r\n>> \"%~1\" echo 1\r\n",
-                ":wait\r\nif not exist \"%~2\" goto wait\r\n",
-                "echo {\"AccessKeyId\":\"exported\",\"SecretAccessKey\":\"secret\"}\r\n",
-            ),
-        )
-        .expect("export script should be written");
-        (
-            "cmd.exe".to_string(),
-            vec![
-                "/D".to_string(),
-                "/Q".to_string(),
-                "/C".to_string(),
-                script.to_string_lossy().into_owned(),
-            ],
-        )
-    };
     args.extend([&export_counter, &export_gate].map(|path| path.to_string_lossy().into_owned()));
     let provider_info =
         ModelProviderInfo::create_amazon_bedrock_provider(Some(ModelProviderAwsAuthInfo {

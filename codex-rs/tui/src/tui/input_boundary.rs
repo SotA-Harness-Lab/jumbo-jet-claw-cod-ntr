@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Restore terminal ownership on initialization failures and drain input across screen transitions.
 
@@ -34,7 +34,6 @@ impl Drop for TerminalInitializationGuard {
 ///
 /// Partial control sequences remain quarantined; an unresolved boundary fails after one second.
 pub(crate) fn discard_pending_terminal_input() -> Result<()> {
-    #[cfg(any(unix, windows))]
     let _ = crossterm::event::discard_buffered_input()?;
 
     drain_pending_input(/*focus_events*/ None)
@@ -89,16 +88,10 @@ pub(super) fn drain_pending_input(mut focus_events: Option<&mut VecDeque<Event>>
             crossterm::event::discard_buffered_input()?
         };
 
-        #[cfg(windows)]
-        let status = crossterm::event::discard_buffered_input()?;
-
-        #[cfg(any(unix, windows))]
         if status != crossterm::event::InputDiscardStatus::Complete {
             continue;
         }
 
-        // WINDOWS-REMNANT
-        #[cfg(any(unix, windows))]
         match terminal_input_is_readable() {
             Ok(true) => continue,
             Ok(false) => {}
@@ -146,25 +139,4 @@ fn poll_terminal_input(timeout_ms: libc::c_int) -> Result<bool> {
         )));
     }
     Ok(result > 0 && fd.revents & libc::POLLIN != 0)
-}
-
-/// Check the same Windows console input queue consumed by Crossterm.
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn terminal_input_is_readable() -> Result<bool> {
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::System::Console::GetNumberOfConsoleInputEvents;
-    use windows_sys::Win32::System::Console::GetStdHandle;
-    use windows_sys::Win32::System::Console::STD_INPUT_HANDLE;
-
-    let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-        return Err(io::Error::other("terminal input handle is unavailable"));
-    }
-
-    let mut pending = 0;
-    if unsafe { GetNumberOfConsoleInputEvents(handle, &mut pending) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(pending != 0)
 }

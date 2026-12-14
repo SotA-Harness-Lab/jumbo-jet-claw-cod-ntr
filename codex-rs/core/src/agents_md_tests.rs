@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read Claude Code's configuration in place
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; read Claude Code's configuration in place
 
 use super::*;
 use crate::config::ConfigBuilder;
@@ -455,18 +455,8 @@ fn project_provenance(path: AbsolutePathBuf, cwd: AbsolutePathBuf) -> Instructio
 
 #[test]
 fn foreign_agents_md_uses_environment_native_paths() {
-    // WINDOWS-REMNANT
-    let (cwd, rendered_cwd) = if cfg!(windows) {
-        (
-            PathUri::parse("file:///codex%20runtime").expect("POSIX cwd URI"),
-            "/codex runtime",
-        )
-    } else {
-        (
-            PathUri::parse("file:///C:/codex%20runtime").expect("Windows cwd URI"),
-            r"C:\codex runtime",
-        )
-    };
+    let cwd = PathUri::parse("file:///C:/codex%20runtime").expect("Windows cwd URI");
+    let rendered_cwd = r"C:\codex runtime";
     let source_path = cwd.join("AGENTS.md").expect("AGENTS.md URI");
     let loaded = LoadedAgentsMd {
         user_instructions: None,

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set;
+// no Wine test environment
 
 //! Checks opt-in signatures and the legacy catalog through Code Mode.
 
@@ -23,7 +24,6 @@ async fn code_mode_all_tools_schema(
     structured: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let server = start_mock_server().await;
     let command = remote_aware_stdio_server_bin()?;
     let environment_id = remote_aware_environment_id();

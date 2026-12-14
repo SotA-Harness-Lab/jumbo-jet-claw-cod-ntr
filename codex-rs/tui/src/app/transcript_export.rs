@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; /feedback attaches the export
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; /feedback attaches the export; no Windows code
 
 //! Complete, Markdown-preserving conversation exports.
 
@@ -374,16 +374,6 @@ impl ExportConflict {
     fn replace(&self, markdown: &str) -> io::Result<()> {
         let parent = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         let name = self.path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        // cap-std's Windows rename and cleanup strip the verbatim prefix, which
-        // would turn a UNC share into a relative path.
-        #[cfg(windows)]
-        if !matches!(parent.components().next(), Some(std::path::Component::Prefix(prefix))
-            if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
-        {
-            return Err(io::Error::other(
-                "cannot replace exports on network shares. Choose another name",
-            ));
-        }
         let dir = open_export_directory(parent)?;
         let directory = dir.dir_metadata()?;
         if self.directory != (directory.dev(), directory.ino()) {

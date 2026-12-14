@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
+
 //! End-to-end Linux sandbox coverage for filesystem isolation and syscall filtering.
 
 #![cfg(target_os = "linux")]
@@ -8,7 +13,6 @@ use codex_core::exec::process_exec_tool_call;
 use codex_core::exec_env::create_env;
 use codex_core::sandboxing::SandboxPermissions;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
-use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result;
 use codex_protocol::error::SandboxErr;
@@ -196,7 +200,6 @@ async fn run_cmd_result_with_permission_profile_for_cwd(
         network: None,
         network_environment_id: None,
         sandbox_permissions: SandboxPermissions::UseDefault,
-        windows_sandbox_level: WindowsSandboxLevel::Disabled,
         justification: None,
         arg0: None,
     };
@@ -208,7 +211,6 @@ async fn run_cmd_result_with_permission_profile_for_cwd(
         &sandbox_cwd,
         std::slice::from_ref(&sandbox_cwd),
         &codex_linux_sandbox_exe,
-        /*codex_self_exe*/ &None,
         use_legacy_landlock,
         /*stdout_stream*/ None,
     )
@@ -781,7 +783,6 @@ async fn relative_tmpdir_stays_bound_to_the_prepared_working_directory() -> std:
                 sandbox_policy_cwd: &AbsolutePathBuf::try_from(root.as_path())?.into(),
                 executables: SandboxExecutables::Launcher(Some(&helper)),
                 use_legacy_landlock: false,
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
             })
             .expect("prepare sandbox")
             .into_direct_command()
@@ -1006,7 +1007,6 @@ async fn assert_network_blocked(cmd: &[&str]) {
         network: None,
         network_environment_id: None,
         sandbox_permissions: SandboxPermissions::UseDefault,
-        windows_sandbox_level: WindowsSandboxLevel::Disabled,
         justification: None,
         arg0: None,
     };
@@ -1019,7 +1019,6 @@ async fn assert_network_blocked(cmd: &[&str]) {
         &sandbox_cwd,
         std::slice::from_ref(&sandbox_cwd),
         &codex_linux_sandbox_exe,
-        /*codex_self_exe*/ &None,
         /*use_legacy_landlock*/ false,
         /*stdout_stream*/ None,
     )

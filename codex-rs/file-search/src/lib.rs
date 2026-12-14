@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use crossbeam_channel::Receiver;
 use crossbeam_channel::Sender;
@@ -271,17 +271,6 @@ pub async fn run_main<T: Reporter>(
                 .stderr(std::process::Stdio::inherit())
                 .status()
                 .await?;
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            {
-                Command::new("cmd")
-                    .arg("/c")
-                    .arg(search_directory)
-                    .stdout(std::process::Stdio::inherit())
-                    .stderr(std::process::Stdio::inherit())
-                    .status()
-                    .await?;
-            }
             return Ok(());
         }
     };

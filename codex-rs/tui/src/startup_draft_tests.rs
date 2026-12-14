@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -796,26 +796,6 @@ fn startup_draft_allows_local_editor_shortcuts_without_startup_actions() {
     assert_eq!(pump.bottom_pane.composer_cursor(), 1);
     assert_eq!(pump.bottom_pane.composer_text(), "\nfirst ");
     assert!(pump.app_event_rx.try_recv().is_err());
-}
-
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-#[tokio::test]
-async fn startup_draft_preserves_windows_altgr_text_input() {
-    let mut pump = startup_test_pump(std::iter::empty());
-    pump.bottom_pane.insert_str("first");
-    pump.pending_paste_newline = Some((tokio::time::Instant::now(), "\n".to_string()));
-    let mut tui = crate::tui::test_support::make_test_tui().expect("create test terminal");
-    pump.handle_event(
-        &mut tui,
-        TuiEvent::Key(KeyEvent::new(
-            KeyCode::Char('@'),
-            KeyModifiers::CONTROL | KeyModifiers::ALT,
-        )),
-    )
-    .expect("preserve printable AltGr input");
-    pump.bottom_pane.flush_composer_paste_burst();
-    assert_eq!(pump.bottom_pane.composer_text(), "first\n@");
 }
 
 #[tokio::test]

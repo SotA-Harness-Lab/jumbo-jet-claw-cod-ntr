@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set;
+// no Wine test environment; no Windows branches
 
 //! End-to-end command lifecycle with a snapshot of its complete model-visible history.
 
@@ -17,7 +18,6 @@ use pretty_assertions::assert_eq;
 #[tokio::test]
 async fn command_sessions_world_state_tracks_retained_processes() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "PowerShell execution through Wine is unavailable");
     let builder = || {
         test_codex()
             .with_model("gpt-6-astra")
@@ -51,14 +51,7 @@ async fn command_sessions_world_state_tracks_retained_processes() -> Result<()> 
     };
     let harness = TestCodexHarness::with_auto_env_builder(builder()).await?;
     let (server, test) = (harness.server(), harness.test());
-    let command = match core_test_support::test_target_os() {
-        core_test_support::TestTargetOs::Linux | core_test_support::TestTargetOs::MacOs => {
-            "while [ ! -f release-command ]; do sleep 0.02; done; printf finished; exit 7"
-        }
-        core_test_support::TestTargetOs::Windows => {
-            "while (-not (Test-Path -LiteralPath 'release-command')) { Start-Sleep -Milliseconds 20 }; [Console]::Out.Write('finished'); exit 7"
-        }
-    };
+    let command = "while [ ! -f release-command ]; do sleep 0.02; done; printf finished; exit 7";
     let command_json = serde_json::to_string(command)?;
     let script = format!(
         r#"// @exec: {{"yield_time_ms": 30000}}
@@ -179,16 +172,13 @@ text(result);"#
         .expect("command session checkpoint");
     assert_eq!(cleared, &json!({"sessions": {restarted_id: null}}));
 
-    // Command text is platform-specific; lifecycle assertions run on every native executor.
-    if core_test_support::test_target_os() != core_test_support::TestTargetOs::Windows {
-        insta::assert_snapshot!(
-            "command_sessions_world_state",
-            context_snapshot::format_request_history_snapshot(
-                "A Code Mode script drops its command handle. WorldState retains it while polling is unavailable, restores it after compaction, preserves exited results, clears drained sessions, and deletes stale handles after restart.",
-                &responses::received_responses_requests(server).await,
-                &ContextSnapshotOptions::default().rewrite_known_segments(),
-            )
-        );
-    }
+    insta::assert_snapshot!(
+        "command_sessions_world_state",
+        context_snapshot::format_request_history_snapshot(
+            "A Code Mode script drops its command handle. WorldState retains it while polling is unavailable, restores it after compaction, preserves exited results, clears drained sessions, and deletes stale handles after restart.",
+            &responses::received_responses_requests(server).await,
+            &ContextSnapshotOptions::default().rewrite_known_segments(),
+        )
+    );
     Ok(())
 }

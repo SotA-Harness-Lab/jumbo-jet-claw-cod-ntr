@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; a refusal can be reported as an issue
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; a refusal can be reported as an issue
 
 use super::helpers::drain_insert_history_transcript;
 use super::*;
@@ -869,8 +869,6 @@ async fn managed_pets_requirement_prevents_loading_a_saved_pet() {
 }
 
 #[tokio::test]
-// WINDOWS-REMNANT
-#[cfg_attr(target_os = "windows", ignore = "disabled on windows")]
 async fn configured_pet_load_is_deferred_until_after_construction() {
     let (_codex_home, init, mut rx) = configured_pet_init().await;
     let chat = ChatWidget::new_with_app_event(init);
@@ -5067,7 +5065,7 @@ async fn session_configured_clears_goal_status_footer() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id: ThreadId::new(),
         forked_from_id: None,
         fork_parent_title: None,

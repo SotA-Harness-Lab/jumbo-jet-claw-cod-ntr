@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Exercise native initialization with real prepared libraries in a relocated package.
 
@@ -57,8 +57,7 @@ async fn relocated_runtime_initializes_closes_and_rejects_duplicate_initializati
     fs::create_dir_all(runtime.join("bin"))?;
     codex_utils_cargo_bin::copy_executable(&helper_source, &runtime.join("bin").join(name))?;
     fs::create_dir(root.join("bin"))?;
-    // WINDOWS-REMNANT
-    let app_name = if cfg!(windows) { "codex.exe" } else { "codex" };
+    let app_name = "codex";
     fs::write(root.join("bin").join(app_name), [])?;
     fs::write(root.join("codex-package.json"), "{}")?;
     let moved = directory.path().join("relocated package");

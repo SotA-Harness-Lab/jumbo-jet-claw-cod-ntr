@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 use crate::marketplace_staging::MarketplaceStagingDir;
 use crate::marketplace_staging::cleanup_marketplace_staging;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -40,10 +45,6 @@ impl PluginGitMode {
     pub(crate) fn command(self, git_binary: &Path) -> Command {
         let mut command = codex_utils_process::background_command(git_binary);
         command.args(["-c", codex_git_utils::SAFE_BARE_REPOSITORY_CONFIG]);
-        // Staging under CODEX_HOME can push plugin paths beyond Windows' MAX_PATH.
-        // Set this on every invocation, including the reset that writes the checkout.
-        #[cfg(windows)]
-        command.args(["-c", "core.longpaths=true"]);
         if matches!(self, Self::Automatic) {
             command.env("GIT_OPTIONAL_LOCKS", "0");
             for name in REPOSITORY_LOCAL_GIT_ENVIRONMENT_VARIABLES {

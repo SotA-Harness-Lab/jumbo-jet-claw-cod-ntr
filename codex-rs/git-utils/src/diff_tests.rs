@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read HEAD with Git itself
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; read HEAD with Git itself
 
 //! Verifies patch compatibility and bounded, independent untracked-diff collections.
 
@@ -85,12 +85,7 @@ async fn tracked_and_untracked_patches_preserve_order_and_apply() {
             "-c",
             "commit.gpgsign=false",
             "-c",
-            // WINDOWS-REMNANT
-            if cfg!(windows) {
-                "core.hooksPath=NUL"
-            } else {
-                "core.hooksPath=/dev/null"
-            },
+            "core.hooksPath=/dev/null",
             "commit",
             "-qm",
             "initial",

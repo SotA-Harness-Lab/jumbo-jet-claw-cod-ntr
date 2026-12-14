@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; finished a browser sign-in from a pasted callback address
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; finished a browser sign-in from a pasted callback address
 
 use anyhow::Result;
 use anyhow::bail;
@@ -551,18 +551,9 @@ async fn startup_enforces_requirements_at_the_correct_load_stage(
         .build()
         .await?;
 
-    // WINDOWS-REMNANT
-    if cfg!(windows) && fetch_cloud && (!local_mxc || !codex_sandboxing::windows_mxc_available()) {
-        assert!(
-            !timeout(DEFAULT_READ_TIMEOUT, mcp.wait_for_exit())
-                .await??
-                .success()
-        );
-    } else {
-        timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
-        if !fetch_cloud {
-            assert_eq!(read_account(&mut mcp).await?.account, None);
-        }
+    timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
+    if !fetch_cloud {
+        assert_eq!(read_account(&mut mcp).await?.account, None);
     }
     assert_eq!(
         mock_server

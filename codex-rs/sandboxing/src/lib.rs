@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 #[cfg(target_os = "linux")]
 mod bwrap;
@@ -18,8 +18,6 @@ pub mod seatbelt;
 mod spawn;
 mod terminal_queries;
 mod violation;
-mod windows;
-mod windows_deny_read;
 
 #[cfg(target_os = "linux")]
 pub use bwrap::find_executable_in_search_paths;
@@ -53,7 +51,6 @@ pub use sandbox_integrity::IntegrityFindingDetails;
 pub use sandbox_integrity::SandboxIntegrityRequest;
 pub use spawn::SpawnOptions;
 pub use spawn::SpawnRequest;
-pub use spawn::WindowsSandboxSpawnRequest;
 pub use spawn::spawn_process;
 pub use violation::FileSystemSandboxViolation;
 pub use violation::FileSystemSandboxViolationReason;
@@ -63,21 +60,8 @@ pub use violation::SandboxViolationEvent;
 pub use violation::record_filesystem_sandbox_violation;
 pub use violation::record_network_sandbox_violation;
 pub use violation::record_sandbox_violation;
-pub use windows::WindowsSandboxFilesystemOverrides;
-pub use windows::executor_managed_proxy_routing;
-pub use windows::managed_proxy_routing_for_windows_sandbox;
-pub use windows::permission_profile_supports_windows_restricted_token_sandbox;
-pub use windows::resolve_windows_elevated_filesystem_overrides;
-pub use windows::resolve_windows_restricted_token_filesystem_overrides;
-pub use windows::windows_sandbox_uses_elevated_backend;
 
 use codex_protocol::error::CodexErr;
-
-/// Whether the native Windows MXC sandbox can be used. It is a Windows backend, which
-/// this fork does not build, so it never is.
-pub fn windows_mxc_available() -> bool {
-    false
-}
 
 #[cfg(not(target_os = "linux"))]
 pub fn system_bwrap_warning(
@@ -104,9 +88,6 @@ impl From<SandboxTransformError> for CodexErr {
             SandboxTransformError::EnvironmentNetworkProxy(message) => {
                 CodexErr::UnsupportedOperation(message)
             }
-            SandboxTransformError::WindowsMxcPreparation(message) => {
-                CodexErr::UnsupportedOperation(message)
-            }
             #[cfg(target_os = "macos")]
             SandboxTransformError::SeatbeltPreparation(message) => {
                 CodexErr::UnsupportedOperation(message)
@@ -119,11 +100,6 @@ impl From<SandboxTransformError> for CodexErr {
             SandboxTransformError::SeatbeltUnavailable => CodexErr::UnsupportedOperation(
                 "seatbelt sandbox is only available on macOS".to_string(),
             ),
-            // WINDOWS-REMNANT
-            #[cfg(target_os = "windows")]
-            SandboxTransformError::WindowsSandboxPreparation(message) => {
-                CodexErr::UnsupportedOperation(message)
-            }
         }
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use super::replace_path_and_deduplicate;
 use super::symlink_metadata_if_exists;
@@ -122,34 +122,6 @@ mod wsl {
     }
 }
 
-mod native_workdir {
-    use super::super::normalize_for_native_workdir_with_flag;
-    use pretty_assertions::assert_eq;
-    use std::path::PathBuf;
-
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn windows_verbatim_paths_are_simplified() {
-        let path = PathBuf::from(r"\\?\D:\c\x\worktrees\2508\swift-base");
-        let normalized = normalize_for_native_workdir_with_flag(path, /*is_windows*/ true);
-
-        assert_eq!(
-            normalized,
-            PathBuf::from(r"D:\c\x\worktrees\2508\swift-base")
-        );
-    }
-
-    #[test]
-    fn non_windows_paths_are_unchanged() {
-        let path = PathBuf::from(r"\\?\D:\c\x\worktrees\2508\swift-base");
-        let normalized =
-            normalize_for_native_workdir_with_flag(path.clone(), /*is_windows*/ false);
-
-        assert_eq!(normalized, path);
-    }
-}
-
 mod path_comparison {
     use super::super::paths_match_after_normalization;
     use std::path::PathBuf;
@@ -172,16 +144,5 @@ mod path_comparison {
             PathBuf::from("missing-a"),
             PathBuf::from("missing-b"),
         ));
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    #[test]
-    fn matches_windows_verbatim_paths() -> std::io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let verbatim_dir = PathBuf::from(format!(r"\\?\{}", dir.path().display()));
-
-        assert!(paths_match_after_normalization(verbatim_dir, dir.path()));
-        Ok(())
     }
 }

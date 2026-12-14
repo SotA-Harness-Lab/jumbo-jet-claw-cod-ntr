@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 #![cfg(test)]
 
@@ -548,32 +548,16 @@ fn project_config_uses_platform_case_for_custom_credential_environment_keys() {
         &["STRIPE_API_KEY".to_string(), "STRIPE_HOST".to_string()],
     );
 
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        assert_eq!(
-            ignored,
-            [
-                "shell_environment_policy.set.stripe_api_key",
-                "shell_environment_policy.set.stripe_host",
-            ]
-        );
-        assert_eq!(
-            config,
-            toml::from_str::<TomlValue>("[shell_environment_policy.set]")
-                .expect("valid expected config")
-        );
-    } else {
-        assert!(ignored.is_empty());
-        assert_eq!(
-            config,
-            toml::from_str::<TomlValue>(
-                "[shell_environment_policy.set]\n\
-                 stripe_api_key = 'application-value'\n\
-                 stripe_host = 'application.example'"
-            )
-            .expect("valid expected config")
-        );
-    }
+    assert!(ignored.is_empty());
+    assert_eq!(
+        config,
+        toml::from_str::<TomlValue>(
+            "[shell_environment_policy.set]\n\
+             stripe_api_key = 'application-value'\n\
+             stripe_host = 'application.example'"
+        )
+        .expect("valid expected config")
+    );
 }
 
 #[test]

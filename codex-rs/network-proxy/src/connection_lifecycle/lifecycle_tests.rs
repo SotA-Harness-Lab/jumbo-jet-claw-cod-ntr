@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Exercises proxy teardown through live TCP connections, including half-closed tunnels.
 
@@ -83,23 +83,13 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
     };
     config.set_allowed_domains(vec![Ipv4Addr::LOCALHOST.to_string()]);
     let builder = NetworkProxy::builder().state(Arc::new(network_proxy_state_for_policy(config)));
-    let proxy = if cfg!(target_os = "windows") {
-        builder
-            .http_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-            .socks_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-            .build_standalone()
-            .await?
-    } else {
-        builder.build().await?
-    };
+    let proxy = builder.build().await?;
     let handle = proxy.run().await?;
     // Environment listeners reserve ephemeral ports on every platform. Managed main
     // listeners do so off Windows, whose shared ingress has separate route tests.
     let prepared = proxy.prepare_for_remote_environment(HashMap::new(), "lifecycle-test")?;
     let scopes = [
         ("environment", prepared.env),
-        // WINDOWS-REMNANT
-        #[cfg(not(target_os = "windows"))]
         (
             "main",
             proxy

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! Prepare config edits and preserve provider definitions across source remapping in a write batch.
 //! Explicit replacements and deletions remain ordered; only automatic sibling eviction is
@@ -291,8 +291,7 @@ fn sources(provider: &TomlValue) -> impl Iterator<Item = &str> {
 }
 
 fn same_source(left: &str, right: &str) -> bool {
-    // WINDOWS-REMNANT
-    left == right || cfg!(windows) && left.eq_ignore_ascii_case(right)
+    left == right
 }
 
 fn providers(config: &TomlValue) -> Option<&TomlValue> {

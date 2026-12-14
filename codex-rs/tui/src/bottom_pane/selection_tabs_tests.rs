@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: tests no longer conditional on Windows
 
 //! Filled tabs preserve active visibility and Unicode clipping on narrow terminals.
 
@@ -68,9 +68,7 @@ fn filled_tabs_truncate_unicode_without_hiding_active_tab() {
     insta::assert_snapshot!(strips.join("\n"));
 }
 
-// Non-Windows tests have an unprobed default palette; Windows retains its console probe.
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
+// Tests have an unprobed default palette.
 #[test]
 fn filled_tab_unknown_palette_uses_readable_underlined_defaults() {
     let (_, buf) = rendered_strip(&["All"], /*active_idx*/ 0, /*width*/ 5);

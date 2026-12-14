@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Wine test environment; removed the Windows-only code
+
 //! Exercises attachment races through Core submissions and real sideband sockets.
 
 use anyhow::Result;
@@ -889,7 +894,6 @@ async fn thread_stop_recovers_and_finishes_the_latest_persisted_session() -> Res
 }
 
 /// A timeout fences an allowing steer hook and lets ordinary turn abort own cleanup.
-#[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "current_thread")]
 async fn hangup_timeout_aborts_a_turn_with_an_allowing_steer_hook() -> Result<()> {
     use super::realtime_conversation::realtime_history_store::HostedClockStore;
@@ -903,7 +907,6 @@ async fn hangup_timeout_aborts_a_turn_with_an_allowing_steer_hook() -> Result<()
     use core_test_support::streaming_sse::StreamingSseChunk;
     use core_test_support::streaming_sse::start_streaming_sse_server;
 
-    core_test_support::skip_if_wine_exec!(Ok(()), "the hook requires host-native Python");
     let (release_response, response_gate) = oneshot::channel();
     let (server, _completions) = start_streaming_sse_server(vec![vec![
         StreamingSseChunk {

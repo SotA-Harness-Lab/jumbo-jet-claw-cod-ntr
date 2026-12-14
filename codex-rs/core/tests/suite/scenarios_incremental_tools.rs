@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set;
+// no Wine test environment
 
 //! Request-history coverage for incremental tools on Responses and Responses Lite.
 
@@ -32,7 +33,6 @@ use core_test_support::context_snapshot;
 use core_test_support::context_snapshot::ContextSnapshotOptions;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_mcp_server;
@@ -50,10 +50,6 @@ use super::super::rmcp_client::remote_aware_stdio_server_bin;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn prediction_fork_keeps_inherited_tools() -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let command = remote_aware_stdio_server_bin()?;
@@ -501,10 +497,6 @@ async fn tool_removal_appends_a_standalone_notice_without_rewriting_history(
     catalog_messages: bool,
     use_responses_lite: bool,
 ) -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let command = remote_aware_stdio_server_bin()?;

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: tests run POSIX shell commands only; test through Claude Code's tool set
 
 //! Replacement starts use server defaults and preserve the current task on failure.
 
@@ -1157,15 +1157,7 @@ async fn plan_implementation_reads_approved_plan_file_in_fresh_session() -> Resu
     assert!(dirs.next().is_none());
     assert_eq!(std::fs::read(&path)?, plan.as_bytes());
     let path = path.to_str().expect("UTF-8 attachment path");
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        format!(
-            "Get-Content -LiteralPath '{}' -Tail 1",
-            path.replace("'", "''")
-        )
-    } else {
-        format!("tail -n 1 {}", shlex::try_quote(path)?)
-    };
+    let command = format!("tail -n 1 {}", shlex::try_quote(path)?);
     let read_args = serde_json::json!({ "command": command });
     let response = responses::mount_sse_sequence(
         &model,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Persistence layer for the global, append-only *message history* file.
 //!
@@ -168,8 +168,7 @@ pub async fn append_entry(
             match history_file.try_lock() {
                 Ok(()) => {
                     // While holding the exclusive lock, write the full line.
-                    // We do not open the file with `append(true)` on Windows, so ensure the
-                    // cursor is positioned at the end before writing.
+                    // Position the cursor at the end before writing.
                     history_file.seek(SeekFrom::End(0))?;
                     history_file.write_all(line.as_bytes())?;
                     history_file.flush()?;
@@ -282,7 +281,7 @@ fn trim_target_bytes(max_bytes: u64, newest_entry_len: u64) -> u64 {
 
 /// Asynchronously fetch the history file's *identifier* and current entry count.
 ///
-/// The identifier is the file's inode on Unix or creation time on Windows.
+/// The identifier is the file's inode.
 /// The entry count is derived by counting newline bytes in the file. Returns
 /// `(0, 0)` when the file does not exist or its metadata cannot be read. If
 /// metadata succeeds but the file cannot be opened or scanned, returns
@@ -294,8 +293,8 @@ pub async fn history_metadata(config: &HistoryConfig) -> (u64, usize) {
 
 /// Look up a single history entry by file identity and zero-based offset.
 ///
-/// Returns `Some(entry)` when the current history file's identifier (inode on
-/// Unix, creation time on Windows) matches `log_id` **and** a valid JSON
+/// Returns `Some(entry)` when the current history file's identifier (its
+/// inode) matches `log_id` **and** a valid JSON
 /// record exists at `offset`. Returns `None` on any mismatch, I/O error, or
 /// parse failure, all of which are logged at `warn` level.
 ///
@@ -320,13 +319,6 @@ async fn ensure_owner_only_permissions(file: &File) -> Result<()> {
         let file_clone = file.try_clone()?;
         tokio::task::spawn_blocking(move || file_clone.set_permissions(perms_clone)).await??;
     }
-    Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-// On Windows, simply succeed.
-async fn ensure_owner_only_permissions(_file: &File) -> Result<()> {
     Ok(())
 }
 
@@ -434,15 +426,7 @@ fn log_identity(metadata: &std::fs::Metadata) -> Option<u64> {
     Some(metadata.ino())
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn log_identity(metadata: &std::fs::Metadata) -> Option<u64> {
-    use std::os::windows::fs::MetadataExt;
-    Some(metadata.creation_time())
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 fn log_identity(_metadata: &std::fs::Metadata) -> Option<u64> {
     None
 }

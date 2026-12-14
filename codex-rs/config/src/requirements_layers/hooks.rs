@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows host code
 
 //! Hook events are append-only across requirements layers. The managed hook
 //! directory is different: only one directory is usable on a given platform, so
@@ -28,12 +28,7 @@ pub(super) enum HookDirectoryField {
 
 impl HookDirectoryField {
     pub(super) fn current_platform() -> Self {
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            Self::WindowsManagedDir
-        } else {
-            Self::ManagedDir
-        }
+        Self::ManagedDir
     }
 
     fn field_name(self) -> &'static str {

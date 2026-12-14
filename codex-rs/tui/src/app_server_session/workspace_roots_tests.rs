@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tests use one foreign path whatever the host system
+
 //! Verify that remote lifecycle requests use workspace roots owned by the server.
 
 use super::*;
@@ -17,11 +22,7 @@ async fn thread_start_preserves_foreign_workspace_and_writable_roots() -> Result
         .codex_home(temp.path().to_path_buf())
         .build()
         .await?;
-    let (cwd, workspace, writable) = if cfg!(windows) {
-        ("/repo", "/workspaces/shared", "/output")
-    } else {
-        (r"D:\repo", r"D:\workspaces\shared", r"E:\output")
-    };
+    let (cwd, workspace, writable) = (r"D:\repo", r"D:\workspaces\shared", r"E:\output");
     let id = ThreadId::new();
     let response = serde_json::from_value(serde_json::json!({
         "thread": {

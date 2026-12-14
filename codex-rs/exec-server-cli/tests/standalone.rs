@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Exercise the shipped executor through its public stdio interface, including child re-exec.
 
@@ -148,8 +148,8 @@ async fn standalone_initializes_reports_version_and_runs_helpers() -> anyhow::Re
         format!("codex-exec-server {}\n", env!("CARGO_PKG_VERSION"))
     );
 
-    // The unsandboxed case also runs on Windows. Unix additionally verifies that
-    // sandboxed children and filesystem helpers can re-execute the standalone binary.
+    // Unix additionally verifies that sandboxed children and filesystem helpers can
+    // re-execute the standalone binary.
     #[cfg(not(unix))]
     let sandboxes: Vec<Option<FileSystemSandboxContext>> = vec![None];
     #[cfg(unix)]
@@ -219,22 +219,12 @@ async fn standalone_initializes_reports_version_and_runs_helpers() -> anyhow::Re
             serde_json::from_str(&stdout.next_line().await?.context("read response")?)?;
         assert_eq!(response, json!({"id": 3, "result": {"dataBase64": "b2s="}}));
 
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let argv = vec!["cmd.exe", "/C", "exit 0"];
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
         let argv = vec![
             "/bin/sh",
             "-c",
             "if touch forbidden 2>/dev/null; then exit 7; fi",
         ];
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
         let expected_exit = if sandbox.is_some() { 0 } else { 7 };
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let expected_exit = 0;
         let start = json!({"id": 4, "method": "process/start", "params": {
             "processId": "standalone-process", "cwd": cwd, "sandbox": sandbox,
             "argv": argv, "env": {"PATH": std::env::var("PATH")?}, "tty": false, "pipeStdin": false, "arg0": null,

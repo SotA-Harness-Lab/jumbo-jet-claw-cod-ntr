@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Manages local MCP OAuth credentials. Disabled storage skips both the keyring and files.
 //! The keyring backend uses OS-specific services.
 //! https://crates.io/crates/keyring
 //! macOS: macOS keychain.
-//! Windows: Windows Credential Manager
 //! Linux: DBus-based Secret Service, the kernel keyutils, and a combo of the two
 //! FreeBSD, OpenBSD: DBus-based Secret Service
 //!
@@ -1321,13 +1320,6 @@ fn open_fallback_file_for_write(path: &std::path::Path) -> Result<fs::File> {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
     let file = options.open(path)?;
     anyhow::ensure!(
         file.metadata()?.is_file(),
@@ -1644,31 +1636,16 @@ mod tests {
         Ok(())
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(any(unix, windows))]
     #[test]
     fn fallback_file_write_does_not_follow_symlinks() -> Result<()> {
         #[cfg(unix)]
         use std::os::unix::fs::symlink;
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        use std::os::windows::fs::symlink_file as symlink;
 
         let env = TempCodexHome::new();
         let path = fallback_file_path()?;
         let target = env.path().join("symlink-target");
         fs::write(&target, "synthetic credentials")?;
-        let linked = symlink(&target, &path);
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        if linked
-            .as_ref()
-            .is_err_and(|error| error.raw_os_error() == Some(1314))
-        {
-            eprintln!("Skipping symlink test: Windows symlink privilege unavailable");
-            return Ok(());
-        }
-        linked?;
+        symlink(&target, &path)?;
 
         assert!(open_fallback_file_for_write(&path).is_err());
 

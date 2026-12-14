@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
+
 //! Exercise directory claims and redirect boundaries over the app-server protocol.
 
 use super::DEFAULT_READ_TIMEOUT;
@@ -132,11 +137,6 @@ async fn validates_all_inputs_before_creating_ancestors() -> Result<()> {
         let mut request = params(&root);
         request[field] = invalid;
         assert_eq!(error(&mut server, request).await?, -32600);
-    }
-    #[cfg(windows)]
-    {
-        let path = format!(r"\\?\{}\foo/../bar", root.display());
-        assert_eq!(error(&mut server, json!({"path": path})).await?, -32600);
     }
     assert!(!root.exists());
     assert!(!home.path().join("valid-neighbor").exists());

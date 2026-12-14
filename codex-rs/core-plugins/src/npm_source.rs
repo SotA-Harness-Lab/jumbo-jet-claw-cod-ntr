@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use crate::plugin_bundle_archive::unpack_plugin_bundle_tar_gz;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -177,14 +177,6 @@ fn validate_npm_package_metadata(plugin_root: &Path, package: &str) -> Result<()
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn npm_command() -> &'static str {
-    "npm.cmd"
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 fn npm_command() -> &'static str {
     "npm"
 }

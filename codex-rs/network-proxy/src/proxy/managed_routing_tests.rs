@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Managed proxy hosting and dedicated listener routing.
 
@@ -82,19 +82,6 @@ async fn dedicated_listeners_preserve_http_and_socks_policy_without_restricted_t
         for addr in [http, socks] {
             assert!(!addresses.contains(&addr));
             addresses.push(addr);
-        }
-        // WINDOWS-REMNANT
-        #[cfg(target_os = "windows")]
-        {
-            assert_eq!(
-                proxy.network_proxy_restricting_sid(/*environment_id*/ None),
-                None
-            );
-            assert!(
-                !prepared
-                    .env
-                    .contains_key(WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY)
-            );
         }
         tokio::time::timeout(Duration::from_secs(5), async {
             let mut stream = TcpStream::connect(http).await?;

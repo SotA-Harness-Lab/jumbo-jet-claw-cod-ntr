@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; the
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; the
 // server it starts runs attended
 
 //! PID reservations serialize detached launches; process identities protect stale-record cleanup.
@@ -10,8 +10,6 @@
 #[path = "pid_identity.rs"]
 mod identity;
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::SeekFrom;
@@ -23,8 +21,6 @@ use crate::managed_install::ExecutableIdentity;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 use codex_app_server_transport::REMOTE_CONTROL_DISABLED_ENV_VAR;
 use serde::Deserialize;
 use serde::Serialize;
@@ -43,8 +39,6 @@ const START_TIMEOUT: Duration = Duration::from_secs(10);
 const STDERR_LOG_TAIL_BYTES: u64 = 4096;
 
 #[derive(Debug)]
-// WINDOWS-REMNANT
-#[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 pub(crate) struct PidBackend {
     pub(super) feature_overrides: BTreeMap<String, bool>,
     codex_bin: PathBuf,
@@ -93,8 +87,6 @@ enum PidFileState {
 }
 
 #[derive(Debug, Clone)]
-// WINDOWS-REMNANT
-#[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 enum PidCommandKind {
     AppServer { remote_control_enabled: bool },
     UpdateLoop { restore_release: Option<String> },
@@ -165,16 +157,8 @@ impl PidBackend {
         }
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(any(unix, windows))]
     pub(crate) async fn start(&self) -> Result<Option<u32>> {
         self.start_inner(/*replacement*/ None).await
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(not(any(unix, windows)))]
-    pub(crate) async fn start(&self) -> Result<Option<u32>> {
-        bail!("pid-managed app-server startup is unsupported on this platform")
     }
 
     pub(crate) async fn stop(&self) -> Result<()> {
@@ -200,38 +184,6 @@ impl PidBackend {
             let deadline = started_at + force_after + STOP_FORCE_TIMEOUT;
             #[cfg(unix)]
             self.terminate_process(pid)?;
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            let process = {
-                let Some(process) = super::windows::Process::open(pid)? else {
-                    continue;
-                };
-                if process.start_time()? != record.process_start_time {
-                    continue;
-                }
-                match self.command_kind {
-                    PidCommandKind::AppServer { .. } => {
-                        let codex_home = self
-                            .pid_file
-                            .parent()
-                            .and_then(Path::parent)
-                            .context("daemon pid path has no Codex home")?;
-                        let socket_path =
-                            codex_app_server_transport::app_server_control_socket_path(codex_home)?;
-                        if let Err(err) =
-                            crate::client::request_shutdown(socket_path.as_path(), pid).await
-                        {
-                            tracing::warn!(%pid, %err, "managed app-server shutdown request failed; waiting for force deadline");
-                        }
-                    }
-                    PidCommandKind::UpdateLoop { .. } => {
-                        fs::write(self.pid_file.with_extension("shutdown"), pid.to_string())
-                            .await
-                            .context("failed to request updater shutdown")?;
-                    }
-                }
-                process
-            };
             let mut forced = false;
             loop {
                 #[cfg(unix)]
@@ -254,9 +206,6 @@ impl PidBackend {
                     crate::diagnostics::event("shutdown_forced", serde_json::json!({ "pid": pid }));
                     #[cfg(unix)]
                     self.force_terminate_process(pid)?;
-                    // WINDOWS-REMNANT
-                    #[cfg(windows)]
-                    process.terminate()?;
                     forced = true;
                 }
                 sleep(STOP_POLL_INTERVAL).await;
@@ -376,8 +325,6 @@ impl PidBackend {
         Ok(reservation_lock)
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(any(unix, windows))]
     async fn open_stderr_log(&self) -> Result<fs::File> {
         let stderr_log_file = stderr_log_file_for_pid_file(&self.pid_file);
         super::stderr_log::preserve(&stderr_log_file).await;
@@ -388,7 +335,7 @@ impl PidBackend {
                 .write(true)
                 .open(&stderr_log_file)
                 .await?;
-            // The updater predecessor can still write after a Windows handoff
+            // The updater predecessor can still write after a handoff
             // truncates this file. Append handles prevent stale offsets and gaps.
             fs::OpenOptions::new()
                 .append(true)
@@ -404,8 +351,6 @@ impl PidBackend {
         })
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(any(unix, windows))]
     fn command_args(&self) -> Vec<Cow<'_, str>> {
         let mut args = match &self.command_kind {
             PidCommandKind::AppServer {
@@ -445,8 +390,6 @@ impl PidBackend {
         args
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(any(unix, windows))]
     fn command_env(&self) -> Option<(&'static str, &'static str)> {
         match self.command_kind {
             PidCommandKind::AppServer {
@@ -469,8 +412,6 @@ impl PidBackend {
         }
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     fn force_terminate_process(&self, pid: u32) -> Result<()> {
         match self.command_kind {
             PidCommandKind::AppServer { .. } => force_terminate_process(pid),
@@ -616,24 +557,6 @@ fn force_terminate_process_group(pid: u32) -> Result<()> {
     Err(err).with_context(|| format!("failed to force terminate pid-managed updater group {pid}"))
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
-fn terminate_process(_pid: u32) -> Result<()> {
-    bail!("pid-managed app-server shutdown is unsupported on this platform")
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
-fn force_terminate_process(_pid: u32) -> Result<()> {
-    bail!("pid-managed app-server shutdown is unsupported on this platform")
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
-fn force_terminate_process_group(_pid: u32) -> Result<()> {
-    bail!("pid-managed updater shutdown is unsupported on this platform")
-}
-
 #[cfg(unix)]
 async fn process_matches_record(record: &PidRecord) -> Result<bool> {
     if !process_exists(record.pid) {
@@ -677,15 +600,7 @@ async fn process_matches_record(record: &PidRecord) -> Result<bool> {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
-async fn process_matches_record(_record: &PidRecord) -> Result<bool> {
-    Ok(false)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-// WINDOWS-REMNANT
-#[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 enum EmptyPidReservation {
     Active,
     Stale,
@@ -708,14 +623,6 @@ fn try_lock_file(file: &fs::File) -> Result<bool> {
     Err(err).context("failed to lock pid reservation")
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
-fn try_lock_file(_file: &fs::File) -> Result<bool> {
-    bail!("pid-managed app-server startup is unsupported on this platform")
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 async fn reservation_lock_is_active(path: &Path) -> Result<bool> {
     let file = match fs::OpenOptions::new()
         .write(true)
@@ -736,8 +643,6 @@ async fn reservation_lock_is_active(path: &Path) -> Result<bool> {
     probe_reservation_lock(file)
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 fn probe_reservation_lock(file: fs::File) -> Result<bool> {
     if !try_lock_file(&file)? {
         return Ok(true);
@@ -756,14 +661,6 @@ fn probe_reservation_lock(file: fs::File) -> Result<bool> {
     Ok(false)
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
-async fn reservation_lock_is_active(_path: &Path) -> Result<bool> {
-    Ok(false)
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 async fn inspect_empty_pid_reservation(
     pid_path: &Path,
     lock_path: &Path,
@@ -802,8 +699,6 @@ impl Drop for EmptyPidProbeLock {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 async fn inspect_empty_pid_reservation_with_file(
     pid_path: &Path,
     file: fs::File,
@@ -832,15 +727,6 @@ async fn inspect_empty_pid_reservation_with_file(
     let record = serde_json::from_str(&contents)
         .with_context(|| format!("invalid pid file contents in {}", pid_path.display()))?;
     Ok(EmptyPidReservation::Record(record))
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
-async fn inspect_empty_pid_reservation(
-    _pid_path: &Path,
-    _lock_path: &Path,
-) -> Result<EmptyPidReservation> {
-    Ok(EmptyPidReservation::Stale)
 }
 
 #[cfg(unix)]
@@ -872,46 +758,9 @@ async fn read_process_details(pid: u32) -> Result<(String, String)> {
     Ok((state.to_string(), start_time.to_string()))
 }
 
-// WINDOWS-REMNANT
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(test)]
 #[path = "pid_tests.rs"]
 mod tests;
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use super::windows::try_lock_file;
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-async fn read_process_start_time(pid: u32) -> Result<String> {
-    super::windows::Process::open(pid)?
-        .context("daemon process exited during startup")?
-        .start_time()
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-async fn process_matches_record(record: &PidRecord) -> Result<bool> {
-    let Some(process) = super::windows::Process::open(record.pid)? else {
-        return Ok(false);
-    };
-    Ok(process.is_running()? && process.start_time()? == record.process_start_time)
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn force_terminate_process(pid: u32) -> Result<()> {
-    if let Some(process) = super::windows::Process::open(pid)? {
-        process.terminate()?;
-    }
-    Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use force_terminate_process as terminate_process;
-
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 #[path = "pid_start.rs"]
 mod start;

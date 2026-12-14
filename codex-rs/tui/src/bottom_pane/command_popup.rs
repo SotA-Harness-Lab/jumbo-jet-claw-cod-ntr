@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; invoke skills as /name; dropped tests of removed features; made the interface translatable; show skill argument hints
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only conditions; invoke skills as /name; dropped tests of removed features; made the interface translatable; show skill argument hints
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -72,7 +72,6 @@ pub(crate) struct CommandPopupFlags {
     pub(crate) dots_enabled: bool,
     pub(crate) voice_command_enabled: bool,
     pub(crate) worktrees_enabled: bool,
-    pub(crate) windows_degraded_sandbox_active: bool,
     pub(crate) side_conversation_active: bool,
 }
 
@@ -90,7 +89,6 @@ impl From<CommandPopupFlags> for BuiltinCommandFlags {
             dots_enabled: value.dots_enabled,
             voice_command_enabled: value.voice_command_enabled,
             worktrees_enabled: value.worktrees_enabled,
-            allow_elevate_sandbox: value.windows_degraded_sandbox_active,
             side_conversation_active: value.side_conversation_active,
         }
     }
@@ -612,8 +610,7 @@ mod tests {
         );
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     #[test]
     fn voice_command_popup_snapshot() {
         let mut popup = CommandPopup::new(
@@ -778,7 +775,6 @@ mod tests {
                 dots_enabled: false,
                 voice_command_enabled: false,
                 worktrees_enabled: true,
-                windows_degraded_sandbox_active: false,
                 side_conversation_active: false,
             },
             Vec::new(),

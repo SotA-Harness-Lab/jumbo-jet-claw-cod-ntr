@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Synchronous UI handles for one helper-owning actor. Closing any handle or dropping the last
 //! owner cancels pending I/O; bounded, ordered commands preserve every mute transition.
@@ -88,14 +88,11 @@ impl RealtimeWebrtcSession {
     /// Check package availability without loading native code or touching any audio device.
     /// Linux packages may pair a musl application with a GNU helper; startup checks host loading.
     pub fn is_supported() -> bool {
-        cfg!(any(
-            target_os = "macos",
-            target_os = "linux",
-            all(windows, target_env = "msvc")
-        )) && codex_install_context::InstallContext::current()
-            .package_layout
-            .as_ref()
-            .is_some_and(|package| package_has_runtime(package.package_dir.as_path()))
+        cfg!(any(target_os = "macos", target_os = "linux"))
+            && codex_install_context::InstallContext::current()
+                .package_layout
+                .as_ref()
+                .is_some_and(|package| package_has_runtime(package.package_dir.as_path()))
     }
 
     /// Called off the UI thread. Cancellation also owns startup before a handle is returned.
@@ -185,9 +182,6 @@ fn package_has_runtime(package: &std::path::Path) -> bool {
     let voice = package.join("codex-resources/voice");
     let (helper, runtime) = if cfg!(target_os = "macos") {
         ("bin/codex-voice-host", "lib/libgstreamer-1.0.0.dylib")
-    // WINDOWS-REMNANT
-    } else if cfg!(windows) {
-        ("bin/codex-voice-host.exe", "bin/gstreamer-1.0-0.dll")
     } else {
         ("bin/codex-voice-host", "lib/libgstreamer-1.0.so.0")
     };

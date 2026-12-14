@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+# Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 [package]
 name = "codex-config"
@@ -61,16 +61,6 @@ libc = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.9"
-
-# WINDOWS-REMNANT
-[target.'cfg(target_os = "windows")'.dependencies]
-winapi-util = { workspace = true }
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_System_Com",
-    "Win32_UI_Shell",
-] }
-winreg = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

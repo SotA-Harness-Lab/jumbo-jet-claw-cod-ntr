@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! Recovers background startup after the launching directory is removed.
 //! Preserve process-scoped paths; retain usable Unix cwd defaults for clients.
@@ -37,9 +37,6 @@ pub(crate) fn set_working_directory(command: &mut Command, state_dir: &Path) -> 
     }
     // Preserve process-scoped paths before changing cwd; CA names match CUSTOM_CA_ENV_KEYS.
     for name in [
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        "CODEX_SQLITE_HOME",
         "CODEX_CA_CERTIFICATE",
         "SSL_CERT_FILE",
         "REQUESTS_CA_BUNDLE",
@@ -92,8 +89,5 @@ pub(crate) fn set_working_directory(command: &mut Command, state_dir: &Path) -> 
     if cwd_missing {
         command.current_dir(state_dir);
     }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    command.current_dir(state_dir);
     Ok(())
 }

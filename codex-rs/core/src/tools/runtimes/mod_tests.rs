@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry; no Windows code
 
 use super::*;
 use crate::exec::ExecCapturePolicy;
@@ -118,7 +118,6 @@ async fn prepare_proxy_capture(
             expiration: ExecExpiration::DefaultTimeout,
             capture_policy: ExecCapturePolicy::ShellTool,
             sandbox_permissions: SandboxPermissions::UseDefault,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
             justification: None,
             arg0: None,
         },
@@ -126,8 +125,6 @@ async fn prepare_proxy_capture(
         cwd,
         &[],
         &None,
-        &None,
-        SandboxType::None,
         /*use_legacy_landlock*/ false,
     )
     .await
@@ -255,7 +252,6 @@ async fn explicit_escalation_prepares_exec_without_managed_network() -> anyhow::
         *exec_request.sandbox_policy_cwd(),
         PathUri::from_abs_path(&native_sandbox_policy_cwd)
     );
-    assert!(!exec_request.has_network_proxy());
     for key in PROXY_ENV_KEYS {
         assert_eq!(exec_request.env().get(*key), None, "{key} should be unset");
     }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use crate::history_cell::HistoryCell;
@@ -239,9 +239,6 @@ async fn remote_project_trust_guards_thread_start_and_preserves_repository_decis
     );
 
     let key = project_trust_key(&project_root);
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let (legacy_key, lookup_cwd) = (key.to_ascii_uppercase(), canonical_project_cwd.clone());
     #[cfg(unix)]
     let (legacy_key, lookup_cwd) = {
         let alias = temp_dir.path().join("project-alias");

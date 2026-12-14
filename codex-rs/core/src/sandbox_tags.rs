@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: the labels go to local metrics only
+// Modified by Tianyu (Sky) Lu in 2026: the labels go to local metrics only;
+// no local Windows sandbox
 
 //! Captures configuration-derived sandbox labels for local metrics.
 //! Labels never inspect the filesystem and must not be used for authorization.
@@ -73,11 +74,9 @@ fn permission_profile_sandbox_tag(
         WindowsSandboxSelection::RestrictedToken => {
             SandboxType::WindowsRestrictedToken.as_metric_tag()
         }
-        WindowsSandboxSelection::Disabled => {
-            get_platform_sandbox(/*windows_sandbox_enabled*/ false)
-                .map(SandboxType::as_metric_tag)
-                .unwrap_or("none")
-        }
+        WindowsSandboxSelection::Disabled => get_platform_sandbox()
+            .map(SandboxType::as_metric_tag)
+            .unwrap_or("none"),
     }
 }
 

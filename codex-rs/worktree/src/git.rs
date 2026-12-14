@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Runs isolated Git commands and decodes native filesystem paths.
 //!
@@ -29,8 +29,7 @@ use codex_git_utils::SAFE_BARE_REPOSITORY_CONFIG;
 use codex_git_utils::git_config_override_env;
 use codex_protocol::shell_environment::scrub_non_inheritable_env_vars;
 
-// WINDOWS-REMNANT
-const DISABLED_HOOKS_PATH: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+const DISABLED_HOOKS_PATH: &str = "/dev/null";
 
 #[derive(Clone, Copy)]
 pub(crate) enum GitOperation {
@@ -78,9 +77,6 @@ where
 {
     let output = git_output(cwd, GitOperation::Metadata, args)?;
     let bytes = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
     git_path_from_bytes(bytes)
 }
 

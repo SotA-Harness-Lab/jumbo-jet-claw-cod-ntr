@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; reported language server diagnostics
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; reported language server diagnostics
 
 //! Defines the protocol for a Codex session between a client and an agent.
 //!
@@ -5795,18 +5795,9 @@ mod tests {
 
     #[test]
     fn file_system_policy_rejects_legacy_bridge_for_non_workspace_writes() {
-        // WINDOWS-REMNANT
-        let cwd = if cfg!(windows) {
-            Path::new(r"C:\workspace")
-        } else {
-            Path::new("/tmp/workspace")
-        };
-        // WINDOWS-REMNANT
-        let external_write_path = if cfg!(windows) {
-            AbsolutePathBuf::from_absolute_path(r"C:\temp").expect("absolute windows temp path")
-        } else {
-            AbsolutePathBuf::from_absolute_path("/tmp").expect("absolute tmp path")
-        };
+        let cwd = Path::new("/tmp/workspace");
+        let external_write_path =
+            AbsolutePathBuf::from_absolute_path("/tmp").expect("absolute tmp path");
         let policy = FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
             path: FileSystemPath::Path {
                 path: external_write_path.into(),

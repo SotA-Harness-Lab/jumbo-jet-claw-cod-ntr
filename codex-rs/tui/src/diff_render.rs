@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 //! Renders unified diffs with line numbers, gutter signs, and optional syntax
 //! highlighting.
@@ -1502,12 +1502,7 @@ mod tests {
 
     #[test]
     fn display_path_prefers_cwd_without_git_repo() {
-        // WINDOWS-REMNANT
-        let cwd = if cfg!(windows) {
-            PathBuf::from(r"C:\workspace\codex")
-        } else {
-            PathBuf::from("/workspace/codex")
-        };
+        let cwd = PathBuf::from("/workspace/codex");
         let path = cwd.join("tui").join("example.png");
 
         let rendered = display_path_for(&path, &cwd);

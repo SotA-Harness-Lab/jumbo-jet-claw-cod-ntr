@@ -1,9 +1,13 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox
+
 //! Exercise backend policy preparation and dependency discovery.
 
 use super::backend;
 #[cfg(target_os = "linux")]
 use super::dependencies::IntegrityCommand;
-use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
@@ -64,7 +68,6 @@ pub(super) fn sandbox_request(
         network: None,
         network_environment_id: None,
         sandbox: backend::SANDBOX_TYPE,
-        windows_sandbox_level: WindowsSandboxLevel::Disabled,
         permission_profile: PermissionProfile::from_runtime_permissions(
             policy,
             NetworkSandboxPolicy::Restricted,

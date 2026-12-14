@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
+
 //! Early policy discovery and configuration-server sign-in. Never initializes environments, thread storage, or plugins.
 
 mod oauth;
@@ -161,9 +166,6 @@ async fn read_startup_config(
         .ensure_config_server_applied()
         .map_err(startup_error)?;
     // Validate and emit the fetched snapshot, or the fresh signed-out snapshot.
-    config
-        .validate_windows_mxc_requirement()
-        .map_err(startup_error)?;
     let auth_config = config.auth_config();
     auth_config.validate().map_err(startup_error)?;
     let allowed_login_methods = auth_config.managed_auth_policy.allowed_login_methods(

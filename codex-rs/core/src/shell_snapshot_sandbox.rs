@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox
+
 use crate::exec::ExecCapturePolicy;
 use crate::exec::ExecExpiration;
 use crate::sandboxing::ExecOptions;
@@ -9,7 +14,6 @@ use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
 use codex_network_proxy::NetworkProxy;
-use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::SandboxErr;
 use codex_protocol::models::AdditionalPermissionProfile;
@@ -49,7 +53,6 @@ pub(crate) struct ShellSnapshotSandbox {
     workspace_roots: Vec<PathUri>,
     sandbox_exe: Option<PathBuf>,
     use_legacy_landlock: bool,
-    windows_sandbox_level: WindowsSandboxLevel,
     network: Option<NetworkProxy>,
     environment_id: String,
     additional_permissions: Option<AdditionalPermissionProfile>,
@@ -86,12 +89,11 @@ impl ShellSnapshotSandbox {
     ) -> Self {
         Self {
             selection: match attempt.local_selection {
-                SandboxSelection::Platform {
-                    windows_sandbox, ..
-                } if attempt.sandbox_requested => SandboxSelection::Platform {
-                    preference: SandboxablePreference::Require,
-                    windows_sandbox,
-                },
+                SandboxSelection::Platform { .. } if attempt.sandbox_requested => {
+                    SandboxSelection::Platform {
+                        preference: SandboxablePreference::Require,
+                    }
+                }
                 selection => selection,
             },
             sandbox_requested: attempt.sandbox_requested,
@@ -103,7 +105,6 @@ impl ShellSnapshotSandbox {
             workspace_roots: attempt.workspace_roots.to_vec(),
             sandbox_exe: attempt.sandbox_exe.cloned(),
             use_legacy_landlock: attempt.use_legacy_landlock,
-            windows_sandbox_level: attempt.windows_sandbox_level,
             network: network.cloned(),
             environment_id: environment_id.to_string(),
             additional_permissions: additional_permissions.cloned(),
@@ -121,7 +122,6 @@ impl ShellSnapshotSandbox {
             &self.workspace_roots,
             &self.sandbox_exe,
             self.use_legacy_landlock,
-            self.windows_sandbox_level,
             self.network
                 .as_ref()
                 .and_then(NetworkProxy::local_runtime)
@@ -207,7 +207,6 @@ impl ShellSnapshotSandbox {
                 sandbox_policy_cwd: &self.sandbox_policy_cwd,
                 executables: SandboxExecutables::Launcher(self.sandbox_exe.as_deref()),
                 use_legacy_landlock: self.use_legacy_landlock,
-                windows_sandbox_level: self.windows_sandbox_level,
             },
             ExecOptions {
                 expiration,

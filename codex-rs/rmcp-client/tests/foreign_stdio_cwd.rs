@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows host variant of the test
 
 use std::ffi::OsString;
 use std::sync::Arc;
@@ -38,20 +38,8 @@ impl ExecBackend for RecordingExecBackend {
 
 #[tokio::test]
 async fn executor_stdio_forwards_foreign_absolute_cwd_as_path_uri() {
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let cwd = r"C:\Users\openai\share";
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let cwd = "/home/openai/share";
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let expected_cwd: PathUri = "file:///C:/Users/openai/share"
-        .parse()
-        .expect("expected cwd should be a path URI");
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let expected_cwd: PathUri = "file:///home/openai/share"
         .parse()
         .expect("expected cwd should be a path URI");
     let backend = Arc::new(RecordingExecBackend::default());

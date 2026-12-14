@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use std::path::Path;
 use std::process::Command;
@@ -28,11 +28,6 @@ use tempfile::TempDir;
 use test_case::test_case;
 use tokio::time::timeout;
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(25);
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const INSTALLED_MARKETPLACES_DIR: &str = ".tmp/marketplaces";
 
@@ -228,7 +223,7 @@ fn write_plugin_release(root: &Path, name: &str, version: &str, instructions: &s
 }
 
 fn publish_stable(repo: &Path) -> Result<()> {
-    // Git runs shell aliases with its own shell, including on Windows.
+    // Git runs shell aliases with its own shell.
     let publish = "alias.publish-stable=!set -e
 git add .
 git commit -qm release

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 use crate::manifest::load_plugin_manifest;
 use flate2::Compression;
 use flate2::read::GzDecoder;
@@ -213,16 +218,12 @@ fn checked_tar_output_path(
     let mut has_component = false;
     for component in entry_name.components() {
         match component {
-            // On Windows, push reparses a nested drive prefix and replaces the destination.
-            std::path::Component::Normal(component)
-                if !cfg!(windows) || !component.as_encoded_bytes().contains(&b':') =>
-            {
+            std::path::Component::Normal(component) => {
                 has_component = true;
                 output_path.push(component);
             }
             std::path::Component::CurDir => {}
-            std::path::Component::Normal(_)
-            | std::path::Component::ParentDir
+            std::path::Component::ParentDir
             | std::path::Component::RootDir
             | std::path::Component::Prefix(_) => {
                 return Err(PluginBundleUnpackError::InvalidBundle(format!(

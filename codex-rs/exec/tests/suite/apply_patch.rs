@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 #![allow(clippy::unwrap_used, unused_imports)]
 
@@ -59,8 +59,6 @@ fn test_standalone_exec_cli_can_use_apply_patch() -> anyhow::Result<()> {
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_write_and_edit_tools() -> anyhow::Result<()> {
     use core_test_support::skip_if_no_network;
@@ -290,8 +288,6 @@ shell_snapshot_v2 = false
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_apply_patch_through_bash_heredoc() -> anyhow::Result<()> {
     use core_test_support::skip_if_no_network;

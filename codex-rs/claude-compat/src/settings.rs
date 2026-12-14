@@ -62,8 +62,8 @@ const LOCAL_SETTINGS_FILE: &str = "settings.local.json";
 /// from a linked worktree) Claude Code keeps the file at that root, and still reads one an
 /// earlier version left in `project_dir`, the root's file winning where both set a key. The
 /// file is read from `project_dir` alone outside a repository, when the root is the home
-/// directory `home_dir`, on Windows, and when the root, its `.git` or its `.claude` is not
-/// owned by the user.
+/// directory `home_dir`, and when the root, its `.git` or its `.claude` is not owned by the
+/// user.
 pub fn local_settings_paths(project_dir: &Path, home_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut paths = vec![project_dir.join(CLAUDE_DIR).join(LOCAL_SETTINGS_FILE)];
     if let Some(root) = local_settings_root(project_dir, home_dir)
@@ -77,9 +77,6 @@ pub fn local_settings_paths(project_dir: &Path, home_dir: Option<&Path>) -> Vec<
 /// The repository root whose `.claude/settings.local.json` Claude Code reads for
 /// `project_dir`, when it reads one there.
 fn local_settings_root(project_dir: &Path, home_dir: Option<&Path>) -> Option<PathBuf> {
-    if cfg!(windows) {
-        return None;
-    }
     let root = crate::mcp::git_repository_root(project_dir)?;
     if home_dir == Some(root.as_path()) {
         return None;

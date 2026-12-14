@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use codex_protocol::models::AudioReference;
 use std::collections::HashMap;
@@ -176,12 +176,7 @@ if payload["prompt"] == "blocked":
     );
     std::fs::write(&script_path, script)
         .unwrap_or_else(|error| panic!("write queue hook script: {error}"));
-    // WINDOWS-REMNANT
-    let python = if cfg!(windows) {
-        "python.exe"
-    } else {
-        "python3"
-    };
+    let python = "python3";
     let hooks = serde_json::json!({
         "hooks": {
             "UserPromptSubmit": [{
@@ -874,7 +869,6 @@ async fn rejected_queue_messages_are_consumed_without_retrying_or_blocking_follo
     let test = test_codex()
         .with_extensions(extensions)
         .with_pre_build_hook(write_rejecting_prompt_hook)
-        .with_windows_cmd_shell()
         .with_config(trust_discovered_hooks)
         .with_config(|config| config.include_environment_context = false)
         .build_with_auto_env(&server)
@@ -927,7 +921,6 @@ async fn explicitly_started_rejected_queue_messages_are_consumed() -> anyhow::Re
         responses::mount_sse_once(&server, responses::sse_completed("unexpected-turn")).await;
     let test = test_codex()
         .with_pre_build_hook(write_rejecting_prompt_hook)
-        .with_windows_cmd_shell()
         .with_config(trust_discovered_hooks)
         .with_config(|config| config.include_environment_context = false)
         .build_with_auto_env(&server)

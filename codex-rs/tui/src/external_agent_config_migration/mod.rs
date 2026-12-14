@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 use crate::diff_render::display_path_for;
 use crate::tui::FrameRequester;
@@ -765,14 +765,6 @@ mod tests {
         }
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn sample_project_root() -> PathBuf {
-        PathBuf::from(r"C:\workspace\project")
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     fn sample_project_root() -> PathBuf {
         PathBuf::from("/workspace/project")
     }
@@ -892,14 +884,6 @@ mod tests {
         screen.customize();
 
         let rendered = render_screen(&screen, /*width*/ 80, /*height*/ 34);
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        assert_snapshot!(
-            "external_agent_config_migration_customize_windows",
-            rendered
-        );
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
         assert_snapshot!("external_agent_config_migration_customize", rendered);
     }
 
@@ -941,14 +925,6 @@ mod tests {
         screen.move_up();
 
         let rendered = render_screen(&screen, /*width*/ 80, /*height*/ 30);
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        assert_snapshot!(
-            "external_agent_config_migration_customize_action_windows",
-            rendered
-        );
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
         assert_snapshot!("external_agent_config_migration_customize_action", rendered);
     }
 

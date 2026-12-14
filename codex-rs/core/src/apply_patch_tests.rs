@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox
+
 use super::*;
 use crate::safety::PatchSandboxRoute;
 use crate::session::tests::make_session_and_context;
@@ -65,7 +70,7 @@ async fn patch_approval_requirement_uses_action_policy_before_turn_policy() {
     let requirement = patch_approval_requirement(
         &step,
         &environment,
-        &PatchSandboxRoute::Platform(codex_protocol::config_types::WindowsSandboxLevel::Disabled)
+        &PatchSandboxRoute::Platform
             .prepare_matching(&file_system_policy, &context)
             .expect("prepare patch matching"),
         &action,

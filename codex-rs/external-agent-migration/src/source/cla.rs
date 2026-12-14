@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::InstructionSourceGroup;
 use super::build_config;
@@ -49,32 +49,7 @@ impl ClaSource {
             vec![home.join("Library/Application Support/Claude")]
         }
 
-        // WINDOWS-REMNANT
-        #[cfg(target_os = "windows")]
-        {
-            let default_roaming = home.join("AppData/Roaming");
-            let default_local = home.join("AppData/Local");
-            let roaming = std::env::var_os("APPDATA")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .unwrap_or_else(|| default_roaming.clone());
-            let local = std::env::var_os("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .unwrap_or_else(|| default_local.clone());
-            let mut roots = vec![
-                local.join("Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude"),
-                roaming.join("Claude"),
-                default_local.join("Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude"),
-                default_roaming.join("Claude"),
-            ];
-            roots.sort();
-            roots.dedup();
-            roots
-        }
-
-        // WINDOWS-REMNANT
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        #[cfg(not(target_os = "macos"))]
         {
             vec![home.join(".config/Claude")]
         }

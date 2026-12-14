@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; recorded the reported version in
-// test homes
+// test homes; no Windows branches
 
 #![allow(clippy::expect_used)]
 
@@ -34,7 +34,7 @@ pub use core_test_support::format_with_current_shell_display;
 pub use core_test_support::format_with_current_shell_display_non_login;
 pub use core_test_support::format_with_current_shell_non_login;
 pub use core_test_support::test_absolute_path;
-pub use core_test_support::test_path_buf_with_windows;
+pub use core_test_support::test_path_buf;
 pub use core_test_support::test_tmp_path;
 pub use core_test_support::test_tmp_path_buf;
 pub use json_logging::app_server_json_shutdown_event;

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 use super::*;
 use crate::app_event::ConnectorsSnapshot;
 use crate::bottom_pane::CommandPrefixHandling;
@@ -1169,7 +1174,7 @@ async fn submission_preserves_text_elements_and_local_images() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -1286,7 +1291,7 @@ async fn submission_includes_configured_active_permission_profile() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -1346,7 +1351,7 @@ async fn submission_omits_active_permission_profile_for_legacy_snapshot() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -1396,7 +1401,7 @@ async fn submission_with_remote_and_local_images_keeps_local_placeholder_numberi
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -1501,7 +1506,7 @@ async fn enter_with_only_remote_images_submits_user_turn() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -1578,7 +1583,7 @@ async fn shift_enter_with_only_remote_images_does_not_submit_user_turn() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -1624,7 +1629,7 @@ async fn enter_with_only_remote_images_does_not_submit_when_modal_is_active() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -1670,7 +1675,7 @@ async fn enter_with_only_remote_images_does_not_submit_when_input_disabled() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -1719,7 +1724,7 @@ async fn submission_prefers_selected_duplicate_skill_path() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,

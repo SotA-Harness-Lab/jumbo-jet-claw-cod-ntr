@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; the running-task menu can be shown from /exit
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; the running-task menu can be shown from /exit; no Windows code
 
 //! Keyboard input, external editor, and status-line dispatch for the TUI app.
 //!
@@ -596,14 +596,6 @@ impl App {
             }
         }
         tui.frame_requester().schedule_frame();
-    }
-
-    /// Windows can decode Enter alongside Ctrl+G. Keep it queued until the
-    /// editor accepts or rejects the handoff, while still servicing redraws.
-    pub(super) fn defer_input_for_editor(&self) -> bool {
-        cfg!(windows)
-            && self.overlay.is_none()
-            && self.chat_widget.external_editor_state() != ExternalEditorState::Closed
     }
 
     pub(super) fn request_external_editor_launch(&mut self, tui: &mut tui::Tui) {

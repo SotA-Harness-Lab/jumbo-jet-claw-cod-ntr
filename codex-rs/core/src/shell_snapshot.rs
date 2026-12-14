@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -737,13 +737,9 @@ async fn capture_snapshot(
     let unbrokered_credentials: HashMap<String, String> = env
         .iter()
         .filter(|(key, _)| {
-            allowed_metadata.provider_keys.iter().any(|provider_key| {
-                // WINDOWS-REMNANT
-                provider_key == *key || cfg!(windows) && provider_key.eq_ignore_ascii_case(key)
-            }) && !provider_context_keys.iter().any(|context| {
-                // WINDOWS-REMNANT
-                context == *key || cfg!(windows) && context.eq_ignore_ascii_case(key)
-            }) && !allowed_brokered_keys.contains(key)
+            allowed_metadata.provider_keys.contains(*key)
+                && !provider_context_keys.contains(*key)
+                && !allowed_brokered_keys.contains(key)
         })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
@@ -769,12 +765,7 @@ async fn capture_snapshot(
     let mut brokered_alias_keys = Vec::new();
     let fail_open_aliases: HashMap<String, FailOpenAlias> = env
         .iter()
-        .filter(|(key, _)| {
-            !allowed_metadata.provider_keys.iter().any(|provider_key| {
-                // WINDOWS-REMNANT
-                provider_key == *key || cfg!(windows) && provider_key.eq_ignore_ascii_case(key)
-            })
-        })
+        .filter(|(key, _)| !allowed_metadata.provider_keys.contains(*key))
         .filter_map(|(key, value)| {
             let mut real_value = env_value(&restored_env, key)
                 .or_else(|| env_value(&policy.r#set, key))?
@@ -844,13 +835,9 @@ async fn capture_snapshot(
         restored_env
             .iter()
             .filter(|&(key, value)| {
-                discovery_metadata.provider_keys.iter().any(|source| {
-                    // WINDOWS-REMNANT
-                    source == key || cfg!(windows) && source.eq_ignore_ascii_case(key)
-                }) && !provider_context_keys.iter().any(|context| {
-                    // WINDOWS-REMNANT
-                    context == key || cfg!(windows) && context.eq_ignore_ascii_case(key)
-                }) && !value.is_empty()
+                discovery_metadata.provider_keys.contains(key)
+                    && !provider_context_keys.contains(key)
+                    && !value.is_empty()
             })
             .map(|(key, _)| key.clone()),
     );
@@ -988,10 +975,7 @@ fn replace_provider_context_with_trusted(
     for key in context_keys {
         if let Some(value) = env_value(trusted_env, &key) {
             insert_env_value(env, &key, value);
-        } else if !preserve_untrusted_keys.iter().any(|candidate| {
-            // WINDOWS-REMNANT
-            candidate == &key || cfg!(windows) && candidate.eq_ignore_ascii_case(&key)
-        }) {
+        } else if !preserve_untrusted_keys.contains(&key) {
             remove_env_value(env, &key);
         }
     }
@@ -1002,31 +986,14 @@ fn contains_env_key(env: &HashMap<String, String>, key: &str) -> bool {
 }
 
 fn env_value<'a>(env: &'a HashMap<String, String>, key: &str) -> Option<&'a String> {
-    env.get(key).or_else(|| {
-        // WINDOWS-REMNANT
-        cfg!(windows)
-            .then(|| {
-                env.iter().find_map(|(candidate, value)| {
-                    candidate.eq_ignore_ascii_case(key).then_some(value)
-                })
-            })
-            .flatten()
-    })
+    env.get(key)
 }
 
 fn insert_env_value(env: &mut HashMap<String, String>, key: &str, value: &str) {
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    env.retain(|candidate, _| !candidate.eq_ignore_ascii_case(key));
     env.insert(key.to_string(), value.to_string());
 }
 
 fn remove_env_value(env: &mut HashMap<String, String>, key: &str) {
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    env.retain(|candidate, _| !candidate.eq_ignore_ascii_case(key));
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     env.remove(key);
 }
 

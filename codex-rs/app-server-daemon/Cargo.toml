@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+# Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 [package]
 name = "codex-app-server-daemon"
@@ -58,7 +58,3 @@ tracing-subscriber = { workspace = true }
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 blake3 = { workspace = true, features = ["rayon"] }
 rayon-core = { workspace = true }
-
-# WINDOWS-REMNANT
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_JobObjects", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }

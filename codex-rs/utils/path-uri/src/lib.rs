@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows host code
 
 //! Typed, immutable `file:` URIs with cross-platform path inspection.
 //!
@@ -134,16 +134,6 @@ impl PathUri {
         let path_bytes = {
             use std::os::unix::ffi::OsStrExt;
             path.as_path().as_os_str().as_bytes().to_vec()
-        };
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let path_bytes = {
-            use std::os::windows::ffi::OsStrExt;
-            path.as_path()
-                .as_os_str()
-                .encode_wide()
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<_>>()
         };
         Self::from_opaque_path_bytes(&path_bytes)
     }
@@ -586,16 +576,6 @@ impl PathUri {
                     path_bytes,
                 )))
             };
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            let decoded_path = {
-                use std::os::windows::ffi::OsStringExt;
-                path_bytes.len().is_multiple_of(2).then(|| {
-                    let (units, _) = path_bytes.as_chunks();
-                    let path_wide: Vec<_> = units.iter().copied().map(u16::from_le_bytes).collect();
-                    std::path::PathBuf::from(std::ffi::OsString::from_wide(&path_wide))
-                })
-            };
             if let Some(decoded_path) = decoded_path
                 && let Ok(path) = AbsolutePathBuf::from_absolute_path_checked(decoded_path)
                 && Self::from_abs_path(&path).eq(self)
@@ -1006,13 +986,6 @@ pub enum PathConvention {
 }
 
 impl PathConvention {
-    /// Returns the path convention used by the current process.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub const fn native() -> Self {
-        Self::Windows
-    }
-
     /// Returns the path convention used by the current process.
     #[cfg(unix)]
     pub const fn native() -> Self {

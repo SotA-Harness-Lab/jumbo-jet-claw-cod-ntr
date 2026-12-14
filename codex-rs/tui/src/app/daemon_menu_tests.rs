@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: tests use POSIX paths only
 
 use super::*;
 use crate::app::test_support::make_test_app;
@@ -109,15 +109,8 @@ async fn daemon_menu_is_read_only_and_confirmation_can_cancel_or_handoff() {
         assert!(
             matches!(rx.try_recv().unwrap(), AppEvent::ConfirmDaemonUpdate(selected) if selected == source)
         );
-        app.daemon_cli_executable = Some(
-            // WINDOWS-REMNANT
-            AbsolutePathBuf::from_absolute_path(if cfg!(windows) {
-                r"C:\cli-build\bin\codex"
-            } else {
-                "/x/cli-build/bin/codex"
-            })
-            .unwrap(),
-        );
+        app.daemon_cli_executable =
+            Some(AbsolutePathBuf::from_absolute_path("/x/cli-build/bin/codex").unwrap());
         app.confirm_daemon_update(source);
         insta::assert_snapshot!(
             snapshot,

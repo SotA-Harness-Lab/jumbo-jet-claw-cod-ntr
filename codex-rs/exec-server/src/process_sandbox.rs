@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashMap;
-#[cfg(windows)]
-use std::path::Path;
 use std::sync::Arc;
 
 use crate::process_telemetry::ProcessTelemetry;
@@ -13,6 +11,7 @@ use codex_exec_server_protocol::JSONRPCErrorError;
 use codex_exec_server_protocol::ProcessStartErrorData;
 use codex_file_system::WindowsSandboxSelection;
 use codex_network_proxy::ManagedProxyLaunch;
+use codex_network_proxy::ManagedProxyRouting;
 use codex_network_proxy::NetworkPolicyAuditObserver;
 use codex_network_proxy::NetworkPolicyDecider;
 use codex_network_proxy::NetworkProxy;
@@ -27,10 +26,6 @@ use codex_sandboxing::SandboxManager;
 use codex_sandboxing::SandboxNetwork;
 use codex_sandboxing::SandboxTransformRequest;
 use codex_sandboxing::WrappedSandboxCommand;
-use codex_sandboxing::executor_managed_proxy_routing;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use codex_shell_command::shell_detect::fallback_powershell_shell_for_windows_sandbox;
 use codex_utils_path_uri::PathUri;
 
 #[cfg(unix)]
@@ -41,7 +36,6 @@ use crate::protocol::ExecParams;
 use crate::rpc::internal_error;
 use crate::rpc::invalid_params;
 use crate::sandbox_selection::sandbox_selection;
-use crate::sandbox_selection::windows_sandbox_backend;
 
 #[tracing::instrument(
     name = "codex.exec_server.process_prepare_sandbox",
@@ -71,13 +65,11 @@ pub(crate) async fn prepare_exec_request_with_telemetry(
                 "MXC custom argv0 is not supported".to_owned(),
             ));
         }
-        if !codex_sandboxing::windows_mxc_available() {
-            return Err(
-                ProcessStartErrorData::SandboxUnavailable.attach_to(invalid_params(
-                    "native MXC is unavailable on this executor".to_owned(),
-                )),
-            );
-        }
+        return Err(
+            ProcessStartErrorData::SandboxUnavailable.attach_to(invalid_params(
+                "native MXC is unavailable on this executor".to_owned(),
+            )),
+        );
     }
     let (env, managed_network, proxy_handle) = prepare_managed_network(
         params,
@@ -108,18 +100,11 @@ pub(crate) async fn prepare_exec_request_with_telemetry(
     let sandbox_manager = SandboxManager::new()
         .with_linux_sandbox_pid_namespace(runtime_paths.linux_sandbox_pid_namespace)
         .with_linux_sandbox_transparent_tcp(runtime_paths.linux_sandbox_transparent_tcp);
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let sandbox_manager = sandbox_manager.with_windows_token_session(
-        sandbox_context
-            .windows_sandbox_proxy_settings_mode
-            .unwrap_or_default(),
-    );
     #[cfg(target_os = "macos")]
     let sandbox_manager = sandbox_manager
         .with_allowed_symlinked_codex_home(runtime_paths.allowed_symlinked_codex_home.clone());
     let enforce_managed_network = params.enforce_managed_network || transparent_tcp;
-    let (selection, windows_sandbox_level) = sandbox_selection(sandbox_context);
+    let selection = sandbox_selection(sandbox_context);
     let (program, args) = params
         .argv
         .split_first()
@@ -144,21 +129,6 @@ pub(crate) async fn prepare_exec_request_with_telemetry(
     );
     #[cfg(not(unix))]
     let (program, args) = (program.into(), args.to_vec());
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let program = if matches!(
-        sandbox_context.windows_sandbox_selection,
-        WindowsSandboxSelection::Elevated | WindowsSandboxSelection::Mxc
-    ) && Path::new(&program).file_stem().is_some_and(|name| {
-        name.eq_ignore_ascii_case("pwsh") || name.eq_ignore_ascii_case("powershell")
-    }) && let Some(fallback) =
-        fallback_powershell_shell_for_windows_sandbox(Path::new(&program))
-    {
-        // Remote controllers cannot resolve a sandbox-compatible shell on this host.
-        fallback.shell_path.into_os_string()
-    } else {
-        program
-    };
     let prepared = sandbox_manager
         .transform(SandboxTransformRequest {
             command: SandboxCommand {
@@ -184,7 +154,6 @@ pub(crate) async fn prepare_exec_request_with_telemetry(
                 arg0: params.arg0.as_deref(),
             },
             use_legacy_landlock: sandbox_context.use_legacy_landlock,
-            windows_sandbox_level,
         })
         .map_err(|err| match err {
             codex_sandboxing::SandboxTransformError::SandboxUnavailable => {
@@ -229,17 +198,6 @@ async fn prepare_managed_network(
     let Some(launch) = &params.network_proxy else {
         return without_executor_proxy(env);
     };
-    let routing = executor_managed_proxy_routing(
-        params
-            .sandbox
-            .as_ref()
-            .map(|sandbox| windows_sandbox_backend(sandbox.windows_sandbox_selection)),
-    );
-    let Some(routing) = routing else {
-        let mut native_env = env;
-        codex_network_proxy::strip_managed_proxy_env(&mut native_env);
-        return without_executor_proxy(native_env);
-    };
     let mut state = NetworkProxyState::from_remote_launch_config(
         launch.clone(),
         codex_utils_path_uri::Platform::native(),
@@ -281,7 +239,7 @@ async fn prepare_managed_network(
     });
     let (proxy, handle) = NetworkProxy::start_managed(
         ManagedProxyLaunch::from(state),
-        routing,
+        ManagedProxyRouting::SharedIngress,
         network_policy_decider,
         /*blocked_request_observer*/ None,
     )

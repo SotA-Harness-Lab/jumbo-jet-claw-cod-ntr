@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use crate::auth::storage::FileAuthStorage;
@@ -2155,13 +2155,10 @@ impl ProviderAuthScript {
     fn new(tokens: &[&str]) -> std::io::Result<Self> {
         let tempdir = tempfile::tempdir()?;
         let token_file = tempdir.path().join("tokens.txt");
-        // `cmd.exe`'s `set /p` treats LF-only input as one line, so use CRLF on Windows.
-        // WINDOWS-REMNANT
-        let token_line_ending = if cfg!(windows) { "\r\n" } else { "\n" };
         let mut token_file_contents = String::new();
         for token in tokens {
             token_file_contents.push_str(token);
-            token_file_contents.push_str(token_line_ending);
+            token_file_contents.push('\n');
         }
         std::fs::write(&token_file, token_file_contents)?;
 
@@ -2182,39 +2179,6 @@ mv tokens.next tokens.txt
 "#,
             )?;
             ("./print-token.sh".to_string(), Vec::new())
-        };
-
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let (command, args) = {
-            let script_path = tempdir.path().join("print-token.cmd");
-            std::fs::write(
-                &script_path,
-                r#"@echo off
-setlocal EnableExtensions DisableDelayedExpansion
-if exist fail-once (
-    del fail-once
-    exit /b 1
-)
-set "first_line="
-<tokens.txt set /p "first_line="
-if not defined first_line exit /b 1
-setlocal EnableDelayedExpansion
-echo(!first_line!
-endlocal
-more +1 tokens.txt > tokens.next
-move /y tokens.next tokens.txt >nul
-"#,
-            )?;
-            (
-                "cmd.exe".to_string(),
-                vec![
-                    "/d".to_string(),
-                    "/s".to_string(),
-                    "/c".to_string(),
-                    ".\\print-token.cmd".to_string(),
-                ],
-            )
         };
 
         Ok(Self {
@@ -2239,18 +2203,6 @@ exit 1
             ("./fail.sh".to_string(), Vec::new())
         };
 
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let (command, args) = (
-            "cmd.exe".to_string(),
-            vec![
-                "/d".to_string(),
-                "/s".to_string(),
-                "/c".to_string(),
-                "exit /b 1".to_string(),
-            ],
-        );
-
         Ok(Self {
             tempdir,
             command,
@@ -2262,7 +2214,7 @@ exit 1
         serde_json::from_value(json!({
             "command": self.command,
             "args": self.args,
-            // Process startup can be slow on loaded Windows CI workers, so leave enough slack to
+            // Process startup can be slow on loaded CI workers, so leave enough slack to
             // avoid turning these auth-cache assertions into a process-launch timing test.
             "timeout_ms": 10_000,
             "refresh_interval_ms": 60000,

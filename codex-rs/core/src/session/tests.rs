@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; run more of;
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; run more of;
 // test through Claude Code's tool set
 // Claude Code's hooks; test usage that reports zero tokens
 
@@ -173,9 +173,6 @@ use codex_history::InitialHistory;
 use codex_history::ResponseItemEnvelope;
 use codex_history::ResumedHistory;
 use codex_history::RolloutItem;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use codex_network_proxy::ManagedProxyRouting;
 use codex_network_proxy::NetworkProxyConfig;
 use codex_otel::MetricsClient;
 use codex_otel::MetricsConfig;
@@ -1353,11 +1350,6 @@ async fn new_turn_refreshes_managed_network_proxy_for_sandbox_change(
             .session_configuration
             .set_permission_profile_for_tests(initial_permission_profile)
             .expect("test setup should allow permission profile");
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            state.session_configuration.windows_sandbox_type = SandboxType::WindowsMxc;
-        }
     }
     session
         .services
@@ -1388,25 +1380,6 @@ async fn new_turn_refreshes_managed_network_proxy_for_sandbox_change(
         started_proxy.proxy().local_runtime().is_some(),
         hosting == crate::NetworkProxyHosting::Local
     );
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    if hosting == crate::NetworkProxyHosting::Local {
-        assert_eq!(
-            started_proxy
-                .proxy()
-                .local_runtime()
-                .unwrap()
-                .managed_proxy_routing(),
-            ManagedProxyRouting::DedicatedListeners
-        );
-        let rebuilt_policy_decider = started_proxy
-            .network_policy_decider()
-            .expect("rebuilt managed network proxy should retain its policy decider");
-        assert!(Arc::ptr_eq(
-            &network_policy_decider,
-            &rebuilt_policy_decider
-        ));
-    }
 
     Ok(())
 }
@@ -1729,11 +1702,6 @@ async fn user_shell_commands_do_not_inherit_managed_network_proxy() -> anyhow::R
     let turn_context = session.new_default_turn().await;
     assert!(turn_context.network.is_some());
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let command = r#"$val = $env:HTTP_PROXY; if ([string]::IsNullOrEmpty($val)) { $val = 'not-set' } ; [System.Console]::Write($val)"#.to_string();
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let command = r#"sh -c "printf '%s' \"${HTTP_PROXY:-not-set}\"""#.to_string();
 
     execute_user_shell_command(
@@ -6401,7 +6369,6 @@ async fn mcp_runtime_keeps_local_backend_without_a_selected_local_environment() 
     let mut desired = session
         .latest_mcp_desired_state(/*auth*/ None, turn.initial_environments.clone())
         .await;
-    Arc::make_mut(&mut desired.config).prefer_mxc = true;
     desired.environments.environments.clear();
     let runtime = session.build_mcp_runtime_input(
         &desired,
@@ -6415,8 +6382,7 @@ async fn mcp_runtime_keeps_local_backend_without_a_selected_local_environment() 
     );
     assert_eq!(
         runtime.config.environment_use_mxc,
-        // WINDOWS-REMNANT
-        HashMap::from([(DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(), cfg!(windows))])
+        HashMap::from([(DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(), false)])
     );
 }
 
@@ -10128,12 +10094,7 @@ async fn capability_discovery_uses_environment_permission_profile() {
         workspace_roots: environment.workspace_roots().to_vec(),
         user_home_dir: environment.user_home_dir.clone(),
         temporary_directories: environment.temporary_directories.clone(),
-        // WINDOWS-REMNANT
-        windows_sandbox_selection: if cfg!(windows) {
-            codex_file_system::WindowsSandboxSelection::Elevated
-        } else {
-            codex_file_system::WindowsSandboxSelection::Disabled
-        },
+        windows_sandbox_selection: codex_file_system::WindowsSandboxSelection::Disabled,
         windows_sandbox_proxy_settings_mode: None,
         use_legacy_landlock: true,
     };

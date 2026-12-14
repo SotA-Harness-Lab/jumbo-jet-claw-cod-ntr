@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; removed the desktop app integration
 
 //! Renders doctor reports for terminal users.
 //!
@@ -1158,25 +1158,13 @@ fn color256(text: &str, code: u8, options: HumanOutputOptions) -> String {
 }
 
 fn looks_copyable(text: &str) -> bool {
-    if text.starts_with("http://")
+    text.starts_with("http://")
         || text.starts_with("https://")
         || text.starts_with("wss://")
         || text.starts_with("~/")
         || text.starts_with('/')
         || text.starts_with("./")
         || text.starts_with("../")
-    {
-        return true;
-    }
-
-    // WINDOWS-REMNANT
-    if cfg!(target_os = "windows") {
-        return text.starts_with(r"\\") // unc and win32 paths
-            || text.starts_with(r"\??\") // NT DOS paths
-            || matches!(text.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()); // standard drive absolute C:/ and D:\ paths
-    }
-
-    false
 }
 
 #[cfg(test)]
@@ -1959,12 +1947,6 @@ Run jjcn doctor without --summary for detailed diagnostics.
             );
         }
 
-        // WINDOWS-REMNANT
-        let snapshot_name = if cfg!(windows) {
-            "copyable_items_color_windows"
-        } else {
-            "copyable_items_color"
-        };
-        insta::assert_snapshot!(snapshot_name, rendered.replace('\u{1b}', "<ESC>"));
+        insta::assert_snapshot!("copyable_items_color", rendered.replace('\u{1b}', "<ESC>"));
     }
 }

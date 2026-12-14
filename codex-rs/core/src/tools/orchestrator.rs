@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added Claude Code's tool set; Full Access still
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; added Claude Code's tool set; Full Access still
 // asks what the user's rules and hooks ask about; the automatic reviewer decides a retry outside the sandbox
 
 //! Coordinates tool approval, sandbox selection, and retries after sandbox denial.
@@ -319,7 +319,6 @@ impl ToolOrchestrator {
             && policy_requires_sandbox;
         let platform_selection = SandboxSelection::Platform {
             preference: sandbox_preference,
-            windows_sandbox: windows_sandbox_type,
         };
         let local_selection = if sandbox_requested {
             platform_selection
@@ -332,7 +331,6 @@ impl ToolOrchestrator {
             let available = sandbox_manager.select_initial(
                 initial_permissions,
                 sandbox_preference,
-                windows_sandbox_type,
                 managed_network_active,
             );
             ensure_native_sandbox(sandbox_override, available)?;
@@ -342,12 +340,7 @@ impl ToolOrchestrator {
             .sandbox_cwd(req)
             .cloned()
             .unwrap_or_else(|| environment.cwd().clone());
-        // WINDOWS-REMNANT
-        let codex_sandbox_exe = if cfg!(windows) {
-            turn_ctx.config.codex_self_exe.as_ref()
-        } else {
-            turn_ctx.config.codex_linux_sandbox_exe.as_ref()
-        };
+        let codex_sandbox_exe = turn_ctx.config.codex_linux_sandbox_exe.as_ref();
         let initial_attempt = SandboxAttempt {
             sandbox_override,
             local_selection,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; renamed the program
 
 //! Exercises interactive destination policy, startup and fork, and ownership before the first turn.
 
@@ -145,10 +145,6 @@ async fn interactive_worktree_start_and_fork_bind_owner_before_turn() -> anyhow:
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[cfg_attr(
-    windows,
-    ignore = "requires a non-elevated terminal with daemon breakaway support"
-)]
 async fn daemon_worktree_start_and_fork_bind_owner_before_turn() -> anyhow::Result<()> {
     worktree_start_and_fork("daemon").await
 }
@@ -288,8 +284,7 @@ trust_level = "trusted"
     let _daemon = if backend == "daemon" {
         let bin = home.join("packages/jjcn-app-server-daemon/current/bin");
         fs::create_dir_all(&bin)?;
-        // WINDOWS-REMNANT
-        let managed = bin.join(if cfg!(windows) { "codex.exe" } else { "codex" });
+        let managed = bin.join("codex");
         // Hard links change the executable's ctime and invalidate Rosetta's translation cache.
         #[cfg(unix)]
         std::os::unix::fs::symlink(program.canonicalize()?, &managed)?;
@@ -679,10 +674,7 @@ trust_level = "trusted"
             }
         })
         .await;
-        // WINDOWS-REMNANT
-        let elevated_handoff = cfg!(windows)
-            && output.contains("start the Windows daemon from a non-elevated terminal");
-        assert_eq!(exit, i32::from(elevated_handoff), "{output}");
+        assert_eq!(exit, 0, "{output}");
         assert!(!output.contains("The checkout was kept"), "{output}");
         let metrics = server
             .received_requests()
@@ -739,11 +731,6 @@ trust_level = "trusted"
                 ("update_interval_setting", "default"),
                 ("shutdown_grace_setting", "default"),
             ]);
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            if codex_app_server_daemon::is_elevated()? {
-                expected_tags.insert("daemon_selection_reason", "elevated_windows");
-            }
             if backend == "daemon" {
                 expected_tags.extend([
                     ("auto_update", "disabled"),

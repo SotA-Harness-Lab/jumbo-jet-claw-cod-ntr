@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashMap;
 use std::fs;
@@ -21,45 +21,12 @@ use core_test_support::wait_for_mcp_server;
 
 struct McpServerProcess {
     pid: String,
-    // Retain the process object instead of reopening its PID after lifecycle actions.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    handle: std::os::windows::io::OwnedHandle,
 }
 
 impl McpServerProcess {
     fn observe_running(pid: String) -> anyhow::Result<Self> {
         let process = cfg_select! {
             unix => { Self { pid } }
-            windows => {{
-                use std::io;
-                use std::num::NonZeroU32;
-                use std::os::windows::io::FromRawHandle;
-                use std::os::windows::io::OwnedHandle;
-
-                use anyhow::Context;
-                use windows_sys::Win32::System::Threading::OpenProcess;
-                use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
-
-                let process_id = pid
-                    .parse::<NonZeroU32>()
-                    .with_context(|| format!("invalid MCP server PID {pid}"))?;
-                // SAFETY: The PID is nonzero, and the returned handle is checked before use.
-                let handle = unsafe {
-                    OpenProcess(
-                        PROCESS_SYNCHRONIZE,
-                        /*binherithandle*/ 0,
-                        process_id.get(),
-                    )
-                };
-                if handle.is_null() {
-                    return Err(io::Error::last_os_error())
-                        .with_context(|| format!("failed to open MCP server process {pid}"));
-                }
-                // SAFETY: OpenProcess returned a non-null owned process handle.
-                let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-                Self { pid, handle }
-            }}
         };
         let alive = process.is_alive()?;
         anyhow::ensure!(alive, "MCP server process {} is not running", process.pid);
@@ -74,29 +41,6 @@ impl McpServerProcess {
                 let Self { pid } = self;
                 process_is_alive(pid)
             }}
-            windows => {{
-                use std::io;
-                use std::os::windows::io::AsRawHandle;
-
-                use anyhow::Context;
-                use windows_sys::Win32::Foundation::WAIT_FAILED;
-                use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-                use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
-                use windows_sys::Win32::System::Threading::WaitForSingleObject;
-
-                let Self { pid, handle } = self;
-                // SAFETY: The owned handle stays open for this nonblocking wait.
-                let wait_result = unsafe {
-                    WaitForSingleObject(handle.as_raw_handle(), /*dwmilliseconds*/ 0)
-                };
-                match wait_result {
-                    WAIT_TIMEOUT => Ok(true),
-                    WAIT_OBJECT_0 => Ok(false),
-                    WAIT_FAILED => Err(io::Error::last_os_error())
-                        .with_context(|| format!("failed to wait for MCP server process {pid}")),
-                    result => anyhow::bail!("unexpected wait result {result} for MCP server process {pid}"),
-                }
-            }}
         }
     }
 
@@ -107,21 +51,6 @@ impl McpServerProcess {
 
                 let Self { pid } = self;
                 wait_for_process_exit(pid).await
-            }}
-            windows => {{
-                use anyhow::Context;
-
-                tokio::time::timeout(Duration::from_secs(2), async {
-                    loop {
-                        let alive = self.is_alive()?;
-                        if !alive {
-                            return Ok(());
-                        }
-                        tokio::time::sleep(Duration::from_millis(25)).await;
-                    }
-                })
-                .await
-                .context("timed out waiting for process to exit")?
             }}
         }
     }

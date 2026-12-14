@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 [package]
 name = "codex-keyring-store"
@@ -23,10 +23,6 @@ keyring = { workspace = true, features = ["linux-native-async-persistent"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 keyring = { workspace = true, features = ["apple-native"] }
-
-# WINDOWS-REMNANT
-[target.'cfg(target_os = "windows")'.dependencies]
-keyring = { workspace = true, features = ["windows-native"] }
 
 [target.'cfg(any(target_os = "freebsd", target_os = "openbsd"))'.dependencies]
 keyring = { workspace = true, features = ["sync-secret-service"] }

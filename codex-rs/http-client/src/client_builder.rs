@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! HTTP client construction that makes outbound proxy policy explicit.
 //!
@@ -53,9 +53,6 @@ pub struct HttpClientBuilder {
     pub(crate) tls: HttpClientTlsConfig,
     #[cfg(unix)]
     pub(crate) unix_socket: Option<std::path::PathBuf>,
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    windows_proxy_pipe_path: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -212,17 +209,6 @@ impl HttpClientBuilder {
             .into_client());
         }
         let route = http_client_factory.resolve_proxy_route(request_url);
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        if crate::windows_proxy_auth::can_authenticate_route(request_url, &route) {
-            return Ok(crate::RouteAwareClientPool::with_builder_and_initial_route(
-                http_client_factory.clone(),
-                route_class,
-                self,
-                route,
-            )?
-            .into_client());
-        }
         self.chatgpt_cookie_store = http_client_factory.chatgpt_cookie_store();
         let (builder, request_logging, default_headers) = self.into_reqwest_parts();
         let inner =
@@ -260,16 +246,6 @@ impl HttpClientBuilder {
             request_logging,
             default_headers,
         ))
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub(crate) fn with_windows_proxy_pipe(
-        mut self,
-        pipe: &crate::windows_proxy_auth::ProxyPipe,
-    ) -> Self {
-        self.windows_proxy_pipe_path = Some(pipe.path().to_owned());
-        self
     }
 
     /// Builds a client that connects directly without using a proxy.
@@ -388,11 +364,6 @@ impl HttpClientBuilder {
         if let Some(path) = self.unix_socket {
             builder = builder.unix_socket(path);
         }
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        if let Some(path) = self.windows_proxy_pipe_path {
-            builder = builder.windows_named_pipe(path);
-        }
         if self.disable_pool_idle_timeout {
             builder = builder.pool_idle_timeout(None);
         }
@@ -454,9 +425,6 @@ impl Default for HttpClientBuilder {
             tls: HttpClientTlsConfig::default(),
             #[cfg(unix)]
             unix_socket: None,
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            windows_proxy_pipe_path: None,
         }
     }
 }

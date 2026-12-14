@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 //! Bounded composer undo/redo history for the complete composer-owned draft.
 //!
 //! A textarea does not own pending paste payloads, image attachments, or mention targets. Keeping
@@ -181,9 +186,7 @@ impl ChatComposer {
             return;
         }
         let selection = self.draft.textarea.mouse_selection_range();
-        let typing = (crate::key_hint::is_plain_text_key_event(event)
-            || matches!(event.code, crossterm::event::KeyCode::Char(_))
-                && crate::key_hint::is_altgr(event.modifiers))
+        let typing = crate::key_hint::is_plain_text_key_event(event)
             && !self.editor_keymap.insert_newline.is_pressed(event)
             && !self.editor_keymap.delete_backward_word.is_pressed(event);
         if !typing

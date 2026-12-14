@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks; keep Claude Code's auto memory
 // writable under a permission profile chosen during the session; use the user's text for sections
-// of a model's instructions
+// of a model's instructions; no local Windows sandbox
 
 use super::environment::environment_has_full_disk_write;
 use super::input_queue::InputQueue;
@@ -1876,7 +1876,7 @@ impl Session {
                     current_exec_policy.as_ref(),
                     config.permissions.permission_profile(),
                     network_proxy_hosting,
-                    config.effective_local_windows_sandbox_type(),
+                    config.windows_sandbox_type_from_config(),
                     network_policy_decider.as_ref().map(Arc::clone),
                     (network_proxy_hosting == crate::NetworkProxyHosting::Local)
                         .then(|| build_blocked_request_observer(Arc::clone(&network_approval))),

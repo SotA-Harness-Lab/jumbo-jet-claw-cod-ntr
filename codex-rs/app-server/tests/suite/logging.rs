@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set;
+// no Wine test environment; no Windows code
 
 use anyhow::Context;
 use anyhow::Result;
@@ -40,7 +41,6 @@ use codex_state::StateRuntime;
 use core_test_support::load_default_config_for_test;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
@@ -65,10 +65,6 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 async fn submission_metadata_reaches_persisted_and_feedback_logs() -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "command approval routing requires a host-native cwd under Wine-exec"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = create_mock_responses_server_sequence(vec![
@@ -481,11 +477,6 @@ fn install_otel_test_helper(dir: &std::path::Path) -> Result<&'static str> {
         )?;
         "otel-auth"
     };
-    #[cfg(windows)]
-    let name = {
-        std::fs::write(dir.join("otel-auth.cmd"), "@type headers.json\r\n")?;
-        "otel-auth.cmd"
-    };
     std::fs::write(
         dir.join("headers.json"),
         r#"{"x-collector-auth":"from-helper"}"#,
@@ -531,8 +522,6 @@ async fn managed_otel_helper_runs_from_its_install_directory() -> Result<()> {
         codex_utils_cargo_bin::write_executable(&decoy, "#!/bin/sh\ntouch decoy-ran\n")?;
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o644))?;
     }
-    #[cfg(windows)]
-    std::fs::write(&decoy, "@echo decoy>decoy-ran")?;
     let (collector, export) = metrics_collector_expecting_helper_headers().await;
     let command = executable.to_str().context("UTF-8 helper path")?;
     std::fs::write(

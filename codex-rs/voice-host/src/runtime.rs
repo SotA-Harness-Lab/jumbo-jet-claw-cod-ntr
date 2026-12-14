@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Initialize only the physical package's native runtime on the helper worker.
 //!
@@ -62,9 +62,6 @@ impl Runtime {
                 "libgst",
                 ".so",
             )
-        // WINDOWS-REMNANT
-        } else if cfg!(all(windows, target_env = "msvc")) {
-            ("bin/gstreamer-1.0-0.dll", "bin", "gst", ".dll")
         } else {
             return Err(io::Error::other("unsupported native runtime platform"));
         };
@@ -105,16 +102,13 @@ impl Runtime {
         }
         for plugin in plugins {
             // Preload with the restricted OS search policy before GStreamer
-            // opens the same module, including its private dependencies on Windows.
+            // opens the same module.
             libraries.push(load(&plugin)?);
             #[cfg(unix)]
             let filename = {
                 use std::os::unix::ffi::OsStrExt;
                 CString::new(plugin.as_os_str().as_bytes())
             };
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            let filename = CString::new(plugin.to_str().ok_or_else(runtime_error)?);
             let filename = filename.map_err(|_| runtime_error())?;
             // SAFETY: The NUL-terminated filename lives through the call. A
             // non-null result owns a plugin reference, released exactly once.
@@ -148,16 +142,6 @@ fn load(path: &Path) -> io::Result<ManuallyDrop<Library>> {
         libloading::os::unix::Library::open(
             Some(path),
             libloading::os::unix::RTLD_NOW | libloading::os::unix::RTLD_LOCAL,
-        )
-        .map(Library::from)
-    };
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let library = unsafe {
-        libloading::os::windows::Library::load_with_flags(
-            path,
-            libloading::os::windows::LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
-                | libloading::os::windows::LOAD_LIBRARY_SEARCH_SYSTEM32,
         )
         .map(Library::from)
     };

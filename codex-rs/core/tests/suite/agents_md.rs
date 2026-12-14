@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 use anyhow::Result;
 use anyhow::anyhow;
@@ -58,7 +58,6 @@ use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_no_remote_env;
 use core_test_support::skip_if_sandbox;
-use core_test_support::skip_if_target_windows;
 use core_test_support::test_codex::RecordingUserInstructionsProvider;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::TestCodexBuilder;
@@ -780,10 +779,6 @@ async fn runtime_trust_reload_refreshes_project_instructions() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restricted_project_without_instructions_starts_successfully() -> Result<()> {
-    skip_if_target_windows!(
-        Ok(()),
-        "Windows restricted-token sandbox cannot enforce deny-read policies"
-    );
     skip_if_sandbox!(Ok(()));
 
     let server = start_mock_server().await;
@@ -822,10 +817,6 @@ async fn restricted_project_without_instructions_starts_successfully() -> Result
 /// Thread creation fails when sandboxing prevents project instructions from loading.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn denied_project_instructions_fail_thread_creation() -> Result<()> {
-    skip_if_target_windows!(
-        Ok(()),
-        "Windows restricted-token sandbox cannot enforce deny-read policies"
-    );
     skip_if_sandbox!(Ok(()));
 
     let server = start_mock_server().await;
@@ -938,10 +929,6 @@ async fn symlinked_writable_root_reports_sandbox_failure_instead_of_session_corr
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tightening_environment_read_permissions_invalidates_cached_project_instructions()
 -> Result<()> {
-    skip_if_target_windows!(
-        Ok(()),
-        "Windows restricted-token sandbox cannot enforce deny-read policies"
-    );
     skip_if_sandbox!(Ok(()));
 
     let server = start_mock_server().await;
@@ -2088,11 +2075,6 @@ async fn global_instruction_warnings_reappear_only_after_recovery() -> Result<()
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(GLOBAL_AGENTS_OVERRIDE_FILENAME, &override_path)
-        }
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            std::os::windows::fs::symlink_file(GLOBAL_AGENTS_OVERRIDE_FILENAME, &override_path)
         }
     };
     create_unreadable_override()?;

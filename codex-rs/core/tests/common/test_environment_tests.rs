@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; no Wine test
+// environment
 
 use std::ffi::OsStr;
 
@@ -39,14 +40,6 @@ fn parses_each_explicit_environment() {
         Ok(TestEnvironment::Docker {
             container_name: "container-1".to_string(),
         })
-    );
-    assert_eq!(
-        parse_test_environment(
-            Some(OsStr::new("wine-exec")),
-            /*legacy_remote_environment*/ None,
-            /*docker_container*/ None,
-        ),
-        Ok(TestEnvironment::WineExec)
     );
 }
 
@@ -117,7 +110,7 @@ fn rejects_invalid_or_incomplete_configuration() {
             /*docker_container*/ None,
         ),
         Err(format!(
-            "{TEST_ENVIRONMENT_ENV_VAR} must be one of local, docker, or wine-exec; got \"other\""
+            "{TEST_ENVIRONMENT_ENV_VAR} must be one of local or docker; got \"other\""
         ))
     );
 }
@@ -128,16 +121,12 @@ fn derives_target_operating_system_and_placement() {
     let expected_local_target_os = TestTargetOs::Linux;
     #[cfg(target_os = "macos")]
     let expected_local_target_os = TestTargetOs::MacOs;
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    let expected_local_target_os = TestTargetOs::Windows;
 
     let environments = [
         TestEnvironment::Local,
         TestEnvironment::Docker {
             container_name: "container-1".to_string(),
         },
-        TestEnvironment::WineExec,
     ];
 
     assert_eq!(
@@ -145,7 +134,6 @@ fn derives_target_operating_system_and_placement() {
         [
             (expected_local_target_os, false),
             (TestTargetOs::Linux, true),
-            (TestTargetOs::Windows, true),
         ]
     );
 }

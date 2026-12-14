@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code;
+// no Wine test environment
 
 //! MCP server elicitations preserve approval policy and signal abandonment before shutdown.
 
@@ -25,7 +26,6 @@ use codex_protocol::user_input::UserInput;
 use core_test_support::responses;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_mcp_server;
@@ -105,7 +105,6 @@ async fn mcp_server_elicitations_follow_approval_policy(
     request_kind: RequestKind,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
     mcp_server_elicitation_scenario(caller, request_kind).await?;
     Ok(())
 }
@@ -152,8 +151,7 @@ pub(super) async fn mcp_server_elicitation_scenario(
     config.approvals_reviewer = ApprovalsReviewer::User;
     config.mcp_servers.set(serde_json::from_value(json!({
         "elicitation": {
-            // WINDOWS-REMNANT
-            "command": if cfg!(windows) { "python" } else { "python3" },
+            "command": "python3",
             "cwd": std::env::current_dir()?,
             "args": ["-u", "-c", SERVER, elicitation.to_string()],
             "default_tools_approval_mode": "approve"

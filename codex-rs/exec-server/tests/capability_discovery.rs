@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; removed the Bazel environment passthrough
 
 mod common;
 #[cfg(target_os = "linux")]
@@ -685,23 +685,6 @@ async fn executor_legacy_exec_uses_process_cwd_for_relative_denials() -> anyhow:
     );
     let process_env =
         std::collections::HashMap::from([("PATH".to_string(), std::env::var("PATH")?)]);
-    #[cfg(target_os = "linux")]
-    let process_env = {
-        let mut process_env = process_env;
-        // Bazel-provided bubblewrap lives in runfiles, not necessarily on the process PATH.
-        for name in [
-            "CARGO_BIN_EXE_bwrap",
-            "RUNFILES_DIR",
-            "RUNFILES_MANIFEST_FILE",
-            "TEST_SRCDIR",
-            "TEST_WORKSPACE",
-        ] {
-            if let Ok(value) = std::env::var(name) {
-                process_env.insert(name.to_string(), value);
-            }
-        }
-        process_env
-    };
     let mut server = exec_server().await?;
     initialize(&mut server).await?;
     for (index, legacy_cwd) in [None, Some(serde_json::Value::Null)]
@@ -1059,9 +1042,6 @@ async fn v2_helper_batches_roots_and_bounds_its_response() -> anyhow::Result<()>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sandboxed_discovery_batches_roots_without_combining_different_permissions()
 -> anyhow::Result<()> {
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    crate::skip_if_mxc_unavailable!(Ok(()));
     let workspace = tempfile::tempdir()?;
     let first_root = workspace.path().join("first");
     let second_root = workspace.path().join("second");
@@ -1086,7 +1066,6 @@ async fn sandboxed_discovery_batches_roots_without_combining_different_permissio
         PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Restricted),
         workspace_uri,
     );
-    let shared_sandbox = with_native_sandbox(shared_sandbox);
 
     #[cfg(target_os = "linux")]
     let fake_bwrap_directory = tempfile::tempdir()?;
@@ -1209,7 +1188,6 @@ async fn sandboxed_discovery_batches_roots_without_combining_different_permissio
         ),
         first_uri.clone(),
     );
-    let first_only_sandbox = with_native_sandbox(first_only_sandbox);
     let read_second_root = FileSystemSandboxEntry::new(
         AbsolutePathBuf::from_absolute_path(&second_root)?.into(),
         FileSystemAccessMode::Read,
@@ -1222,7 +1200,6 @@ async fn sandboxed_discovery_batches_roots_without_combining_different_permissio
         ),
         second_uri.clone(),
     );
-    let second_only_sandbox = with_native_sandbox(second_only_sandbox);
     let response = discover_roots(
         &mut server,
         vec![
@@ -1418,12 +1395,4 @@ fn write_file(path: &std::path::Path, contents: &str) -> anyhow::Result<()> {
     std::fs::create_dir_all(parent)?;
     std::fs::write(path, contents)?;
     Ok(())
-}
-
-fn with_native_sandbox(mut sandbox: FileSystemSandboxContext) -> FileSystemSandboxContext {
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        sandbox.windows_sandbox_selection = WindowsSandboxSelection::Mxc;
-    }
-    sandbox
 }

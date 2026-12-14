@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program; ran the TUI with --daemon where a case needs the background server
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only tests; renamed the program; ran the TUI with --daemon where a case needs the background server
 
 //! Exercises daemon startup and excluded resume/fork pickers with Cargo's CLI executable.
 
@@ -121,84 +121,12 @@ async fn daemon_auto_start_preserves_bedrock_onboarding() -> Result<()> {
 }
 
 #[tokio::test]
-// WINDOWS-REMNANT
-#[cfg(windows)]
-async fn elevated_local_tui_uses_embedded_without_starting_daemon() -> Result<()> {
-    if !codex_app_server_daemon::is_elevated()? {
-        eprintln!("requires an elevated Windows runner");
-        return Ok(());
-    }
-    for command in ["elevated", "elevated-resume", "elevated-fork"] {
-        daemon_startup(command).await?;
-    }
-    let codex = codex_utils_cargo_bin::cargo_bin("jjcn")?;
-    let home = tempfile::tempdir()?;
-    for operation in ["start", "restart"] {
-        let output = Command::new(&codex)
-            .env("CODEX_HOME", home.path())
-            .args(["app-server", "daemon", operation])
-            .output()?;
-        ensure!(
-            !output.status.success(),
-            "{operation} must reject elevation"
-        );
-        ensure!(
-            String::from_utf8_lossy(&output.stderr).contains("non-elevated terminal"),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    ensure!(!home.path().join("jjcn-app-server-daemon").exists());
-    Ok(())
-}
-
-#[tokio::test]
-// WINDOWS-REMNANT
-#[cfg(windows)]
-async fn restrictive_launcher_uses_embedded_if_daemon_cannot_start() -> Result<()> {
-    const CHILD: &str = "CODEX_TEST_RESTRICTIVE_DAEMON_START";
-    if std::env::var_os(CHILD).is_some() {
-        // The PTY creates its own breakaway-permitted job. Add Cargo's
-        // restriction *inside* the PTY so it is the CLI's innermost job.
-        let job = codex_utils_pty::JobObject::create_without_breakaway()?;
-        let codex = codex_utils_cargo_bin::cargo_bin("jjcn")?;
-        let mut command = tokio::process::Command::new(codex);
-        command
-            .arg("--no-alt-screen")
-            .stdin(std::process::Stdio::inherit())
-            .stdout(std::process::Stdio::inherit())
-            .stderr(std::process::Stdio::inherit())
-            // This interactive CLI must inherit the PTY console rather than use
-            // the background helper's CREATE_NO_WINDOW launch policy.
-            .creation_flags(windows_sys::Win32::System::Threading::CREATE_SUSPENDED)
-            .kill_on_drop(true);
-        let mut child = command.spawn()?;
-        ensure!(
-            job.assign_and_resume_process(child.id().context("missing CLI pid")?)?
-                .is_some(),
-            "CLI job assignment failed"
-        );
-        let status = child.wait().await?;
-        ensure!(status.success(), "CLI exited: {status}");
-        return Ok(());
-    }
-    daemon_startup("restrictive-job").await
-}
-
-#[tokio::test]
 #[cfg(unix)]
 async fn bedrock_onboarding_starts_runtime_thread_with_running_daemon_credentials() -> Result<()> {
     daemon_startup("bedrock-running").await
 }
 
 async fn daemon_startup(command: &str) -> Result<()> {
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let elevated = codex_app_server_daemon::is_elevated()?;
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
-    let elevated = false;
-    let elevated_launch = command.starts_with("elevated");
     let custom_oss = command.starts_with("oss-custom-");
     let codex = codex_utils_cargo_bin::cargo_bin("jjcn")?.canonicalize()?;
     let workspace = tempfile::tempdir()?;
@@ -369,7 +297,6 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
             | "discovered"
             | "bedrock"
             | "bedrock-running"
-            | "restrictive-job"
     ) || mismatch
         || custom_oss
         || trust_restart
@@ -378,8 +305,7 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
         let managed = home
             .path()
             .join("packages/jjcn-app-server-daemon/current/bin")
-            // WINDOWS-REMNANT
-            .join(if cfg!(windows) { "codex.exe" } else { "codex" });
+            .join("codex");
         fs::create_dir_all(
             home.path()
                 .join("packages/jjcn-app-server-daemon/current/bin"),
@@ -390,20 +316,16 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
         #[cfg(not(unix))]
         fs::hard_link(&codex, &managed)
             .or_else(|_| codex_utils_cargo_bin::copy_executable(&codex, &managed))?;
-        if command != "restrictive-job" {
-            codex_uds::prepare_private_socket_directory(
-                &home.path().join("jjcn-app-server-daemon"),
-            )
+        codex_uds::prepare_private_socket_directory(&home.path().join("jjcn-app-server-daemon"))
             .await?;
-            fs::write(
-                home.path().join("jjcn-app-server-daemon/settings.json"),
-                if persisted {
-                    r#"{"shutdownGraceSeconds":0,"updater":{"autoUpdateEnabled":false},"featureOverrides":{"api_key_model_discovery":true}}"#
-                } else {
-                    r#"{"shutdownGraceSeconds":0,"updater":{"autoUpdateEnabled":false}}"#
-                },
-            )?;
-        }
+        fs::write(
+            home.path().join("jjcn-app-server-daemon/settings.json"),
+            if persisted {
+                r#"{"shutdownGraceSeconds":0,"updater":{"autoUpdateEnabled":false},"featureOverrides":{"api_key_model_discovery":true}}"#
+            } else {
+                r#"{"shutdownGraceSeconds":0,"updater":{"autoUpdateEnabled":false}}"#
+            },
+        )?;
     }
     let pid_file = home.path().join("jjcn-app-server-daemon/daemon.pid");
     let result = async {
@@ -489,16 +411,6 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
             steps.push_back(("Server:Localbackgroundserver", b"\x1b"));
             steps.push_back(("·daemon-restart-test", b"second prompt\r"));
             "Afterrestartreply"
-        } else if elevated_launch || command == "restrictive-job" && elevated {
-            if let Some(action) = command.strip_prefix("elevated-") {
-                args.push(action.into());
-                steps.push_back(("Nosessionsyet", b"\x1b"));
-            }
-            steps.push_back(("GPT-5.6-Terra", b"\x14"));
-            "Runningasadministrator:sharedbackgroundserverdisabled."
-        } else if command == "restrictive-job" {
-            steps.push_back(("GPT-5.6-Terra", b"\x14"));
-            "Runningwithoutthesharedbackgroundserver:thisWindowslauncher"
         } else if mismatch {
             args.extend(if disabling && !persisted {
                 ["--disable".into(), "auth_elicitation".into()]
@@ -557,26 +469,10 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
                 steps.push_back(("Nosessionsyet", b"\x1b"));
             }
             steps.push_back(("GPT-5.6-Terra", b"\x14"));
-            if elevated {
-                "Runningasadministrator:sharedbackgroundserverdisabled."
-            } else {
-                "Runningwithoutthesharedbackgroundserver:--strict-config"
-            }
-        };
-        // WINDOWS-REMNANT
-        let program = if cfg!(windows) && command == "restrictive-job" {
-            env.insert("CODEX_TEST_RESTRICTIVE_DAEMON_START".into(), "1".into());
-            args = vec![
-                "--exact".into(),
-                "restrictive_launcher_uses_embedded_if_daemon_cannot_start".into(),
-                "--nocapture".into(),
-            ];
-            std::env::current_exe()?
-        } else {
-            codex.clone()
+            "Runningwithoutthesharedbackgroundserver:--strict-config"
         };
         let spawned = codex_utils_pty::spawn_pty_process(
-            program.as_os_str(),
+            codex.as_os_str(),
             &args,
             &workspace_path,
             &env,
@@ -793,20 +689,8 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
                         ensure!(fs::read(&pid_file)? != *previous_pid, "daemon PID did not change");
                     } else if let Some(existing_daemon) = &existing_daemon {
                         ensure!(fs::read(&pid_file)? == *existing_daemon);
-                    } else if elevated_launch {
-                        ensure!(!home.path().join("jjcn-app-server-daemon").exists());
-                        ensure!(!home.path().join("packages/jjcn-app-server-daemon").exists());
                     } else if bedrock_onboarding {
-                        ensure!(pid_file.exists() != elevated);
-                    } else if command == "restrictive-job" {
-                        ensure!(!pid_file.exists());
-                        if !elevated {
-                            let contents = screen.screen().contents();
-                            let warning = contents.lines()
-                                .find(|line| line.contains("Running without the shared background server:"))
-                                .context("missing rendered fallback warning")?;
-                            insta::assert_snapshot!("restrictive_launcher_warning", warning.trim());
-                        }
+                        ensure!(pid_file.exists());
                     }
                     return Ok::<_, anyhow::Error>(());
                 }
@@ -827,14 +711,6 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
         ))
     }
     .await;
-    // Elevated fresh Bedrock onboarding already verified that no daemon started.
-    if elevated
-        && command == "bedrock"
-        && let Ok((session, Ok(Ok(())))) = &result
-    {
-        session.terminate();
-        return Ok(());
-    }
     // Stop the detached daemon, including on timeout or failed assertions.
     let stopped = Command::new(&codex)
         .env_clear()

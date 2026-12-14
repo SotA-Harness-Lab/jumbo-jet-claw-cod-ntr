@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; /exit asks the app to check for running work
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; removed the desktop app integration; /exit asks the app to check for running work
 
 use super::helpers::drain_insert_history_transcript;
 use super::*;
@@ -2557,11 +2557,9 @@ async fn slash_keymap_invalid_args_show_usage() {
 #[tokio::test]
 async fn copy_shortcut_can_be_remapped() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    // WINDOWS-REMNANT
-    let ctrl_v_pastes_text = cfg!(windows)
-        || (cfg!(target_os = "linux")
-            && !crate::terminal_capabilities::is_ssh_session()
-            && !crate::terminal_capabilities::is_wsl_session());
+    let ctrl_v_pastes_text = cfg!(target_os = "linux")
+        && !crate::terminal_capabilities::is_ssh_session()
+        && !crate::terminal_capabilities::is_wsl_session();
     for (code, modifiers) in [
         (KeyCode::Char('v'), KeyModifiers::CONTROL),
         (KeyCode::Char('V'), KeyModifiers::CONTROL),
@@ -2582,28 +2580,6 @@ async fn copy_shortcut_can_be_remapped() {
             kind: KeyEventKind::Release,
             ..paste
         });
-    }
-    // Crossterm maps VK_INSERT + SHIFT_PRESSED directly to Insert + Shift on Windows.
-    let shift_insert = KeyEvent::new(KeyCode::Insert, KeyModifiers::SHIFT);
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        chat.bottom_pane.set_disable_paste_burst(/*disabled*/ false);
-        chat.handle_key_event(KeyEvent::from(KeyCode::Char('q')));
-        assert_matches!(
-            chat.handle_key_event(shift_insert),
-            KeyEventAction::PasteImage {
-                text_fallback: Some(KeyCode::Insert),
-                ..
-            }
-        );
-        assert_eq!(chat.bottom_pane.composer_text(), "q");
-        assert_matches!(chat.handle_key_event(shift_insert), KeyEventAction::None);
-        chat.handle_key_event(KeyEvent {
-            kind: KeyEventKind::Release,
-            ..shift_insert
-        });
-        chat.bottom_pane
-            .set_composer_text(String::new(), Vec::new(), Vec::new());
     }
     let mut keymap_config = chat.config_ref().tui_keymap.clone();
     keymap_config.global.copy = Some(codex_config::types::KeybindingsSpec::One(

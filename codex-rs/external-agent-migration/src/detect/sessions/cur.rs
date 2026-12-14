@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::common::SessionFileCandidate;
 use super::common::detect_recent_sessions;
@@ -103,16 +103,7 @@ fn cur_project_cwd(project_storage: &Path, external_agent_home: &Path) -> Option
 }
 
 fn decode_cur_project_path(encoded: &str) -> Option<PathBuf> {
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let mut path = PathBuf::from("/");
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let (encoded, mut path) = {
-        let (drive, encoded) = decode_cur_windows_project_drive(encoded)?;
-        (encoded, PathBuf::from(format!("{drive}:\\")))
-    };
 
     let encoded = encoded.strip_prefix('-').unwrap_or(encoded);
     for component in encoded.split('-') {
@@ -214,17 +205,6 @@ fn decode_cur_project_path(encoded: &str) -> Option<PathBuf> {
     }
 
     matched_path
-}
-
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-fn decode_cur_windows_project_drive(encoded: &str) -> Option<(char, &str)> {
-    let drive = encoded.as_bytes().first().copied()?;
-    if !drive.is_ascii_alphabetic() || encoded.as_bytes().get(1) != Some(&b'-') {
-        return None;
-    }
-
-    Some((char::from(drive), encoded.get(2..)?))
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; removed the Windows sandbox setup flow
 
 use super::*;
 use codex_app_server_protocol::ThreadItem;
@@ -26,7 +26,7 @@ fn plan_test_session(thread_id: ThreadId) -> crate::session_state::ThreadSession
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -1250,7 +1250,7 @@ async fn submit_user_message_emits_structured_plugin_mentions_from_bindings() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,

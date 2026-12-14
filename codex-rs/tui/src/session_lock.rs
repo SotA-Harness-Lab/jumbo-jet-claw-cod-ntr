@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 //! Observe the local session lock for one explicit realtime call, including its transport retries.
 //!
@@ -18,9 +18,6 @@ mod macos;
 
 #[cfg(target_os = "macos")]
 use macos::is_locked;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use windows::is_locked;
 
 pub(crate) type Activation = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
 
@@ -28,8 +25,7 @@ pub(crate) async fn observe() -> anyhow::Result<Activation> {
     #[cfg(target_os = "linux")]
     return linux::observe().await;
 
-    // WINDOWS-REMNANT
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(target_os = "macos")]
     {
         let initially_locked = is_locked()?;
         Ok(Box::pin(async move {
@@ -45,7 +41,6 @@ pub(crate) async fn observe() -> anyhow::Result<Activation> {
         }))
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     Ok(Box::pin(std::future::pending()))
 }

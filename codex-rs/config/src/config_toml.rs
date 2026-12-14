@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: added the reviewer model setting; the feedback table is ignored
+// Modified by Tianyu (Sky) Lu in 2026: added the reviewer model setting; no feedback or analytics settings
 
 //! Schema-heavy configuration TOML types used by Codex.
 
@@ -16,11 +16,9 @@ use crate::browser_use::BrowserUseConfigToml;
 use crate::computer_use::ComputerUseConfigToml;
 use crate::permissions_toml::PermissionsToml;
 use crate::profile_toml::ConfigProfile;
-use crate::types::AnalyticsConfigToml;
 use crate::types::ApprovalsReviewer;
 use crate::types::AppsConfigToml;
 use crate::types::AuthCredentialsStoreMode;
-use crate::types::FeedbackConfigToml;
 use crate::types::History;
 use crate::types::MarketplaceConfig;
 use crate::types::McpEnterpriseManagedAuthConfig;
@@ -558,16 +556,6 @@ pub struct ConfigToml {
 
     /// Legacy fallback for `tui.disable_paste_burst`. Prefer the setting under `[tui]`.
     pub disable_paste_burst: Option<bool>,
-
-    /// Compatibility-only settings retained so `[analytics]` config still
-    /// loads. They have no effect.
-    #[serde(default)]
-    pub analytics: Option<AnalyticsConfigToml>,
-
-    /// Compatibility-only settings retained so `[feedback]` config still
-    /// loads. They have no effect.
-    #[serde(default)]
-    pub feedback: Option<FeedbackConfigToml>,
 
     /// Settings for app-specific controls.
     #[serde(default)]

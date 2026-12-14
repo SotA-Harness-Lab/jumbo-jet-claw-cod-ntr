@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Runtime model providers, authentication defaults and credential store selection.
 
@@ -307,13 +307,7 @@ async fn load_config_uses_resolved_cwd_for_default_gcp_auth() {
         let mut expected_provider = ModelProviderInfo::create_gcp_provider();
         expected_provider.base_url = base_url.map(str::to_string);
         expected_provider.auth = Some(ModelProviderAuthInfo {
-            // WINDOWS-REMNANT
-            command: if cfg!(windows) {
-                "gcloud.cmd"
-            } else {
-                "gcloud"
-            }
-            .to_string(),
+            command: "gcloud".to_string(),
             args: vec![
                 "auth".into(),
                 "application-default".into(),

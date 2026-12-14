@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; removed the Windows sandbox setup flow
 
 //! Bounded, context-aware two-stroke shortcuts for TUI actions.
 //!
@@ -975,17 +975,6 @@ pub(super) fn validate_chord_conflicts(keymap: &RuntimeKeymap) -> Result<(), Str
 fn validate_binding_shape(binding: &RuntimeChordBinding) -> Result<(), String> {
     let path = binding.action.config_path();
     let (prefix_key, prefix_modifiers) = binding.chord.prefix.parts();
-
-    if matches!(prefix_key, KeyCode::Char(_))
-        && crate::key_hint::is_altgr(prefix_modifiers)
-        && !binding.action.context.allows_plain_chord_prefix()
-    {
-        return Err(tr!(
-            "Invalid `{path}` = `{spec}`: a ctrl-alt character prefix may be AltGr text input on Windows. Choose a different chord and retry.",
-            path = path.as_str(),
-            spec = binding.spec.as_str()
-        ));
-    }
 
     if matches!(prefix_key, KeyCode::Char(_))
         && crate::key_hint::is_plain_text_key_event(KeyEvent::new(prefix_key, prefix_modifiers))

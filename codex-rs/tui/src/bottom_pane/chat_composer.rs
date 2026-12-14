@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; invoke skills as /name; made the interface translatable; quit on exit, quit, :q and /exit at once;
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; removed the desktop app integration; invoke skills as /name; made the interface translatable; quit on exit, quit, :q and /exit at once;
 // leave out skills that are not user-invocable; show argument hints
 
 //! Numeric Vim prefixes stay in the textarea and keep counted operators in one undo transaction.
@@ -308,7 +308,7 @@
 //! [`PasteBurst`](super::paste_burst::PasteBurst) buffers text-producing keys (plain, Shift, or
 //! Windows AltGr) and integrates buffered text through the composer, avoiding transient shortcut UI.
 //! It briefly holds the first ASCII char or an eligible skill-completion punctuation mark to detect
-//! a burst. Outside Windows an early draw can show ordinary typing by painting the held
+//! a burst. An early draw can show ordinary typing by painting the held
 //! character over the rendered row. The real draft is unchanged until the key settles. Edits
 //! that may replace text or change wrapping wait for classification. Other non-ASCII chars
 //! appear immediately for IME responsiveness, but still participate in burst detection.
@@ -589,7 +589,6 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
                 | SlashCommand::Vim
                 | SlashCommand::Keymap
                 | SlashCommand::Config
-                | SlashCommand::ElevateSandbox
                 | SlashCommand::Experimental
                 | SlashCommand::Memories
                 | SlashCommand::Quit
@@ -736,7 +735,6 @@ pub(crate) struct ChatComposer {
     pets_command_enabled: bool,
     voice_command_enabled: bool,
     worktrees_enabled: bool,
-    windows_degraded_sandbox_active: bool,
     side_conversation_active: bool,
     history_search: Option<HistorySearchSession>,
     edit_history: EditHistory,
@@ -918,7 +916,6 @@ impl ChatComposer {
             pets_command_enabled: false,
             voice_command_enabled: false,
             worktrees_enabled: false,
-            windows_degraded_sandbox_active: false,
             side_conversation_active: false,
             history_search: None,
             edit_history: EditHistory::default(),
@@ -1297,13 +1294,6 @@ impl ChatComposer {
 
     fn image_paste_enabled(&self) -> bool {
         self.config.image_paste_enabled
-    }
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    pub fn set_windows_degraded_sandbox_active(&mut self, enabled: bool) {
-        self.update_slash_command_catalog(|composer| {
-            composer.windows_degraded_sandbox_active = enabled
-        });
     }
 
     pub fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
@@ -12161,20 +12151,11 @@ mod tests {
             composer
                 .handle_input_basic_with_time(KeyEvent::new(KeyCode::Char('@'), modifiers), now);
 
-            // WINDOWS-REMNANT
-            if cfg!(windows) {
-                assert!(composer.is_in_paste_burst());
-                assert!(
-                    composer.handle_paste_burst_flush(now + PasteBurst::recommended_flush_delay())
-                );
-                assert_eq!(composer.draft.textarea.text(), "@");
-            } else {
-                assert!(!composer.is_in_paste_burst());
-                assert!(
-                    !composer.handle_paste_burst_flush(now + PasteBurst::recommended_flush_delay())
-                );
-                assert_eq!(composer.draft.textarea.text(), "");
-            }
+            assert!(!composer.is_in_paste_burst());
+            assert!(
+                !composer.handle_paste_burst_flush(now + PasteBurst::recommended_flush_delay())
+            );
+            assert_eq!(composer.draft.textarea.text(), "");
         }
     }
 

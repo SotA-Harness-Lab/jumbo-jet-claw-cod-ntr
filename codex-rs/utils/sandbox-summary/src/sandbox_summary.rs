@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::FileSystemPath;
@@ -181,8 +181,7 @@ mod tests {
 
     #[test]
     fn workspace_write_summary_still_includes_network_access() {
-        // WINDOWS-REMNANT
-        let root = if cfg!(windows) { "C:\\repo" } else { "/repo" };
+        let root = "/repo";
         let writable_root = AbsolutePathBuf::try_from(root).unwrap();
         let cwd = PathUri::from_abs_path(&writable_root.join("workdir"));
         let workspace_roots = [cwd.clone(), PathUri::from_abs_path(&writable_root)];
@@ -208,23 +207,9 @@ mod tests {
 
     #[test]
     fn permission_profile_summary_uses_runtime_workspace_roots_and_hides_internal_writes() {
-        let cwd =
-            // WINDOWS-REMNANT
-            AbsolutePathBuf::try_from(if cfg!(windows) { "C:\\repo" } else { "/repo" }).unwrap();
-        // WINDOWS-REMNANT
-        let extra_root = AbsolutePathBuf::try_from(if cfg!(windows) {
-            "C:\\repo-extra"
-        } else {
-            "/repo-extra"
-        })
-        .unwrap();
-        // WINDOWS-REMNANT
-        let hidden_root = AbsolutePathBuf::try_from(if cfg!(windows) {
-            "C:\\Users\\test\\.codex\\memories"
-        } else {
-            "/Users/test/.codex/memories"
-        })
-        .unwrap();
+        let cwd = AbsolutePathBuf::try_from("/repo").unwrap();
+        let extra_root = AbsolutePathBuf::try_from("/repo-extra").unwrap();
+        let hidden_root = AbsolutePathBuf::try_from("/Users/test/.codex/memories").unwrap();
         let profile = PermissionProfile::workspace_write_with(
             std::slice::from_ref(&hidden_root),
             NetworkSandboxPolicy::Restricted,

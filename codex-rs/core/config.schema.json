@@ -112,17 +112,6 @@
         }
       ]
     },
-    "AnalyticsConfigToml": {
-      "additionalProperties": false,
-      "description": "Compatibility-only `[analytics]` table: it loads and has no effect.",
-      "properties": {
-        "enabled": {
-          "description": "No-op setting retained for compatibility.",
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
     "AppConfig": {
       "additionalProperties": false,
       "description": "Config values for a single app/connector.",
@@ -806,15 +795,6 @@
       "additionalProperties": false,
       "description": "Collection of common configuration options that a user can define as a unit in `config.toml`.",
       "properties": {
-        "analytics": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/AnalyticsConfigToml"
-            }
-          ],
-          "default": null,
-          "description": "Compatibility-only settings retained so a profile's `analytics` table still loads. They have no effect."
-        },
         "approval_policy": {
           "$ref": "#/definitions/AskForApproval"
         },
@@ -1625,15 +1605,6 @@
           },
           "type": "object"
         },
-        "feedback": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/FeedbackConfigToml"
-            }
-          ],
-          "default": null,
-          "description": "Compatibility-only settings retained so a profile's `feedback` table still loads. They have no effect."
-        },
         "include_apps_instructions": {
           "type": "boolean"
         },
@@ -2106,17 +2077,6 @@
           "$ref": "#/definitions/TokenBudgetConfigToml"
         }
       ]
-    },
-    "FeedbackConfigToml": {
-      "additionalProperties": false,
-      "description": "Compatibility-only `[feedback]` table: it loads and has no effect.",
-      "properties": {
-        "enabled": {
-          "description": "No-op setting retained for compatibility.",
-          "type": "boolean"
-        }
-      },
-      "type": "object"
     },
     "FileSystemAccessMode": {
       "description": "Access mode for a filesystem entry.\n\nWhen two equally specific entries target the same path, we compare these by conflict precedence rather than by capability breadth: `deny` beats `write`, and `write` beats `read`.",
@@ -8277,15 +8237,6 @@
       "description": "Allow macOS sandbox writable roots at or beneath CODEX_HOME to traverse symlinks. Read only from the host's user config at startup; defaults to false. This grants no write access by itself, but trusts symlink targets even if they change between commands or lie outside CODEX_HOME. This setting has no effect on Linux or Windows.",
       "type": "boolean"
     },
-    "analytics": {
-      "allOf": [
-        {
-          "$ref": "#/definitions/AnalyticsConfigToml"
-        }
-      ],
-      "default": null,
-      "description": "Compatibility-only settings retained so `[analytics]` config still loads. They have no effect."
-    },
     "approval_policy": {
       "allOf": [
         {
@@ -9237,15 +9188,6 @@
         }
       },
       "type": "object"
-    },
-    "feedback": {
-      "allOf": [
-        {
-          "$ref": "#/definitions/FeedbackConfigToml"
-        }
-      ],
-      "default": null,
-      "description": "Compatibility-only settings retained so `[feedback]` config still loads. They have no effect."
     },
     "file_opener": {
       "allOf": [

@@ -1,16 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
-
-// WINDOWS-REMNANT
-#![cfg(not(target_os = "windows"))]
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 use anyhow::Result;
 use codex_protocol::models::PermissionProfile;
 use core_test_support::responses::ev_edit_call;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_target_windows;
 use pretty_assertions::assert_eq;
 
 use crate::suite::apply_patch_cli::apply_patch_harness;
@@ -98,8 +94,6 @@ async fn apply_patch_custom_tool_call_updates_existing_file() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_custom_tool_call_reports_failure_output() -> Result<()> {
-    // TODO(anp): Remove after apply-patch assertions use target-native paths.
-    skip_if_target_windows!(Ok(()), "asserts POSIX failure text");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use crate::OPENAI_API_CURATED_MARKETPLACE_NAME;
 use crate::OPENAI_BUNDLED_ALPHA_MARKETPLACE_NAME;
@@ -569,26 +569,7 @@ fn is_expected_managed_path(path: &Path, expected: &Path) -> bool {
                 .strip_prefix("/private/var")
                 .is_ok_and(|suffix| Path::new("/var").join(suffix) == path)
     }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        let path = path.to_string_lossy();
-        let path = codex_utils_absolute_path::normalize_windows_device_path(&path)
-            .unwrap_or_else(|| path.into_owned())
-            .replace('/', "\\");
-        // Resolve only the owned root; arbitrary aliases must not borrow managed provenance.
-        let canonical_expected = expected.canonicalize().ok();
-        std::iter::once(expected)
-            .chain(canonical_expected.as_deref())
-            .any(|expected| {
-                let expected = expected.to_string_lossy();
-                let expected = codex_utils_absolute_path::normalize_windows_device_path(&expected)
-                    .unwrap_or_else(|| expected.into_owned());
-                path.eq_ignore_ascii_case(&expected.replace('/', "\\"))
-            })
-    }
-    // WINDOWS-REMNANT
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(target_os = "macos"))]
     {
         false
     }
@@ -602,25 +583,12 @@ pub(crate) fn primary_runtime_marketplace_root() -> Option<PathBuf> {
     )
 }
 
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-fn primary_runtime_cache_dir() -> Option<PathBuf> {
-    primary_runtime_cache_dir_from_user_profile(std::env::var_os("USERPROFILE").map(PathBuf::from))
-}
-
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-fn primary_runtime_cache_dir_from_user_profile(user_profile: Option<PathBuf>) -> Option<PathBuf> {
-    user_profile.map(|profile| profile.join(".cache"))
-}
-
 #[cfg(target_os = "macos")]
 fn primary_runtime_cache_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".cache"))
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(target_os = "macos"))]
 fn primary_runtime_cache_dir() -> Option<PathBuf> {
     dirs::cache_dir()
 }

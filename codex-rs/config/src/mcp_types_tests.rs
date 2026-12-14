@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows host code
 
 use super::*;
 use crate::config_toml::ConfigToml;
@@ -87,12 +87,7 @@ fn deserialize_stdio_command_server_config_with_args() {
 
 #[test]
 fn deserialize_remote_stdio_server_accepts_foreign_absolute_cwd() {
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let cwd = r"C:\Users\openai\share";
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let cwd = "/home/openai/share";
     let expected_cwd = LegacyAppPathString::from_path(Path::new(cwd));
     let cfg: McpServerConfig = match toml::from_str(&format!(
         r#"

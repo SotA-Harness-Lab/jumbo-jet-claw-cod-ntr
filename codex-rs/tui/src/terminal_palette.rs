@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use crate::color::perceptual_distance;
 pub use crate::terminal_capabilities::StdoutColorLevel;
@@ -87,7 +87,7 @@ impl ColorReplies {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 impl From<crate::terminal_probe::DefaultColors> for DefaultColors {
     fn from(colors: crate::terminal_probe::DefaultColors) -> Self {
         Self {
@@ -140,14 +140,11 @@ pub fn default_bg() -> Option<(u8, u8, u8)> {
     default_colors().map(|c| c.bg)
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 pub(crate) fn set_default_colors(colors: Option<DefaultColors>) -> bool {
     imp::set_default_colors(colors)
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(all(unix, not(test)), windows))]
+#[cfg(all(unix, not(test)))]
 mod imp {
     use super::DefaultColors;
     use std::sync::Mutex;
@@ -208,8 +205,7 @@ mod imp {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(any(all(unix, not(test)), windows)))]
+#[cfg(not(all(unix, not(test))))]
 mod imp {
     use super::DefaultColors;
 
@@ -217,8 +213,6 @@ mod imp {
         None
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(any(unix, windows))]
     pub(super) fn set_default_colors(_colors: Option<DefaultColors>) -> bool {
         false
     }

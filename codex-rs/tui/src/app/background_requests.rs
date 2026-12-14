@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; /feedback writes an issue report
+// Modified by Tianyu (Sky) Lu in 2026: tests use POSIX paths only; made the interface translatable; /feedback writes an issue report
 
 //! Background app-server requests launched by the TUI app.
 //!
@@ -1395,12 +1395,7 @@ mod tests {
 
     #[test]
     fn marketplace_add_source_for_request_resolves_relative_local_paths() {
-        // WINDOWS-REMNANT
-        let cwd = if cfg!(windows) {
-            PathBuf::from(r"C:\workspace\project")
-        } else {
-            PathBuf::from("/workspace/project")
-        };
+        let cwd = PathBuf::from("/workspace/project");
 
         let resolved = marketplace_add_source_for_request(&cwd, "./marketplace".to_string());
         assert!(std::path::Path::new(&resolved).is_absolute());

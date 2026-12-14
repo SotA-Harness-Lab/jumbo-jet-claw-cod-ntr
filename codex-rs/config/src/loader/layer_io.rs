@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 #[cfg(target_os = "macos")]
 use super::macos::ManagedAdminConfigLayer;
@@ -13,9 +13,6 @@ use crate::diagnostics::io_error_from_config_error;
 use crate::state::LoaderOverrides;
 use crate::strict_config::config_error_from_ignored_toml_value_fields;
 use codex_file_system::ExecutorFileSystem;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use codex_file_system::GetMetadataOptions;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_absolute_path::AbsolutePathBufGuard;
 use codex_utils_path_uri::PathUri;
@@ -68,66 +65,24 @@ pub(super) async fn load_config_layers_internal(
         ..
     } = overrides;
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let ignore_default_managed_config = managed_config_path.is_none();
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
-    let ignore_default_managed_config = false;
-
     let managed_config_path = match managed_config_path {
         Some(path) => AbsolutePathBuf::from_absolute_path(path)?,
         None => AbsolutePathBuf::from_absolute_path(managed_config_default_path(codex_home))?,
     };
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let startup_warnings = if ignore_default_managed_config {
-        let path_uri = PathUri::from_abs_path(&managed_config_path);
-        match fs
-            .get_metadata(
-                &path_uri,
-                GetMetadataOptions::default(),
-                /*sandbox*/ None,
-            )
-            .await
-        {
-            Ok(_) => vec![format!(
-                "Ignoring deprecated managed config file at {}; CODEX_HOME/managed_config.toml is no longer supported on Windows. Use %ProgramData%\\OpenAI\\Codex\\requirements.toml for enforced settings or config.toml for defaults.",
-                managed_config_path.as_path().display()
-            )],
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => {
-                tracing::debug!(
-                    error = %err,
-                    path = %managed_config_path.as_path().display(),
-                    "Failed to check deprecated managed config file"
-                );
-                Vec::new()
-            }
-        }
-    } else {
-        Vec::new()
-    };
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let startup_warnings = Vec::new();
 
-    let managed_config = if ignore_default_managed_config {
-        None
-    } else {
-        read_config_from_path(
-            fs,
-            &managed_config_path,
-            /*log_missing_as_info*/ false,
-            strict_config,
-        )
-        .await?
-        .map(|loaded| MangedConfigFromFile {
-            managed_config: loaded,
-            file: managed_config_path,
-        })
-    };
+    let managed_config = read_config_from_path(
+        fs,
+        &managed_config_path,
+        /*log_missing_as_info*/ false,
+        strict_config,
+    )
+    .await?
+    .map(|loaded| MangedConfigFromFile {
+        managed_config: loaded,
+        file: managed_config_path,
+    });
 
     #[cfg(target_os = "macos")]
     let managed_preferences = load_managed_admin_config_layer(
@@ -228,8 +183,6 @@ fn validate_config_toml_strictly(
 }
 
 /// Return the legacy managed config path.
-///
-/// On Windows, the default path is only checked so callers can warn that it is ignored.
 pub(super) fn managed_config_default_path(codex_home: &Path) -> PathBuf {
     #[cfg(unix)]
     {

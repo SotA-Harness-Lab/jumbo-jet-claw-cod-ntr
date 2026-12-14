@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 #![cfg(test)]
 
@@ -482,16 +482,8 @@ tracestate = { shared = { tenant = "replacement", region = "us" }, lower = { ten
 #[test]
 fn otel_managed_headers_follow_each_exporters_owning_layer() -> anyhow::Result<()> {
     let dir = tempdir()?;
-    let system_command = if cfg!(windows) {
-        "C:/company/headers.exe"
-    } else {
-        "/opt/company/headers"
-    };
-    let mdm_command = if cfg!(windows) {
-        "C:/company/mdm-headers.exe"
-    } else {
-        "/opt/company/mdm-headers"
-    };
+    let system_command = "/opt/company/headers";
+    let mdm_command = "/opt/company/mdm-headers";
     let system = RequirementsLayerEntry::from_toml(
         RequirementSource::SystemRequirementsToml {
             file: AbsolutePathBuf::try_from(dir.path().join("requirements.toml"))?,
@@ -601,27 +593,12 @@ fn composition_strategy_applies_to_non_cloud_layers() {
         domain: "com.openai.codex".to_string(),
         key: "requirements_toml_base64".to_string(),
     };
-    // WINDOWS-REMNANT
-    let system_file = if cfg!(windows) {
-        "C:\\requirements.toml"
-    } else {
-        "/etc/codex/requirements.toml"
-    };
+    let system_file = "/etc/codex/requirements.toml";
     let system_source = RequirementSource::SystemRequirementsToml {
         file: AbsolutePathBuf::from_absolute_path(system_file).expect("absolute path"),
     };
-    // WINDOWS-REMNANT
-    let high_path = if cfg!(windows) {
-        "C:\\secret"
-    } else {
-        "/secret"
-    };
-    // WINDOWS-REMNANT
-    let low_path = if cfg!(windows) {
-        "C:\\other-secret"
-    } else {
-        "/other-secret"
-    };
+    let high_path = "/secret";
+    let low_path = "/other-secret";
 
     let composed = compose_requirements_for_hostname(
         vec![

@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: analytics settings are ignored and no built-in metrics exporter exists
+// Modified by Tianyu (Sky) Lu in 2026: no analytics settings and no built-in metrics exporter; no Windows code
 
 use anyhow::Result;
 use app_test_support::TestAppServer;
-use app_test_support::test_path_buf_with_windows;
+use app_test_support::test_path_buf;
 use app_test_support::test_tmp_path_buf;
 use codex_app_server_protocol::AllowDenyRequirement;
 use codex_app_server_protocol::AppConfig;
@@ -745,11 +745,7 @@ async fn config_requirements_read_redacts_otel_exporter_headers(protocol: &str) 
         .without_auto_env()
         .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
         .await?;
-    let helper = if cfg!(windows) {
-        "C:/company/otel-headers.exe"
-    } else {
-        "/opt/company/otel-headers"
-    };
+    let helper = "/opt/company/otel-headers";
     // Read policy without starting exporters or opening the example TLS files.
     std::fs::write(
         codex_home.path().join("requirements.toml"),
@@ -1818,8 +1814,8 @@ async fn config_read_respects_managed_project_root_markers() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn config_read_includes_system_layer_and_overrides() -> Result<()> {
     let codex_home = TempDir::new()?;
-    let user_dir = test_path_buf_with_windows("/user", Some(r"C:\Users\user"));
-    let system_dir = test_path_buf_with_windows("/system", Some(r"C:\System"));
+    let user_dir = test_path_buf("/user");
+    let system_dir = test_path_buf("/system");
     write_config(
         &codex_home,
         &format!(

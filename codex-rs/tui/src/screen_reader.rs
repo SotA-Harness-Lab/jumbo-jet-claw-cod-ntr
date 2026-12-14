@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 //! Seeds a persistent animation default from a one-time host screen-reader probe.
 //!
@@ -113,8 +113,7 @@ fn read_config(path: &Path) -> anyhow::Result<DocumentMut> {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(target_os = "macos")]
 async fn detect() -> bool {
     let (tx, rx) = tokio::sync::oneshot::channel();
     // Native calls cannot be cancelled. A detached thread bounds startup and avoids waiting
@@ -122,26 +121,7 @@ async fn detect() -> bool {
     let _ = std::thread::Builder::new()
         .name("screen-reader".into())
         .spawn(move || {
-            #[cfg(target_os = "macos")]
             let detected = objc2_app_kit::NSWorkspace::sharedWorkspace().isVoiceOverEnabled();
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            let detected = {
-                use windows_sys::Win32::UI::WindowsAndMessaging::SPI_GETSCREENREADER;
-                use windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW;
-                let mut enabled: windows_sys::core::BOOL = 0;
-                // SAFETY: SPI_GETSCREENREADER writes one BOOL to this valid, aligned pointer.
-                let success = unsafe {
-                    SystemParametersInfoW(
-                        SPI_GETSCREENREADER,
-                        /*uiparam*/ 0,
-                        (&mut enabled as *mut windows_sys::core::BOOL).cast(),
-                        /*fwinini*/ 0,
-                    )
-                };
-                (success != 0 && enabled != 0)
-                    || windows_screen_reader::narrator_running() == Some(true)
-            };
             let _ = tx.send(detected);
         });
     rx.await.unwrap_or(false)
@@ -186,8 +166,7 @@ async fn detect() -> bool {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 async fn detect() -> bool {
     false
 }

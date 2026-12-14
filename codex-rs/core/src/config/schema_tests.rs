@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::canonicalize;
 use super::config_schema_json;
@@ -47,12 +47,6 @@ Run `just write-config-schema` to overwrite with your changes.\n\n{diff}"
     write_config_schema(&tmp_path).expect("write config schema to temp path");
     let tmp_contents =
         std::fs::read_to_string(&tmp_path).expect("read back config schema from temp path");
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let fixture = fixture.replace("\r\n", "\n");
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let tmp_contents = tmp_contents.replace("\r\n", "\n");
 
     assert_eq!(
         trim_single_trailing_newline(&fixture),

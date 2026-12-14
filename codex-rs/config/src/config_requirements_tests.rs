@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no managed feedback requirement
+// Modified by Tianyu (Sky) Lu in 2026: no Windows host code; no managed feedback requirement
 
 #![cfg(test)]
 
@@ -652,18 +652,8 @@ allowed_approvals_reviewers = ["user"]
 
 #[test]
 fn deserialize_filesystem_deny_read_requirements() -> Result<()> {
-    // WINDOWS-REMNANT
-    let deny_read_0 = if cfg!(windows) {
-        r"C:\Users\alice\.gitconfig"
-    } else {
-        "/home/alice/.gitconfig"
-    };
-    // WINDOWS-REMNANT
-    let deny_read_1 = if cfg!(windows) {
-        r"C:\Users\alice\.ssh"
-    } else {
-        "/home/alice/.ssh"
-    };
+    let deny_read_0 = "/home/alice/.gitconfig";
+    let deny_read_1 = "/home/alice/.ssh";
     let toml_str = format!(
         r#"
             [permissions.filesystem]
@@ -919,8 +909,7 @@ fn deserialize_allowed_sandbox_modes() -> Result<()> {
     let config: ConfigRequirementsToml = from_str(toml_str)?;
     let requirements: ConfigRequirements = with_unknown_source(config).try_into()?;
 
-    // WINDOWS-REMNANT
-    let root = if cfg!(windows) { "C:\\repo" } else { "/repo" };
+    let root = "/repo";
     assert!(
         requirements
             .permission_profile
@@ -1035,8 +1024,7 @@ fn remote_sandbox_config_first_match_overrides_top_level() -> Result<()> {
     );
 
     let requirements = ConfigRequirements::try_from(requirements_with_sources)?;
-    // WINDOWS-REMNANT
-    let root = if cfg!(windows) { "C:\\repo" } else { "/repo" };
+    let root = "/repo";
     let workspace_write_profile = PermissionProfile::workspace_write_with(
         &[AbsolutePathBuf::from_absolute_path(root)?],
         NetworkSandboxPolicy::Restricted,

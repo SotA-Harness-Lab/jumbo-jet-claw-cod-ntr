@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 //! Derives TUI capabilities from terminal identity and session environment.
 //! Keep identity heuristics and probe interpretation private. Callers request capabilities
 //! independently so rendering never starts an input probe or freezes live session settings.
@@ -299,10 +304,9 @@ pub(crate) fn forwards_copy_shortcut_for(terminal: &TerminalInfo) -> bool {
             // Windows Terminal's Copy action forwards its key when unselected,
             // including when the CLI runs in WSL.
             TerminalName::WindowsTerminal => true,
-            // VS Code gates Copy on native selection. Only Windows' default
-            // (plain Ctrl-C) is also forwarded by the legacy xterm.js encoder.
-            TerminalName::VsCode => cfg!(target_os = "windows"),
-            TerminalName::AppleTerminal
+            // VS Code gates Copy on native selection.
+            TerminalName::VsCode
+            | TerminalName::AppleTerminal
             | TerminalName::Iterm2
             | TerminalName::WarpTerminal
             | TerminalName::WezTerm

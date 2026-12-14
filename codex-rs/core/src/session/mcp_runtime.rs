@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Thread MCP runtime projection and publication.
 //!
@@ -354,11 +354,7 @@ impl Session {
         config
             .environment_use_mxc
             .entry(codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string())
-            .or_insert(
-                // WINDOWS-REMNANT
-                cfg!(windows)
-                    && settings.effective_local_windows_sandbox_type() == SandboxType::WindowsMxc,
-            );
+            .or_insert(false);
         let mcp_servers = effective_mcp_servers(config, auth);
         config.set_server_permissions(
             &mcp_servers,

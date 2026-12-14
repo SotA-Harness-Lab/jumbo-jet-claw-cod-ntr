@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 //! Owned transcript integration preserves composer spacing/input, prompt editing, and gestures.
 
 use super::*;
@@ -40,7 +45,7 @@ pub(in crate::app) fn attach_thread(app: &mut App, thread_id: ThreadId) {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,

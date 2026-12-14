@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; keys timed from when they were read
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable; keys timed from when they were read
 
 //! The bottom pane is the interactive footer of the chat UI.
 //!
@@ -662,13 +662,6 @@ impl BottomPane {
 
     pub fn set_connectors_enabled(&mut self, enabled: bool) {
         self.composer.set_connectors_enabled(enabled);
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    pub fn set_windows_degraded_sandbox_active(&mut self, enabled: bool) {
-        self.composer.set_windows_degraded_sandbox_active(enabled);
-        self.request_redraw();
     }
 
     pub fn set_collaboration_mode_indicator(

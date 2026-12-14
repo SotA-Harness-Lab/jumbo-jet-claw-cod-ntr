@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no HEAD observation for
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; no HEAD observation for
 // request metadata; read where HEAD is in one command
 
 mod remotes;
@@ -52,8 +52,7 @@ pub fn get_git_repo_root(base_dir: &Path) -> Option<PathBuf> {
 const GIT_COMMAND_TIMEOUT: TokioDuration = TokioDuration::from_secs(5);
 /// For [`head_ref`], which is read before every request to the model.
 const HEAD_REF_TIMEOUT: TokioDuration = TokioDuration::from_secs(1);
-// WINDOWS-REMNANT
-const DISABLED_HOOKS_PATH: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+const DISABLED_HOOKS_PATH: &str = "/dev/null";
 const MAX_CONCURRENT_UNTRACKED_DIFFS: usize = 8;
 
 #[derive(Serialize, Deserialize, Clone, Debug, JsonSchema, TS)]
@@ -734,9 +733,8 @@ async fn diff_against_sha(git: &Path, cwd: &Path, sha: &GitSha) -> Option<String
             .collect();
 
         if !untracked.is_empty() {
-            // Use platform-appropriate null device and guard paths with `--`.
-            // WINDOWS-REMNANT
-            let null_device: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+            // Use the null device and guard paths with `--`.
+            let null_device: &str = "/dev/null";
             let futures_iter = untracked.into_iter().map(|file| async move {
                 let file_owned = file;
                 let args_vec: Vec<&str> = vec![

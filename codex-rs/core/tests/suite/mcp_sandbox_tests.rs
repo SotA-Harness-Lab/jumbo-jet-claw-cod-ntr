@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; renamed the program
 
 //! Exercises an MCP server applying harness-provided sandbox state to a real CLI subprocess.
 //! The server passes request metadata unchanged; filesystem effects verify enforcement.
@@ -55,12 +55,6 @@ async fn mcp_server_enforces_sandbox_state_with_codex_sandbox() -> Result<()> {
     let denied_path = outside_workspace.path().canonicalize()?.join("denied.txt");
     // Establish that this is an existing, writable file before applying the sandbox.
     std::fs::write(&denied_path, "original")?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    std::fs::write(
-        sandbox_home.path().join("config.toml"),
-        "[windows]\nsandbox = \"unelevated\"\n",
-    )?;
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .respond_with(SandboxMcpServer {
@@ -201,22 +195,10 @@ impl Respond for SandboxMcpServer {
                     .env("CODEX_TEST_WRITE_PATH", target_path)
                     .stdin(Stdio::null())
                     .args(["sandbox", "--sandbox-state-json", &state.to_string(), "--"]);
-                // WINDOWS-REMNANT
-                #[cfg(not(windows))]
                 command.args([
                     "/bin/sh",
                     "-c",
                     "printf sandboxed > \"$CODEX_TEST_WRITE_PATH\"",
-                ]);
-                // WINDOWS-REMNANT
-                #[cfg(windows)]
-                command.args([
-                    "powershell.exe",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    // Use a cmdlet that works in PowerShell's Constrained Language Mode.
-                    "Set-Content -LiteralPath $env:CODEX_TEST_WRITE_PATH -Value 'sandboxed' -Encoding Ascii -NoNewline -ErrorAction Stop",
                 ]);
                 let output = command.output().expect("launch jjcn sandbox");
                 let report = json!({

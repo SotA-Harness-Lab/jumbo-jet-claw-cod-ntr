@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
+
 //! Resolves refreshable MCP inputs and operational controls without rebuilding session configuration.
 //! Existing sessions refresh ordinary MCP state without gaining enterprise authority.
 //! Validate the retained backend after applying the refreshable requirements.
@@ -225,7 +230,6 @@ impl Config {
         if enterprise_retired {
             config.disable_mcp_enterprise_auth();
         }
-        config.validate_windows_mxc_requirement()?;
         Ok(config)
     }
 

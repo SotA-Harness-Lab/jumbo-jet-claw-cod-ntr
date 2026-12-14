@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox
+
 //! Shared approvals and sandboxing traits used by tool runtimes.
 //!
 //! Consolidates the approval flow primitives (`ApprovalDecision`, `ApprovalStore`,
@@ -533,7 +538,6 @@ impl<'a> SandboxAttempt<'a> {
                     self.sandbox_exe.map(std::path::PathBuf::as_path),
                 ),
                 use_legacy_landlock: self.use_legacy_landlock,
-                windows_sandbox_level: self.windows_sandbox_level,
             },
             options,
             self.sandbox_override,
@@ -564,13 +568,11 @@ impl<'a> SandboxAttempt<'a> {
             sandbox: SandboxType::None,
             sandbox_override: self.sandbox_override,
             sandbox_policy_cwd: self.sandbox_cwd.clone(),
-            windows_sandbox_level: self.windows_sandbox_level,
             permission_profile: exec_server_permissions.clone(),
             arg0: None,
         };
         let mut exec_request =
-            crate::sandboxing::ExecRequest::from_sandbox_exec_request(request, options, &[])
-                .await?;
+            crate::sandboxing::ExecRequest::from_sandbox_exec_request(request, options).await?;
         exec_request.exec_server_managed_network = managed_network;
         // A controller-only proxy may be disabled on the executor. With no launch config,
         // a sandboxed attempt can still require managed networking.

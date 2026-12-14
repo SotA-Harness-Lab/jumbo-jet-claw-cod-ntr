@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; its sessions are attended
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; its sessions are attended
 
 use std::io::Write;
 use std::time::Duration;
@@ -89,22 +89,7 @@ pub(crate) async fn run(
                 command.json,
                 "Starting app-server daemon with remote control enabled...",
             )?;
-            let daemon = match codex_app_server_daemon::start_with_features(&Default::default())
-                .await
-            {
-                Ok(daemon) => daemon,
-                // WINDOWS-REMNANT
-                #[cfg(windows)]
-                Err(error) if error.is::<codex_app_server_daemon::DetachedLaunchRestricted>() => {
-                    return run_foreground_remote_control(
-                        command.json,
-                        arg0_paths,
-                        root_config_overrides,
-                    )
-                    .await;
-                }
-                Err(error) => return Err(error),
-            };
+            let daemon = codex_app_server_daemon::start_with_features(&Default::default()).await?;
             if daemon.backend.is_none() {
                 return run_foreground_remote_control(
                     command.json,
@@ -159,12 +144,6 @@ async fn daemon_eligible(root_config_overrides: &CliConfigOverrides) -> anyhow::
         return Ok(false);
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    if codex_app_server_daemon::is_elevated()? {
-        return Ok(false);
-    }
-
     let Ok(config) = ConfigBuilder::default().build().await else {
         return Ok(false);
     };
@@ -190,23 +169,12 @@ async fn run_foreground_remote_control(
     root_config_overrides: CliConfigOverrides,
 ) -> anyhow::Result<()> {
     print_remote_control_progress(json, "Starting app-server with remote control enabled...")?;
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let socket_dir = tempfile::Builder::new()
         .prefix("codex-rc-")
         .tempdir_in("/tmp")
         .or_else(|_| tempfile::tempdir())
         .context("failed to create private app-server socket directory")?;
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let socket_path = socket_dir.path().join("rc.sock");
-    // Let the transport create this parent with a protected DACL instead of
-    // inheriting the broader ACL from a directory created under `%TEMP%`.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let socket_path = std::env::temp_dir()
-        .join("codex-remote-control")
-        .join(format!("rc-{}.sock", std::process::id()));
     let socket_path = AbsolutePathBuf::from_absolute_path(&socket_path)
         .context("private app-server socket path was not absolute")?;
     let transport = AppServerTransport::UnixSocket {

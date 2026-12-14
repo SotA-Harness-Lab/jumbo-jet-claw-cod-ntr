@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! GCP setup validates before saving and shares provider configuration with subsequent requests.
 
@@ -47,15 +47,6 @@ if [ -f fail ]; then exit 1; fi
 printf '%s\n' "$GOOGLE_APPLICATION_CREDENTIALS" >> credential-log
 printf '%s\n' setup-token
 "#,
-    )?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let script = home.join("gcloud.cmd");
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    std::fs::write(
-        &script,
-        "@echo off\r\nif exist fail exit /b 1\r\nsetlocal EnableDelayedExpansion\r\necho(!GOOGLE_APPLICATION_CREDENTIALS!>>credential-log\r\nendlocal\r\necho setup-token\r\n",
     )?;
     Ok(script)
 }

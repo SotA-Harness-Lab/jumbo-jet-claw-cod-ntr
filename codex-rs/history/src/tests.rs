@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use anyhow::Result;
 use codex_protocol::ContextWindowId;
@@ -993,13 +993,7 @@ fn rollout_item_variants_preserve_existing_payload_shapes() -> Result<()> {
     let cwd = std::env::current_dir()?;
     let foreign_file_system = FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
         path: FileSystemPath::Path {
-            // WINDOWS-REMNANT
-            path: if cfg!(windows) {
-                "file:///workspace/foreign"
-            } else {
-                "file:///C:/workspace/foreign"
-            }
-            .parse()?,
+            path: "file:///C:/workspace/foreign".parse()?,
         },
         access: FileSystemAccessMode::Write,
         missing_path_behavior: None,

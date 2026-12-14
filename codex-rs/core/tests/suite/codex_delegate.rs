@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 use std::sync::Arc;
 
@@ -38,7 +39,6 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
@@ -101,8 +101,6 @@ async fn codex_delegate_ignores_legacy_deltas(explicit_guardian: bool) {
     assert_eq!(reasoning_delta_count, 1, "expected one new reasoning delta");
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_delegate_rejects_escalation_requests_when_parent_can_prompt() {
     skip_if_no_network!();
@@ -277,7 +275,6 @@ default_tools_approval_mode = "prompt"
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_delegate_rejects_skill_mcp_dependency_installation_without_prompting() {
-    skip_if_wine_exec!("skill paths require matching host and executor path conventions");
     skip_if_no_network!();
 
     let server = start_mock_server().await;
@@ -363,11 +360,8 @@ async fn codex_delegate_rejects_skill_mcp_dependency_installation_without_prompt
     );
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_delegate_rejects_escalation_requests_without_prompting() {
-    skip_if_wine_exec!("Guardian approval actions require host-native paths");
     skip_if_no_network!();
 
     let server = start_mock_server().await;

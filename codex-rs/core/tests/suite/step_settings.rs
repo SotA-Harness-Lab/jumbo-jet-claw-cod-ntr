@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set;
+// no Wine test environment; no Windows test skips
 
 use anyhow::Result;
 use base64::Engine;
@@ -1621,7 +1622,6 @@ async fn mcp_confirmation_policy_follows_step_model_changes() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -> Result<()> {
-    core_test_support::skip_if_target_windows!(Ok(()), "uses POSIX printf");
     skip_if_no_network!(Ok(()));
 
     let call_id = "delayed-b-command";
@@ -2769,7 +2769,6 @@ async fn request_preference_activation_keeps_admitted_model_metadata() -> Result
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn captured_step_controls_exec_completion_and_write_stdin_output() -> Result<()> {
-    core_test_support::skip_if_target_windows!(Ok(()), "uses POSIX read and printf");
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     let output = "abcdefghij".repeat(100);
@@ -3196,7 +3195,6 @@ async fn captured_step_settings_and_history_reach_extensions(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn captured_step_controls_mcp_resource_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    core_test_support::skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let server = start_mock_server().await;
     let responses = mount_sse_sequence(
         &server,

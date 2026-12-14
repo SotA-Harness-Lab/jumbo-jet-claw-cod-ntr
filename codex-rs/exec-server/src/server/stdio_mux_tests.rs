@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 //! Exercises CONNECT tunnels and the native session registry over one duplex stream.
 #![cfg(test)]
 
@@ -190,11 +195,7 @@ async fn physical_eof_interrupts_pending_read_with_full_input_queue() {
     let peer = Peer::start().await;
     let mut tunnel = peer.open().await;
     tunnel.session().await;
-    let argv = if cfg!(windows) {
-        vec!["cmd.exe", "/D", "/C", "set /p line="]
-    } else {
-        vec!["/bin/sh", "-c", "IFS= read -r line"]
-    };
+    let argv = vec!["/bin/sh", "-c", "IFS= read -r line"];
     tunnel.send(json!({
         "id": 2, "method": "process/start",
         "params": {

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows test skips
+
 use anyhow::Context;
 use anyhow::Result;
 use codex_config::CloudConfigBundleLoader;
@@ -18,7 +23,6 @@ use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::sandbox::SandboxType;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use core_test_support::responses::start_mock_server;
-use core_test_support::skip_if_target_windows;
 use core_test_support::submit_thread_settings;
 use core_test_support::test_codex::test_codex;
 use pretty_assertions::assert_eq;
@@ -212,12 +216,10 @@ async fn managed_mxc_opt_out_blocks_preferred_and_explicit_selection() -> Result
             assert_eq!(
                 (
                     config.permissions.windows_sandbox_mode,
-                    config.prefer_mxc,
-                    config.effective_local_windows_sandbox_type()
+                    config.windows_sandbox_type_from_config()
                 ),
                 (
                     mode.map(|_| WindowsSandboxModeToml::Elevated),
-                    false,
                     SandboxType::WindowsRestrictedToken,
                 ),
             );
@@ -289,11 +291,6 @@ async fn refreshed_cloud_bundle_updates_later_sessions() -> Result<()> {
 
 #[tokio::test]
 async fn managed_deny_read_requirements_follow_thread_permission_updates() -> Result<()> {
-    skip_if_target_windows!(
-        Ok(()),
-        "Windows restricted-token sandbox cannot enforce deny-read policies"
-    );
-
     let server = start_mock_server().await;
     let home = Arc::new(TempDir::new()?);
     let denied_root = home.path().join("managed-private");

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Copies this test executable into a private package and dispatches its fake helper before libtest.
 //! The fixture validates protocol order; it never loads native libraries or opens audio devices.
@@ -26,14 +26,8 @@ use std::time::UNIX_EPOCH;
 
 pub const BUILD_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 pub const WAIT: Duration = Duration::from_secs(/*secs*/ 10);
-// WINDOWS-REMNANT
-const APP: &str = if cfg!(windows) { "codex.exe" } else { "codex" };
-// WINDOWS-REMNANT
-const HELPER: &str = if cfg!(windows) {
-    "codex-voice-host.exe"
-} else {
-    "codex-voice-host"
-};
+const APP: &str = "codex";
+const HELPER: &str = "codex-voice-host";
 
 pub fn wait_for(mut ready: impl FnMut() -> bool) -> Result<()> {
     let deadline = Instant::now() + WAIT;

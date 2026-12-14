@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Collector-level coverage for dynamic headers on every HTTP signal and encoding.
 
@@ -64,12 +64,7 @@ fn check_all_signals(protocol: OtelHttpProtocol, managed_logs: bool) {
         protocol: protocol.clone(),
         tls: None,
     };
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        "type headers.json"
-    } else {
-        "cat headers.json"
-    };
+    let command = "cat headers.json";
     let helper = OtelHeadersHelper {
         codex_home: dir.path().to_path_buf(),
         managed: false,

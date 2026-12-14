@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; renamed the program
 
 //! Black-box coverage for safe diagnostic execution and config error reporting.
 
@@ -89,18 +89,7 @@ wire_api = "responses"
                     "#!/bin/sh\nprintf 'helper ran\\n' >> \"$CODEX_TEST_HELPER_MARKER\"\nexit 0\n",
                 )?;
             }
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            std::fs::write(
-                bin.join(format!("{name}.cmd")),
-                "@echo helper ran>>\"%CODEX_TEST_HELPER_MARKER%\"\r\n@exit /b 0\r\n",
-            )?;
         }
-        // Windows selects rg.exe explicitly, so rg.cmd cannot satisfy discovery.
-        // An invalid image still counts as found: doctor must not execute it.
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        std::fs::write(bin.join("rg.exe"), "not an executable image")?;
         let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),
         )))?;
@@ -152,10 +141,6 @@ wire_api = "responses"
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "Windows doctor fixture does not discover the synthetic Git executable"
-)]
 fn startup_and_doctor_do_not_execute_path_helpers() -> Result<()> {
     let fixture = Fixture::new()?;
     // Non-TTY dumb-terminal startup exits immediately after terminal detection.
@@ -448,9 +433,6 @@ extends = ":read-only"
     )?;
     let output = fixture.command()?.args(["doctor", "--json"]).output()?;
     let report: Value = serde_json::from_slice(&output.stdout)?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    assert_eq!(report["checks"]["sandbox.filesystem_paths"]["status"], "ok");
     let mut details = report["checks"]["sandbox.filesystem_paths"]["details"].clone();
     // Snapshot outcomes and provenance independently of helper startup speed.
     details
@@ -467,13 +449,10 @@ extends = ":read-only"
             .replace('\\', "/");
         *value = Value::String(detail);
     }
-    // WINDOWS-REMNANT
-    let snapshot_name = if cfg!(windows) {
-        "doctor_configured_filesystem_paths_windows"
-    } else {
-        "doctor_configured_filesystem_paths"
-    };
-    insta::assert_snapshot!(snapshot_name, serde_json::to_string_pretty(&details)?);
+    insta::assert_snapshot!(
+        "doctor_configured_filesystem_paths",
+        serde_json::to_string_pretty(&details)?
+    );
     Ok(())
 }
 
@@ -490,11 +469,7 @@ fn filesystem_probe_does_not_load_configuration() -> Result<()> {
             .args(["doctor", "--probe-filesystem-path"])
             .arg(path)
             .output()?;
-        assert_eq!(
-            output.status.code(),
-            // WINDOWS-REMNANT
-            Some(if cfg!(windows) { 5 } else { expected })
-        );
+        assert_eq!(output.status.code(), Some(expected));
         assert!(output.stdout.is_empty());
     }
     Ok(())

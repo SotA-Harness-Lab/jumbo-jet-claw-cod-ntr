@@ -183,7 +183,9 @@ pub(crate) fn render(entries: &[Entry]) -> String {
         })
         .collect::<Vec<_>>();
     if !folds.is_empty() {
-        out.push_str("\nfold\tfolded_tokens\tsummary_tokens\tnext_uncached_input\trequests_after\n");
+        out.push_str(
+            "\nfold\tfolded_tokens\tsummary_tokens\tnext_uncached_input\trequests_after\n",
+        );
         for (index, fold) in folds {
             let after = &entries[index + 1..];
             let until = after
@@ -199,9 +201,7 @@ pub(crate) fn render(entries: &[Entry]) -> String {
                 .collect::<Vec<_>>();
             let next = requests.first().map_or_else(
                 || "-".to_string(),
-                |request| {
-                    (request.input_tokens - request.cached_input_tokens).to_string()
-                },
+                |request| (request.input_tokens - request.cached_input_tokens).to_string(),
             );
             let _ = writeln!(
                 out,

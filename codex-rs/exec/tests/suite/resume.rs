@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; the turn trigger stays local; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; the turn trigger stays local; test through Claude Code's tool set
 
 #![allow(clippy::unwrap_used)]
 use anyhow::Context;
@@ -503,7 +503,7 @@ async fn exec_resume_last_respects_cwd_filter_and_all_flag() -> anyhow::Result<(
         .expect("no session file found for marker_b");
 
     // `updated_at` is second-granularity, so ensure the touch lands in a later second
-    // than the initial session creation on fast CI (especially Windows).
+    // than the initial session creation on fast CI.
     std::thread::sleep(std::time::Duration::from_millis(1100));
 
     // Make thread B deterministically newest according to rollout metadata.
@@ -1099,18 +1099,10 @@ async fn exec_resume_preserves_cli_configuration_overrides() -> anyhow::Result<(
         stderr.contains("model: gpt-5.1-high"),
         "stderr missing model override: {stderr}"
     );
-    // WINDOWS-REMNANT
-    if cfg!(target_os = "windows") {
-        assert!(
-            stderr.contains("sandbox: read-only"),
-            "stderr missing downgraded sandbox note: {stderr}"
-        );
-    } else {
-        assert!(
-            stderr.contains("sandbox: workspace-write"),
-            "stderr missing sandbox override: {stderr}"
-        );
-    }
+    assert!(
+        stderr.contains("sandbox: workspace-write"),
+        "stderr missing sandbox override: {stderr}"
+    );
 
     let resumed_path = find_session_file_containing_marker(&sessions_dir, &marker2)
         .expect("no resumed session file containing marker2");

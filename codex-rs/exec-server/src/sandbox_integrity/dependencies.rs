@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Shared inventory entries and filesystem facts, independent of any checker.
 
@@ -64,8 +64,7 @@ pub(super) fn codex_executable() -> Dependency {
     ("codex", std::env::current_exe())
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(target_os = "linux")]
 pub(super) fn codex_and_launcher_dependencies(request: &IntegrityCommand) -> Vec<Dependency> {
     let mut dependencies = vec![codex_executable()];
     if let Some(exe) = request.launcher.as_deref() {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; removed the Windows sandbox setup flow
 
 //! Resolves and validates the shared shortcut prefix without assigning action bindings.
 //! The default yields to explicit shortcuts; active consumers determine whether a menu opens.
@@ -48,11 +48,10 @@ pub(super) fn resolve(config: &TuiKeymap, chords: &mut RuntimeChordKeymap) -> Re
         let (key, modifiers) = prefix.parts();
         let label = prefix.display_label();
         if matches!(key, KeyCode::Char(_))
-            && (key_hint::is_plain_text_key_event(KeyEvent::new(key, modifiers))
-                || key_hint::is_altgr(modifiers))
+            && key_hint::is_plain_text_key_event(KeyEvent::new(key, modifiers))
         {
             return Err(tr!(
-                "Invalid `tui.keymap.global.leader` = `{label}`: use ctrl, alt, super, or a non-character key so ordinary text input is not intercepted. Ctrl-alt characters may be AltGr input on Windows.",
+                "Invalid `tui.keymap.global.leader` = `{label}`: use ctrl, alt, super, or a non-character key so ordinary text input is not intercepted.",
                 label
             ));
         }

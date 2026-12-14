@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Custom CA handling shared by Codex outbound HTTP and websocket clients.
 //!
@@ -255,13 +255,6 @@ fn build_rustls_client_config(
             .with_root_certificates(build_rustls_root_store(bundle)?)
             .with_no_client_auth(),
     ))
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub(crate) fn build_rustls_root_store_with_custom_ca()
--> Result<RootCertStore, BuildCustomCaTransportError> {
-    build_rustls_root_store(ProcessEnv.configured_ca_bundle().as_ref())
 }
 
 fn build_rustls_root_store(

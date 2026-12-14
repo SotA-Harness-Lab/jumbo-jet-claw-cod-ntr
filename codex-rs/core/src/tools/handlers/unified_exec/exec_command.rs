@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; record where a
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; record where a
 // Claude Bash command ends up; run a Claude Bash command under zsh without `=` expansion;
 // give a caller the result as collected
 
@@ -134,8 +134,6 @@ impl Default for ExecCommandHandler {
             lifetime: ExecCommandLifetime::Interactive,
             options: ExecCommandHandlerOptions {
                 allow_tty: true,
-                // WINDOWS-REMNANT
-                include_windows_shell_guidance: cfg!(windows),
                 has_powershell: crate::shell::default_user_shell().shell_type
                     == crate::shell::ShellType::PowerShell,
                 ..Default::default()

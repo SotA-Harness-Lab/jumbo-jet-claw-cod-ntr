@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; renamed the program
 
 use super::mcp_resource::ResourceTestEnvironment;
 use super::mcp_resource::start_resource_test_app_server;
@@ -665,12 +665,7 @@ async fn oauth_login_validates_callback_issuer_and_uses_http_headers_helper(
         .await;
 
     let codex_home = TempDir::new()?;
-    // WINDOWS-REMNANT
-    let helper_command = if cfg!(windows) {
-        r#"echo {"X-Gateway":"gateway-token"}"#
-    } else {
-        r#"printf '{"X-Gateway":"gateway-token"}'"#
-    };
+    let helper_command = r#"printf '{"X-Gateway":"gateway-token"}'"#;
     let saved_callback = configured_callback
         .map(|callback| format!("callback_url = \"{callback}\"\n"))
         .unwrap_or_default();

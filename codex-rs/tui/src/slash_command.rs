@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; removed the desktop app integration; made the interface translatable
 
 use strum::IntoEnumIterator;
 use strum_macros::AsRefStr;
@@ -24,8 +24,6 @@ pub enum SlashCommand {
     Permissions,
     Keymap,
     Vim,
-    #[strum(serialize = "setup-default-sandbox")]
-    ElevateSandbox,
     Experimental,
     #[strum(to_string = "approve")]
     AutoReview,
@@ -155,7 +153,6 @@ impl SlashCommand {
             SlashCommand::Permissions => "choose what Codex is allowed to do",
             SlashCommand::Keymap => "remap TUI shortcuts",
             SlashCommand::Vim => "toggle Vim mode for the composer",
-            SlashCommand::ElevateSandbox => "set up elevated agent sandbox",
             SlashCommand::Experimental => "toggle experimental features",
             SlashCommand::AutoReview => "approve one retry of a recent auto-review denial",
             SlashCommand::Memories => "configure memory use and generation",
@@ -283,7 +280,6 @@ impl SlashCommand {
             | SlashCommand::Keymap
             | SlashCommand::Tui
             | SlashCommand::Vim
-            | SlashCommand::ElevateSandbox
             | SlashCommand::Experimental
             | SlashCommand::Memories
             | SlashCommand::Import

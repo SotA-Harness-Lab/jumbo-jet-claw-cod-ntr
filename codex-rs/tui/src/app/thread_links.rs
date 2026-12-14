@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 //! Resolve linked children into their owning session before selecting the requested transcript.
 //! Parent metadata is read without loading threads; only the resolved root is attached as a task.
 
@@ -12,7 +17,6 @@ pub(super) async fn open_thread_link(
     thread_id: ThreadId,
 ) -> Result<AppRunControl> {
     if app.current_displayed_thread_id() == Some(thread_id)
-        || app.windows_sandbox_blocks_thread_switch()
         || app.reject_pending_permission_root_switch()
     {
         return Ok(AppRunControl::Continue);

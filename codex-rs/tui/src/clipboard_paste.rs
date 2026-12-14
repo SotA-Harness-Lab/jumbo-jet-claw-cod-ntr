@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 //! Read and persist pasted images on the TUI host. A pending paste owns its temporary
 //! files until the originating composer accepts them into the session's image registry.
@@ -10,8 +10,6 @@ pub(crate) mod image_job;
 #[cfg(target_os = "macos")]
 mod macos;
 pub(crate) mod text;
-#[cfg(windows)]
-mod windows;
 #[cfg(target_os = "linux")]
 mod wsl_image;
 
@@ -265,11 +263,6 @@ fn read_clipboard_bitmap(
         return Ok(image);
     }
 
-    #[cfg(windows)]
-    if let Some(result) = windows::clipboard_image() {
-        return result;
-    }
-
     let _span = tracing::debug_span!("get_image").entered();
     let bitmap = clipboard.get_image().map_err(|e| {
         // X11 owners such as xclip can answer a PNG request with a text type,
@@ -281,10 +274,7 @@ fn read_clipboard_bitmap(
             )
         {
             PasteImageError::ImageReadFailed(e.to_string())
-        // WINDOWS-REMNANT
-        } else if cfg!(any(windows, target_os = "linux"))
-            && !matches!(e, arboard::Error::ContentNotAvailable)
-        {
+        } else if cfg!(target_os = "linux") && !matches!(e, arboard::Error::ContentNotAvailable) {
             PasteImageError::ClipboardUnavailable(e.to_string())
         } else {
             PasteImageError::NoImage(e.to_string())
@@ -592,8 +582,6 @@ mod pasted_paths_tests {
     use super::*;
     use pretty_assertions::assert_eq;
 
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     #[test]
     fn normalize_file_url() {
         let input = "file:///tmp/example.png";

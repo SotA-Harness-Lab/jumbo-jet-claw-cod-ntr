@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep the background server's files
-// apart from Codex's
+// apart from Codex's; no Windows code
 
 use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::OutgoingError;
@@ -48,7 +48,6 @@ pub use remote_control::start_remote_control;
 pub use remote_control::take_remote_control_disabled_env;
 pub use stdio::start_stdio_connection;
 pub use unix_socket::AppServerStartupLock;
-pub use unix_socket::DaemonShutdownAccess;
 pub use unix_socket::DaemonSocketFileGuard;
 pub use unix_socket::acquire_app_server_startup_lock;
 pub use unix_socket::bind_private_daemon_socket;
@@ -185,8 +184,6 @@ impl FromStr for AppServerTransport {
 
 #[derive(Debug)]
 pub enum TransportEvent {
-    /// Accepted on the managed local control socket, outside JSON-RPC.
-    DaemonShutdown,
     ConnectionOpened {
         connection_id: ConnectionId,
         origin: ConnectionOrigin,

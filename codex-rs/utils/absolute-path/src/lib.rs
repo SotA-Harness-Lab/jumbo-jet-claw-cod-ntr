@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows host code
 
 use dirs::home_dir;
 use schemars::JsonSchema;
@@ -9,7 +9,6 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 use serde::de::Error as SerdeError;
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::path::Display;
 use std::path::Path;
@@ -39,11 +38,6 @@ impl AbsolutePathBuf {
                 return home;
             } else if let Some(rest) = rest.strip_prefix('/') {
                 return home.join(rest.trim_start_matches('/'));
-            // WINDOWS-REMNANT
-            } else if cfg!(windows)
-                && let Some(rest) = rest.strip_prefix('\\')
-            {
-                return home.join(rest.trim_start_matches('\\'));
             }
         }
         path.to_path_buf()
@@ -54,23 +48,16 @@ impl AbsolutePathBuf {
         base_path: B,
     ) -> Self {
         let expanded = Self::maybe_expand_home_directory(path.as_ref());
-        let expanded = normalize_path_for_platform(&expanded);
-        let base_path = normalize_path_for_platform(base_path.as_ref());
-        Self(absolutize::absolutize_from(
-            expanded.as_ref(),
-            base_path.as_ref(),
-        ))
+        Self(absolutize::absolutize_from(&expanded, base_path.as_ref()))
     }
 
     pub fn from_absolute_path<P: AsRef<Path>>(path: P) -> std::io::Result<Self> {
         let expanded = Self::maybe_expand_home_directory(path.as_ref());
-        let expanded = normalize_path_for_platform(&expanded);
-        Ok(Self(absolutize::absolutize(expanded.as_ref())?))
+        Ok(Self(absolutize::absolutize(&expanded)?))
     }
 
     pub fn from_absolute_path_checked<P: AsRef<Path>>(path: P) -> std::io::Result<Self> {
         let expanded = Self::maybe_expand_home_directory(path.as_ref());
-        let expanded = normalize_path_for_platform(&expanded);
         if !expanded.is_absolute() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -78,10 +65,7 @@ impl AbsolutePathBuf {
             ));
         }
 
-        Ok(Self(absolutize::absolutize_from(
-            expanded.as_ref(),
-            Path::new("/"),
-        )))
+        Ok(Self(absolutize::absolutize_from(&expanded, Path::new("/"))))
     }
 
     pub fn current_dir() -> std::io::Result<Self> {
@@ -148,18 +132,6 @@ impl AbsolutePathBuf {
     pub fn display(&self) -> Display<'_> {
         self.0.display()
     }
-}
-
-fn normalize_path_for_platform(path: &Path) -> Cow<'_, Path> {
-    // WINDOWS-REMNANT
-    if cfg!(windows)
-        && let Some(path) = path.to_str()
-        && let Some(normalized) = normalize_windows_device_path(path)
-    {
-        return Cow::Owned(PathBuf::from(normalized));
-    }
-
-    Cow::Borrowed(path)
 }
 
 /// Normalizes Windows drive and UNC namespace aliases on any host.
@@ -259,23 +231,9 @@ pub mod test_support {
     use std::path::Path;
     use std::path::PathBuf;
 
-    /// Creates a platform-absolute [`PathBuf`] from a Unix-style absolute test path.
-    ///
-    /// On Windows, `/tmp/example` maps to `C:\tmp\example`.
+    /// Creates a [`PathBuf`] from a Unix-style absolute test path.
     pub fn test_path_buf(unix_path: &str) -> PathBuf {
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            let mut path = PathBuf::from(r"C:\");
-            path.extend(
-                unix_path
-                    .trim_start_matches('/')
-                    .split('/')
-                    .filter(|segment| !segment.is_empty()),
-            );
-            path
-        } else {
-            PathBuf::from(unix_path)
-        }
+        PathBuf::from(unix_path)
     }
 
     /// Extension methods for converting paths into [`AbsolutePathBuf`] values in tests.
@@ -522,20 +480,6 @@ mod tests {
         );
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn from_absolute_path_strips_windows_verbatim_prefix() {
-        let path =
-            AbsolutePathBuf::from_absolute_path_checked(r"\\?\D:\c\x\worktrees\2508\swift-base")
-                .expect("verbatim drive path should be absolute");
-
-        assert_eq!(
-            path.as_path(),
-            Path::new(r"D:\c\x\worktrees\2508\swift-base")
-        );
-    }
-
     #[test]
     fn relative_path_is_resolved_against_base_path() {
         let temp_dir = tempdir().expect("base dir");
@@ -768,41 +712,5 @@ mod tests {
             canonicalize_existing_preserving_symlinks(&link).expect("canonicalize symlink");
 
         assert_eq!(canonicalized, link);
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn home_directory_backslash_subpath_is_expanded_in_deserialization() {
-        let Some(home) = home_dir() else {
-            return;
-        };
-        let temp_dir = tempdir().expect("base dir");
-        let abs_path_buf = {
-            let _guard = AbsolutePathBufGuard::new(temp_dir.path());
-            let input =
-                serde_json::to_string(r#"~\code"#).expect("string should serialize as JSON");
-            serde_json::from_str::<AbsolutePathBuf>(&input).expect("is valid abs path")
-        };
-        assert_eq!(abs_path_buf.as_path(), home.join("code").as_path());
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn canonicalize_preserving_symlinks_avoids_verbatim_prefixes() {
-        let temp_dir = tempdir().expect("temp dir");
-
-        let canonicalized =
-            canonicalize_preserving_symlinks(temp_dir.path()).expect("canonicalize");
-
-        assert_eq!(
-            canonicalized,
-            dunce::canonicalize(temp_dir.path()).expect("canonicalize temp dir")
-        );
-        assert!(
-            !canonicalized.to_string_lossy().starts_with(r"\\?\"),
-            "expected a non-verbatim Windows path, got {canonicalized:?}"
-        );
     }
 }

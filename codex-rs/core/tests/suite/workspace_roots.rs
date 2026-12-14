@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 use anyhow::Context;
 use anyhow::Result;
@@ -15,10 +16,6 @@ use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::sandbox::SandboxType;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use core_test_support::PathExt;
-use core_test_support::TestTargetOs;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_bash_call;
@@ -28,10 +25,8 @@ use core_test_support::responses::ev_write_call;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::test_codex;
-use core_test_support::test_target_os;
 use test_case::test_case;
 use wiremock::MockServer;
 
@@ -49,13 +44,6 @@ fn workspace_roots_profile() -> PermissionProfile {
 
 async fn workspace_roots_test(server: &MockServer) -> Result<TestCodex> {
     let mut builder = test_codex().with_config(|config| {
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            config.cwd = dunce::canonicalize(config.cwd.as_path())
-                .expect("test workspace should be canonicalizable")
-                .abs();
-        }
         config.workspace_roots = vec![config.cwd.clone()];
         config.set_windows_sandbox_enabled(/*value*/ true);
     });
@@ -82,12 +70,7 @@ fn sibling_workspace_root_name(cwd: &AbsolutePathBuf, suffix: &str) -> String {
 /// The command that writes `contents` to `path`, a path relative to the workspace or an
 /// absolute one.
 fn write_command(path: &str, contents: &str) -> String {
-    match test_target_os() {
-        TestTargetOs::Linux | TestTargetOs::MacOs => {
-            format!("printf %s '{contents}' > '{path}'")
-        }
-        TestTargetOs::Windows => format!("echo {contents}>{path}"),
-    }
+    format!("printf %s '{contents}' > '{path}'")
 }
 
 /// Mounts a turn in which the model writes `file_contents` to the file `file_path` with
@@ -164,11 +147,6 @@ async fn workspace_roots_allow_file_and_command_writes() -> Result<()> {
     const PATCH_CONTENTS: &str = "workspace root patch access";
     const COMMAND_CONTENTS: &str = "workspace root command access";
 
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
-
     let server = start_mock_server().await;
     let test = workspace_roots_test(&server).await?;
     let cwd = PathUri::from_abs_path(&test.config.cwd);
@@ -225,21 +203,9 @@ async fn workspace_roots_allow_file_and_command_writes_in_secondary_root(
     const SECONDARY_ROOT_NAME: &str = "secondary-workspace-root";
     const COMMAND_CONTENTS: &str = "secondary root command";
 
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
-
     let server = start_mock_server().await;
     let mut builder = test_codex()
         .with_config(move |config| {
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            {
-                config.cwd = dunce::canonicalize(config.cwd.as_path())
-                    .expect("primary workspace root should be canonicalizable")
-                    .abs();
-            }
             let secondary_root = config
                 .cwd
                 .parent()
@@ -363,11 +329,6 @@ async fn workspace_roots_allow_patches_but_protect_metadata_directories() -> Res
     const PATCH_CONTENTS: &str = "workspace root patch access";
     const PROTECTED_METADATA_DIRECTORIES: [&str; 4] = [".git", ".agents", ".codex", ".aws"];
 
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
-
     let server = start_mock_server().await;
     let test = workspace_roots_test(&server).await?;
     let cwd = PathUri::from_abs_path(&test.config.cwd);
@@ -458,11 +419,6 @@ async fn workspace_roots_allow_patches_but_protect_metadata_directories() -> Res
 async fn workspace_roots_deny_file_and_command_writes_outside_roots() -> Result<()> {
     const PATCH_CONTENTS: &str = "outside workspace root patch";
     const COMMAND_CONTENTS: &str = "outside workspace root command";
-
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
 
     let server = start_mock_server().await;
     let test = workspace_roots_test(&server).await?;

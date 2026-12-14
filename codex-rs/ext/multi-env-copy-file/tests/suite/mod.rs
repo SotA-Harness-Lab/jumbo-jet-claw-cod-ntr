@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code;
+// no Wine test environment
 
 //! Covers opt-in file copying, argument validation, and independent endpoint permissions.
 
@@ -14,7 +15,6 @@ use codex_features::Feature;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::user_input::UserInput;
-use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 use core_test_support::AnswerPrompt;
 use core_test_support::responses::ev_assistant_message;
@@ -110,14 +110,7 @@ async fn copy_file_validates_endpoints() -> Result<()> {
     let primary_path = primary_file.inferred_native_path_string();
     let primary = (selection.environment_id.as_str(), primary_path.as_str());
     let second = ("second", second_file.to_str().context("second file path")?);
-    let convention = selection
-        .cwd
-        .infer_path_convention()
-        .context("cwd path convention")?;
-    let foreign_path = match convention {
-        PathConvention::Posix => r"Z:\foreign\source.txt",
-        PathConvention::Windows => "/foreign/source.txt",
-    };
+    let foreign_path = r"Z:\foreign\source.txt";
     let cases = [
         ("source_environment_id", None, "missing field"),
         ("target_environment_id", None, "missing field"),
@@ -246,20 +239,8 @@ async fn copy_file_validates_endpoints() -> Result<()> {
         }));
     }
     // JSON error offsets depend on the workspace path's length.
-    let mut filters = vec![(r"at line 1 column \d+", "at line 1 column <COLUMN>")];
-    let platform = match convention {
-        PathConvention::Posix => "unix",
-        PathConvention::Windows => {
-            // Opening a directory as a file reports PermissionDenied on native Windows
-            // and InvalidInput through the Wine executor.
-            filters.push((
-                r": (?:permission denied|invalid input parameter)",
-                ": <DIRECTORY_ERROR>",
-            ));
-            "windows"
-        }
-    };
-    insta::with_settings!({snapshot_suffix => platform, sort_maps => true, filters => filters}, {
+    let filters = vec![(r"at line 1 column \d+", "at line 1 column <COLUMN>")];
+    insta::with_settings!({snapshot_suffix => "unix", sort_maps => true, filters => filters}, {
         insta::assert_json_snapshot!("endpoint_errors", errors);
     });
     assert_eq!(
@@ -314,8 +295,7 @@ async fn copy_file_uses_each_environments_permissions(use_grants: bool) -> Resul
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_config(|config| {
-            // Make the copy itself the first restricted read. On unelevated Windows the
-            // executor rejects this policy, which would otherwise stop AGENTS.md discovery.
+            // Make the copy itself the first restricted read.
             config.project_doc_max_bytes = 0;
             config
                 .features
@@ -481,18 +461,6 @@ async fn copy_file_uses_each_environments_permissions(use_grants: bool) -> Resul
     let write_error = mock
         .function_call_output_text("denied-write")
         .context("write error")?;
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        // These two executors are host-native. The unelevated Windows sandbox must reject
-        // a policy with restricted reads, including after granting access to a specific path.
-        for error in [copy, read_error, write_error] {
-            assert!(error.contains("could not open copy source"), "{error}");
-        }
-        assert_eq!(fs::read(&source)?, bytes);
-        assert_eq!(fs::read(&target)?, b"original");
-        assert!(!denied_target.try_exists()?);
-        return Ok(());
-    }
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&copy)?,
         json!({"bytes_copied": bytes.len()})

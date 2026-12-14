@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::sync::Arc;
 
@@ -49,9 +49,6 @@ async fn streaming_output_harness() -> anyhow::Result<StreamingOutputHarness> {
         terminator: None,
         writer_handle: None,
         resizer: None,
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        tty: false,
     });
     let process = Arc::new(UnifiedExecProcess::from_spawned(spawned, SandboxType::None).await?);
     let (session, turn, rx_event) = make_session_and_context_with_rx().await;

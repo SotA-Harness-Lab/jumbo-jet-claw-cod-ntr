@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 //! Cycle ordinary built-in modes using the last permission catalog received from the server.
 
@@ -77,20 +77,6 @@ impl ChatWidget {
                     .is_some()
                     || (server_requirements.auto_review_required_for_model(self.current_model())
                         && reviewer != ApprovalsReviewer::AutoReview)
-                {
-                    continue;
-                }
-                // These modes still need explicit Windows setup.
-                // WINDOWS-REMNANT
-                #[cfg(target_os = "windows")]
-                if preset.id == "auto"
-                    && (matches!(
-                        self.windows_sandbox_host,
-                        crate::app::WindowsSandboxHost::Mixed
-                            | crate::app::WindowsSandboxHost::Unknown
-                    ) || (self.windows_sandbox_host != crate::app::WindowsSandboxHost::Remote
-                        && reviewer == ApprovalsReviewer::User
-                        && !self.windows_sandbox_config.is_enabled()))
                 {
                     continue;
                 }

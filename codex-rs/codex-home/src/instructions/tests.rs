@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read Claude Code's configuration in place
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; read Claude Code's configuration in place
 
 use std::fs;
 use std::path::Path;
@@ -44,16 +44,6 @@ fn expected(
 #[cfg(unix)]
 fn create_symlink_loop(path: &Path) {
     std::os::unix::fs::symlink(
-        path.file_name().expect("override path should have a name"),
-        path,
-    )
-    .expect("create symlink loop");
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn create_symlink_loop(path: &Path) {
-    std::os::windows::fs::symlink_file(
         path.file_name().expect("override path should have a name"),
         path,
     )

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use codex_core::TurnInputRequest;
 use codex_login::AuthHeaders;
@@ -257,27 +257,6 @@ fn bedrock_credential_export_config(
         (
             script_path.to_string_lossy().into_owned(),
             vec![
-                invocations_path.to_string_lossy().into_owned(),
-                credentials_path.to_string_lossy().into_owned(),
-            ],
-        )
-    };
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let (command, args) = {
-        let script_path = credentials_path.with_extension("cmd");
-        std::fs::write(
-            &script_path,
-            "@echo off\r\n>> \"%~1\" echo invoked\r\ntype \"%~2\"\r\n",
-        )?;
-        (
-            "cmd.exe".to_string(),
-            vec![
-                "/D".to_string(),
-                "/Q".to_string(),
-                "/C".to_string(),
-                script_path.to_string_lossy().into_owned(),
                 invocations_path.to_string_lossy().into_owned(),
                 credentials_path.to_string_lossy().into_owned(),
             ],

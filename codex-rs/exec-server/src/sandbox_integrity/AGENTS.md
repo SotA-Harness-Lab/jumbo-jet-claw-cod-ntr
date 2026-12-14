@@ -7,12 +7,12 @@ the command-launch failure/timeout integration test is ignored while paused.
 
 When enabled, these checks emit telemetry only. Findings and preparation errors must
 not change sandbox construction, permissions, approvals, or command execution.
-Supported backends are Seatbelt, bubblewrap, and MXC; legacy Windows is out of scope.
+Supported backends are Seatbelt and bubblewrap.
 
 ## Responsibilities
 
 - Backends supply complete dependency inventories and interpret the request's
-  original filesystem policy: resolve command temp directories and MXC volumes,
+  original filesystem policy: resolve command temp directories,
   and reuse the backend's deny-glob expansion where enforcement expands globs.
 - The runner prepares dependency facts and invokes each checker per dependency.
   Checkers remain independent of inventories and telemetry.

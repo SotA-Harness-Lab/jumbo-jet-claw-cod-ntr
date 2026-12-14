@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! Path normalization, replacement, metadata inspection, symlink resolution, and atomic writes.
 
@@ -66,11 +66,6 @@ where
     let mut seen = HashSet::new();
     paths.retain(|path| seen.insert(path.clone()));
     paths
-}
-
-pub fn normalize_for_native_workdir(path: impl AsRef<Path>) -> PathBuf {
-    // WINDOWS-REMNANT
-    normalize_for_native_workdir_with_flag(path.as_ref().to_path_buf(), cfg!(windows))
 }
 
 pub struct SymlinkWritePaths {
@@ -181,14 +176,6 @@ pub fn write_atomically(write_path: &Path, contents: &str) -> io::Result<()> {
 
 fn normalize_for_wsl(path: PathBuf) -> PathBuf {
     normalize_for_wsl_with_flag(path, env::is_wsl())
-}
-
-fn normalize_for_native_workdir_with_flag(path: PathBuf, is_windows: bool) -> PathBuf {
-    if is_windows {
-        dunce::simplified(&path).to_path_buf()
-    } else {
-        path
-    }
 }
 
 fn normalize_for_wsl_with_flag(path: PathBuf, is_wsl: bool) -> PathBuf {

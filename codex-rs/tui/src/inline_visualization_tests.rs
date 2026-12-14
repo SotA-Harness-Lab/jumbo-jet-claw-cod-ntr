@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use crate::history_cell::AgentMarkdownCell;
@@ -339,17 +339,6 @@ fn viewer_reuses_path_and_refreshes_static_document() {
                 .expect("read reused viewer metadata")
                 .ino(),
             original_viewer_metadata.ino()
-        );
-    }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        assert_eq!(
-            fs::metadata(&viewer_path)
-                .expect("read reused viewer metadata")
-                .creation_time(),
-            original_viewer_metadata.creation_time()
         );
     }
 

@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 use super::*;
 use crate::shell::ShellType;
 use crate::shell::default_user_shell;
 use crate::shell::get_shell;
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 use codex_exec_server::Environment;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_path_uri::PathUri;
@@ -287,12 +285,7 @@ fn matching_shell_type_reuses_the_selected_executable() -> anyhow::Result<()> {
 #[test]
 fn test_get_command_resolves_powershell_by_type() -> anyhow::Result<()> {
     let temp_dir = tempfile::tempdir()?;
-    // WINDOWS-REMNANT
-    let powershell_path = temp_dir.path().join(if cfg!(windows) {
-        "powershell.exe"
-    } else {
-        "powershell"
-    });
+    let powershell_path = temp_dir.path().join("powershell");
     std::fs::write(&powershell_path, "")?;
     let json = serde_json::json!({
         "cmd": "echo hello",
@@ -408,8 +401,6 @@ async fn exec_command_rejects_login_when_selected_environment_disallows_it() {
 }
 
 #[tokio::test]
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 async fn exec_command_reuses_foreign_windows_grant() {
     use crate::environment_selection::EnvironmentAttachment;
     use crate::session::tests::make_session_and_context_with_auth_and_config_and_rx;

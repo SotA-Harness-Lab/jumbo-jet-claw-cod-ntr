@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -12,7 +12,6 @@ use codex_rollout::RolloutConfig;
 use codex_rollout::RolloutSnippetMatcher;
 use codex_rollout::parse_cursor;
 use codex_rollout::search_rollout_matches_with_progress;
-use codex_utils_absolute_path::normalize_windows_device_path;
 use futures::FutureExt;
 use futures::future::pending;
 use tokio::sync::mpsc;
@@ -396,17 +395,9 @@ async fn materialize_search_results(
 }
 
 fn rollout_search_path(path: &Path) -> PathBuf {
-    let path = codex_rollout::plain_rollout_path(path);
-    // Resume can persist a Windows namespace prefix while filesystem search returns the
-    // ordinary spelling. Normalize both join keys without requiring the uncompressed file
-    // to exist, and retain the filename identifying the selected rollout after a revert.
-    // WINDOWS-REMNANT
-    if cfg!(windows)
-        && let Some(normalized) = path.to_str().and_then(normalize_windows_device_path)
-    {
-        return PathBuf::from(normalized);
-    }
-    path
+    // Join keys use the uncompressed spelling without requiring that file to exist, and
+    // retain the filename identifying the selected rollout after a revert.
+    codex_rollout::plain_rollout_path(path)
 }
 
 fn cursor_from_thread_search_item(

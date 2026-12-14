@@ -103,8 +103,7 @@ pub(crate) fn publish_resume_target(target: Option<ResumeTarget>) {
 /// What the forced exit tells the user, in the order written.
 pub(crate) fn forced_exit_notice(target: Option<&ResumeTarget>) -> Vec<String> {
     let mut lines = vec![
-        tr!("jjcn was not responding and was stopped after Ctrl+C was pressed twice.")
-            .to_string(),
+        tr!("jjcn was not responding and was stopped after Ctrl+C was pressed twice.").to_string(),
     ];
     let Some(target) = target else {
         return lines;

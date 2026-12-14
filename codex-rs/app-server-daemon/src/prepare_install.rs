@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 //! Installs complete CLI packages after confirmation. Initial starts preserve
 //! existing selections; explicit replacements migrate to dedicated packages and stay pinned.
-//! WinGet sources are verified in their original layout before staging a canonical daemon package.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -53,9 +52,6 @@ pub async fn update_from_cli(
     confirm: impl FnOnce(&InstallRequest) -> Result<bool>,
 ) -> Result<Option<crate::UpdateOutput>> {
     crate::ensure_supported_platform()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    crate::backend::windows::ensure_not_elevated()?;
     let daemon = Daemon::from_environment()?;
     crate::update_policy::ensure_allowed(&daemon).await?;
     let settings = daemon.load_settings().await?;
@@ -172,20 +168,11 @@ async fn prepare_from_package(
     let manifest: CodexPackageManifest = serde_json::from_slice(&manifest_bytes)?;
     let version = manifest.version.to_string();
     let target = platform_target()?;
-    let mut metadata: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
-    // WINDOWS-REMNANT
-    let entrypoint = if cfg!(windows) {
-        "bin/codex.exe"
-    } else {
-        "bin/codex"
-    };
+    let metadata: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
+    let entrypoint = "bin/codex";
     let source_entrypoint = metadata["entrypoint"].as_str().unwrap_or_default();
-    // WINDOWS-REMNANT
-    let winget = cfg!(windows)
-        && metadata["layoutVersion"] == 1
-        && source_entrypoint == format!("codex-{target}.exe");
     anyhow::ensure!(
-        metadata["target"] == target && (source_entrypoint == entrypoint || winget),
+        metadata["target"] == target && source_entrypoint == entrypoint,
         "the CLI package does not match this platform or executable"
     );
     validate_package(source, source_entrypoint)?;
@@ -265,50 +252,6 @@ async fn prepare_from_package(
                 == Some(&running_identity.digest),
         "the CLI package changed while preparing the daemon or differs from the running executable"
     );
-    // Reverse the WinGet archive's root filenames only after verifying the copied
-    // source. Hash the final tree for reuse, since it now differs from the source.
-    let digest = if winget {
-        std::fs::create_dir_all(stage.path().join("bin"))?;
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        for (from, to) in [
-            (staged_exe, Path::new(entrypoint)),
-            (
-                Path::new("codex-code-mode-host.exe"),
-                Path::new("bin/codex-code-mode-host.exe"),
-            ),
-        ] {
-            windows::publish_release(&stage.path().join(from), &stage.path().join(to)).await?;
-            if let Some(digest) = staged_digests.remove(from) {
-                staged_digests.insert(to.to_path_buf(), digest);
-            }
-        }
-        let voice_path = stage.path().join("codex-resources/voice/manifest.json");
-        if voice_path.try_exists()? {
-            let mut voice: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&voice_path)?)?;
-            let checksums = voice["sha256"]
-                .as_object_mut()
-                .context("invalid WinGet voice manifest checksums")?;
-            let checksum = checksums
-                .remove(source_entrypoint)
-                .context("WinGet voice manifest is missing the CLI checksum")?;
-            checksums.insert(entrypoint.to_string(), checksum);
-            let bytes = serde_json::to_vec_pretty(&voice)?;
-            std::fs::write(voice_path, &bytes)?;
-            staged_digests.insert(
-                PathBuf::from("codex-resources/voice/manifest.json"),
-                blake3::hash(&bytes),
-            );
-        }
-        metadata["entrypoint"] = entrypoint.into();
-        let bytes = serde_json::to_vec_pretty(&metadata)?;
-        std::fs::write(stage.path().join("codex-package.json"), &bytes)?;
-        staged_digests.insert(PathBuf::from("codex-package.json"), blake3::hash(&bytes));
-        package_tree(stage.path(), /*destination*/ None, &mut staged_digests)?
-    } else {
-        digest
-    };
     validate_package(stage.path(), entrypoint)?;
     let binary_version =
         managed_install::managed_codex_version(&stage.path().join(entrypoint)).await?;
@@ -375,9 +318,6 @@ async fn prepare_from_package(
             "daemon selection or socket ownership changed while preparing its package; retry the command"
         );
     }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    windows::validate_selection(&root)?;
     if release.try_exists()? {
         anyhow::ensure!(
             !release.symlink_metadata()?.file_type().is_symlink()
@@ -389,11 +329,6 @@ async fn prepare_from_package(
         if !stage.path().join("codex").exists() {
             std::os::unix::fs::symlink("bin/codex", stage.path().join("codex"))?;
         }
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        windows::publish_release(stage.path(), &release).await?;
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
         std::fs::rename(stage.path(), &release)?;
     }
     let release = release.canonicalize()?;
@@ -412,14 +347,6 @@ async fn prepare_from_package(
             && (backend.is_some() || crate::client::probe(&daemon.socket_path).await.is_err()),
         "daemon package location or socket ownership changed while preparing its package; retry the command"
     );
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    if backend.is_some() {
-        crate::backend::windows::ensure_detached_launch(&release.join(entrypoint))?;
-    }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    windows::validate_selection(&root)?;
     if mode == InstallMode::Replace && installed {
         crate::update_policy::ensure_allowed(daemon).await?;
         let stopped = async {
@@ -475,9 +402,6 @@ async fn prepare_from_package(
             std::os::unix::fs::symlink(&release, &link)?;
             std::fs::rename(link, root.join("current"))?;
         }
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        windows::select_release(&root, &release)?;
         if let Err(error) =
             crate::release_pruning::record_selection(&root, previous_release.as_deref())
         {
@@ -586,31 +510,15 @@ fn stable_version(value: &str) -> Option<semver::Version> {
 }
 
 fn validate_package(root: &Path, entrypoint: &str) -> Result<()> {
-    // WINDOWS-REMNANT
-    let code_mode_host = Path::new(entrypoint).with_file_name(if cfg!(windows) {
-        "codex-code-mode-host.exe"
-    } else {
-        "codex-code-mode-host"
-    });
+    let code_mode_host = Path::new(entrypoint).with_file_name("codex-code-mode-host");
     let code_mode_host = code_mode_host.to_string_lossy();
     let mut names = vec![
         "codex-package.json",
         entrypoint,
         code_mode_host.as_ref(),
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            "codex-path/rg.exe"
-        } else {
-            "codex-path/rg"
-        },
+        "codex-path/rg",
     ];
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        names.extend([
-            "codex-resources/codex-command-runner.exe",
-            "codex-resources/codex-windows-sandbox-setup.exe",
-        ]);
-    } else if cfg!(target_os = "linux") {
+    if cfg!(target_os = "linux") {
         names.push("codex-resources/bwrap");
     }
     for name in names {
@@ -640,8 +548,6 @@ fn platform_target() -> Result<&'static str> {
         ("linux", "aarch64") => Ok("aarch64-unknown-linux-musl"),
         ("linux", "x86_64") if cfg!(target_env = "gnu") => Ok("x86_64-unknown-linux-gnu"),
         ("linux", "x86_64") => Ok("x86_64-unknown-linux-musl"),
-        ("windows", "aarch64") => Ok("aarch64-pc-windows-msvc"),
-        ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc"),
         (os, arch) => Err(anyhow!("unsupported packaged daemon platform {os}/{arch}")),
     }
 }

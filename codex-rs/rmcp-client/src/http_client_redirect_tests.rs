@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -18,12 +18,7 @@ use crate::http_headers::with_http_headers_helper;
 
 use super::*;
 
-// WINDOWS-REMNANT
-const PROXY_HEADERS_HELPER: &str = if cfg!(windows) {
-    r#"echo {"Proxy-Authorization":"Bearer proxy-token"}"#
-} else {
-    r#"printf '{"Proxy-Authorization":"Bearer proxy-token"}'"#
-};
+const PROXY_HEADERS_HELPER: &str = r#"printf '{"Proxy-Authorization":"Bearer proxy-token"}'"#;
 
 fn request(url: impl Into<String>) -> HttpRequestParams {
     HttpRequestParams {

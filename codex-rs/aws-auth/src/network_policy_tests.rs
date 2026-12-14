@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Exercises policy on AWS SDK HTTP and the SDK's credential selection.
 
@@ -238,15 +238,10 @@ async fn sdk_credentials_preserve_profile_processes_and_environment_precedence()
             r#"{{"Version":1,"AccessKeyId":"process-key","SecretAccessKey":"process-secret","Expiration":"{expiration}"}}"#
         );
         std::fs::write(home.path().join("credentials-output.json"), &json)?;
-        // WINDOWS-REMNANT
-        let command = if cfg!(windows) {
-            "echo started > process-started & type credentials-output.json".to_string()
-        } else {
-            format!(
-                "printf started > '{}' && printf '%s' '{json}'",
-                marker.to_string_lossy().replace('\'', "'\\''")
-            )
-        };
+        let command = format!(
+            "printf started > '{}' && printf '%s' '{json}'",
+            marker.to_string_lossy().replace('\'', "'\\''")
+        );
         let contents = if matches!(case, "restricted-static" | "profile-precedence") {
             "[managed]\naws_access_key_id = profile-key\naws_secret_access_key = profile-secret\n"
                 .to_string()
@@ -286,7 +281,7 @@ async fn sdk_credentials_preserve_profile_processes_and_environment_precedence()
                     .transpose()
                     .map_err(std::io::Error::other)?
                     .unwrap_or_default();
-                // Drain the POST body before closing so Windows does not reset the response.
+                // Drain the POST body before closing so the response is not reset.
                 socket.read_exact(&mut vec![0; content_length]).await?;
                 let body = "<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>assumed-key</AccessKeyId><SecretAccessKey>assumed-secret</SecretAccessKey><SessionToken>assumed-token</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>";
                 socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await?;

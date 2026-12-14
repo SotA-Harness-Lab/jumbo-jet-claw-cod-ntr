@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use pretty_assertions::assert_eq;
@@ -52,45 +52,26 @@ fn detects_sh() {
 #[test]
 fn can_run_on_shell_test() {
     let cmd = "echo \"Works\"";
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        assert!(shell_works(
-            get_shell(ShellType::PowerShell),
-            "Out-String 'Works'",
-            /*required*/ true,
-        ));
-        assert!(shell_works(
-            get_shell(ShellType::Cmd),
-            cmd,
-            /*required*/ true,
-        ));
-        assert!(shell_works(
-            Some(ultimate_fallback_shell()),
-            cmd,
-            /*required*/ true
-        ));
-    } else {
-        assert!(shell_works(
-            Some(ultimate_fallback_shell()),
-            cmd,
-            /*required*/ true
-        ));
-        assert!(shell_works(
-            get_shell(ShellType::Zsh),
-            cmd,
-            /*required*/ false
-        ));
-        assert!(shell_works(
-            get_shell(ShellType::Bash),
-            cmd,
-            /*required*/ true
-        ));
-        assert!(shell_works(
-            get_shell(ShellType::Sh),
-            cmd,
-            /*required*/ true
-        ));
-    }
+    assert!(shell_works(
+        Some(ultimate_fallback_shell()),
+        cmd,
+        /*required*/ true
+    ));
+    assert!(shell_works(
+        get_shell(ShellType::Zsh),
+        cmd,
+        /*required*/ false
+    ));
+    assert!(shell_works(
+        get_shell(ShellType::Bash),
+        cmd,
+        /*required*/ true
+    ));
+    assert!(shell_works(
+        get_shell(ShellType::Sh),
+        cmd,
+        /*required*/ true
+    ));
 }
 
 fn shell_works(shell: Option<Shell>, command: &str, required: bool) -> bool {
@@ -230,30 +211,4 @@ async fn test_current_shell_detects_zsh() {
             }
         );
     }
-}
-
-#[tokio::test]
-async fn detects_powershell_as_default() {
-    // WINDOWS-REMNANT
-    if !cfg!(windows) {
-        return;
-    }
-
-    let powershell_shell = default_user_shell();
-    let shell_path = powershell_shell.shell_path;
-
-    assert!(shell_path.ends_with("pwsh.exe") || shell_path.ends_with("powershell.exe"));
-}
-
-#[test]
-fn finds_powershell() {
-    // WINDOWS-REMNANT
-    if !cfg!(windows) {
-        return;
-    }
-
-    let powershell_shell = get_shell(ShellType::PowerShell).unwrap();
-    let shell_path = powershell_shell.shell_path;
-
-    assert!(shell_path.ends_with("pwsh.exe") || shell_path.ends_with("powershell.exe"));
 }

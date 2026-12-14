@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; ran a session inside the TUI unless --daemon is given
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable; ran a session inside the TUI unless --daemon is given
 
 //! Orchestrates startup while the provisional composer owns terminal input.
 //!
@@ -72,20 +72,6 @@ pub(super) async fn run_main_inner(
             "--add-dir is not supported with --remote. Configure additional workspace roots on the server.",
         ));
     }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let elevated_warning = if explicit_remote_endpoint.is_none()
-        && !cli.no_daemon
-        && codex_app_server_daemon::is_elevated().map_err(std::io::Error::other)?
-    {
-        cli.no_daemon = true;
-        Some(daemon_startup::ELEVATED_LAUNCH_WARNING)
-    } else {
-        None
-    };
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
-    let elevated_warning: Option<&str> = None;
     let strict_config = cli.strict_config;
     if cli.shared.worktree {
         if explicit_remote_endpoint.is_some() {
@@ -676,9 +662,8 @@ pub(super) async fn run_main_inner(
     } else {
         None
     };
-    // WINDOWS-REMNANT
-    let auto_start_daemon = cfg!(any(unix, windows))
-        && (cli.agents_overview || config.features.enabled(Feature::DaemonAutoStart))
+    let auto_start_daemon = (cli.agents_overview
+        || config.features.enabled(Feature::DaemonAutoStart))
         && implicit_connection
         && !cli.no_daemon
         && !app_server_target.uses_remote_workspace();
@@ -744,32 +729,22 @@ pub(super) async fn run_main_inner(
                     codex_app_server_daemon::start_with_features_classified(&Default::default())
                         .await;
                 daemon_telemetry::record_start(&config, &result).await;
-                match result.map_err(|err| err.error) {
-                    Ok(output) => Ok(Some(output)),
-                    // WINDOWS-REMNANT
-                    #[cfg(windows)]
-                    Err(err) if err.is::<codex_app_server_daemon::DetachedLaunchRestricted>() => {
-                        Ok(None)
-                    }
-                    Err(err) => Err(std::io::Error::other(format!(
-                        "{err:#}\n{}",
+                result.map_err(|err| {
+                    std::io::Error::other(format!(
+                        "{:#}\n{}",
+                        err.error,
                         daemon_startup::FAILURE_HINT
-                    ))),
-                }
+                    ))
+                })
             })
             .await??;
-        if let Some(output) = output {
-            managed_daemon = output.backend.is_some();
-            app_server_target = AppServerTarget::LocalDaemon {
-                endpoint: RemoteAppServerEndpoint::UnixSocket {
-                    socket_path: AbsolutePathBuf::from_absolute_path_checked(output.socket_path)?,
-                },
-                allow_embedded_fallback: false,
-            };
-        } else {
-            app_server_target = AppServerTarget::Embedded;
-            daemon_exclusion = Some("this Windows launcher");
-        }
+        managed_daemon = output.backend.is_some();
+        app_server_target = AppServerTarget::LocalDaemon {
+            endpoint: RemoteAppServerEndpoint::UnixSocket {
+                socket_path: AbsolutePathBuf::from_absolute_path_checked(output.socket_path)?,
+            },
+            allow_embedded_fallback: false,
+        };
     }
     let compatibility_warning = daemon_recovery::check(
         &mut startup_draft,
@@ -786,18 +761,12 @@ pub(super) async fn run_main_inner(
     if app_server_target.uses_embedded_network_policy() {
         embedded_network_policy.activate(&mut config);
     }
-    let daemon_startup_warning = elevated_warning
-        .map(str::to_string)
-        .or(compatibility_warning)
-        .or_else(|| {
-            daemon_exclusion
-            .filter(|_| auto_start_daemon)
-            .map(|reason| {
-                format!(
-                    "Running without the shared background server: {reason} requires embedded mode."
-                )
-            })
-        });
+    let daemon_startup_warning = compatibility_warning.or_else(|| {
+        let reason = daemon_exclusion.filter(|_| auto_start_daemon)?;
+        Some(format!(
+            "Running without the shared background server: {reason} requires embedded mode."
+        ))
+    });
     #[cfg(target_os = "macos")]
     let local_runtime_paths = local_runtime_paths.with_allowed_symlinked_codex_home(
         codex_config::allowed_symlinked_codex_home(&config.config_layer_stack, &config.codex_home),
@@ -865,7 +834,6 @@ pub(super) async fn run_main_inner(
         (AppServerTarget::Remote { .. }, _) => "explicit_remote",
         (AppServerTarget::Cloud, _) => "cloud",
         _ if cli.agents_overview => "agents",
-        _ if elevated_warning.is_some() => "elevated_windows",
         (_, Some("--no-daemon")) => "explicit_no_daemon",
         (_, Some(_)) => "incompatible_option",
         _ if auto_start_daemon => "auto_start",
@@ -921,7 +889,6 @@ pub(super) async fn run_main_inner(
         );
         if app_server_mode == "in_process" {
             let reason = match daemon_exclusion {
-                _ if elevated_warning.is_some() => "windows_elevated",
                 Some("--no-daemon") => "explicit_no_daemon",
                 Some("--profile") => "profile",
                 Some(
@@ -937,9 +904,6 @@ pub(super) async fn run_main_inner(
                 Some("GCP sign-in") => "gcp_sign_in",
                 Some(daemon_startup::GATEWAY_SIGN_IN_EXCLUSION) => "gateway_sign_in",
                 Some(daemon_startup::WSL_DRVFS_EXCLUSION) => "wsl_drvfs",
-                Some("this Windows launcher") => {
-                    codex_app_server_daemon::telemetry::WINDOWS_DETACH_RESTRICTED
-                }
                 Some("daemon feature settings") => "daemon_compatibility",
                 None if selection_reason == "auto_start_disabled" => {
                     "auto_start_disabled_no_daemon"
@@ -1030,8 +994,6 @@ pub(super) async fn run_main_inner(
         log_file_opts.create(true).append(true);
 
         // Ensure the file is only readable and writable by the current user.
-        // Doing the equivalent to `chmod 600` on Windows is quite a bit more
-        // code and requires the Windows API crates.
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Tests native cause classification without touching the real keyring.
 
@@ -57,11 +57,7 @@ fn classifies_native_backend_errors() {
     );
     #[cfg(target_os = "linux")]
     let native: Box<dyn Error + Send + Sync> = Box::new(secret_service::Error::Locked);
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    let native: Box<dyn Error + Send + Sync> = Box::new(keyring::windows::Error(1312));
-    // WINDOWS-REMNANT
-    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     assert_eq!(
         classify(&CredentialStoreError::new(keyring::Error::NoStorageAccess(
             native

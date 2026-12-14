@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no analytics setting in the server config
+
 //! Shared real app-server and mock-inference fixture for remote CLI tests.
 
 use anyhow::Result;
@@ -53,8 +58,7 @@ impl RemoteExecFixture {
             .mount_as_scoped(&model)
             .await;
         configure(
-            MockResponsesConfig::new(&model.uri())
-                .with_root_config("features.plugins = false\nanalytics.enabled = false"),
+            MockResponsesConfig::new(&model.uri()).with_root_config("features.plugins = false"),
         )
         .write(server_home)?;
         let server = TestAppServer::builder()

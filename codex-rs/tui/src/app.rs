@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; ask before quitting from the prompt while work runs; keys timed from when they were read
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable; ask before quitting from the prompt while work runs; keys timed from when they were read
 
 //! Top-level TUI application state and runtime wiring.
 //!
@@ -21,9 +21,6 @@ use crate::app_event::PluginRemoteSectionError;
 use crate::app_event::RateLimitRefreshOrigin;
 use crate::app_event::RunningTaskExitAction;
 use crate::app_event::ThreadTitleDestination;
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-use crate::app_event::WindowsSandboxEnableMode;
 use crate::app_event_sender::AppEventSender;
 use crate::app_server_session::AppServerBootstrap;
 use crate::app_server_session::AppServerSession;
@@ -201,8 +198,6 @@ mod agent_message_consolidation;
 mod agent_navigation;
 mod agent_picker;
 mod agent_status_feed;
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 mod agents_overview;
 mod agents_overview_actions;
 mod agents_overview_archive;
@@ -302,7 +297,7 @@ mod sidebar_files;
 mod sidebar_input;
 pub(crate) mod sidebar_loading;
 mod sidebar_model_documents;
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 #[path = "app/sidebar_open_in_codex_tests.rs"]
 mod sidebar_open_in_codex_tests;
 mod sidebar_subagents;
@@ -345,7 +340,6 @@ use self::agent_navigation::AgentNavigationState;
 use self::app_server_requests::PendingAppServerRequests;
 use self::loaded_threads::find_loaded_subagent_threads_for_primary;
 use self::pending_interactive_replay::PendingInteractiveReplayState;
-pub(crate) use self::platform_actions::WindowsSandboxHost;
 use self::platform_actions::*;
 use self::side::SideParentStatus;
 use self::side::SideParentStatusChange;
@@ -516,9 +510,6 @@ const COMMIT_ANIMATION_TICK: Duration = tui::TARGET_FRAME_INTERVAL;
 
 #[derive(Debug, Clone, Default)]
 pub struct AppExitInfo {
-    /// Keep Windows console Ctrl+C handled until the exit summary is printed.
-    #[cfg(windows)]
-    pub shutdown_ctrl_c: Option<Arc<tokio::signal::windows::CtrlC>>,
     pub token_usage: TokenUsage,
     pub thread_id: Option<ThreadId>,
     pub resume_hint: Option<ResumableThread>,
@@ -668,8 +659,6 @@ pub(crate) struct App {
     /// This is thread-scoped state (`Option<ThreadId>`) instead of a global bool
     /// so shutdown events from other threads still take the normal failover path.
     pending_shutdown_exit_thread_id: Option<ThreadId>,
-
-    windows_sandbox: WindowsSandboxState,
 
     threads: BackendThreads,
     background_voice: Option<voice_owner::BackgroundVoice>,
@@ -1537,10 +1526,7 @@ impl App {
                             self.dot_draft_edited(&previous, tui);
                         }
                         // Paint only. Defer modals and editor handoff until the key is committed.
-                        // Keep the Windows console idle until classification. Painting between a
-                        // pasted first letter and Enter can cause premature submission in conhost.
-                        if !cfg!(windows) && idle_draw && self.chat_widget.prepare_typing_preview()
-                        {
+                        if idle_draw && self.chat_widget.prepare_typing_preview() {
                             let area = self.render_chat_widget_frame(tui, screen_size)?;
                             self.draw_pet_images(tui, screen_size, area)?;
                             self.chat_widget.finish_typing_preview();

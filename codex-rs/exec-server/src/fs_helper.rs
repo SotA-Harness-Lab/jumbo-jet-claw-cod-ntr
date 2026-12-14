@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -117,14 +117,7 @@ pub(crate) enum FsHelperResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FsHelperOpenResponse {
-    // Windows duplicates the handle from the helper process.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub(crate) process_id: u32,
-    // Unix passes the fd directly instead.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub(crate) file_handle: u64,
+    // The opened fd is passed to the parent directly, so the response carries no fields.
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

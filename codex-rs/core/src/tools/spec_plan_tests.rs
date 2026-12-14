@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 use crate::session::tests::update_turn_settings_for_test;
 use codex_mcp::McpServerKey;
@@ -1154,15 +1154,12 @@ async fn shell_family_registers_bash_with_unified_exec_controls() {
 
 #[tokio::test]
 async fn bash_guidance_follows_executor_platform_and_fallbacks() {
-    // WINDOWS-REMNANT
-    let opposite_host_os = if cfg!(windows) { "linux" } else { "windows" };
+    let opposite_host_os = "windows";
     for (platform_os, multiple_environments, expect_windows_guidance) in [
         (Some("windows"), false, true),
         (Some("linux"), false, false),
-        // WINDOWS-REMNANT
-        (None, false, cfg!(windows)),
-        // WINDOWS-REMNANT
-        (Some(opposite_host_os), true, cfg!(windows)),
+        (None, false, false),
+        (Some(opposite_host_os), true, false),
     ] {
         let plan = probe(|turn| {
             set_features(turn, &[Feature::ShellTool, Feature::UnifiedExec]);

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use super::MAX_CURRENT_LOG_BYTES;
 use super::MAX_PREVIOUS_LOG_BYTES;
@@ -9,8 +9,6 @@ use super::preserve;
 use super::prune;
 use pretty_assertions::assert_eq;
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 #[tokio::test]
 async fn pruning_resets_the_write_position_of_a_legacy_nonappend_writer() -> anyhow::Result<()> {
     use std::io::Write;

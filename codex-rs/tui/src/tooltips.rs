@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; removed the desktop app integration; made the interface translatable
 
 use crate::keymap::RuntimeKeymap;
 use crate::keymap::keymap_action_id;
@@ -190,11 +190,7 @@ pub(crate) mod announcement {
         const fn current() -> Self {
             if cfg!(target_os = "macos") {
                 Self::Macos
-            // WINDOWS-REMNANT
-            } else if cfg!(target_os = "windows") {
-                Self::Windows
             } else {
-                // Codex currently publishes CLI builds for macOS, Windows, and Linux.
                 Self::Linux
             }
         }
@@ -517,9 +513,6 @@ target_oses = ["windows"]
 
         let expected = if cfg!(target_os = "macos") {
             "macos announcement"
-        // WINDOWS-REMNANT
-        } else if cfg!(target_os = "windows") {
-            "windows announcement"
         } else {
             "linux announcement"
         };

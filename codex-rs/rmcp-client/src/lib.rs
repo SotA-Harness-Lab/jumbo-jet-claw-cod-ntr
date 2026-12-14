@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
+
 mod auth_status;
 mod bounded_stdio_transport;
 mod elicitation_client_service;
@@ -29,7 +34,6 @@ mod oauth_refresh_mode;
 mod ordered_byte_transport;
 mod parent_socket;
 mod perform_oauth_login;
-mod program_resolver;
 mod protocol_mode;
 mod request_cancellation;
 mod request_input;

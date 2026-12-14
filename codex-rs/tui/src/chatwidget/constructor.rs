@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow; made the interface translatable
 
 //! Construction and initial wiring for `ChatWidget`.
 
@@ -222,12 +222,6 @@ impl ChatWidget {
             thread_params_mode: crate::app_server_session::ThreadParamsMode::Embedded,
             pending_image_submission: None,
             local_worktree_operations: true,
-            windows_sandbox_local_server: false,
-            windows_sandbox_config: Default::default(),
-            windows_sandbox_host: crate::app::WindowsSandboxHost::Unknown,
-            // WINDOWS-REMNANT
-            #[cfg(any(target_os = "windows", test))]
-            windows_sandbox_elevated_setup_complete: false,
             token_info: None,
             token_usage_pending: false,
             rate_limit_snapshots_by_limit_id: BTreeMap::new(),

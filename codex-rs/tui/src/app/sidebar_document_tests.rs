@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: tests no longer conditional on the host system
 
 #![cfg(test)]
-// WINDOWS-REMNANT
-#![cfg(not(windows))]
 
 use super::*;
 use crate::app::owned_transcript::tests::attach_thread;

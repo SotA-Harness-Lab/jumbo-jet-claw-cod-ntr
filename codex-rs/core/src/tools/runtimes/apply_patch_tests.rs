@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use crate::config::PermissionProfileSnapshot;
@@ -283,12 +283,7 @@ async fn file_system_sandbox_context_preserves_executor_workspace_permissions() 
     );
     assert_eq!(
         sandbox.windows_sandbox_selection,
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            codex_file_system::WindowsSandboxSelection::RestrictedToken
-        } else {
-            codex_file_system::WindowsSandboxSelection::Disabled
-        }
+        codex_file_system::WindowsSandboxSelection::Disabled
     );
     assert_eq!(sandbox.use_legacy_landlock, true);
 }

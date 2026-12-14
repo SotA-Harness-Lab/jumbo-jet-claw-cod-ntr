@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use crate::bash::extract_bash_command;
 use crate::bash::try_parse_shell;
@@ -1428,12 +1428,7 @@ mod tests {
 
     #[test]
     fn powershell_with_path_is_stripped() {
-        // WINDOWS-REMNANT
-        let command = if cfg!(windows) {
-            "C:\\windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-        } else {
-            "/usr/local/bin/powershell.exe"
-        };
+        let command = "/usr/local/bin/powershell.exe";
 
         assert_parsed(
             &vec_str(&[command, "-NoProfile", "-c", "Write-Host hi"]),

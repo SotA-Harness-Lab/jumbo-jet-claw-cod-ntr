@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! Moves a legacy daemon to its dedicated package only during an explicit update.
 //! Preparation leaves the legacy selection intact; publishing current is the cutover.
@@ -51,9 +51,6 @@ pub(super) async fn run(http: &impl InstallerHttp, legacy: &Daemon) -> Result<Up
             _ = terminate.recv() => {},
             _ = tokio::signal::ctrl_c() => {},
         }
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let _ = tokio::signal::ctrl_c().await;
         Some(())
     };
     let mut cancellation = std::pin::pin!(cancellation);
@@ -82,12 +79,6 @@ pub(super) async fn run(http: &impl InstallerHttp, legacy: &Daemon) -> Result<Up
             return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
         }
     }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    tokio::select! {
-        result = run_installer_script(&script, InstallerMode::Migration, &root) => { result?; },
-        _ = &mut cancellation => return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into()),
-    }
 
     let _install_lock = acquire_install_lock(&root).await?;
     let pending = root.join(".migration-current");
@@ -102,12 +93,7 @@ pub(super) async fn run(http: &impl InstallerHttp, legacy: &Daemon) -> Result<Up
             && std::fs::read_to_string(root.join("auto-update-version"))? == name.to_string_lossy(),
         "installer did not prepare a latest-channel daemon package"
     );
-    // WINDOWS-REMNANT
-    let entrypoint = if cfg!(windows) {
-        "bin/codex.exe"
-    } else {
-        "bin/codex"
-    };
+    let entrypoint = "bin/codex";
     let binary = release.join(entrypoint);
     let version = managed_install::managed_codex_version(&binary).await?;
     anyhow::ensure!(
@@ -123,9 +109,6 @@ pub(super) async fn run(http: &impl InstallerHttp, legacy: &Daemon) -> Result<Up
         .await,
         "the latest production release does not support daemon migration yet; the legacy daemon was left running"
     );
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    backend::windows::ensure_detached_launch(&binary)?;
     anyhow::ensure!(
         selected_release(legacy)? == previous,
         "daemon selection changed; retry the update"

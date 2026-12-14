@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use anyhow::Context;
 use anyhow::Result;
@@ -4005,8 +4005,7 @@ async fn websocket_v2_tool_call_delegated_turn_can_execute_shell_tool() -> Resul
         create_command_execution_sse_response(
             realtime_tool_ok_command(),
             /*workdir*/ None,
-            // Windows CI can spend several seconds starting the nested PowerShell command. This
-            // test verifies delegated shell-tool plumbing, not timeout enforcement.
+            // This test verifies delegated shell-tool plumbing, not timeout enforcement.
             Some(DELEGATED_SHELL_TOOL_TIMEOUT_MS),
             "shell_call",
         )?,
@@ -4433,22 +4432,7 @@ fn response_request_contains_text(request: &Value, text: &str) -> bool {
 }
 
 fn realtime_tool_ok_command() -> Vec<String> {
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        vec![
-            "powershell.exe".to_string(),
-            "-NoProfile".to_string(),
-            "-Command".to_string(),
-            "[Console]::Write('realtime-tool-ok')".to_string(),
-        ]
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
-    {
-        vec!["printf".to_string(), "realtime-tool-ok".to_string()]
-    }
+    vec!["printf".to_string(), "realtime-tool-ok".to_string()]
 }
 
 fn assert_v2_function_call_output(request: &Value, call_id: &str, expected_output: &str) {

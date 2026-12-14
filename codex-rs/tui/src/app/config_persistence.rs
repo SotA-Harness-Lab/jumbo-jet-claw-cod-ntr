@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 //! Runtime configuration persistence helpers for the TUI app.
 //!
@@ -1494,30 +1494,6 @@ impl App {
             .set_memory_settings(use_memories, generate_memories);
         true
     }
-
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    pub(super) async fn verify_windows_sandbox_mode_after_setup(
-        &mut self,
-        app_server: &mut AppServerSession,
-        requested_mode: codex_app_server_protocol::WindowsSandboxSetupMode,
-    ) -> bool {
-        if !self.refresh_windows_sandbox_config(app_server).await {
-            return false;
-        }
-        if self.chat_widget.windows_sandbox_config.mode == Some(requested_mode)
-            && self
-                .chat_widget
-                .windows_sandbox_config
-                .allows(requested_mode)
-        {
-            return true;
-        }
-        self.chat_widget.add_error_message(
-            tr!("Windows sandbox setup completed, but its mode was overridden by the effective configuration.").to_string(),
-        );
-        false
-    }
 }
 
 pub(super) fn overridden_write_message(write_response: &ConfigWriteResponse) -> &str {
@@ -2109,7 +2085,7 @@ enabled = false
             confirmed_permissions: None,
             default_environment_cwd: None,
             daybreak_enabled: false,
-            windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+            executor_host: crate::session_state::ExecutorHost::Local,
             thread_id: ThreadId::new(),
             forked_from_id: None,
             fork_parent_title: None,

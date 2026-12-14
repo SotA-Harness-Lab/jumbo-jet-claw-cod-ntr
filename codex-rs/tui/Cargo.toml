@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; made the interface translatable; /feedback writes an issue report
+# Modified by Tianyu (Sky) Lu in 2026: removed Windows support and its dependencies; made the interface translatable; /feedback writes an issue report
 
 [package]
 name = "codex-tui"
@@ -175,27 +175,6 @@ nix = { version = "0.31.3", features = ["socket"] }
 wl-clipboard-rs = { workspace = true }
 # Keep the same executor features as the credential store, which also uses zbus.
 zbus = "4.4.0"
-
-# WINDOWS-REMNANT
-[target.'cfg(windows)'.dependencies]
-clipboard-win = "5.4.3"
-image = { workspace = true, features = ["bmp"] }
-which = { workspace = true }
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_Globalization",
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Console",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_RemoteDesktop",
-    "Win32_System_IO",
-    "Win32_System_Pipes",
-    "Win32_System_Threading",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
-] }
-winsplit = "0.1"
 
 # Clipboard support via `arboard` is not available on Android/Termux.
 # Only include it for non-Android targets so the crate builds on Android.

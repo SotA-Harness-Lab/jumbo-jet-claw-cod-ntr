@@ -130,8 +130,8 @@ mod follow_through;
 mod git_info_tests;
 mod guardian;
 pub mod guardian_review;
-mod hook_environment_executor;
 mod history_fold;
+mod hook_environment_executor;
 mod hook_judge;
 mod hook_mcp_executor;
 mod hook_runtime;
@@ -170,11 +170,11 @@ pub(crate) mod mentions {
     pub(crate) use crate::plugins::collect_explicit_plugin_mentions;
     pub(crate) use crate::plugins::collect_tool_mentions_from_messages;
 }
+mod references;
 mod sandbox_tags;
 pub mod sandboxing;
 mod scheduled_prompts;
 mod session_prefix;
-mod references;
 mod skill_retention;
 mod skills;
 pub(crate) use skills::maybe_emit_implicit_skill_invocation;
@@ -215,7 +215,6 @@ pub use thread_spawn::ThreadCreateRequest;
 pub use thread_spawn::ThreadSpawnError;
 pub use thread_spawn::ThreadSpawnResult;
 pub(crate) mod web_search;
-pub(crate) mod windows_sandbox_read_grants;
 pub use agent::control::ThreadEvictionOutcome;
 pub use thread_manager::AgentTreeShutdown;
 pub use thread_manager::AgentTreeShutdownFailure;
@@ -245,7 +244,6 @@ pub use thread_store_builder::ThreadStoreBuilder;
 pub use tools::MULTI_AGENT_V2_NAMESPACE_DESCRIPTION;
 pub use tools::handlers::WaitForEnvironmentToolConfig;
 pub use web_search::web_search_action_detail;
-pub use windows_sandbox_read_grants::grant_read_root_non_elevated;
 #[deprecated(note = "use ThreadManager")]
 pub type ConversationManager = ThreadManager;
 #[deprecated(note = "use NewThread")]

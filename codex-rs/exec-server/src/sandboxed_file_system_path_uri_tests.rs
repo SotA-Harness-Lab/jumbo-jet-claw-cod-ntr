@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::FileSystemAccessMode;
@@ -160,9 +160,6 @@ async fn sandboxed_file_system_rejects_non_native_uri_as_invalid_input() {
 fn non_native_uri() -> PathUri {
     #[cfg(unix)]
     let uri = "file://server/share/file.txt";
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let uri = "file:///usr/local/file.txt";
 
     match PathUri::parse(uri) {
         Ok(uri) => uri,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added Claude Code's tool set; the history tools
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; added Claude Code's tool set; the history tools
 
 use crate::agent::exceeds_thread_spawn_depth_limit;
 use crate::agent::next_thread_spawn_depth;
@@ -19,15 +19,13 @@ use crate::tools::handlers::ConfigTool;
 use crate::tools::handlers::CronCreateHandler;
 use crate::tools::handlers::CronDeleteHandler;
 use crate::tools::handlers::CronListHandler;
-use crate::tools::handlers::FoldHistoryHandler;
-use crate::tools::handlers::ReadHistoryHandler;
-use crate::tools::handlers::SearchHistoryHandler;
 use crate::tools::handlers::CurrentTimeHandler;
 use crate::tools::handlers::DynamicToolHandler;
 use crate::tools::handlers::ENVIRONMENT_ID_DESCRIPTION;
 use crate::tools::handlers::EnvironmentInfoHandler;
 use crate::tools::handlers::ExecCommandHandler;
 use crate::tools::handlers::ExecCommandHandlerOptions;
+use crate::tools::handlers::FoldHistoryHandler;
 use crate::tools::handlers::GetContextRemainingHandler;
 use crate::tools::handlers::LEGACY_ENVIRONMENT_ID_DESCRIPTION;
 use crate::tools::handlers::ListAvailablePluginsToInstallHandler;
@@ -36,11 +34,13 @@ use crate::tools::handlers::ListMcpResourcesHandler;
 use crate::tools::handlers::MonitorHandler;
 use crate::tools::handlers::NewContextWindowHandler;
 use crate::tools::handlers::PlanHandler;
+use crate::tools::handlers::ReadHistoryHandler;
 use crate::tools::handlers::ReadMcpResourceHandler;
 use crate::tools::handlers::RequestPermissionsHandler;
 use crate::tools::handlers::RequestPluginInstallHandler;
 use crate::tools::handlers::RequestUserInputAsyncHandler;
 use crate::tools::handlers::RequestUserInputHandler;
+use crate::tools::handlers::SearchHistoryHandler;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
 use crate::tools::handlers::SleepHandler;
 use crate::tools::handlers::TestSyncHandler;
@@ -1456,12 +1456,8 @@ fn should_include_windows_shell_guidance(environments: &TurnEnvironmentSnapshot)
     };
 
     // One tool schema can target any ready environment. Multi-environment turns and legacy
-    // executors without platform OS information preserve the host-derived guidance.
-    match executor_platform_os {
-        Some(platform_os) => platform_os == "windows",
-        // WINDOWS-REMNANT
-        None => cfg!(windows),
-    }
+    // executors without platform OS information get the host's guidance, which is not Windows'.
+    executor_platform_os.is_some_and(|platform_os| platform_os == "windows")
 }
 
 #[instrument(level = "trace", skip_all)]

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Key binding primitives and input matching for the TUI.
 //!
@@ -344,21 +344,7 @@ pub(crate) fn key_label_spans(label: &str) -> Vec<Span<'static>> {
 }
 
 pub(crate) fn has_ctrl_or_alt(mods: KeyModifiers) -> bool {
-    (mods.contains(KeyModifiers::CONTROL) || mods.contains(KeyModifiers::ALT)) && !is_altgr(mods)
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-#[inline]
-pub(crate) fn is_altgr(mods: KeyModifiers) -> bool {
-    mods.contains(KeyModifiers::ALT) && mods.contains(KeyModifiers::CONTROL)
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
-#[inline]
-pub(crate) fn is_altgr(_mods: KeyModifiers) -> bool {
-    false
+    mods.contains(KeyModifiers::CONTROL) || mods.contains(KeyModifiers::ALT)
 }
 
 #[cfg(test)]
@@ -533,11 +519,6 @@ mod tests {
         assert!(has_ctrl_or_alt(KeyModifiers::CONTROL));
         assert!(has_ctrl_or_alt(KeyModifiers::ALT));
 
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        assert!(!has_ctrl_or_alt(KeyModifiers::CONTROL | KeyModifiers::ALT));
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
         assert!(has_ctrl_or_alt(KeyModifiers::CONTROL | KeyModifiers::ALT));
     }
 }

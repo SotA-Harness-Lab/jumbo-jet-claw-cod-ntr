@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use codex_protocol::config_types::ShellEnvironmentPolicyInherit;
@@ -58,29 +58,6 @@ fn inject_apply_patch_env_enables_older_executables_despite_stale_values() {
         HashMap::from([(
             CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR.to_string(),
             "1".to_string(),
-        )])
-    );
-}
-
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-#[test]
-fn inject_permission_profile_env_replaces_differently_cased_windows_key() {
-    let mut env = HashMap::from([(
-        "codex_permission_profile".to_string(),
-        "stale-profile".to_string(),
-    )]);
-
-    inject_permission_profile_env(
-        &mut env,
-        Some(&ActivePermissionProfile::new("current-profile")),
-    );
-
-    assert_eq!(
-        env,
-        HashMap::from([(
-            CODEX_PERMISSION_PROFILE_ENV_VAR.to_string(),
-            "current-profile".to_string(),
         )])
     );
 }
@@ -240,78 +217,6 @@ fn test_inherit_all_with_default_excludes() {
     };
     expected.insert(CODEX_THREAD_ID_ENV_VAR.to_string(), thread_id.to_string());
     assert_eq!(result, expected);
-}
-
-#[test]
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-fn test_core_inherit_respects_case_insensitive_names_on_windows() {
-    let vars = make_vars(&[
-        ("Path", "C:\\Windows\\System32"),
-        ("PathExt", ".COM;.EXE;.BAT;.CMD"),
-        ("TEMP", "C:\\Temp"),
-        ("FOO", "bar"),
-    ]);
-
-    let policy = ShellEnvironmentPolicy {
-        inherit: ShellEnvironmentPolicyInherit::Core,
-        ignore_default_excludes: true,
-        ..Default::default()
-    };
-
-    let thread_id = ThreadId::new();
-    let result = populate_env(vars, &policy, Some(thread_id));
-    let mut expected: HashMap<String, String> = hashmap! {
-        "Path".to_string() => "C:\\Windows\\System32".to_string(),
-        "PathExt".to_string() => ".COM;.EXE;.BAT;.CMD".to_string(),
-        "TEMP".to_string() => "C:\\Temp".to_string(),
-    };
-    expected.insert(CODEX_THREAD_ID_ENV_VAR.to_string(), thread_id.to_string());
-
-    assert_eq!(result, expected);
-}
-
-#[test]
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-fn create_env_inserts_pathext_on_windows_when_missing() {
-    let vars = make_vars(&[]);
-
-    let policy = ShellEnvironmentPolicy {
-        inherit: ShellEnvironmentPolicyInherit::None,
-        ignore_default_excludes: true,
-        ..Default::default()
-    };
-
-    let result = create_env_from_vars(vars, &policy, /*thread_id*/ None);
-
-    let expected: HashMap<String, String> = hashmap! {
-        "PATHEXT".to_string() => ".COM;.EXE;.BAT;.CMD".to_string(),
-    };
-    assert_eq!(result, expected);
-}
-
-#[test]
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-fn create_env_preserves_existing_pathext_case_insensitively_on_windows() {
-    let vars = make_vars(&[("PathExt", ".COM;.EXE;.BAT;.CMD;.PS1")]);
-
-    let policy = ShellEnvironmentPolicy {
-        inherit: ShellEnvironmentPolicyInherit::Core,
-        ignore_default_excludes: true,
-        ..Default::default()
-    };
-
-    let result = create_env_from_vars(vars, &policy, /*thread_id*/ None);
-
-    let pathext_vars = result
-        .iter()
-        .filter(|(key, _)| key.eq_ignore_ascii_case("PATHEXT"))
-        .collect::<Vec<_>>();
-
-    assert_eq!(pathext_vars.len(), 1);
-    assert_eq!(pathext_vars[0].1, ".COM;.EXE;.BAT;.CMD;.PS1");
 }
 
 #[test]

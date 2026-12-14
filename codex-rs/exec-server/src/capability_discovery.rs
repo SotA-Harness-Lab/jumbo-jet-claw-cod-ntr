@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashSet;
 use std::io;
@@ -86,15 +86,6 @@ pub(crate) async fn discover_root(
         && let Err(error) = sandbox.validate_file_system_paths_for_current_host()
     {
         discovery.error = Some(format!("failed to inspect capability root {path}: {error}"));
-        return discovery;
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    if sandbox.is_some_and(|context| {
-        context.should_read_from_sandbox() && !context.windows_sandbox_is_requested()
-    }) {
-        discovery.error = Some("filesystem sandbox is unavailable on this executor".to_string());
         return discovery;
     }
 

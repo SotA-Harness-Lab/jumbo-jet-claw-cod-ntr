@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test resuming past
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test resuming past
 // a line that is not valid UTF-8
 
 #![allow(warnings, clippy::all)]
@@ -487,8 +487,7 @@ async fn load_rollout_items_preserves_legacy_guardian_assessment_lines() -> std:
                     "type": "command",
                     "source": "shell",
                     "command": "rm -rf /tmp/guardian",
-                    // WINDOWS-REMNANT
-                    "cwd": if cfg!(windows) { r"C:\tmp" } else { "/tmp" },
+                    "cwd": "/tmp",
                 },
             },
         })

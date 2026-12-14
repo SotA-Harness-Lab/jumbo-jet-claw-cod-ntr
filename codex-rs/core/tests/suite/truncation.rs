@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
-// WINDOWS-REMNANT
-#![cfg(not(target_os = "windows"))]
 #![allow(clippy::unwrap_used)]
 
 use anyhow::Context;
@@ -32,7 +31,6 @@ use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::stdio_server_bin;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::TestCodexBuilder;
@@ -72,12 +70,7 @@ async fn tool_call_output_exceeds_limit_truncated_chars_limit() -> Result<()> {
     let fixture = builder.build(&server).await?;
 
     let call_id = "shell-too-large";
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        "for ($i=1; $i -le 100000; $i++) { Write-Output $i }"
-    } else {
-        "seq 1 100000"
-    };
+    let command = "seq 1 100000";
     // First response: model tells us to run the tool; second: complete the turn.
     mount_sse_once(
         &server,
@@ -144,12 +137,7 @@ async fn tool_call_output_exceeds_limit_truncated_for_model() -> Result<()> {
     let fixture = builder.build(&server).await?;
 
     let call_id = "shell-too-large";
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        "for ($i=1; $i -le 100000; $i++) { Write-Output $i }"
-    } else {
-        "seq 1 100000"
-    };
+    let command = "seq 1 100000";
     // First response: model tells us to run the tool; second: complete the turn.
     mount_sse_once(
         &server,
@@ -217,12 +205,7 @@ async fn tool_call_output_truncated_only_once() -> Result<()> {
     let mut builder = test_codex().with_model("gpt-5.5");
     let fixture = builder.build(&server).await?;
     let call_id = "shell-single-truncation";
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        "for ($i=1; $i -le 10000; $i++) { Write-Output $i }"
-    } else {
-        "seq 1 10000"
-    };
+    let command = "seq 1 10000";
     mount_sse_once(
         &server,
         sse(vec![
@@ -721,7 +704,6 @@ async fn mcp_tool_output_limit_preserves_output_that_fits(
     message_bytes: usize,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
 
     let server = start_mock_server().await;
     let builder = test_codex().with_config(|config| config.tool_output_token_limit = Some(50));
@@ -735,7 +717,6 @@ async fn mcp_tool_output_limit_preserves_output_that_fits(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_tool_output_limit_truncates_oversized_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
 
     let server = start_mock_server().await;
     let builder = test_codex().with_config(|config| config.tool_output_token_limit = Some(50));
@@ -756,7 +737,6 @@ async fn mcp_tool_output_limit_truncates_oversized_output() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_tool_output_limit_applies_to_hook_feedback() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
 
     let server = start_mock_server().await;
     let builder = test_codex()
@@ -790,7 +770,6 @@ async fn mcp_tool_output_limit_applies_to_hook_feedback() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_tool_output_limit_survives_resume(output_token_limit: Option<usize>) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
 
     let server = start_mock_server().await;
     let builder = test_codex().with_config(|config| config.tool_output_token_limit = Some(50_000));

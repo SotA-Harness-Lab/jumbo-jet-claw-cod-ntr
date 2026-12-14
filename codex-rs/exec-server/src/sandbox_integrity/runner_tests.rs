@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Check outcome accounting and timings without installing process-global metrics.
 
@@ -92,8 +92,7 @@ fn records_every_outcome_and_times_preparation_without_paths() -> anyhow::Result
     request.permission_profile = PermissionProfile::Disabled;
     runtime.block_on(run_checks_with_metrics((&request).into(), Some(&metrics)));
     let mut expected_preparations = 1;
-    // WINDOWS-REMNANT
-    if cfg!(any(target_os = "linux", target_os = "windows")) {
+    if cfg!(target_os = "linux") {
         let policy = FileSystemSandboxPolicy::restricted(vec![
             FileSystemSandboxEntry::new(
                 FileSystemPath::Special {
@@ -185,10 +184,7 @@ fn records_every_outcome_and_times_preparation_without_paths() -> anyhow::Result
         ["preparation", "error", "preparation"],
         ["preparation", "error", "timeout"],
     ];
-    if matches!(
-        backend::SANDBOX_TYPE,
-        SandboxType::LinuxSeccomp | SandboxType::WindowsMxc
-    ) {
+    if matches!(backend::SANDBOX_TYPE, SandboxType::LinuxSeccomp) {
         expected_outcomes.push(["sandbox_launcher", "missing", "other"]);
     }
     assert_eq!(

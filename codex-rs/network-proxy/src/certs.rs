@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use crate::config::NetworkMitmCaConfig;
 use anyhow::Context as _;
@@ -923,19 +923,11 @@ fn write_atomic_create_new(path: &Path, contents: &[u8], mode: u32) -> Result<()
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 fn sync_parent_dir(parent: &Path) -> Result<()> {
     // Best-effort durability: ensure the directory entry is persisted too.
     let dir = File::open(parent).with_context(|| format!("failed to open {}", parent.display()))?;
     dir.sync_all()
         .with_context(|| format!("failed to fsync {}", parent.display()))
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn sync_parent_dir(_parent: &Path) -> Result<()> {
-    Ok(())
 }
 
 fn write_atomic_create_new_or_reuse(path: &Path, contents: &[u8], mode: u32) -> Result<()> {

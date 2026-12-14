@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: /feedback writes an issue report
+// Modified by Tianyu (Sky) Lu in 2026: /feedback writes an issue report; removed the Windows sandbox setup flow
 
 //! Thread event buffering and replay state for the TUI app.
 //!
@@ -859,7 +859,7 @@ mod tests {
             confirmed_permissions: None,
             default_environment_cwd: None,
             daybreak_enabled: false,
-            windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+            executor_host: crate::session_state::ExecutorHost::Local,
             thread_id,
             forked_from_id: None,
             fork_parent_title: None,

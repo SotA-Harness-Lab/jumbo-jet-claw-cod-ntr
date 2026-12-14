@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 use super::view_routing_tests::live_app;
 use super::*;
 use pretty_assertions::assert_eq;
@@ -381,57 +386,6 @@ async fn provider_error_opens_command_center_with_left() -> Result<()> {
         tui.set_owned_screen(/*owned*/ false)?;
         app_server.shutdown().await?;
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn pending_windows_sandbox_setup_blocks_thread_replacement() -> Result<()> {
-    use crate::app_event::WindowsSandboxEnableMode;
-
-    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
-    app.chat_widget.windows_sandbox_local_server = true;
-    while events.try_recv().is_ok() {}
-    let mut app_server = start_config_write_test_app_server(&app).await?;
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-    let current = ThreadId::new();
-    let other = ThreadId::new();
-    app.bind_thread_view(Some(current));
-    app.primary_thread_id = Some(current);
-    let preset = codex_utils_approval_presets::builtin_approval_presets()
-        .into_iter()
-        .find(|preset| preset.id == "auto")
-        .expect("auto preset");
-    app.windows_sandbox.pending_setup = Some((WindowsSandboxEnableMode::Elevated, preset, None));
-    let prompt = crate::chatwidget::create_initial_user_message(
-        Some("review this".to_string()),
-        Vec::new(),
-        Vec::new(),
-    );
-    app.chat_widget.initial_user_message = prompt.clone();
-
-    app.select_agent_thread(&mut tui, &mut app_server, other)
-        .await?;
-    assert_eq!(app.active_thread_id(), Some(current));
-    assert_eq!(app.chat_widget.initial_user_message, prompt);
-    let cell = match events.try_recv() {
-        Ok(AppEvent::InsertHistoryCell(cell)) => cell,
-        other => panic!("expected setup navigation message, got {other:?}"),
-    };
-    let rendered = lines_to_single_string(&cell.display_lines(/*width*/ 100));
-    insta::assert_snapshot!(rendered, @"• Finish Windows sandbox setup before switching threads.");
-
-    app.chat_widget.initial_user_message = None;
-    app.run_agents_overview_action(
-        &mut tui,
-        &mut app_server,
-        current,
-        crate::app_event::AgentsOverviewAction::Archive,
-    )
-    .await?;
-    assert_eq!(app.active_thread_id(), Some(current));
-    assert!(events.try_recv().is_err());
-
-    app_server.shutdown().await?;
     Ok(())
 }
 

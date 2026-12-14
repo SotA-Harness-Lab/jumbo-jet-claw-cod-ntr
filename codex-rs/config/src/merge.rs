@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use crate::key_aliases::normalize_base_key_aliases;
 use crate::key_aliases::normalize_key_aliases;
@@ -144,15 +144,10 @@ fn merge_toml_values_at_path(base: &mut TomlValue, overlay: TomlValue, path: &mu
                             .is_some_and(|existing_sources| {
                                 existing_sources.iter().filter_map(TomlValue::as_str).any(
                                     |existing_source| {
-                                        overlay_sources.iter().filter_map(TomlValue::as_str).any(
-                                            |overlay_source| {
-                                                existing_source == overlay_source
-                                                    // WINDOWS-REMNANT
-                                                    || cfg!(windows)
-                                                        && existing_source
-                                                            .eq_ignore_ascii_case(overlay_source)
-                                            },
-                                        )
+                                        overlay_sources
+                                            .iter()
+                                            .filter_map(TomlValue::as_str)
+                                            .any(|overlay_source| existing_source == overlay_source)
                                     },
                                 )
                             })

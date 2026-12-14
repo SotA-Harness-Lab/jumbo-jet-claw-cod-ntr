@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: limit how often a Stop hook may keep a turn from ending;
-// test through Claude Code's tool set
+// test through Claude Code's tool set; no Wine test environment; removed the Windows-only code
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -66,7 +66,6 @@ use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::user_input::UserInput;
 use codex_thread_store::InMemoryThreadStore;
 use core_test_support::AnswerPrompt;
-use core_test_support::TestTargetOs;
 use core_test_support::fs_wait;
 use core_test_support::hooks::mount_hook_mcp;
 use core_test_support::hooks::trust_discovered_hooks;
@@ -91,15 +90,12 @@ use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
-use core_test_support::skip_if_host_windows;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::test_codex::local_requests;
 use core_test_support::test_codex::test_codex;
 use core_test_support::test_codex::turn_permission_fields;
-use core_test_support::test_target_os;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use core_test_support::wait_for_mcp_server;
@@ -3499,21 +3495,12 @@ async fn permission_request_hook_allows_exec_command_without_user_approval() -> 
 #[tokio::test]
 async fn permission_request_hook_allow_bypasses_strict_auto_review() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "request_permissions currently requires a host-native cwd"
-    );
 
     let server = start_mock_server().await;
     let permission_call_id = "strict-hook-permissions";
     let command_call_id = "strict-hook-exec-command";
     let marker_name = "strict-hook-exec-command-marker";
-    let command = match test_target_os() {
-        TestTargetOs::Linux | TestTargetOs::MacOs => format!("rm -f {marker_name}"),
-        TestTargetOs::Windows => {
-            format!("Remove-Item -Force -ErrorAction SilentlyContinue {marker_name}")
-        }
-    };
+    let command = format!("rm -f {marker_name}");
     let requested_permissions = RequestPermissionProfile {
         network: Some(NetworkPermissions {
             enabled: Some(true),
@@ -4567,7 +4554,6 @@ enum PendingPatchCall {
     Shell,
 }
 
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
 #[test_case::test_case(false, PendingPatchCall::Direct; "allowed patch")]
 #[test_case::test_case(true, PendingPatchCall::Direct; "denied patch")]
 #[test_case::test_case(true, PendingPatchCall::Shell; "denied indirect patch")]
@@ -5319,7 +5305,7 @@ async fn agent_plugin_hook_requires_approval_and_writes_to_isolated_data() -> Re
             "extensions": {"com.openai": {"hooks": "./.codex-plugin/hooks.json"}},
         }))?,
     )?;
-    let python = if cfg!(windows) { "python" } else { "python3" };
+    let python = "python3";
     fs::write(
         root.join(".codex-plugin/hooks.json"),
         serde_json::to_vec(&json!({
@@ -6448,7 +6434,6 @@ async fn post_tool_use_spills_large_feedback_message() -> Result<()> {
 #[tokio::test]
 async fn post_tool_use_blocks_when_exec_session_completes_via_write_stdin() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_host_windows!(Ok(()));
 
     let server = start_mock_server().await;
     let start_call_id = "posttooluse-exec-session-start";

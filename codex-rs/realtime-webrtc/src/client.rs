@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Resolve only the installed helper and retain the existing owned-process cleanup guard.
 
@@ -177,13 +177,7 @@ impl VoiceHost {
 
     pub async fn connect(package: &CodexPackageLayout, build_commit: &str) -> Result<Self> {
         let root = package.package_dir.as_path().canonicalize()?;
-        // WINDOWS-REMNANT
-        let name = if cfg!(windows) {
-            "codex-voice-host.exe"
-        } else {
-            "codex-voice-host"
-        };
-        let path = root.join("codex-resources/voice/bin").join(name);
+        let path = root.join("codex-resources/voice/bin/codex-voice-host");
         ensure!(
             path.canonicalize()? == path,
             "voice helper must be inside the physical package"

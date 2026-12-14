@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; removed the desktop app integration
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; removed the desktop app integration
 
 //! Implements the `codex doctor` diagnostic report.
 //!
@@ -393,11 +393,6 @@ async fn build_report(
         });
     checks.push(run_sync_check("disk", progress.clone(), || {
         disk::check(config_result.as_ref().ok(), &cwd)
-    }));
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    checks.push(run_sync_check("dev drive", progress.clone(), || {
-        windows_dev_drive::check(&cwd)
     }));
     match &config_result {
         Ok(config) => {
@@ -1016,12 +1011,9 @@ fn describe_install_context(context: &InstallContext) -> String {
         InstallMethod::Standalone {
             release_dir,
             resources_dir,
-            platform,
+            platform: StandalonePlatform::Unix,
         } => {
-            let platform = match platform {
-                StandalonePlatform::Unix => "unix",
-                StandalonePlatform::Windows => "windows",
-            };
+            let platform = "unix";
             match &context.package_layout {
                 Some(package_layout) => {
                     let resources = display_optional_path(package_layout.resources_dir.as_deref());
@@ -1718,7 +1710,6 @@ struct TerminalCheckInputs {
     stream_supports_color: bool,
     terminal_size: Result<(u16, u16), String>,
     tmux_details: Vec<String>,
-    windows_console_details: Vec<String>,
 }
 
 impl TerminalCheckInputs {
@@ -1732,7 +1723,6 @@ impl TerminalCheckInputs {
         } else {
             Vec::new()
         };
-        let windows_console_details = windows_console_details();
         Self {
             info,
             env,
@@ -1744,7 +1734,6 @@ impl TerminalCheckInputs {
             stream_supports_color: supports_color::on(Stream::Stdout).is_some(),
             terminal_size,
             tmux_details,
-            windows_console_details,
         }
     }
 
@@ -1759,54 +1748,6 @@ impl TerminalCheckInputs {
 
 fn terminal_check(no_color_flag: bool) -> DoctorCheck {
     terminal_check_from_inputs(TerminalCheckInputs::detect(no_color_flag))
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn windows_console_details() -> Vec<String> {
-    use windows_sys::Win32::Foundation::HANDLE;
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::System::Console::ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-    use windows_sys::Win32::System::Console::GetConsoleCP;
-    use windows_sys::Win32::System::Console::GetConsoleMode;
-    use windows_sys::Win32::System::Console::GetConsoleOutputCP;
-    use windows_sys::Win32::System::Console::GetStdHandle;
-    use windows_sys::Win32::System::Console::STD_ERROR_HANDLE;
-    use windows_sys::Win32::System::Console::STD_OUTPUT_HANDLE;
-
-    let mut details = Vec::new();
-    details.push(format!("console input code page: {}", unsafe {
-        GetConsoleCP()
-    }));
-    details.push(format!("console output code page: {}", unsafe {
-        GetConsoleOutputCP()
-    }));
-    details.push(console_mode_detail("stdout console mode", unsafe {
-        GetStdHandle(STD_OUTPUT_HANDLE)
-    }));
-    details.push(console_mode_detail("stderr console mode", unsafe {
-        GetStdHandle(STD_ERROR_HANDLE)
-    }));
-
-    fn console_mode_detail(label: &str, handle: HANDLE) -> String {
-        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-            return format!("{label}: unavailable");
-        }
-        let mut mode = 0_u32;
-        if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
-            return format!("{label}: unavailable");
-        }
-        let vt_enabled = mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0;
-        format!("{label}: 0x{mode:08x} (VT processing: {vt_enabled})")
-    }
-
-    details
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
-fn windows_console_details() -> Vec<String> {
-    Vec::new()
 }
 
 fn terminal_check_from_inputs(inputs: TerminalCheckInputs) -> DoctorCheck {
@@ -1842,7 +1783,6 @@ fn terminal_check_from_inputs(inputs: TerminalCheckInputs) -> DoctorCheck {
     }
     push_presence_env_values(&mut details, &inputs, REMOTE_TERMINAL_ENV_VARS);
     details.extend(inputs.tmux_details.iter().cloned());
-    details.extend(inputs.windows_console_details.iter().cloned());
 
     let locale_warning = locale.as_deref().is_some_and(is_non_utf8_locale);
     let mut issues = Vec::new();
@@ -3053,17 +2993,6 @@ fn stdio_command_resolves(
         let candidate = dir.join(command);
         if executable_path_exists(&candidate).is_ok() {
             return Ok(());
-        }
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            let pathext = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
-            for extension in pathext.split(';').filter(|extension| !extension.is_empty()) {
-                let candidate = dir.join(format!("{command}{extension}"));
-                if executable_path_exists(&candidate).is_ok() {
-                    return Ok(());
-                }
-            }
         }
     }
     Err("not found on PATH".to_string())
@@ -4284,12 +4213,7 @@ mod tests {
 
     #[tokio::test]
     async fn mcp_check_skips_host_path_checks_for_remote_stdio() {
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
         let cwd = r"C:\Users\openai\share";
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let cwd = "/home/openai/share";
         let cwd = toml::Value::String(cwd.to_string());
         let remote_server: McpServerConfig = toml::from_str(&format!(
             r#"
@@ -4453,7 +4377,6 @@ mod tests {
             stream_supports_color: true,
             terminal_size: Ok((120, 40)),
             tmux_details: Vec::new(),
-            windows_console_details: Vec::new(),
         }
     }
 
@@ -4637,22 +4560,6 @@ mod tests {
                 .details
                 .iter()
                 .any(|detail| detail.contains("10.0.0.1"))
-        );
-    }
-
-    #[test]
-    fn terminal_check_includes_windows_console_details() {
-        let mut inputs = terminal_inputs();
-        inputs
-            .windows_console_details
-            .push("stdout console mode: 0x00000004 (VT processing: true)".to_string());
-
-        let check = terminal_check_from_inputs(inputs);
-
-        assert!(
-            check
-                .details
-                .contains(&"stdout console mode: 0x00000004 (VT processing: true)".to_string())
         );
     }
 

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set; the turn trigger stays local
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; test through Claude Code's tool set; the turn trigger stays local;
+// no Wine test environment
 
 use anyhow::Result;
 use app_test_support::ChatGptAuthFixture;
@@ -147,7 +148,6 @@ use codex_utils_path_uri::LegacyAppPathString;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_remote;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::StreamingSseServer;
 use core_test_support::streaming_sse::start_streaming_sse_server;
@@ -177,11 +177,6 @@ mod account_tests;
 #[path = "thread_resume_network_tests.rs"]
 mod network_tests;
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[test_case(true; "enrolled")]
@@ -1348,12 +1343,7 @@ async fn cold_resume_workspace_roots_validate_foreign_startup_paths() -> Result<
         .join("..")
         .to_string_lossy()
         .into_owned();
-    // WINDOWS-REMNANT
-    let (foreign_cwd, foreign_extra) = if cfg!(windows) {
-        ("/foreign/project", "/foreign/extra")
-    } else {
-        (r"C:\foreign\project", r"C:\foreign\extra")
-    };
+    let (foreign_cwd, foreign_extra) = (r"C:\foreign\project", r"C:\foreign\extra");
     let mut mcp = TestAppServer::builder()
         .with_codex_home(codex_home.path())
         // Startup metadata uses the app-server host's paths, not executor paths.
@@ -5739,37 +5729,6 @@ async fn thread_resume_rejects_mismatched_path_for_running_thread_id() -> Result
     let primary = &mut running.app;
     let codex_home = &running.home;
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        let active_path = running
-            .thread
-            .path
-            .as_ref()
-            .expect("thread should have path");
-        let active_path_display = active_path.as_os_str().to_string_lossy();
-        let equivalent_path = if let Some(path) = active_path_display.strip_prefix(r"\\?\UNC\") {
-            PathBuf::from(format!(r"\\{path}"))
-        } else if let Some(path) = active_path_display.strip_prefix(r"\\?\") {
-            PathBuf::from(path)
-        } else if let Some(path) = active_path_display.strip_prefix(r"\\") {
-            PathBuf::from(format!(r"\\?\UNC\{path}"))
-        } else {
-            PathBuf::from(format!(r"\\?\{active_path_display}"))
-        };
-        let ThreadResumeResponse { thread, .. } = primary
-            .request(|request_id| ClientRequest::ThreadResume {
-                request_id,
-                params: ThreadResumeParams {
-                    thread_id: running.thread.id.clone(),
-                    path: Some(equivalent_path),
-                    ..Default::default()
-                },
-            })
-            .await?;
-        assert_eq!(thread.id, running.thread.id);
-    }
-
     let stale_thread_id = Uuid::new_v4().to_string();
     let stale_path = rollout_path(codex_home.path(), "2025-01-01T00-00-00", &stale_thread_id);
     std::fs::create_dir_all(stale_path.parent().expect("stale path parent"))?;
@@ -6152,12 +6111,6 @@ async fn thread_resume_can_skip_turns_when_thread_is_running() -> Result<()> {
 
 #[tokio::test]
 async fn thread_resume_replays_pending_command_execution_request_approval() -> Result<()> {
-    // TODO(anp): Remove after shell approval replay can route target-native cwd across host OSes.
-    skip_if_wine_exec!(
-        Ok(()),
-        "shell approval replay rejects the Windows cwd on the Linux host"
-    );
-
     let responses = vec![
         create_final_assistant_message_sse_response("seeded")?,
         create_command_execution_sse_response(

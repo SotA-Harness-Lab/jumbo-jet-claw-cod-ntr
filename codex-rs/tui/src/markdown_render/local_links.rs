@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 //! Local file-link destination parsing and display for Markdown transcripts.
 //!
 //! Local Markdown links preserve their labels. Since ordinary file destinations have no trusted
@@ -108,12 +113,6 @@ pub(super) fn local_image_path(
         return None;
     }
     let resolved = cwd.unwrap_or_else(|| Path::new("")).join(path);
-    #[cfg(windows)]
-    if !matches!(resolved.components().next(), Some(std::path::Component::Prefix(p))
-        if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
-    {
-        return None;
-    }
     resolved.is_absolute().then_some(resolved)
 }
 

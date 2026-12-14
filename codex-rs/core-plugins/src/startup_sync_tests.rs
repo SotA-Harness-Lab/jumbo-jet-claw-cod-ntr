@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 use super::*;
 use crate::git_policy::REPOSITORY_LOCAL_GIT_ENVIRONMENT_VARIABLES;
 use crate::test_support::RecordingHttpClientSelector;
@@ -258,10 +263,6 @@ fn git_command_sanitizes_ambient_repository_environment() {
         [
             OsStr::new("-c"),
             OsStr::new(codex_git_utils::SAFE_BARE_REPOSITORY_CONFIG),
-            #[cfg(windows)]
-            OsStr::new("-c"),
-            #[cfg(windows)]
-            OsStr::new("core.longpaths=true"),
         ]
     );
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set; servers run without the session refinements
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; test through Claude Code's tool set; servers run without the session refinements
 
 //! Best-effort loaded-thread snapshots during managed app-server shutdown.
 
@@ -1056,10 +1056,6 @@ pub(super) fn spawn_server(home: &Path, socket_path: &Path) -> Result<Child> {
         )
         .current_dir(home)
         .arg("--managed-daemon")
-        .env(
-            codex_app_server_transport::DAEMON_SHUTDOWN_SOCKET_ENV,
-            socket_path,
-        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1076,25 +1072,6 @@ async fn request_shutdown(server: &Child, _socket_path: &Path) -> Result<()> {
         .status()?;
     anyhow::ensure!(status.success(), "failed to signal server {pid}: {status}");
     Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-async fn request_shutdown(server: &Child, socket_path: &Path) -> Result<()> {
-    let pid = server.id().context("server pid")?.to_string();
-    timeout(DEFAULT_READ_TIMEOUT, async {
-        let stream = UnixStream::connect(socket_path).await?;
-        let (mut websocket, _) = client_async("ws://localhost/daemon/shutdown", stream).await?;
-        websocket.send(Message::Text(pid.clone().into())).await?;
-        let reply = websocket
-            .next()
-            .await
-            .context("missing shutdown acknowledgment")??;
-        assert_eq!(reply, Message::Text(pid.into()));
-        websocket.close(None).await?;
-        Ok(())
-    })
-    .await?
 }
 
 async fn connect_initialized(

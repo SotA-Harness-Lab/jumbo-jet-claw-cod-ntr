@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: the thread source and turn trigger stay local
+// Modified by Tianyu (Sky) Lu in 2026: the thread source and turn trigger stay local; no Windows test skips
 
 //! Exercises sampling through JSON-RPC, including cache identity and cleanup.
 
@@ -46,7 +46,6 @@ use core_test_support::context_snapshot;
 use core_test_support::context_snapshot::ContextSnapshotOptions;
 use core_test_support::context_snapshot::SnapshotEntry;
 use core_test_support::responses;
-use core_test_support::skip_if_host_windows;
 use core_test_support::skip_if_remote;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
@@ -1003,7 +1002,6 @@ async fn sample_preserves_effort_baseline(
 
 #[tokio::test]
 async fn sample_skips_inherited_stop_hooks() -> Result<()> {
-    skip_if_host_windows!(Ok(()));
     skip_if_remote!(Ok(()), "command hook uses host-local paths");
     let server = responses::start_mock_server().await;
     let mock = responses::mount_sse_sequence(

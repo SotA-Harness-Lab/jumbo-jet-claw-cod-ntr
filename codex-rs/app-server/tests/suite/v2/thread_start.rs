@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use anyhow::Context;
 use anyhow::Result;
@@ -27,8 +27,6 @@ use codex_app_server_protocol::McpServerStatusDetail;
 use codex_app_server_protocol::McpServerStatusUpdatedNotification;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::SandboxMode;
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 use codex_app_server_protocol::SandboxPolicy;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::TextPosition;
@@ -806,11 +804,6 @@ async fn thread_start_accepts_absolute_runtime_workspace_roots() -> Result<()> {
 
     assert_eq!(response_cwd, cwd.abs().into());
     assert_eq!(runtime_workspace_roots, vec![extra_root.abs().into()]);
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let _ = sandbox;
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     {
         let SandboxPolicy::WorkspaceWrite { writable_roots, .. } = sandbox else {
             panic!("expected workspace-write sandbox");
@@ -839,11 +832,6 @@ async fn thread_start_accepts_absolute_runtime_workspace_roots() -> Result<()> {
         ..
     } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(req_id)).await??;
     assert_eq!(runtime_workspace_roots, vec![environment_root.abs().into()]);
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let _ = sandbox;
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     {
         let SandboxPolicy::WorkspaceWrite { writable_roots, .. } = sandbox else {
             panic!("expected workspace-write sandbox");
@@ -1182,16 +1170,6 @@ async fn thread_start_without_selected_environment_includes_only_global_instruct
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn normalize_path_for_comparison(path: impl AsRef<Path>) -> PathBuf {
-    let path = path.as_ref();
-    let path = path.display().to_string();
-    PathBuf::from(path.strip_prefix(r"\\?\").unwrap_or(&path))
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 fn normalize_path_for_comparison(path: impl AsRef<Path>) -> PathBuf {
     path.as_ref().to_path_buf()
 }
@@ -1760,15 +1738,13 @@ model_reasoning_effort = "high"
         .with_codex_home(codex_home.path())
         .build_initialized()
         .await?;
-    let config_before = std::fs::read_to_string(codex_home.path().join("config.toml"))?;
 
-    let first_response = mcp
-        .start_thread(ThreadStartParams {
-            cwd: Some(workspace.path().display().to_string()),
-            sandbox: Some(SandboxMode::WorkspaceWrite),
-            ..Default::default()
-        })
-        .await?;
+    mcp.start_thread(ThreadStartParams {
+        cwd: Some(workspace.path().display().to_string()),
+        sandbox: Some(SandboxMode::WorkspaceWrite),
+        ..Default::default()
+    })
+    .await?;
 
     let ThreadStartResponse {
         approval_policy,
@@ -1782,27 +1758,15 @@ model_reasoning_effort = "high"
         .await?;
 
     let config_toml = std::fs::read_to_string(codex_home.path().join("config.toml"))?;
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        assert_eq!(
-            first_response.sandbox,
-            codex_app_server_protocol::SandboxPolicy::ReadOnly {
-                network_access: false,
-            }
-        );
-        assert_eq!(reasoning_effort, None);
-        assert_eq!(config_toml, config_before);
-    } else {
-        assert_eq!(approval_policy, AskForApproval::OnRequest);
-        assert_eq!(reasoning_effort, Some(ReasoningEffort::High));
-        let workspace_abs = workspace.path().to_path_buf().abs();
-        let trusted_root = resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), &workspace_abs)
-            .await
-            .unwrap_or(workspace_abs);
-        let trusted_root_key = project_trust_key(trusted_root.as_path());
-        assert!(config_toml.contains(&trusted_root_key));
-        assert!(config_toml.contains("trust_level = \"trusted\""));
-    }
+    assert_eq!(approval_policy, AskForApproval::OnRequest);
+    assert_eq!(reasoning_effort, Some(ReasoningEffort::High));
+    let workspace_abs = workspace.path().to_path_buf().abs();
+    let trusted_root = resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), &workspace_abs)
+        .await
+        .unwrap_or(workspace_abs);
+    let trusted_root_key = project_trust_key(trusted_root.as_path());
+    assert!(config_toml.contains(&trusted_root_key));
+    assert!(config_toml.contains("trust_level = \"trusted\""));
 
     Ok(())
 }
@@ -1905,36 +1869,23 @@ async fn thread_start_with_nested_git_cwd_respects_effective_permissions_for_pro
         .with_codex_home(codex_home.path())
         .build_initialized()
         .await?;
-    let config_before = std::fs::read_to_string(codex_home.path().join("config.toml"))?;
 
-    let ThreadStartResponse { sandbox, .. } = mcp
-        .start_thread(ThreadStartParams {
-            cwd: Some(nested.display().to_string()),
-            sandbox: Some(SandboxMode::WorkspaceWrite),
-            ..Default::default()
-        })
-        .await?;
+    mcp.start_thread(ThreadStartParams {
+        cwd: Some(nested.display().to_string()),
+        sandbox: Some(SandboxMode::WorkspaceWrite),
+        ..Default::default()
+    })
+    .await?;
 
     let config_toml = std::fs::read_to_string(codex_home.path().join("config.toml"))?;
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        assert_eq!(
-            sandbox,
-            codex_app_server_protocol::SandboxPolicy::ReadOnly {
-                network_access: false,
-            }
-        );
-        assert_eq!(config_toml, config_before);
-    } else {
-        let nested_abs = nested.abs();
-        let trusted_root = resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), &nested_abs)
-            .await
-            .expect("git root should resolve");
-        let trusted_root_key = project_trust_key(trusted_root.as_path());
-        let nested_key = project_trust_key(&nested);
-        assert!(config_toml.contains(&trusted_root_key));
-        assert!(!config_toml.contains(&nested_key));
-    }
+    let nested_abs = nested.abs();
+    let trusted_root = resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), &nested_abs)
+        .await
+        .expect("git root should resolve");
+    let trusted_root_key = project_trust_key(trusted_root.as_path());
+    let nested_key = project_trust_key(&nested);
+    assert!(config_toml.contains(&trusted_root_key));
+    assert!(!config_toml.contains(&nested_key));
 
     Ok(())
 }
@@ -2227,15 +2178,6 @@ startup_timeout_sec = 60
     )
 }
 
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-fn broken_mcp_transport_toml() -> &'static str {
-    r#"command = "cmd"
-args = ["/C", "exit 1"]"#
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 fn broken_mcp_transport_toml() -> &'static str {
     r#"command = "/bin/sh"
 args = ["-c", "exit 1"]"#

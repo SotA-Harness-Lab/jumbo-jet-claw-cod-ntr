@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Original evidence is routed by a retained housekeeper conversation into a real board.
 
@@ -944,12 +944,7 @@ async fn command_token_rotation_between_batches_reauthenticates_the_housekeeper(
     let credentials = tempfile::tempdir()?;
     let token = credentials.path().join("token.txt");
     std::fs::write(&token, "first-token")?;
-    // WINDOWS-REMNANT
-    let (command, args): (&str, &[&str]) = if cfg!(windows) {
-        ("cmd.exe", &["/D", "/C", "type", "token.txt"])
-    } else {
-        ("cat", &["token.txt"])
-    };
+    let (command, args): (&str, &[&str]) = ("cat", &["token.txt"]);
     let auth = serde_json::from_value(json!({
         "command": command, "args": args, "cwd": credentials.path(), "refresh_interval_ms": 1
     }))?;

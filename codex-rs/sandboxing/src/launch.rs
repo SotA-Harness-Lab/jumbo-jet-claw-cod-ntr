@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Bind filesystem and network inputs for sandbox preparation on the execution host.
 
@@ -10,11 +10,8 @@ use crate::SandboxIntegrityRequest;
 use crate::SandboxType;
 use crate::SpawnOptions;
 use crate::SpawnRequest;
-use crate::WindowsSandboxSpawnRequest;
 use crate::spawn::spawn_process;
-use crate::windows::WindowsSessionPolicy;
 use anyhow::Context;
-use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::sandbox::SandboxOverride;
 use codex_utils_pty::SpawnedProcess;
 use std::collections::HashMap;
@@ -25,28 +22,20 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSandboxEntry;
-#[cfg(any(not(target_os = "linux"), test))]
+#[cfg(not(target_os = "linux"))]
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_utils_absolute_path::AbsolutePathBuf;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use codex_utils_absolute_path::canonicalize_preserving_symlinks;
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-use codex_utils_path_uri::LegacyAppPathString;
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 
-/// A command prepared for its selected sandbox. Native Windows token sessions
-/// must use the Windows session launcher.
+/// A command prepared for its selected sandbox.
 #[must_use]
 pub struct WrappedSandboxCommand {
     pub(super) request: SandboxExecRequest,
     pub(super) inner_arg_count: usize,
-    pub(super) windows_session: Option<Box<WindowsSessionPolicy>>,
 }
 
 impl WrappedSandboxCommand {
@@ -75,11 +64,9 @@ impl WrappedSandboxCommand {
                 network: None,
                 network_environment_id: None,
                 sandbox: SandboxType::None,
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 permission_profile: PermissionProfile::Disabled,
                 arg0,
             },
-            windows_session: None,
         })
     }
 
@@ -106,7 +93,7 @@ impl WrappedSandboxCommand {
     fn shell_script_index(&self, expected: &[String]) -> Option<usize> {
         match self.request.sandbox {
             SandboxType::None | SandboxType::MacosSeatbelt | SandboxType::LinuxSeccomp => {}
-            // Windows either needs a native session or encodes its workload in the environment.
+            // A Windows sandbox belongs to a remote executor and is never prepared here.
             SandboxType::WindowsRestrictedToken | SandboxType::WindowsMxc => return None,
         }
         // An argv[0] helper may precede the shell inside the sandbox. Only the submitted
@@ -157,23 +144,6 @@ impl WrappedSandboxCommand {
     /// Spawn the command in its prepared sandbox.
     pub async fn spawn(self, options: SpawnOptions<'_>) -> anyhow::Result<SpawnedProcess> {
         let request = self.request;
-        let windows_sandbox =
-            self.windows_session
-                .as_deref()
-                .map(|session| WindowsSandboxSpawnRequest {
-                    permission_profile: &request.permission_profile,
-                    workspace_roots: &session.workspace_roots,
-                    windows_sandbox_level: request.windows_sandbox_level,
-                    proxy_enforced: session.proxy_enforced,
-                    // WINDOWS-REMNANT
-                    #[cfg(windows)]
-                    network_proxy_restricting_sid: session.restricting_sid.as_deref(),
-                    // WINDOWS-REMNANT
-                    #[cfg(not(windows))]
-                    network_proxy_restricting_sid: None,
-                    proxy_settings_mode: session.proxy_settings_mode,
-                    filesystem_overrides: session.filesystem_overrides.as_ref(),
-                });
         let cwd = request.cwd.to_abs_path().context("invalid process cwd")?;
         let (program, args) = request
             .program_and_args()
@@ -185,7 +155,6 @@ impl WrappedSandboxCommand {
             env: &request.env,
             arg0: &request.arg0,
             sandbox: request.sandbox,
-            windows_sandbox,
             tty: options.tty,
             stdin_open: options.stdin_open,
             inherited_fds: options.inherited_fds,
@@ -195,24 +164,12 @@ impl WrappedSandboxCommand {
 
     /// Return the request for a caller that supplies its own process launcher.
     pub fn into_command_request(self) -> io::Result<SandboxExecRequest> {
-        if self.windows_session.is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a native Windows sandbox requires its session launcher",
-            ));
-        }
         Ok(self.request)
     }
 
     /// Return a configured process command when argv carries all required sandbox enforcement.
     pub fn into_direct_command(self) -> io::Result<Command> {
         let request = self.request;
-        if request.sandbox == SandboxType::WindowsRestrictedToken {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a native Windows sandbox requires its session launcher",
-            ));
-        }
         let (program, args) = request.program_and_args().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "sandbox command is empty")
         })?;
@@ -252,9 +209,6 @@ pub(crate) type LinuxBinding = ();
 pub(super) struct PreparedLaunchPolicy {
     pub(super) linux_binding: Option<LinuxBinding>,
     pub(super) permissions: PermissionProfile,
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub(super) workspace_roots: Vec<AbsolutePathBuf>,
 }
 
 impl PreparedLaunchPolicy {
@@ -310,9 +264,6 @@ impl PreparedLaunchPolicy {
             return Ok(Self {
                 linux_binding,
                 permissions,
-                // WINDOWS-REMNANT
-                #[cfg(windows)]
-                workspace_roots: Vec::new(),
             });
         };
         let cwd = native_path(policy_cwd, "sandbox policy cwd")?;
@@ -343,7 +294,6 @@ impl PreparedLaunchPolicy {
                     file_system.entries.push(minimal);
                 }
             }
-            // On Windows, :root can cover the policy cwd's drive but miss the helper's drive.
             for path in runtime_readable_paths {
                 if !file_system.can_read_local_path_with_cwd(path, &cwd) {
                     file_system.entries.push(FileSystemSandboxEntry::new(
@@ -356,9 +306,6 @@ impl PreparedLaunchPolicy {
             // also block the executor runtime thread on their filesystems.
             #[cfg(not(target_os = "linux"))]
             normalize_helper_policy_root_aliases(&mut file_system)?;
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            bind_windows_cwd_relative_deny_read_globs(&mut file_system, policy_cwd)?;
             PermissionProfile::from_runtime_permissions(
                 &file_system,
                 NetworkSandboxPolicy::Restricted,
@@ -375,9 +322,6 @@ impl PreparedLaunchPolicy {
         Ok(Self {
             linux_binding,
             permissions,
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            workspace_roots,
         })
     }
 }
@@ -387,38 +331,10 @@ fn native_path(path: &PathUri, field: &str) -> io::Result<AbsolutePathBuf> {
         .map_err(|err| io::Error::new(err.kind(), format!("invalid {field}: {err}")))
 }
 
-/// The Windows wrapper interprets the policy from the helper's cwd, which can be a drive root.
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-fn bind_windows_cwd_relative_deny_read_globs(
-    file_system: &mut FileSystemSandboxPolicy,
-    policy_cwd: &PathUri,
-) -> io::Result<()> {
-    let windows = PathConvention::Windows;
-    for entry in &mut file_system.entries {
-        if let FileSystemPath::GlobPattern { pattern } = &mut entry.path
-            && entry.access == FileSystemAccessMode::Deny
-            && windows.home_relative_suffix(pattern).is_none()
-            && LegacyAppPathString::from_string(pattern.as_str())
-                .to_path_uri(windows)
-                .is_err()
-        {
-            let path = policy_cwd
-                .validate_glob_directory(windows)
-                .and_then(|()| policy_cwd.join(pattern.as_str()).map_err(Into::into))
-                .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
-            *pattern = path.inferred_native_path_string();
-        }
-    }
-    Ok(())
-}
-
 #[cfg(not(target_os = "linux"))]
 fn normalize_helper_policy_root_aliases(
     file_system: &mut FileSystemSandboxPolicy,
 ) -> io::Result<()> {
-    #[cfg(windows)]
-    let started = std::time::Instant::now();
     for entry in &mut file_system.entries {
         if let FileSystemPath::Path { path } = &mut entry.path
             && let Ok(native) = path.to_abs_path()
@@ -432,11 +348,6 @@ fn normalize_helper_policy_root_aliases(
             *path = normalized.into();
         }
     }
-    #[cfg(windows)]
-    tracing::debug!(
-        alias_ms = started.elapsed().as_millis(),
-        "normalized filesystem helper policy roots"
-    );
     Ok(())
 }
 
@@ -454,33 +365,4 @@ fn normalize_top_level_alias(path: AbsolutePathBuf) -> AbsolutePathBuf {
         }
     }
     path
-}
-
-/// Tilde patterns stay home-relative when Windows sandbox commands start at another cwd.
-#[cfg(test)]
-#[test]
-fn windows_cwd_relative_denial_binding_keeps_tilde_patterns_home_relative() {
-    let cwd = PathUri::parse("file:///C:/policy/checkout").expect("Windows policy cwd");
-    let deny_glob = |pattern: &str| {
-        FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry::new(
-            FileSystemPath::GlobPattern {
-                pattern: pattern.to_owned(),
-            },
-            FileSystemAccessMode::Deny,
-        )])
-    };
-    for (pattern, expected) in [
-        ("~", "~"),
-        ("~/", "~/"),
-        (r"~\", r"~\"),
-        ("~/private/*.env", "~/private/*.env"),
-        (r"~\private\*.env", r"~\private\*.env"),
-        ("hidden/*.env", r"C:\policy\checkout\hidden\*.env"),
-        ("~someone/private", r"C:\policy\checkout\~someone\private"),
-        ("D:/absolute/*.env", "D:/absolute/*.env"),
-    ] {
-        let mut policy = deny_glob(pattern);
-        bind_windows_cwd_relative_deny_read_globs(&mut policy, &cwd).expect("bind Windows policy");
-        pretty_assertions::assert_eq!(policy, deny_glob(expected));
-    }
 }

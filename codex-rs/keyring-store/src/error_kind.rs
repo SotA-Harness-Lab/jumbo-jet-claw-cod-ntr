@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Maps reliable native failures to portable IO kinds without examining error messages.
 //! Ambiguous keyring errors stay Other: NoStorageAccess alone does not prove a locked store.
@@ -35,17 +35,6 @@ pub(super) fn classify(error: &CredentialStoreError) -> ErrorKind {
                 secret_service::Error::Unavailable => return ErrorKind::NotConnected,
                 _ => {}
             }
-        }
-        // WINDOWS-REMNANT
-        #[cfg(target_os = "windows")]
-        if let Some(error) = error.downcast_ref::<keyring::windows::Error>() {
-            return match error.0 {
-                1312 => ErrorKind::NotConnected,  // ERROR_NO_SUCH_LOGON_SESSION
-                5 => ErrorKind::PermissionDenied, // ERROR_ACCESS_DENIED
-                50 => ErrorKind::Unsupported,     // ERROR_NOT_SUPPORTED
-                1460 => ErrorKind::TimedOut,      // ERROR_TIMEOUT
-                _ => ErrorKind::Other,
-            };
         }
         cause = error.source();
     }

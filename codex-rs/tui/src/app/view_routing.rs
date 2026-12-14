@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 //! Keep a resident widget current while another thread owns the terminal.
 //! App events emitted by a widget follow its lifetime, even across a rapid A → B → A.
 //! A new subscription with the same native ID starts a fresh presentation.
@@ -356,11 +361,6 @@ impl ThreadView {
             | AppEvent::ApplyPermissionShortcut { .. }
             | AppEvent::ResolvePermissionProfile { .. }
             | AppEvent::OpenFullAccessConfirmation { .. }
-            | AppEvent::OpenWindowsSandboxEnablePrompt { .. }
-            | AppEvent::OpenWindowsSandboxFallbackPrompt { .. }
-            | AppEvent::BeginWindowsSandboxElevatedSetup { .. }
-            | AppEvent::BeginWindowsSandboxLegacySetup { .. }
-            | AppEvent::EnableWindowsSandboxForAgentMode { .. }
             | AppEvent::UpdateAskForApprovalPolicy(_)
             | AppEvent::UpdateActivePermissionProfile(_)
             | AppEvent::UpdateApprovalsReviewer(_)
@@ -407,7 +407,6 @@ impl ThreadView {
             AppEvent::RefreshThreadUsage { .. }
             | AppEvent::RefreshStatusLineWorkspaceHeadline { .. }
             | AppEvent::RestoreBackgroundTerminals(_)
-            | AppEvent::RefreshWindowsSandbox { .. }
             | AppEvent::ApplyBackendBannerFallback { .. }
             | AppEvent::CodexOp(AppCommand::ListSkills { .. })
             | AppEvent::SkillsListLoaded { .. }

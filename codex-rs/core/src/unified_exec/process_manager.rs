@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code;
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code;
 // follow more of Claude Code's behaviour
 
 use crate::unified_exec::output::CapturedStream;
@@ -1533,49 +1533,6 @@ impl UnifiedExecProcessManager {
         let (program, args) = request
             .program_and_args()
             .ok_or(UnifiedExecError::MissingCommandLine)?;
-        let network_proxy_restricting_sid = {
-            // WINDOWS-REMNANT
-            #[cfg(target_os = "windows")]
-            {
-                if let Some(launch) = request.native_windows() {
-                    launch
-                        .network
-                        .as_ref()
-                        .map(|network| {
-                            network
-                                .network_proxy_restricting_sid(
-                                    launch.network_environment_id.as_deref(),
-                                )
-                                .ok_or_else(|| {
-                                    UnifiedExecError::create_process(
-                                        "managed Windows proxy route is missing its restricting SID"
-                                            .to_string(),
-                                    )
-                                })
-                        })
-                        .transpose()?
-                } else {
-                    None
-                }
-            }
-            // WINDOWS-REMNANT
-            #[cfg(not(target_os = "windows"))]
-            {
-                None::<String>
-            }
-        };
-        let windows_sandbox =
-            request
-                .native_windows()
-                .map(|launch| codex_sandboxing::WindowsSandboxSpawnRequest {
-                    permission_profile: &launch.permission_profile,
-                    workspace_roots: &request.windows_sandbox_workspace_roots,
-                    windows_sandbox_level: launch.windows_sandbox_level,
-                    proxy_enforced: request.has_network_proxy(),
-                    network_proxy_restricting_sid: network_proxy_restricting_sid.as_deref(),
-                    proxy_settings_mode: windows_sandbox_proxy_settings_mode,
-                    filesystem_overrides: request.windows_sandbox_filesystem_overrides.as_ref(),
-                });
         let spawn_result = codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {
             program,
             args,
@@ -1583,7 +1540,6 @@ impl UnifiedExecProcessManager {
             env: request.env(),
             arg0: request.arg0(),
             sandbox: request.sandbox(),
-            windows_sandbox,
             tty,
             stdin_open: tty,
             inherited_fds: codex_utils_pty::ChildFds::Inherited(&[]),
@@ -1609,9 +1565,6 @@ impl UnifiedExecProcessManager {
         let shell_environment_policy = prepared.turn_environment.shell_environment_policy();
         let local_policy_env = create_env(shell_environment_policy, /*thread_id*/ None);
         let mut env = local_policy_env.clone();
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        env.retain(|name, _| !name.eq_ignore_ascii_case(CODEX_THREAD_ID_ENV_VAR));
         env.insert(
             CODEX_THREAD_ID_ENV_VAR.to_string(),
             context.session.thread_id.to_string(),

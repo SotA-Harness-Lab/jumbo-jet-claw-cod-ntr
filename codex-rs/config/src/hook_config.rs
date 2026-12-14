@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -66,17 +66,7 @@ impl ManagedHooksRequirementsToml {
     }
 
     pub fn managed_dir_for_current_platform(&self) -> Option<&Path> {
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            self.windows_managed_dir.as_deref()
-        }
-
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
-        {
-            self.managed_dir.as_deref()
-        }
+        self.managed_dir.as_deref()
     }
 }
 

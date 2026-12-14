@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: reported language server diagnostics
+// Modified by Tianyu (Sky) Lu in 2026: reported language server diagnostics; removed the Windows sandbox setup methods
 
 use codex_app_server_protocol::DynamicToolCallOutputContentItem;
 use codex_app_server_protocol::GeneratedImageRef;
@@ -143,8 +143,6 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::ThreadRealtimeSdp(_)
         | ServerNotification::ThreadRealtimeError(_)
         | ServerNotification::ThreadRealtimeClosed(_)
-        | ServerNotification::WindowsWorldWritableWarning(_)
-        | ServerNotification::WindowsSandboxSetupCompleted(_)
         | ServerNotification::AccountLoginCompleted(_)
         | ServerNotification::ThreadSearchPartial(_)
         | ServerNotification::GatewayOAuthChanged(_) => notification,

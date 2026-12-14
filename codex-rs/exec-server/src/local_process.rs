@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -824,9 +824,6 @@ pub(crate) fn apply_exec_metadata(
     metadata: Option<&crate::protocol::ExecMetadata>,
 ) {
     if let Some(metadata) = metadata {
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        env.retain(|name, _| !name.eq_ignore_ascii_case(CODEX_THREAD_ID_ENV_VAR));
         match metadata.thread_id {
             Some(thread_id) => {
                 env.insert(CODEX_THREAD_ID_ENV_VAR.to_string(), thread_id.to_string());
@@ -1369,26 +1366,14 @@ mod tests {
     use opentelemetry_sdk::metrics::data::AggregatedMetrics;
     use opentelemetry_sdk::metrics::data::MetricData;
     use pretty_assertions::assert_eq;
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     use tokio::io::AsyncReadExt;
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     use tokio::io::AsyncWriteExt;
     use tokio::sync::oneshot;
     use tokio::time::timeout;
 
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     use crate::protocol::ExecServerNetworkPolicyDecision;
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     use crate::protocol::NETWORK_POLICY_REQUEST_METHOD;
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     use crate::protocol::NetworkPolicyRequestParams;
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     use crate::protocol::NetworkPolicyRequestResponse;
 
     #[cfg(target_os = "linux")]
@@ -1583,9 +1568,6 @@ mod tests {
     async fn native_start_and_prewarm_validate_launch_inputs() {
         #[cfg(unix)]
         let uri = "file://server/share/checkout";
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let uri = "file:///usr/local/checkout";
         let cwd = PathUri::parse(uri).expect("non-native cwd URI");
         let source = cwd
             .to_abs_path()
@@ -1687,16 +1669,11 @@ mod tests {
             .await
             .err()
             .expect("valid boundary process ID should proceed to process preparation");
-        // WINDOWS-REMNANT
-        #[cfg(not(target_os = "windows"))]
         assert!(
             error
                 .message
                 .contains("executor-local network proxy launch requires an enabled proxy")
         );
-        // WINDOWS-REMNANT
-        #[cfg(target_os = "windows")]
-        assert_eq!(error, invalid_params("argv must not be empty".to_string()));
 
         for process_id in [
             String::new(),
@@ -1757,16 +1734,12 @@ mod tests {
             tool_call_id: Some("current-call".into()),
         });
 
-        let mut expected = HashMap::from([
+        let expected = HashMap::from([
             ("OVERLAY".to_string(), "overlay".to_string()),
             ("POLICY_SET".to_string(), "overlay-wins".to_string()),
             ("CODEX_THREAD_ID".into(), thread_id.to_string()),
             ("CODEX_TOOL_CALL_ID".into(), "current-call".into()),
         ]);
-        // WINDOWS-REMNANT
-        if cfg!(target_os = "windows") {
-            expected.insert("PATHEXT".to_string(), ".COM;.EXE;.BAT;.CMD".to_string());
-        }
 
         assert_eq!(child_env(&params), expected);
     }
@@ -1794,11 +1767,7 @@ mod tests {
             });
 
             let mut expected = HashMap::from([("OTHER".into(), "unchanged".into())]);
-            // WINDOWS-REMNANT
-            #[cfg(not(windows))]
             expected.insert("Codex_Thread_Id".into(), "mixed-case-thread".into());
-            // WINDOWS-REMNANT
-            #[cfg(not(windows))]
             expected.insert("codex_thread_id".into(), "lowercase-thread".into());
             if let Some(thread_id) = thread_id {
                 expected.insert("CODEX_THREAD_ID".into(), thread_id.to_string());
@@ -1829,8 +1798,6 @@ mod tests {
             HashMap::from([
                 ("CODEX_THREAD_ID".into(), "prewarm-thread".into()),
                 ("Codex_Thread_Id".into(), "mixed-case-thread".into()),
-                // WINDOWS-REMNANT
-                #[cfg(not(windows))]
                 ("Codex_Tool_Call_Id".into(), "mixed-case-call".into()),
             ]),
         );
@@ -2084,12 +2051,7 @@ mod tests {
         let mut process =
             spawn_test_process(&backend, "proc-background-child", SandboxType::None).await;
         let (outgoing_tx, outgoing_rx) = mpsc::channel(NOTIFICATION_CHANNEL_CAPACITY);
-        // WINDOWS-REMNANT
-        #[cfg(not(target_os = "windows"))]
         let mut outgoing_rx = outgoing_rx;
-        // WINDOWS-REMNANT
-        #[cfg(target_os = "windows")]
-        let _outgoing_rx = outgoing_rx;
         let requests = RpcNotificationSender::new(outgoing_tx).request_sender();
         *backend
             .inner
@@ -2153,14 +2115,6 @@ mod tests {
         let stream = tokio::net::TcpStream::connect(proxy_addr)
             .await
             .expect("proxy should remain available to a child holding inherited output streams");
-        // WINDOWS-REMNANT
-        #[cfg(target_os = "windows")]
-        {
-            assert!(proxy.network_proxy_restricting_sid(None).is_some());
-            drop(stream);
-        }
-        // WINDOWS-REMNANT
-        #[cfg(not(target_os = "windows"))]
         {
             let mut stream = stream;
             stream
@@ -2207,11 +2161,6 @@ mod tests {
         .expect("process should close");
         assert!(closed_response.closed);
         assert!(network_policy_shutdown.is_cancelled());
-        // WINDOWS-REMNANT
-        #[cfg(target_os = "windows")]
-        assert_eq!(proxy.network_proxy_restricting_sid(None), None);
-        // WINDOWS-REMNANT
-        #[cfg(not(target_os = "windows"))]
         assert!(tokio::net::TcpStream::connect(proxy_addr).await.is_err());
         backend.shutdown().await;
     }
@@ -2356,9 +2305,6 @@ mod tests {
             terminator: None,
             writer_handle: None,
             resizer: None,
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            tty: false,
         })
         .session
     }

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tests use one foreign path whatever the host system
+
 #![cfg(test)]
 
 use super::*;
@@ -45,7 +50,7 @@ async fn slash_diff_opens_one_reader_and_only_the_latest_result_updates_it() -> 
     let thread = ThreadId::new();
     let local_session = test_thread_session(thread, app.config.cwd.to_path_buf());
     let mut remote_session = local_session.clone();
-    let foreign_path = if cfg!(windows) { "/repo" } else { r"D:\repo" };
+    let foreign_path = r"D:\repo";
     remote_session.cwd = PathUri::try_from(LegacyAppPathString::from_string(foreign_path))?;
     app.configure_test_session(remote_session);
     enable_side_retention(&mut app)?;

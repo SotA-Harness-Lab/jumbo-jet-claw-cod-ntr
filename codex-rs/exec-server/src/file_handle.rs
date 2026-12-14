@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Connection-scoped file handles with bounded positional reads and writes.
 //! Semaphore permits bound open handles and in-flight opens; table locks never cross an await.
@@ -109,7 +109,7 @@ impl FileHandleManager {
                 format!("file write block length must be between 1 and {FILE_WRITE_CHUNK_SIZE}"),
             ));
         }
-        // Native file offsets are signed; Windows interprets negative offsets as sentinels.
+        // Native file offsets are signed.
         let end = offset
             .checked_add(bytes.len() as u64)
             .and_then(|end| i64::try_from(end).ok())
@@ -126,13 +126,6 @@ impl FileHandleManager {
                 let written = (position - offset) as usize;
                 #[cfg(unix)]
                 let result = std::os::unix::fs::FileExt::write_at(
-                    file.as_ref(),
-                    &bytes[written..],
-                    position,
-                );
-                // WINDOWS-REMNANT
-                #[cfg(windows)]
-                let result = std::os::windows::fs::FileExt::seek_write(
                     file.as_ref(),
                     &bytes[written..],
                     position,
@@ -209,12 +202,6 @@ fn read_block_at(file: &File, offset: u64, len: usize) -> io::Result<FileReadBlo
 #[cfg(unix)]
 fn read_file_at(file: &File, bytes: &mut [u8], offset: u64) -> io::Result<usize> {
     std::os::unix::fs::FileExt::read_at(file, bytes, offset)
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn read_file_at(file: &File, bytes: &mut [u8], offset: u64) -> io::Result<usize> {
-    std::os::windows::fs::FileExt::seek_read(file, bytes, offset)
 }
 
 fn validate_read_block_len(len: usize) -> io::Result<()> {

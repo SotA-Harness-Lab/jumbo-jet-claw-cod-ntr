@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -34,19 +34,6 @@ fn local_stdio_inherits_ca_certificate_variables() -> anyhow::Result<()> {
     std::fs::create_dir_all(source_dir.join("certs"))?;
     std::fs::create_dir_all(&server_dir)?;
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let requests_ca_bundle = match source_dir.components().next() {
-        Some(std::path::Component::Prefix(prefix)) => match prefix.kind() {
-            std::path::Prefix::Disk(drive) | std::path::Prefix::VerbatimDisk(drive) => {
-                format!("{}:certs\\custom-ca.pem", char::from(drive))
-            }
-            _ => "certs/custom-ca.pem".to_string(),
-        },
-        _ => "certs/custom-ca.pem".to_string(),
-    };
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let requests_ca_bundle = "certs/custom-ca.pem";
 
     let output = Command::new(std::env::current_exe()?)

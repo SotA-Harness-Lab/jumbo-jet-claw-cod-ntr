@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::Gauge;
 use super::snapshot;
@@ -44,8 +44,7 @@ fn snapshot_includes_process_memory_and_registers_gauges_once() {
     assert_eq!(diagnostics.process.id, std::process::id());
     assert_eq!(registered.len(), 1);
     assert_eq!(registered[0].value, 2);
-    // WINDOWS-REMNANT
-    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     assert!(
         diagnostics
             .process

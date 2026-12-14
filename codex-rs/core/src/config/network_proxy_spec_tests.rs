@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use crate::config::EnvironmentNetworkConfigError;
@@ -256,39 +256,6 @@ fn build_state_with_audit_metadata_threads_metadata_to_state() {
         .build_state_with_audit_metadata(metadata.clone(), Platform::Linux, DefaultFalse)
         .expect("state should build");
     assert_eq!(state.audit_metadata(), &metadata);
-}
-
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-#[test]
-fn windows_sandbox_proxy_listeners_preserve_effective_protocol_roles() {
-    let spec = NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig {
-            enabled: true,
-            proxy_url: "http://127.0.0.1:48081".to_string(),
-            socks_url: "socks5h://127.0.0.1:3128".to_string(),
-            allow_local_binding: Some(true),
-            ..NetworkProxyConfig::default()
-        },
-        /*requirements*/ None,
-        &PermissionProfile::workspace_write(),
-    )
-    .expect("effective network configuration should be valid");
-
-    assert_eq!(
-        spec.windows_sandbox_proxy_listeners()
-            .expect("effective proxy listeners should resolve"),
-        (
-            codex_windows_sandbox::WindowsSandboxProvisioningSettings {
-                proxy_ports: vec![3128, 48081],
-                allow_local_binding: true,
-            },
-            codex_windows_sandbox::WindowsSandboxProxyListeners {
-                http_ports: vec![48081],
-                socks_ports: vec![3128],
-            },
-        )
-    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow; made the interface translatable
 
 //! Input queue restore and thread-input snapshot behavior for `ChatWidget`.
 
@@ -147,7 +147,7 @@ impl ChatWidget {
         self.bottom_pane.has_delayed_prompt() || self.interrupts.has_pending_prompt()
     }
 
-    /// Transfer startup input only after protected views and required sandbox setup finish.
+    /// Transfer startup input only after protected views finish.
     pub(crate) fn restore_startup_draft_when_ready(
         &mut self,
         pending_draft: &mut Option<ComposerDraftSnapshot>,
@@ -167,15 +167,6 @@ impl ChatWidget {
         {
             return;
         }
-        // WINDOWS-REMNANT
-        #[cfg(any(target_os = "windows", test))]
-        if self.windows_sandbox_host == crate::app::WindowsSandboxHost::Local
-            && (self.windows_sandbox_local_server
-                && self.windows_sandbox_config.requirements.is_none()
-                || self.elevated_windows_sandbox_setup_required())
-        {
-            return;
-        }
         if let Some(draft) = pending_draft.take() {
             self.restore_startup_draft(draft);
         }
@@ -188,33 +179,6 @@ impl ChatWidget {
     pub(crate) fn submit_initial_user_message_if_pending(&mut self) {
         if self.suppress_initial_user_message_submit || self.input_queue.rate_limit_recovery_pending
         {
-            return;
-        }
-        // WINDOWS-REMNANT
-        #[cfg(any(target_os = "windows", test))]
-        if self.windows_sandbox_local_server
-            && self.windows_sandbox_host != crate::app::WindowsSandboxHost::Remote
-            && self.windows_sandbox_config.requirements.is_none()
-        {
-            return;
-        }
-        // WINDOWS-REMNANT
-        #[cfg(any(target_os = "windows", test))]
-        if self.windows_sandbox_host == crate::app::WindowsSandboxHost::Local
-            && self.elevated_windows_sandbox_setup_required()
-        {
-            return;
-        }
-        // WINDOWS-REMNANT
-        #[cfg(any(target_os = "windows", test))]
-        if matches!(
-            self.windows_sandbox_host,
-            crate::app::WindowsSandboxHost::Mixed | crate::app::WindowsSandboxHost::Unknown
-        ) && self.elevated_windows_sandbox_setup_required()
-        {
-            if let Some(user_message) = self.initial_user_message.take() {
-                self.restore_user_message_to_composer(user_message);
-            }
             return;
         }
         if self.blocks_direct_input {

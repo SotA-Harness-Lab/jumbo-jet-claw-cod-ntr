@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use codex_config::permissions_toml::FilesystemPermissionToml;
@@ -32,8 +32,7 @@ fn active_arg0_helper_dir_selects_only_the_first_session_alias_directory() -> an
         .join("tmp")
         .join(format!("arg0-{}", std::env::consts::OS));
     let legacy_root = home.path().join("tmp/arg0");
-    // WINDOWS-REMNANT
-    let foreign_os = if cfg!(windows) { "linux" } else { "windows" };
+    let foreign_os = "windows";
     let foreign_alias = home
         .path()
         .join("tmp")

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 //! Session, resume, fork, and subagent selection lifecycle for the TUI app.
 //!
@@ -789,17 +789,7 @@ impl App {
     }
 
     pub(super) fn can_select_thread(&mut self) -> bool {
-        if self.reject_pending_permission_root_switch() {
-            return false;
-        }
-        if self.windows_sandbox_blocks_thread_switch() {
-            self.chat_widget.add_info_message(
-                tr!("Finish Windows sandbox setup before switching threads.").to_string(),
-                /*hint*/ None,
-            );
-            return false;
-        }
-        true
+        !self.reject_pending_permission_root_switch()
     }
 
     pub(super) async fn commit_thread_selection(
@@ -2111,14 +2101,6 @@ impl App {
             tui.frame_requester().schedule_frame();
             return Ok(AppRunControl::Continue);
         }
-        if self.windows_sandbox_blocks_thread_switch() {
-            self.chat_widget.add_info_message(
-                tr!("Finish Windows sandbox setup before switching threads.").to_string(),
-                /*hint*/ None,
-            );
-            return Ok(AppRunControl::Continue);
-        }
-
         if self.reject_pending_permission_root_switch() {
             return Ok(AppRunControl::Continue);
         }

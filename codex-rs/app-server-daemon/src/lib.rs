@@ -1,21 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! Managed app-server lifecycle, serialized across CLI invocations and the updater.
 
 mod backend;
 mod background_command;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub use backend::windows::DetachedLaunchRestricted;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub use backend::windows::is_elevated;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use backend::windows::try_lock_file;
 mod client;
 mod diagnostics;
 mod install_lock;
@@ -51,8 +42,6 @@ use codex_app_server_protocol::RemoteControlPairingStartResponse;
 use codex_app_server_transport::app_server_control_socket_path;
 use codex_utils_home_dir::find_codex_home;
 use managed_install::managed_codex_bin;
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 use managed_install::managed_codex_version;
 use serde::Serialize;
 use settings::DaemonSettings;
@@ -224,8 +213,6 @@ pub struct RemoteControlOutput {
     pub app_server_version: Option<String>,
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RestartIfRunningOutcome {
     Busy,
@@ -235,8 +222,6 @@ pub(crate) enum RestartIfRunningOutcome {
     Restarted,
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RestartMode {
     IfVersionChanged,
@@ -244,8 +229,6 @@ pub(crate) enum RestartMode {
     Always,
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RestartDecision {
     NotReady,
@@ -255,31 +238,17 @@ enum RestartDecision {
 
 pub async fn run(command: LifecycleCommand) -> Result<LifecycleOutput> {
     ensure_supported_platform()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    if matches!(
-        command,
-        LifecycleCommand::Start { .. } | LifecycleCommand::Restart { .. }
-    ) {
-        backend::windows::ensure_not_elevated()?;
-    }
     // Keep daemon package preparation off callers' async stack frames.
     Box::pin(Daemon::from_environment()?.run(command)).await
 }
 
 pub async fn bootstrap(options: BootstrapOptions) -> Result<BootstrapOutput> {
     ensure_supported_platform()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    backend::windows::ensure_not_elevated()?;
     Box::pin(Daemon::from_environment()?.bootstrap(options)).await
 }
 
 pub async fn ensure_remote_control_ready() -> Result<RemoteControlReadyOutput> {
     ensure_supported_platform()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    backend::windows::ensure_not_elevated()?;
     Box::pin(Daemon::from_environment()?.ensure_remote_control_ready()).await
 }
 
@@ -306,9 +275,6 @@ pub async fn start_remote_control_pairing() -> Result<RemoteControlPairingStartR
 
 pub async fn set_remote_control(mode: RemoteControlMode) -> Result<RemoteControlOutput> {
     ensure_supported_platform()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    backend::windows::ensure_not_elevated()?;
     Box::pin(Daemon::from_environment()?.set_remote_control(mode)).await
 }
 
@@ -317,9 +283,6 @@ pub async fn run_pid_update_loop(
     restore_release: Option<String>,
 ) -> Result<()> {
     ensure_supported_platform()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    backend::windows::ensure_not_elevated()?;
     update_loop::run(http_client_factory, restore_release).await
 }
 
@@ -346,26 +309,13 @@ pub async fn update(
     http_client_factory: codex_http_client::HttpClientFactory,
 ) -> Result<UpdateOutput> {
     ensure_supported_platform()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    backend::windows::ensure_not_elevated()?;
     let daemon = Daemon::from_environment()?;
     crate::update_policy::ensure_allowed(&daemon).await?;
     update_loop::request_manual_update(&daemon, http_client_factory).await
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 fn ensure_supported_platform() -> Result<()> {
     Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
-fn ensure_supported_platform() -> Result<()> {
-    Err(anyhow!(
-        "jjcn app-server daemon lifecycle is only supported on Unix and Windows platforms"
-    ))
 }
 
 #[derive(Clone)]
@@ -599,8 +549,6 @@ impl Daemon {
             .await)
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(any(unix, windows))]
     pub(crate) async fn try_restart_if_running(
         &self,
         mode: RestartMode,
@@ -650,9 +598,6 @@ impl Daemon {
                 }
                 RestartDecision::AlreadyCurrent => RestartIfRunningOutcome::AlreadyCurrent,
                 RestartDecision::Restart => {
-                    // WINDOWS-REMNANT
-                    #[cfg(windows)]
-                    backend::windows::ensure_detached_launch(managed_codex_bin)?;
                     if let Err(err) = thread_recovery::discard_pending(self) {
                         let _ = stderr_writer().write_all(format!(
                             "warning: failed to clear stale daemon recovery before update: {err}\n"
@@ -1151,9 +1096,6 @@ impl Daemon {
 
     fn ensure_managed_codex_bin(&self) -> Result<()> {
         if self.managed_codex_bin.is_file() {
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            backend::windows::ensure_detached_launch(&self.managed_codex_bin)?;
             return Ok(());
         }
 
@@ -1163,16 +1105,8 @@ impl Daemon {
         ))
     }
 
-    // WINDOWS-REMNANT
-    #[cfg(any(unix, windows))]
     async fn managed_codex_version_best_effort(&self) -> Option<String> {
         managed_codex_version(&self.managed_codex_bin).await.ok()
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(not(any(unix, windows)))]
-    async fn managed_codex_version_best_effort(&self) -> Option<String> {
-        None
     }
 
     fn backend_paths(&self, settings: &DaemonSettings) -> BackendPaths {
@@ -1297,8 +1231,6 @@ fn already_remote_control_status(mode: RemoteControlMode) -> RemoteControlStatus
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 fn restart_decision(
     mode: RestartMode,
     info: Option<&client::ProbeInfo>,
@@ -1334,14 +1266,7 @@ fn try_lock_file(file: &tokio::fs::File) -> Result<bool> {
     Err(err).context("failed to lock daemon operation")
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
-fn try_lock_file(_file: &tokio::fs::File) -> Result<bool> {
-    Ok(true)
-}
-
-// WINDOWS-REMNANT
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
     use tempfile::TempDir;

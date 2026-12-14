@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; resume hint for a forced exit
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; resume hint for a forced exit; no Windows code
 
 //! Exit output distinguishes a disconnected client from a stopped embedded server.
 //! After embedded shutdown, a parent-owned sub-agent can only be reopened through its root.
@@ -205,9 +205,6 @@ impl AppExitInfo {
         reason = "The terminal is restored before the CLI prints the exit summary."
     )]
     pub fn print_exit_messages(self) {
-        // Formatting consumes self. Keep the listener alive through the last write.
-        #[cfg(windows)]
-        let _shutdown_ctrl_c = self.shutdown_ctrl_c.clone();
         for line in self.format_exit_messages(crate::stdout_supports_color()) {
             println!("{line}");
         }

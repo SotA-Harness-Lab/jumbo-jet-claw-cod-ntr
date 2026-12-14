@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use anyhow::Result;
 use anyhow::anyhow;
@@ -37,20 +37,14 @@ pub(crate) fn create_env_for_mcp_server(
             continue;
         }
         let value = std::path::absolute(value)?.into_os_string();
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        env.retain(|key, _| !key.to_string_lossy().eq_ignore_ascii_case(name));
         env.insert(OsString::from(name), value);
     }
     for (name, value) in extra_env.unwrap_or_default() {
-        // WINDOWS-REMNANT
-        if cfg!(windows)
-            || name.to_str().is_some_and(|name| {
-                CUSTOM_CA_ENV_KEYS
-                    .iter()
-                    .any(|ca_name| ca_name.eq_ignore_ascii_case(name))
-            })
-        {
+        if name.to_str().is_some_and(|name| {
+            CUSTOM_CA_ENV_KEYS
+                .iter()
+                .any(|ca_name| ca_name.eq_ignore_ascii_case(name))
+        }) {
             env.retain(|key, _| {
                 !key.to_string_lossy()
                     .eq_ignore_ascii_case(&name.to_string_lossy())
@@ -180,11 +174,6 @@ pub(crate) const DEFAULT_ENV_VARS: &[&str] = &[
     "TMPDIR",
     "TZ",
 ];
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub(crate) const DEFAULT_ENV_VARS: &[&str] =
-    codex_protocol::shell_environment::WINDOWS_CORE_ENV_VARS;
 
 #[cfg(test)]
 mod tests {

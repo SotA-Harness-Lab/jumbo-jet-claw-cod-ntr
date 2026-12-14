@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 use anyhow::Context;
 use anyhow::Result;
@@ -36,7 +37,6 @@ use core_test_support::hooks::write_updating_pre_tool_use_hook;
 use core_test_support::responses;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::local_request;
 use core_test_support::test_codex::local_requests;
 use core_test_support::test_codex::test_codex;
@@ -165,13 +165,11 @@ for line in sys.stdin:
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupt_aborts_server_initiated_mcp_guardian_review() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     let server = responses::start_mock_server().await;
     let mcp_servers = serde_json::from_value(json!({
         "elicitation": {
-            // WINDOWS-REMNANT
-            "command": if cfg!(windows) { "python" } else { "python3" },
+            "command": "python3",
             "cwd": std::env::current_dir()?,
             "args": ["-u", "-c", ELICITATION_SERVER],
             "default_tools_approval_mode": "approve",
@@ -302,7 +300,6 @@ async fn server_initiated_mcp_elicitation_can_require_synchronous_auto_review(
     operation: ElicitingOperation,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     const RATIONALE: &str = "The server-side action is not authorized.";
     const REJECTION_INSTRUCTIONS: &str = "Do not retry the rejected action.";
@@ -364,8 +361,7 @@ async fn server_initiated_mcp_elicitation_can_require_synchronous_auto_review(
     let server = responses::start_mock_server().await;
     let mcp_servers = serde_json::from_value(json!({
         (server_name): {
-            // WINDOWS-REMNANT
-            "command": if cfg!(windows) { "python" } else { "python3" },
+            "command": "python3",
             "cwd": std::env::current_dir()?,
             "args": ["-u", "-c", ELICITATION_SERVER, serde_json::to_string(&meta)?,
                      fixture_mode],
@@ -711,7 +707,6 @@ pub(super) async fn nested_elicitation_request_history() -> Result<Vec<Responses
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_inference_continues_the_verified_node_elicitation_trace() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
     if run_in_trace_subprocess().await? {
         return Ok(());
     }
@@ -781,10 +776,6 @@ async fn assert_nested_elicitation_reviews(
     nested_approval_context: NestedApprovalContext,
 ) -> Result<Vec<ResponsesRequest>> {
     skip_if_no_network!(Ok(Vec::new()));
-    skip_if_wine_exec!(
-        Ok(Vec::new()),
-        "the MCP fixture requires a host Python interpreter"
-    );
 
     let browser = server_name == "codex_apps";
     let actions = [
@@ -828,8 +819,7 @@ async fn assert_nested_elicitation_reviews(
     });
     let server = responses::start_mock_server().await;
     let fixture_config = json!({
-        // WINDOWS-REMNANT
-        "command": if cfg!(windows) { "python" } else { "python3" },
+        "command": "python3",
         "cwd": std::env::current_dir()?,
         "args": ["-u", "-c", ELICITATION_SERVER, serde_json::to_string(&meta)?,
                  if browser { "browser" } else if call_id_source == CallIdSource::Host { "forward" } else { "omit" }],
@@ -1129,7 +1119,6 @@ async fn strict_browser_nested_review_requires_live_browser_identity(
     call_id: Option<&str>,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     let server = responses::start_mock_server().await;
     let mut meta = json!({
@@ -1145,8 +1134,7 @@ async fn strict_browser_nested_review_requires_live_browser_identity(
         meta["_codex_apps"] = json!({"call_id": call_id});
     }
     let fixture_config = serde_json::from_value(json!({
-        // WINDOWS-REMNANT
-        "command": if cfg!(windows) { "python" } else { "python3" },
+        "command": "python3",
         "cwd": std::env::current_dir()?,
         "args": ["-u", "-c", ELICITATION_SERVER, "{}", "browser",
                  json!({"_meta": meta}).to_string(), registered_connector_id],
@@ -1220,7 +1208,6 @@ async fn strict_browser_nested_review_requires_live_browser_identity(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn user_review_preserves_unsupported_guardian_elicitations(mode: &str) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
     let server = responses::start_mock_server().await;
     let form_schema = json!({
         "type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]
@@ -1236,8 +1223,7 @@ async fn user_review_preserves_unsupported_guardian_elicitations(mode: &str) -> 
     });
     let mcp_servers = serde_json::from_value(json!({
         "elicitation": {
-            // WINDOWS-REMNANT
-            "command": if cfg!(windows) { "python" } else { "python3" },
+            "command": "python3",
             "cwd": std::env::current_dir()?,
             "args": ["-u", "-c", ELICITATION_SERVER, meta.to_string(), "", params.to_string()],
             "default_tools_approval_mode": "approve",
@@ -1345,7 +1331,6 @@ async fn user_review_preserves_unsupported_guardian_elicitations(mode: &str) -> 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn yielded_code_mode_elicitation_keeps_live_invocation_metadata() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     let server = responses::start_mock_server().await;
     let meta = json!([{
@@ -1357,8 +1342,7 @@ async fn yielded_code_mode_elicitation_keeps_live_invocation_metadata() -> Resul
     }]);
     let mcp_servers = serde_json::from_value(json!({
         "node_repl": {
-            // WINDOWS-REMNANT
-            "command": if cfg!(windows) { "python" } else { "python3" },
+            "command": "python3",
             "cwd": std::env::current_dir()?,
             "args": ["-u", "-c", ELICITATION_SERVER, meta.to_string(), "forward"],
             "default_tools_approval_mode": "approve",

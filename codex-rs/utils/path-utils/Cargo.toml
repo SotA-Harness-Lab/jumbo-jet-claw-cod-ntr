@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+# Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 [package]
 edition.workspace = true
@@ -16,14 +16,6 @@ workspace = true
 codex-utils-absolute-path = { workspace = true }
 dunce = { workspace = true }
 tempfile = { workspace = true }
-
-# WINDOWS-REMNANT
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_System_Com",
-    "Win32_UI_Shell",
-] }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

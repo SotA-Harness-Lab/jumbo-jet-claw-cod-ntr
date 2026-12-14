@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows code; renamed the program; no Wine test
+// environment
 
 use codex_protocol::protocol::TurnEnvironmentRequest;
 use codex_protocol::protocol::TurnEnvironmentRequests;
@@ -34,7 +35,6 @@ pub use codex_core::TurnInputRequest;
 use codex_core::config::Config;
 use codex_core::resolve_installation_id;
 use codex_core::shell::Shell;
-use codex_core::shell::get_shell_by_model_provided_path;
 use codex_core::windows_sandbox::WindowsSandboxLevelExt;
 use codex_exec_server::CreateDirectoryOptions;
 use codex_exec_server::ExecutorFileSystem;
@@ -81,7 +81,6 @@ use codex_protocol::protocol::TurnEnvironmentSelections;
 use codex_protocol::user_input::UserInput;
 use codex_thread_store::ThreadStore;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 use futures::future::BoxFuture;
@@ -184,19 +183,9 @@ pub fn environment_config_for_selection(
     }
 }
 
-/// Converts the host-shaped /C:/... cwd projection used by Wine tests back
-/// into the selected executor's Windows URI.
+/// Converts a host path into the selected executor's URI.
 pub fn executor_path_uri(path: impl AsRef<Path>) -> Result<PathUri> {
-    let path = path.as_ref();
-    if matches!(test_environment(), TestEnvironment::WineExec)
-        && let Some(path) = path.to_str()
-        && matches!(path.as_bytes(), [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
-    {
-        return LegacyAppPathString::from_string(path[1..].to_string())
-            .to_path_uri(PathConvention::Windows)
-            .map_err(Into::into);
-    }
-    Ok(PathUri::from_host_native_path(path)?)
+    Ok(PathUri::from_host_native_path(path.as_ref())?)
 }
 
 pub fn local_selections(cwd: AbsolutePathBuf) -> TurnEnvironmentSelections {
@@ -293,14 +282,14 @@ impl Drop for TestEnv {
 
 pub async fn test_env() -> Result<TestEnv> {
     match test_environment() {
-        remote_env @ (TestEnvironment::Docker { .. } | TestEnvironment::WineExec) => {
+        remote_env @ TestEnvironment::Docker { .. } => {
             let websocket_url = remote_exec_server_url()?;
             let environment =
                 codex_exec_server::Environment::create_for_tests(Some(websocket_url.clone()))?;
             let cwd = remote_env
                 .remote_cwd(&remote_test_instance_id())?
                 .context("remote test environment should define a cwd")?;
-            let cwd_uri = cwd.to_path_uri(remote_env.path_convention())?;
+            let cwd_uri = cwd.to_path_uri(PathConvention::Posix)?;
             environment
                 .get_filesystem()
                 .create_directory(
@@ -319,20 +308,7 @@ pub async fn test_env() -> Result<TestEnv> {
                 workspace_roots: vec![cwd_uri.clone()],
                 config: EnvironmentConfigState::FromThread,
             };
-            let cwd = if remote_env == TestEnvironment::WineExec {
-                // TODO(anp): Convert `Config::cwd` to `LegacyAppPathString` and remove this
-                // compatibility projection.
-                // `Config::cwd` still requires `AbsolutePathBuf`. Preserve the test harness's
-                // Linux-absolute `/C:/...` compatibility spelling so converting it back to a
-                // `PathUri` recovers the remote Windows convention. Production conversions stay
-                // strict: `PathUri::to_abs_path` intentionally rejects foreign paths.
-                let path = cwd_uri.to_url().to_file_path().map_err(|()| {
-                    anyhow!("remote test cwd URI cannot be projected onto the host: {cwd_uri}")
-                })?;
-                AbsolutePathBuf::try_from(path)?
-            } else {
-                cwd_uri.to_abs_path()?
-            };
+            let cwd = cwd_uri.to_abs_path()?;
             Ok(TestEnv {
                 environment,
                 exec_server_url: Some(websocket_url),
@@ -624,15 +600,6 @@ impl TestCodexBuilder {
         self
     }
 
-    pub fn with_windows_cmd_shell(self) -> Self {
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            self.with_user_shell(get_shell_by_model_provided_path(&PathBuf::from("cmd.exe")))
-        } else {
-            self
-        }
-    }
-
     pub async fn build(&mut self, server: &wiremock::MockServer) -> anyhow::Result<TestCodex> {
         let home = match self.home.clone() {
             Some(home) => home,
@@ -650,11 +617,11 @@ impl TestCodexBuilder {
     /// Builds a test runtime using the execution environment selected by the test process.
     ///
     /// With no remote test configuration, or with `CODEX_TEST_ENVIRONMENT=local`, this uses a
-    /// temporary local environment just like [`Self::build`]. `CODEX_TEST_ENVIRONMENT=docker` or
-    /// `CODEX_TEST_ENVIRONMENT=wine-exec` selects the remote exec server configured by
-    /// `CODEX_TEST_REMOTE_EXEC_SERVER_URL`; the legacy `CODEX_TEST_REMOTE_ENV` Docker-container
-    /// configuration does the same. Only the automatically selected environment is registered.
-    /// Use [`Self::build_with_remote_and_local_env`] when a remote test also needs the local
+    /// temporary local environment just like [`Self::build`]. `CODEX_TEST_ENVIRONMENT=docker`
+    /// selects the remote exec server configured by `CODEX_TEST_REMOTE_EXEC_SERVER_URL`; the
+    /// legacy `CODEX_TEST_REMOTE_ENV` Docker-container configuration does the same. Only the
+    /// automatically selected environment is registered. Use
+    /// [`Self::build_with_remote_and_local_env`] when a remote test also needs the local
     /// environment to be selectable explicitly.
     pub async fn build_with_auto_env(
         &mut self,
@@ -861,7 +828,7 @@ impl TestCodexBuilder {
         cwd: Arc<TempDir>,
         home: Arc<TempDir>,
         resume_from: Option<PathBuf>,
-        mut test_env: TestEnv,
+        test_env: TestEnv,
         environment_manager: Arc<codex_exec_server::EnvironmentManager>,
     ) -> anyhow::Result<TestCodex> {
         let state_db = codex_core::init_state_db(&config).await;
@@ -994,29 +961,11 @@ impl TestCodexBuilder {
                 .await?
             }
             (None, None) => {
-                let environment_requests = if test_env.selection().cwd.infer_path_convention()
-                    == Some(PathConvention::Windows)
-                    && PathUri::from_abs_path(&config.cwd) != test_env.selection().cwd
-                    // Fixtures can disable execution even when the runner provides a Windows cwd.
-                    && environment_manager
-                        .get_environment(&test_env.selection().environment_id)
-                        .is_some()
-                {
-                    let cwd = executor_path_uri(&config.cwd)?;
-                    let mut selection = test_env.selection().clone();
-                    selection.cwd = cwd.clone();
-                    selection.workspace_roots = vec![cwd];
-                    test_env.selection = selection;
-                    Some(vec![test_env.request()])
-                } else {
-                    None
-                };
                 Box::pin(thread_manager.start_thread(StartThreadOptions {
                     request_country: self.request_country.clone(),
                     history_mode: self.history_mode,
                     thread_extension_init: std::mem::take(&mut self.thread_extension_init),
                     client_mcp_extensions: client_mcp_extensions(),
-                    environments: environment_requests,
                     ..StartThreadOptions::new(config.clone())
                 }))
                 .await?

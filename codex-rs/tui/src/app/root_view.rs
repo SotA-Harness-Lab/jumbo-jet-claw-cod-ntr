@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the feedback audience
+// Modified by Tianyu (Sky) Lu in 2026: removed the feedback audience; removed the Windows sandbox setup flow
 
 //! Command Center root handoffs for conversations whose original subscription survived navigation.
 //! Only the original parked event store can vouch for a root widget's continuity.
@@ -176,7 +176,6 @@ impl App {
         if self.thread_views.current_key() == Some(key)
             || (same_backend && self.reconnect.offline)
             || self.voice_owner_thread_id().is_some()
-            || self.windows_sandbox_blocks_thread_switch()
             || self.pending_thread_switch_resets != 0
             || overview.pending_archives.contains_key(&key.thread_id)
         {

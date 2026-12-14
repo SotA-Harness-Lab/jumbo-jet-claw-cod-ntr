@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! Invocation overrides apply on fresh starts or explicitly confirmed managed restarts.
 //! The lifecycle lock serializes persistence against other clients and updates.
@@ -29,9 +29,6 @@ pub async fn start_with_features_classified(
     features: &BTreeMap<String, bool>,
 ) -> Result<LifecycleOutput, StartError> {
     ensure_supported_platform().map_err(StartError::at("preflight"))?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    crate::backend::windows::ensure_not_elevated().map_err(StartError::at("preflight"))?;
     let mut daemon = Daemon::from_environment().map_err(StartError::at("environment"))?;
     daemon.log_diagnostics = true;
     let _operation_lock = daemon
@@ -55,9 +52,6 @@ pub async fn start_with_features_classified(
 /// then verify effective server compatibility after this operation completes.
 pub async fn restart_with_features(features: &BTreeMap<String, bool>) -> Result<LifecycleOutput> {
     ensure_supported_platform()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    crate::backend::windows::ensure_not_elevated()?;
     let daemon = Daemon::from_environment()?;
     let _operation_lock = daemon.acquire_operation_lock().await?;
     let selected = daemon.current_installation()?;

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; renamed the program
 
 #[cfg(target_os = "linux")]
 #[path = "exec_server/pid_namespace_tests.rs"]
@@ -632,18 +632,6 @@ metrics_exporter = {{ otlp-http = {{ endpoint = "{collector_url}/v1/metrics", pr
     std::fs::remove_file(&manifest)?;
     assert_eq!(client.force_environment_info().await?, expected_info);
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let argv = vec![
-        "powershell.exe",
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "if (Test-Path Env:CODEX_EXEC_SERVER_EXIT_ON_STDIN_CLOSE) { exit 1 }; Start-Sleep -Seconds 60",
-    ];
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let argv = vec![
         "/bin/sh",
         "-c",
@@ -1114,11 +1102,6 @@ metrics_exporter = {{ otlp-http = {{ endpoint = "{base_url}/v1/metrics", protoco
 
     let cwd = url::Url::from_directory_path(std::env::current_dir()?)
         .map_err(|()| anyhow::anyhow!("could not convert cwd to file URL"))?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let argv = vec!["ping.exe", "-n", "61", "127.0.0.1"];
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let argv = vec!["/bin/sleep", "60"];
     let codex_bin = codex_utils_cargo_bin::cargo_bin("jjcn")?;
     let codex_home = codex_home.path().to_path_buf();

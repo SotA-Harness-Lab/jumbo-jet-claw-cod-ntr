@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 mod git;
 mod metadata;
@@ -241,9 +241,6 @@ impl WorktreeManager {
                 continue;
             };
             let backlink = backlink.strip_suffix(b"\n").unwrap_or(&backlink);
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            let backlink = backlink.strip_suffix(b"\r").unwrap_or(backlink);
             let Ok(backlink) = git_path_from_bytes(backlink) else {
                 continue;
             };

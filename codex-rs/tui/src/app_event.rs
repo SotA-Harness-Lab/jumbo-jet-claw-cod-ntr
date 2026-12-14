@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; removed the desktop app integration; quit from the prompt after asking about running work; /feedback writes an issue report
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only conditions; removed the desktop app integration; quit from the prompt after asking about running work; /feedback writes an issue report
 
 //! Application-level events used to coordinate UI actions.
 //!
@@ -185,17 +185,7 @@ pub(crate) enum ConsolidationScrollbackReflow {
     Required,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// WINDOWS-REMNANT
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(crate) enum WindowsSandboxEnableMode {
-    Elevated,
-    Legacy,
-}
-
 #[derive(Debug, Clone)]
-// WINDOWS-REMNANT
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) struct ConnectorsSnapshot {
     pub(crate) connectors: Vec<AppInfo>,
 }
@@ -1732,58 +1722,6 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         selection: PermissionProfileSelection,
     },
-
-    /// Refresh server-owned Windows state after selecting a thread or project.
-    // WINDOWS-REMNANT
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    RefreshWindowsSandbox {
-        thread_id: ThreadId,
-    },
-
-    /// Prompt to enable the Windows sandbox feature before using Agent mode.
-    // WINDOWS-REMNANT
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    OpenWindowsSandboxEnablePrompt {
-        preset: ApprovalPreset,
-        profile_selection: Option<PermissionProfileSelection>,
-    },
-
-    /// Open the Windows sandbox fallback prompt after declining or failing elevation.
-    // WINDOWS-REMNANT
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    OpenWindowsSandboxFallbackPrompt {
-        preset: ApprovalPreset,
-        profile_selection: Option<PermissionProfileSelection>,
-    },
-
-    /// Begin the elevated Windows sandbox setup flow.
-    // WINDOWS-REMNANT
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    BeginWindowsSandboxElevatedSetup {
-        preset: ApprovalPreset,
-        profile_selection: Option<PermissionProfileSelection>,
-    },
-
-    /// Begin the non-elevated Windows sandbox setup flow.
-    // WINDOWS-REMNANT
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    BeginWindowsSandboxLegacySetup {
-        preset: ApprovalPreset,
-        profile_selection: Option<PermissionProfileSelection>,
-    },
-
-    /// Enable the Windows sandbox feature and switch to Agent mode.
-    // WINDOWS-REMNANT
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    EnableWindowsSandboxForAgentMode {
-        preset: ApprovalPreset,
-        mode: WindowsSandboxEnableMode,
-        profile_selection: Option<PermissionProfileSelection>,
-    },
-
-    /// Update the Windows sandbox feature mode without changing approval presets.
-    // WINDOWS-REMNANT
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
     /// Update the current approval policy in the running app and widget.
     UpdateAskForApprovalPolicy(AskForApproval),

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
+
 #![cfg(unix)]
 use codex_core::spawn::StdioPolicy;
 use codex_protocol::models::PermissionProfile;
@@ -24,7 +29,6 @@ pub(super) async fn spawn_command_under_sandbox(
     use codex_core::exec::ExecParams;
     use codex_core::exec::build_exec_request;
     use codex_core::sandboxing::SandboxPermissions;
-    use codex_protocol::config_types::WindowsSandboxLevel;
     use std::process::Stdio;
 
     #[cfg(target_os = "linux")]
@@ -44,7 +48,6 @@ pub(super) async fn spawn_command_under_sandbox(
             network: None,
             network_environment_id: None,
             sandbox_permissions: SandboxPermissions::UseDefault,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
             justification: None,
             arg0: None,
         },
@@ -52,8 +55,6 @@ pub(super) async fn spawn_command_under_sandbox(
         sandbox_cwd,
         &[PathUri::from_abs_path(sandbox_cwd)],
         &codex_linux_sandbox_exe,
-        /*codex_self_exe*/ &None,
-        codex_protocol::sandbox::SandboxType::None,
         /*use_legacy_landlock*/ false,
     )
     .await

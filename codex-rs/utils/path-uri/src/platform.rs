@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows host code
 
 //! Platform identity and its path convention, independent of the resolving host.
 
@@ -34,9 +34,6 @@ impl Platform {
             Self::Linux
         } else if cfg!(target_os = "macos") {
             Self::Macos
-        // WINDOWS-REMNANT
-        } else if cfg!(target_os = "windows") {
-            Self::Windows
         } else {
             Self::Unknown
         }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 #[cfg(unix)]
 use std::path::Path;
@@ -37,9 +37,6 @@ async fn driver_backed_terminal_queries_are_answered() -> anyhow::Result<()> {
         terminator: None,
         writer_handle: None,
         resizer: None,
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        tty: true,
     }));
     let SpawnedProcess {
         session: _session,
@@ -82,7 +79,6 @@ async fn direct_terminal_queries_are_answered() -> anyhow::Result<()> {
         env: &env,
         arg0: &None,
         sandbox: SandboxType::None,
-        windows_sandbox: None,
         tty: true,
         stdin_open: true,
         inherited_fds: codex_utils_pty::ChildFds::Inherited(&[]),

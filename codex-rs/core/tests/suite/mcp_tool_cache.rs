@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -47,7 +48,6 @@ use core_test_support::responses;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::test_codex;
 use core_test_support::test_codex::test_env;
 use core_test_support::wait_for_event;
@@ -128,10 +128,6 @@ async fn wait_for_new_pid(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_calls_stay_bound_to_each_thread() -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let responses_server = responses::start_mock_server().await;
@@ -339,8 +335,8 @@ pub(super) async fn apps_requests_during_peer_discovery(
             .with_model_info_override("gpt-5.5", |model| model.supports_search_tool = false)
             .with_extensions(Arc::new(extensions.build()))
             .with_config(move |config| {
-                // Keep the gated HTTP request on the app host. Wine's executor serializes RPCs,
-                // so blocking it here would also block the peer startup that releases this gate.
+                // Keep the gated HTTP request on the app host. An executor that serializes RPCs
+                // would otherwise also block the peer startup that releases this gate.
                 config
                     .mcp_servers
                     .set(std::collections::HashMap::from([(
@@ -540,12 +536,9 @@ async fn cached_http_mcp_starts_lazily_for_subagents(
         else {
             unreachable!("expected HTTP transport");
         };
-        // WINDOWS-REMNANT
-        *http_headers_helper = Some(codex_config::McpHttpHeadersHelper::new(if cfg!(windows) {
-            r#"echo {"X-Cache-Test":"helper"}"#.to_string()
-        } else {
-            r#"printf '{"X-Cache-Test":"helper"}'"#.to_string()
-        }));
+        *http_headers_helper = Some(codex_config::McpHttpHeadersHelper::new(
+            r#"printf '{"X-Cache-Test":"helper"}'"#.to_string(),
+        ));
         subagent_config.mcp_servers.set(servers)?;
     }
     let NewThread {
@@ -1136,7 +1129,6 @@ async fn cached_stdio_negotiates_sharing_on_first_use() -> anyhow::Result<()> {
     const LEASE_OPEN_DELAY_MS: u64 = 100;
     skip_if_no_network!(Ok(()));
     core_test_support::skip_if_remote!(Ok(()), "the shared stdio fixture runs on the host");
-    skip_if_wine_exec!(Ok(()), "requires the native stdio server");
 
     let responses_server = responses::start_mock_server().await;
     let command = core_test_support::stdio_server_bin()?;

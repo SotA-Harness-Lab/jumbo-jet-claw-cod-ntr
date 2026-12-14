@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 //! A single Opus RTP track. Muted capture sends generated silence to keep the peer alive;
 //! elapsed time advances in whole packets so capture jitter and mute transitions preserve
 //! the receiver's 20 ms source grid without inventing packet loss.
@@ -83,11 +88,7 @@ impl AudioTrack {
 
     /// Send only synthetic silence while muted, never a device or processing buffer.
     /// Reuse the encoded packet and pace it by the same RTP clock as live capture.
-    #[cfg(any(
-        target_os = "macos",
-        all(target_os = "linux", target_env = "gnu"),
-        all(windows, target_env = "msvc")
-    ))]
+    #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
     pub(crate) async fn send_muted_silence(&mut self, at: Instant) -> Result<(), &'static str> {
         if self.end.is_some_and(|end| at < end) {
             return Ok(());

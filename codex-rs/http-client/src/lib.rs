@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code;
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support;
 // added the version reported to the service
 
 use url::Host;
@@ -100,16 +100,6 @@ pub use crate::transport::HttpTransport;
 pub use crate::transport::ReqwestTransport;
 pub use crate::transport::StreamResponse;
 pub use crate::transport::bounded_response_bytes;
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub use crate::windows_proxy_auth::WindowsProxyTls;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub use crate::windows_proxy_auth::connect_windows_proxy;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub use crate::windows_tls::build_windows_platform_tls_config;
 
 /// Validates HTTPS or loopback HTTP endpoints, rejecting userinfo and fragments.
 /// Errors identify the caller-supplied field without including the URL.

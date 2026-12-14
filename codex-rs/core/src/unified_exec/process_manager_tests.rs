@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use crate::sandboxing::ExecOptions;
@@ -15,7 +15,6 @@ use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_network_proxy::NetworkProxyConfig;
 use codex_network_proxy::RemoteNetworkProxyConfig;
 use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
-use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::sandbox::SandboxOverride;
 use codex_sandboxing::SandboxExecRequest;
 use codex_sandboxing::SandboxType;
@@ -216,7 +215,6 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
         network_environment_id: None,
         sandbox: SandboxType::None,
         sandbox_override: SandboxOverride::NoOverride,
-        windows_sandbox_level: WindowsSandboxLevel::Disabled,
         permission_profile: permission_profile.clone(),
         arg0: None,
     };
@@ -226,7 +224,6 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
             expiration: crate::exec::ExecExpiration::DefaultTimeout,
             capture_policy: crate::exec::ExecCapturePolicy::ShellTool,
         },
-        &[],
     )
     .await
     .expect("exec request");
@@ -345,33 +342,6 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
     assert!(!proxy.transparent_tcp);
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-#[test]
-fn initial_exec_yield_time_uses_windows_floor() {
-    let above_max_yield_time_ms = crate::unified_exec::MAX_YIELD_TIME_MS + 1;
-
-    assert_eq!(
-        clamp_yield_time(/*yield_time_ms*/ 1_000),
-        crate::unified_exec::WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS
-    );
-    assert_eq!(
-        clamp_yield_time(/*yield_time_ms*/ 2_000),
-        crate::unified_exec::WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS
-    );
-    assert_eq!(
-        clamp_yield_time(/*yield_time_ms*/ 5_000),
-        crate::unified_exec::WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS
-    );
-    assert_eq!(clamp_yield_time(/*yield_time_ms*/ 10_000), 10_000);
-    assert_eq!(
-        clamp_yield_time(/*yield_time_ms*/ above_max_yield_time_ms),
-        crate::unified_exec::MAX_YIELD_TIME_MS
-    );
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 #[test]
 fn initial_exec_yield_time_has_no_platform_floor() {
     assert_eq!(clamp_yield_time(/*yield_time_ms*/ 1_000), 1_000);

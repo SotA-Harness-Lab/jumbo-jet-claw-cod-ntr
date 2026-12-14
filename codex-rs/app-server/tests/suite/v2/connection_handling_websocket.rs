@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set; tests keep upstream's session behaviour
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; test through Claude Code's tool set; tests keep upstream's session behaviour
 
 use anyhow::Context;
 use anyhow::Result;
@@ -68,14 +68,12 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::http::header::ORIGIN;
 
-// macOS and Windows CI can spend tens of seconds starting the app-server test
+// macOS CI can spend tens of seconds starting the app-server test
 // binary under Bazel before it accepts JSON-RPC or reports its websocket bind
 // address.
-// WINDOWS-REMNANT
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(target_os = "macos")]
 pub(super) const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(60);
-// WINDOWS-REMNANT
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(target_os = "macos"))]
 pub(super) const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) type WsClient = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;

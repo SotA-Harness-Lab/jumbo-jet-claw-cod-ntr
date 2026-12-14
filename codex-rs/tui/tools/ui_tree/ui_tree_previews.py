@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the options that read Bazel's test outputs
+
 """Rasterize UI Tree terminal captures and verify their visual digests."""
 
 import argparse
@@ -11,7 +16,6 @@ from pathlib import Path
 import re
 import struct
 import sys
-from zipfile import ZipFile
 
 # The public checkout runs this script by path, including with PYTHONSAFEPATH.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -103,26 +107,9 @@ def terminal_image(case, font):
     return image.resize((image.width * 2, image.height * 2), Image.Resampling.NEAREST)
 
 
-def capture_files(captures, testlogs, single_output=None):
-    if captures is not None:
-        for path in sorted(captures.glob("*.json")):
-            yield path.name, path.read_bytes()
-        return
-
-    directories = (
-        [single_output]
-        if single_output
-        else sorted((testlogs / "codex-rs/tui").glob("tui-unit-tests/**/test.outputs"))
-    )
-    for outputs in directories:
-        yield from capture_files(outputs / "ui-tree-review", None)
-        archive = outputs / "outputs.zip"
-        if archive.is_file():
-            with ZipFile(archive) as files:
-                for entry in files.infolist():
-                    path = Path(entry.filename)
-                    if path.parent.name == "ui-tree-review" and path.suffix == ".json":
-                        yield path.name, files.read(entry)
+def capture_files(captures):
+    for path in sorted(captures.glob("*.json")):
+        yield path.name, path.read_bytes()
 
 
 def read_captures(files):
@@ -244,12 +231,7 @@ def main():
     from blake3 import blake3
 
     parser = argparse.ArgumentParser(description=__doc__)
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--bazel-testlogs", type=Path)
-    source.add_argument("--captures", type=Path)
-    source.add_argument(
-        "--bazel-outputs", type=Path, help="One unsharded test.outputs directory"
-    )
+    parser.add_argument("--captures", type=Path, required=True)
     parser.add_argument(
         "--before", type=Path, help="Verified base cells for revision comparisons"
     )
@@ -277,9 +259,7 @@ def main():
     if args.save_cells:
         args.save_cells.unlink(missing_ok=True)
     before = json.loads(args.before.read_bytes()) if args.before else {}
-    cases, errors = read_captures(
-        capture_files(args.captures, args.bazel_testlogs, args.bazel_outputs)
-    )
+    cases, errors = read_captures(capture_files(args.captures))
     font = load_font(UPPER_FONT_PATH, UPPER_FONT_SHA256) | load_font(
         args.font, FONT_SHA256
     )

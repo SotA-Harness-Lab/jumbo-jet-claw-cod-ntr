@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 #[path = "daemon_continuation.rs"]
 mod daemon_continuation;
@@ -53,7 +53,6 @@ use codex_app_server_protocol::ThreadSectionChangedNotification;
 use codex_app_server_protocol::ThreadSectionMoveParams;
 use codex_app_server_protocol::ThreadSectionMoveResponse;
 use codex_app_server_protocol::ThreadTurnsListTurn;
-use codex_config::types::WindowsSandboxModeToml;
 use codex_extension_api::ExtensionDataInit;
 use codex_extension_api::ThreadIdleCause;
 use codex_protocol::SanitizedGitUrl;
@@ -5717,23 +5716,7 @@ impl ThreadRequestProcessor {
         };
         let history_cwd = Some(source_thread.cwd.clone());
 
-        // Persist Windows sandbox mode.
-        let mut cli_overrides = cli_overrides.unwrap_or_default();
-        // WINDOWS-REMNANT
-        if cfg!(windows) && !experimental_prediction_mode {
-            let mode = self.config.permissions.windows_sandbox_mode.or_else(|| {
-                match WindowsSandboxLevel::from_config(&self.config) {
-                    WindowsSandboxLevel::Elevated => Some(WindowsSandboxModeToml::Elevated),
-                    WindowsSandboxLevel::RestrictedToken => {
-                        Some(WindowsSandboxModeToml::Unelevated)
-                    }
-                    WindowsSandboxLevel::Disabled => None,
-                }
-            });
-            if let Some(mode) = mode {
-                cli_overrides.insert("windows.sandbox".to_string(), serde_json::json!(mode));
-            }
-        }
+        let cli_overrides = cli_overrides.unwrap_or_default();
         let request_overrides = if cli_overrides.is_empty() {
             None
         } else {
@@ -6939,10 +6922,7 @@ fn thread_from_stored_thread(
         branch: info.branch,
         origin_url: info.repository_url.map(String::from),
     });
-    let cwd = AbsolutePathBuf::relative_to_current_dir(path_utils::normalize_for_native_workdir(
-        thread.cwd,
-    ))
-    .unwrap_or_else(|err| {
+    let cwd = AbsolutePathBuf::relative_to_current_dir(thread.cwd).unwrap_or_else(|err| {
         warn!("failed to normalize thread cwd while reading stored thread: {err}");
         fallback_cwd.clone()
     });

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 mod application;
 #[cfg(test)]
@@ -94,9 +94,6 @@ use dunce::canonicalize as normalize_path;
 use serde::Deserialize;
 use std::io;
 use std::path::Path;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use std::path::PathBuf;
 use toml::Value as TomlValue;
 
 pub use local::LocalConfigLayers;
@@ -119,19 +116,9 @@ pub async fn refresh_managed_preferences(overrides: &LoaderOverrides) -> std::io
     let _ = overrides;
     Ok(())
 }
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub use windows::WindowsSystemConfigNamespaceProbe;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub use windows::probe_windows_system_config_namespace;
 
 #[cfg(unix)]
 const SYSTEM_CONFIG_TOML_FILE_UNIX: &str = "/etc/codex/config.toml";
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-const DEFAULT_PROGRAM_DATA_DIR_WINDOWS: &str = r"C:\ProgramData";
 
 // Project-local config comes from repository contents, so it should not get to
 // choose where a user's credentials are sent or which local commands are run.
@@ -157,8 +144,7 @@ const PROJECT_LOCAL_CONFIG_DENYLIST: &[&str] = &[
 /// composed with config-style TOML merging plus field-specific handling for
 /// hooks, rules, deny-read permissions, and remote sandbox config:
 ///
-/// - system    `/etc/codex/requirements.toml` (Unix) or
-///   `%ProgramData%\OpenAI\Codex\requirements.toml` (Windows)
+/// - system    `/etc/codex/requirements.toml`
 /// - cloud:    enterprise-managed cloud config bundle requirements
 /// - legacy:   `/etc/codex/managed_config.toml` (Unix) reinterpreted as
 ///   requirements.toml
@@ -171,8 +157,7 @@ const PROJECT_LOCAL_CONFIG_DENYLIST: &[&str] = &[
 ///
 /// - package:  optional default configuration supplied with the Codex package
 /// - admin:    managed preferences (*)
-/// - system    `/etc/codex/config.toml` (Unix) or
-///   `%ProgramData%\OpenAI\Codex\config.toml` (Windows)
+/// - system    `/etc/codex/config.toml`
 /// - cloud     enterprise-managed cloud config bundle fragments
 /// - user      `${CODEX_HOME}/config.toml`
 /// - profile   `${CODEX_HOME}/<name>.config.toml`, when selected
@@ -819,12 +804,6 @@ fn system_requirements_toml_file() -> io::Result<AbsolutePathBuf> {
     AbsolutePathBuf::from_absolute_path(Path::new("/etc/codex/requirements.toml"))
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn system_requirements_toml_file() -> io::Result<AbsolutePathBuf> {
-    windows_system_requirements_toml_file()
-}
-
 fn system_requirements_toml_file_with_overrides(
     overrides: &LoaderOverrides,
 ) -> io::Result<AbsolutePathBuf> {
@@ -850,12 +829,6 @@ fn has_local_managed_configuration_with_system_requirements_path(
     codex_home: &Path,
     system_requirements_path: &Path,
 ) -> io::Result<bool> {
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let _ = codex_home;
-
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     if layer_io::managed_config_default_path(codex_home).try_exists()? {
         return Ok(true);
     }
@@ -877,12 +850,6 @@ pub fn system_config_toml_file() -> io::Result<AbsolutePathBuf> {
     AbsolutePathBuf::from_absolute_path(Path::new(SYSTEM_CONFIG_TOML_FILE_UNIX))
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub fn system_config_toml_file() -> io::Result<AbsolutePathBuf> {
-    windows_system_config_toml_file()
-}
-
 fn system_config_toml_file_with_overrides(
     overrides: &LoaderOverrides,
 ) -> io::Result<AbsolutePathBuf> {
@@ -890,98 +857,6 @@ fn system_config_toml_file_with_overrides(
         Some(path) => AbsolutePathBuf::from_absolute_path(path),
         None => system_config_toml_file(),
     }
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn windows_codex_system_dir() -> PathBuf {
-    let program_data = windows_program_data_dir_from_known_folder().unwrap_or_else(|err| {
-        tracing::warn!(
-            error = %err,
-            "Failed to resolve ProgramData known folder; using default path"
-        );
-        PathBuf::from(DEFAULT_PROGRAM_DATA_DIR_WINDOWS)
-    });
-    program_data.join("OpenAI").join("Codex")
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn windows_system_requirements_toml_file() -> io::Result<AbsolutePathBuf> {
-    if let Ok(path) = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags(
-            r"SOFTWARE\Policies\OpenAI\Codex",
-            winreg::enums::KEY_READ | winreg::enums::KEY_WOW64_64KEY,
-        )
-        .and_then(|key| key.get_value::<std::ffi::OsString, _>("RequirementsPath"))
-    {
-        return AbsolutePathBuf::from_absolute_path_checked(path);
-    }
-
-    let requirements_toml_file = windows_codex_system_dir().join("requirements.toml");
-    AbsolutePathBuf::try_from(requirements_toml_file)
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn windows_system_config_toml_file() -> io::Result<AbsolutePathBuf> {
-    let config_toml_file = windows_codex_system_dir().join("config.toml");
-    AbsolutePathBuf::try_from(config_toml_file)
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn windows_program_data_dir_from_known_folder() -> io::Result<PathBuf> {
-    use std::ffi::OsString;
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::FOLDERID_ProgramData;
-    use windows_sys::Win32::UI::Shell::KF_FLAG_DEFAULT;
-    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
-
-    let mut path_ptr = std::ptr::null_mut::<u16>();
-    let known_folder_flags = u32::try_from(KF_FLAG_DEFAULT).map_err(|_| {
-        io::Error::other(format!(
-            "KF_FLAG_DEFAULT did not fit in u32: {KF_FLAG_DEFAULT}"
-        ))
-    })?;
-    // Known folder IDs reference:
-    // https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid
-    // SAFETY: SHGetKnownFolderPath initializes path_ptr with a CoTaskMem-allocated,
-    // null-terminated UTF-16 string on success.
-    let hr = unsafe {
-        SHGetKnownFolderPath(
-            &FOLDERID_ProgramData,
-            known_folder_flags,
-            std::ptr::null_mut(),
-            &mut path_ptr,
-        )
-    };
-    if hr != 0 {
-        return Err(io::Error::other(format!(
-            "SHGetKnownFolderPath(FOLDERID_ProgramData) failed with HRESULT {hr:#010x}"
-        )));
-    }
-    if path_ptr.is_null() {
-        return Err(io::Error::other(
-            "SHGetKnownFolderPath(FOLDERID_ProgramData) returned a null pointer",
-        ));
-    }
-
-    // SAFETY: path_ptr is a valid null-terminated UTF-16 string allocated by
-    // SHGetKnownFolderPath and must be freed with CoTaskMemFree.
-    let path = unsafe {
-        let mut len = 0usize;
-        while *path_ptr.add(len) != 0 {
-            len += 1;
-        }
-        let wide = std::slice::from_raw_parts(path_ptr, len);
-        let path = PathBuf::from(OsString::from_wide(wide));
-        CoTaskMemFree(path_ptr.cast());
-        path
-    };
-
-    Ok(path)
 }
 
 fn requirements_layers_from_legacy_scheme(
@@ -1504,10 +1379,7 @@ fn sanitize_project_config(
         if policy.remove("experimental_use_profile").is_some() {
             ignored_keys.push("shell_environment_policy.experimental_use_profile".to_string());
         }
-        let environment_keys_match = |left: &str, right: &str| {
-            // WINDOWS-REMNANT
-            left == right || cfg!(windows) && left.eq_ignore_ascii_case(right)
-        };
+        let environment_keys_match = |left: &str, right: &str| left == right;
         if let Some(overrides) = policy.get_mut("set").and_then(TomlValue::as_table_mut) {
             overrides.retain(|key, _| {
                 if key.eq_ignore_ascii_case("ZDOTDIR")
@@ -1678,24 +1550,22 @@ fn credential_broker_trusted_config(
 }
 
 /// Canonicalize the path and convert it to a string to be used as a key in the
-/// projects trust map. On Windows, strips UNC, when possible, to try to ensure
-/// that different paths that point to the same location have the same key.
+/// projects trust map, so that different paths that point to the same location
+/// have the same key.
 pub fn project_trust_key(path: &Path) -> String {
     normalized_project_trust_keys(path)
         .into_iter()
         .next()
-        .unwrap_or_else(|| normalize_project_trust_lookup_key(path.to_string_lossy().to_string()))
+        .unwrap_or_else(|| path.to_string_lossy().to_string())
 }
 
 /// Returns canonical and original path spellings in trust-lookup precedence order.
 pub fn normalized_project_trust_keys(path: &Path) -> Vec<String> {
-    let normalized_path = normalize_project_trust_lookup_key(path.to_string_lossy().to_string());
-    let normalized_canonical_path = normalize_project_trust_lookup_key(
-        normalize_path(path)
-            .unwrap_or_else(|_| path.to_path_buf())
-            .to_string_lossy()
-            .to_string(),
-    );
+    let normalized_path = path.to_string_lossy().to_string();
+    let normalized_canonical_path = normalize_path(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .to_string();
     if normalized_path == normalized_canonical_path {
         vec![normalized_canonical_path]
     } else {
@@ -1703,14 +1573,6 @@ pub fn normalized_project_trust_keys(path: &Path) -> Vec<String> {
     }
 }
 
-fn normalize_project_trust_lookup_key(key: String) -> String {
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        key.to_ascii_lowercase()
-    } else {
-        key
-    }
-}
 fn project_trust_for_lookup_key(
     projects_trust: &std::collections::HashMap<String, TrustLevel>,
     lookup_key: &str,
@@ -1719,16 +1581,7 @@ fn project_trust_for_lookup_key(
         return Some((lookup_key.to_string(), trust_level));
     }
 
-    // Only Windows folds project keys. On other platforms the exact lookup is exhaustive.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    return projects_trust
-        .iter()
-        .filter(|(key, _)| key.eq_ignore_ascii_case(lookup_key))
-        .min_by_key(|(key, _)| *key)
-        .map(|(key, trust_level)| (key.clone(), *trust_level));
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
+    // Project keys are case-sensitive, so the exact lookup is exhaustive.
     None
 }
 /// Takes a `toml::Value` parsed from a config.toml file and walks through it,

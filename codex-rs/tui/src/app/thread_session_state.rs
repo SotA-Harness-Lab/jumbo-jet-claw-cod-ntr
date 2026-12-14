@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 use super::App;
 use crate::session_state::ThreadSessionState;
 use codex_app_server_protocol::AskForApproval;
@@ -97,7 +102,7 @@ impl App {
                 confirmed_permissions: None,
                 default_environment_cwd: None,
                 daybreak_enabled: false,
-                windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+                executor_host: crate::session_state::ExecutorHost::Local,
                 thread_id,
                 forked_from_id: None,
                 fork_parent_title: None,
@@ -132,8 +137,8 @@ impl App {
             session.default_environment_cwd =
                 crate::session_state::default_environment_cwd(environments);
         }
-        session.windows_sandbox_host =
-            crate::windows_sandbox::host_from_environments(thread.environments.as_deref());
+        session.executor_host =
+            crate::session_state::ExecutorHost::from_environments(thread.environments.as_deref());
         session.thread_id = thread_id;
         session.set_fork_parent(thread.forked_from_id.as_deref());
         session.daybreak_enabled = thread.daybreak_enabled.unwrap_or(false);
@@ -210,7 +215,7 @@ mod tests {
             )),
             default_environment_cwd: None,
             daybreak_enabled: false,
-            windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+            executor_host: crate::session_state::ExecutorHost::Local,
             thread_id,
             forked_from_id: None,
             fork_parent_title: None,

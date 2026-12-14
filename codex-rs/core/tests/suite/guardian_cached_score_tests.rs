@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 //! Exercises async Guardian and observational probe flags through real tool calls and approvals.
 
@@ -65,7 +65,6 @@ use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_target_windows;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::test_codex::TestCodex;
@@ -190,7 +189,6 @@ async fn explicit_guardian_recovers_without_delaying_tool_dispatch(
     should_recover: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_target_windows!(Ok(()), "Bash requires a POSIX executor");
     let actor = responses::start_mock_server().await;
     let guardian = responses::start_mock_server().await;
     let guardian_url = format!("{}/v1", guardian.uri());
@@ -1282,15 +1280,6 @@ async fn probe_flags_keep_async_scoring(
     expected_reviews: u64,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_target_windows!(Ok(()), "Bash requires a POSIX executor");
-    core_test_support::skip_if_test_condition!(
-        Ok(()),
-        // WINDOWS-REMNANT
-        cfg!(target_os = "windows")
-            && matches!(scenario, ProbeCase::Rewrite | ProbeCase::Interrupted),
-        "a Windows host",
-        "hook fixtures require a POSIX host",
-    );
     let server = responses::start_mock_server().await;
     let mut arguments = json!({ "command": "echo probe-policy" });
     if scenario == ProbeCase::Escalated {
@@ -1379,8 +1368,6 @@ async fn probe_flags_keep_async_scoring(
     let mut builder = test_codex()
         .with_model("guardian-probe-parent")
         .with_pre_build_hook(move |home| {
-            // WINDOWS-REMNANT
-            #[cfg(not(target_os = "windows"))]
             match scenario {
                 ProbeCase::Rewrite => super::hooks::write_rewriting_pre_tool_use_hook(
                     home, "^Bash$", &json!({"command": "echo probe-policy-second-rewritten"}),

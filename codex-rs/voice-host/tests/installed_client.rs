@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; removed the Bazel branches
 
 //! Exercise the production client against copied helper packages and startup libraries.
 
@@ -66,38 +66,18 @@ async fn build_commit() -> Result<String> {
 fn install_startup_libraries(runtime: &Path) -> Result<()> {
     if !cfg!(any(
         target_os = "macos",
-        all(target_os = "linux", target_env = "gnu"),
-        all(windows, target_env = "msvc")
+        all(target_os = "linux", target_env = "gnu")
     )) {
         return Ok(());
     }
-    let source = if codex_utils_cargo_bin::runfiles_available() {
-        let resource = format!(
-            "../../third_party/voice/native_link_{}_{}/runtime.json",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        );
-        codex_utils_cargo_bin::find_resource!(resource)?
-            .parent()
-            .context("runtime parent")?
-            .to_owned()
-    } else {
-        std::env::var_os("CODEX_TEST_VOICE_RUNTIME")
-            .map(PathBuf::from)
-            .context("prepared runtime required for installed helper tests")?
-    };
-    // WINDOWS-REMNANT
-    let libraries = if cfg!(windows) { "bin" } else { "lib" };
+    let source = std::env::var_os("CODEX_TEST_VOICE_RUNTIME")
+        .map(PathBuf::from)
+        .context("prepared runtime required for installed helper tests")?;
+    let libraries = "lib";
     let destination = runtime.join(libraries);
     fs::create_dir_all(&destination)?;
     for entry in fs::read_dir(source.join(libraries))? {
         let entry = entry?;
-        // Windows keeps plugins beside startup DLLs. Omit one required plugin
-        // so this startup-only fixture cannot initialize the audio runtime.
-        // WINDOWS-REMNANT
-        if cfg!(windows) && entry.file_name() == "gstcoreelements.dll" {
-            continue;
-        }
         if entry.path().is_file() {
             fs::copy(entry.path(), destination.join(entry.file_name()))?;
         }
@@ -111,8 +91,7 @@ fn install_helper(root: &Path) -> Result<CodexPackageLayout> {
     fs::create_dir_all(&bin)?;
     fs::create_dir_all(&helper_dir)?;
     fs::write(root.join("codex-package.json"), "{}")?;
-    // WINDOWS-REMNANT
-    let app = bin.join(if cfg!(windows) { "codex.exe" } else { "codex" });
+    let app = bin.join("codex");
     fs::write(&app, [])?;
     let source = cargo_bin("codex-voice-host")?;
     let helper = helper_dir.join(source.file_name().context("helper binary file name")?);

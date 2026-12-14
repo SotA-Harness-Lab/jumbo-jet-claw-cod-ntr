@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 //! Folder-entry consent and configuration for command-center dispatch and resume.
 //! Keeps CLI/runtime cwd precedence, remote-workspace checks, and interactive prompts aligned.
@@ -326,11 +326,6 @@ impl App {
                 ));
                 AppRunControl::Continue
             })?;
-            // WINDOWS-REMNANT
-            #[cfg(target_os = "windows")]
-            if result.directory_trust_persisted && self.current_displayed_thread_id().is_none() {
-                self.windows_sandbox.prompt_after_trust = true;
-            }
             let local_settings = local_settings
                 .reloaded(&config.config_layer_stack)
                 .map_err(|error| {

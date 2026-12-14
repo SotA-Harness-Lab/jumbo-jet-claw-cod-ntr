@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: /feedback writes an issue report
+// Modified by Tianyu (Sky) Lu in 2026: /feedback writes an issue report; removed the Windows sandbox setup flow
 
 //! Shared App fixtures for app submodule unit tests.
 //!
@@ -195,7 +195,6 @@ pub(crate) async fn make_test_app() -> Box<App> {
         daemon_restart: None,
         remote_control_pending: false,
         pending_shutdown_exit_thread_id: None,
-        windows_sandbox: WindowsSandboxState::default(),
         threads: Default::default(),
         background_voice: None,
         issue_report: None,

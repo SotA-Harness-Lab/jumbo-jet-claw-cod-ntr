@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 // Forbid accidental stdout/stderr writes in the *library* portion of the TUI.
 // The standalone `codex-tui` binary prints a short help message before the
@@ -296,7 +296,6 @@ mod user_prompt;
 mod version;
 mod vim_search;
 mod width;
-mod windows_sandbox;
 mod workspace_command;
 mod workspace_messages;
 
@@ -481,18 +480,6 @@ async fn connect_remote_app_server(
 
 async fn maybe_probe_default_daemon_socket(codex_home: &Path) -> Option<AbsolutePathBuf> {
     let socket_path = codex_app_server_client::app_server_control_socket_path(codex_home).ok()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let (validated_path, _directory) =
-        codex_uds::validate_private_socket_path(socket_path.as_path()).ok()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let validated_path = AbsolutePathBuf::from_absolute_path_checked(validated_path).ok()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let probe_path = validated_path.as_path();
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let probe_path = socket_path.as_path();
     match tokio::time::timeout(
         AUTO_CONNECT_DAEMON_CONNECT_TIMEOUT,
@@ -500,12 +487,7 @@ async fn maybe_probe_default_daemon_socket(codex_home: &Path) -> Option<Absolute
     )
     .await
     {
-        Ok(Ok(_stream)) => {
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            _stream.ensure_non_elevated_peer().ok()?;
-            Some(socket_path)
-        }
+        Ok(Ok(_stream)) => Some(socket_path),
         Ok(Err(err)) => {
             tracing::debug!(%err, socket_path = %socket_path.display(), "skipping default app-server daemon socket");
             None
@@ -1416,9 +1398,6 @@ async fn run_ratatui_app(
     let mut app_server = Some(app_server_session);
     // Folder consent runs after the picker resolves the actual destination.
     let should_show_trust_screen_flag = false;
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    let mut trust_decision_was_made = false;
     let mut startup_model_provider = initial_config.model_provider_id.clone();
     let Some(active_app_server) = app_server.as_mut() else {
         unreachable!("app server should exist when auth is required");
@@ -1507,12 +1486,6 @@ async fn run_ratatui_app(
             shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
             let _ = tui.terminal.clear();
             return Ok(AppExitInfo::default());
-        }
-        // WINDOWS-REMNANT
-        #[cfg(target_os = "windows")]
-        {
-            trust_decision_was_made =
-                !uses_remote_workspace && onboarding_result.directory_trust_persisted;
         }
         if let Some(selected_id) = onboarding_result.selected_gateway {
             // Account state belongs to the provider captured by the embedded server at startup.
@@ -2105,11 +2078,6 @@ async fn run_ratatui_app(
                 )
                 .with_local_codex_home(&config.codex_home);
             }
-            // WINDOWS-REMNANT
-            #[cfg(target_os = "windows")]
-            {
-                trust_decision_was_made = true;
-            }
         } else if consent.should_exit {
             // Startup cannot return to the overview's reconnect loop until bootstrap completes.
             if let codex_app_server_client::AppServerRequestHandle::Remote(handle) =
@@ -2197,12 +2165,6 @@ async fn run_ratatui_app(
 
     set_default_client_residency_requirement(config.enforce_residency.value());
     let is_first_run = config.active_project.trust_level.is_none();
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    let should_prompt_windows_sandbox_nux_at_startup = trust_decision_was_made;
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
-    let should_prompt_windows_sandbox_nux_at_startup = false;
 
     let initial_permission_config = if let Some(preset) = &cli.initial_approval_preset {
         let resuming = cli.resume_picker || cli.resume_last || cli.resume_session_id.is_some();
@@ -2451,7 +2413,6 @@ async fn run_ratatui_app(
         initial_permission_config,
         feedback,
         is_first_run,
-        should_prompt_windows_sandbox_nux_at_startup,
         app_server_target,
         state_db,
         environment_manager,

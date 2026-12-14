@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; recursive watches that leave hidden folders out
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; recursive watches that leave hidden folders out
 
 use super::*;
 use notify::event::AccessKind;
@@ -299,36 +299,6 @@ fn recursive_registration_downgrades_to_non_recursive_after_drop() {
     }
 
     drop(non_recursive);
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-#[tokio::test]
-async fn native_watcher_reports_changes_after_unwatch_and_rewatch() {
-    let temp_dir = tempfile::tempdir().expect("temp dir");
-    let watcher = Arc::new(FileWatcher::new().expect("watcher"));
-    let (subscriber, mut rx) = watcher.add_subscriber();
-
-    for directory in ["first", "second"] {
-        let root = temp_dir.path().join(directory);
-        std::fs::create_dir(&root).expect("create watched directory");
-        let registration = subscriber.register_path(root.clone(), /*recursive*/ false);
-        assert!(registration.registration_succeeded());
-
-        let changed_path = root.join("changed.txt");
-        std::fs::write(&changed_path, "new content").expect("write watched file");
-        let event = timeout(Duration::from_secs(10), rx.recv())
-            .await
-            .expect("native watch event timeout");
-        assert_eq!(
-            event,
-            Some(FileWatcherEvent {
-                paths: vec![changed_path]
-            })
-        );
-
-        drop(registration);
-    }
 }
 
 #[test]

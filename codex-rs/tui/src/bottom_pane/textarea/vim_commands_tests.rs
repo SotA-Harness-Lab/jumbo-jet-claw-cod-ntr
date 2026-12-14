@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only test steps
 
 use super::super::TextArea;
 use super::VimAction;
@@ -229,17 +229,6 @@ fn replace_character_preserves_normal_mode_and_grapheme_boundaries() {
     keys(&mut textarea, "r\n");
     assert_eq!(textarea.text(), "a\nc");
     assert_eq!(textarea.cursor(), 2);
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        keys(&mut textarea, "r");
-        textarea.input(KeyEvent::new(
-            KeyCode::Char('@'),
-            KeyModifiers::CONTROL | KeyModifiers::ALT,
-        ));
-        assert_eq!(textarea.text(), "a\n@");
-    }
 }
 
 #[test]

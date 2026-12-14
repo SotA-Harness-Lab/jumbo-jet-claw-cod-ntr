@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 //! Canonical TUI session state shared across app-server routing, chat display, and status UI.
 //!
 //! The app-server API is the boundary for session lifecycle events. Once those responses enter
@@ -86,6 +91,37 @@ impl ConfirmedPermissions {
     }
 }
 
+/// Where a thread's executors run, relative to the app-server host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ExecutorHost {
+    Local,
+    Mixed,
+    Remote,
+    Unknown,
+}
+
+impl ExecutorHost {
+    /// A server-local connection can still select remote executors. Missing selections are unknown.
+    pub(crate) fn from_environments(environments: Option<&[ThreadEnvironment]>) -> Self {
+        let Some(environments) = environments.filter(|environments| !environments.is_empty())
+        else {
+            return Self::Unknown;
+        };
+        let local = environments.iter().any(|environment| {
+            environment.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+        });
+        let remote = environments.iter().any(|environment| {
+            environment.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
+        });
+        match (local, remote) {
+            (true, false) => Self::Local,
+            (true, true) => Self::Mixed,
+            (false, true) => Self::Remote,
+            (false, false) => Self::Unknown,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ThreadSessionState {
     /// This TUI opened saved history without a live attachment.
@@ -93,7 +129,7 @@ pub(crate) struct ThreadSessionState {
     /// Inferred child sessions can carry settings copied from the primary thread.
     pub(crate) thread_settings_confirmed: bool,
     pub(crate) daybreak_enabled: bool,
-    pub(crate) windows_sandbox_host: crate::app::WindowsSandboxHost,
+    pub(crate) executor_host: ExecutorHost,
     pub(crate) thread_id: ThreadId,
     pub(crate) forked_from_id: Option<ThreadId>,
     pub(crate) fork_parent_title: Option<String>,

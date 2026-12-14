@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+# Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 [package]
 name = "codex-sandboxing"
@@ -36,11 +36,6 @@ which = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 codex-shell-command = { workspace = true }
-
-# WINDOWS-REMNANT
-[target.'cfg(windows)'.dependencies]
-codex-otel = { workspace = true }
-codex-utils-home-dir = { workspace = true }
 
 [dev-dependencies]
 anyhow = { workspace = true }

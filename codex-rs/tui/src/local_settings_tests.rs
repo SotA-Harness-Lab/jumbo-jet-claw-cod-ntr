@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use crate::legacy_core::config::ConfigBuilder;
@@ -467,13 +467,7 @@ async fn copy_on_select_respects_terminal_defaults_and_config_overrides() -> any
             (TerminalName::Ghostty, None, None, true),
             (TerminalName::Kitty, None, None, !cfg!(target_os = "macos")),
             (TerminalName::WindowsTerminal, None, None, false),
-            (
-                TerminalName::VsCode,
-                None,
-                None,
-                // WINDOWS-REMNANT
-                !cfg!(target_os = "windows"),
-            ),
+            (TerminalName::VsCode, None, None, true),
             (TerminalName::Alacritty, None, None, true),
             (TerminalName::GnomeTerminal, None, None, true),
             (TerminalName::Konsole, None, None, true),

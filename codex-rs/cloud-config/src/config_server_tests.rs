@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
+
 #![cfg(test)]
 
 use super::*;
@@ -429,7 +434,6 @@ async fn policy_fetch_uses_replacement_config_server_credentials() {
                     .build()
                     .await?;
                 assert_eq!(manager().authorization_id().await.unwrap(), saved_grant);
-                loaded.validate_windows_mxc_requirement()?;
                 loaded.auth_config().validate()
             },
         )

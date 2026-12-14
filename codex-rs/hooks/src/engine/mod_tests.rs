@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read Claude Code's configuration in place;
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; read Claude Code's configuration in place;
 // follow more of Claude Code's behaviour
 
 use std::collections::HashMap;
@@ -149,18 +149,8 @@ fn managed_hooks_for_current_platform(
 ) -> ManagedHooksRequirementsToml {
     let managed_dir = managed_dir.as_ref().to_path_buf();
     ManagedHooksRequirementsToml {
-        // WINDOWS-REMNANT
-        managed_dir: if cfg!(windows) {
-            None
-        } else {
-            Some(managed_dir.clone())
-        },
-        // WINDOWS-REMNANT
-        windows_managed_dir: if cfg!(windows) {
-            Some(managed_dir)
-        } else {
-            None
-        },
+        managed_dir: Some(managed_dir),
+        windows_managed_dir: None,
         hooks: Box::new(hooks),
     }
 }
@@ -773,7 +763,7 @@ with Path(r"{log_path}").open("a", encoding="utf-8") as handle:
 }
 
 #[tokio::test]
-async fn requirements_managed_hooks_execute_windows_command_override() {
+async fn requirements_managed_hooks_ignore_windows_command_override() {
     let temp = tempdir().expect("create temp dir");
     let managed_dir =
         AbsolutePathBuf::try_from(temp.path().join("managed-hooks")).expect("absolute path");
@@ -847,8 +837,7 @@ async fn requirements_managed_hooks_execute_windows_command_override() {
         .await;
 
     assert!(!outcome.should_block);
-    // WINDOWS-REMNANT
-    let expected_exit_code = if cfg!(windows) { 19 } else { 17 };
+    let expected_exit_code = 17;
     assert_eq!(outcome.hook_events.len(), 1);
     assert_eq!(outcome.hook_events[0].run.status, HookRunStatus::Failed);
     assert_eq!(

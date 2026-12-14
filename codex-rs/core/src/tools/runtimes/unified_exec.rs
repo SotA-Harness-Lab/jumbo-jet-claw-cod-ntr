@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep a command running past its timeout and its long output on disk,
 // record where a Claude Bash command ends up, and run a Claude Bash command under zsh without `=` expansion
+// no Windows code
 
 /*
 Runtime: unified exec
@@ -545,7 +546,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             Some(&requested_shell.shell_type),
             attempt.sandbox_requested,
             windows_sandbox,
-            environment_is_remote,
         );
         let command = if matches!(requested_shell.shell_type, ShellType::PowerShell) {
             if attempt.sandbox_requested

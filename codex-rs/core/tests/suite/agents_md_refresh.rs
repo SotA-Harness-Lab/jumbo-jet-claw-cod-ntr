@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 //! Exercises instruction refreshes and concurrent step preparation through real turns.
 
@@ -184,9 +184,6 @@ async fn failed_global_read_keeps_instructions_until_recovery() -> Result<()> {
     std::fs::remove_file(&source)?;
     #[cfg(unix)]
     std::os::unix::fs::symlink(GLOBAL_AGENTS_FILENAME, &source)?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(GLOBAL_AGENTS_FILENAME, &source)?;
     test.submit_turn("keep instructions through the read failure")
         .await?;
     assert_eq!(

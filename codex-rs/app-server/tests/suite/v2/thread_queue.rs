@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; the turn trigger stays local
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; the turn trigger stays local
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -1058,15 +1058,6 @@ async fn queue_app_with_server(server: MockServer) -> Result<(TestAppServer, Tem
 }
 
 fn blocked_turn_response() -> Result<String> {
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    let shell_command = vec![
-        "powershell".to_string(),
-        "-Command".to_string(),
-        "Start-Sleep -Seconds 10".to_string(),
-    ];
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     let shell_command = vec![
         "python3".to_string(),
         "-c".to_string(),

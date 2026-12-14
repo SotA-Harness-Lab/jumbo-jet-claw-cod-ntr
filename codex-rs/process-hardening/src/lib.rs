@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 #[cfg(unix)]
 use std::ffi::OsString;
@@ -24,10 +24,6 @@ pub fn pre_main_hardening() {
     // On FreeBSD and OpenBSD, apply similar hardening to Linux/macOS:
     #[cfg(any(target_os = "freebsd", target_os = "openbsd"))]
     pre_main_hardening_bsd();
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pre_main_hardening_windows();
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -120,12 +116,6 @@ fn set_core_file_size_limit_to_zero() {
         );
         std::process::exit(SET_RLIMIT_CORE_FAILED_EXIT_CODE);
     }
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub(crate) fn pre_main_hardening_windows() {
-    // TODO(mbolin): Perform the appropriate configuration for Windows.
 }
 
 #[cfg(unix)]

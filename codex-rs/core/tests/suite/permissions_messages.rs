@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use anyhow::Result;
 use codex_config::ConfigLayerStack;
@@ -1035,12 +1035,7 @@ async fn permissions_message_includes_writable_roots(
         /*exclude_slash_tmp*/ true,
     )
     .file_system_sandbox_policy();
-    // Windows restricted-token sandboxes cannot enforce deny-read policies.
-    // Keep the writable-root cases enabled there without the extra denial.
-    // WINDOWS-REMNANT
-    let denied_reads = if cfg!(windows) {
-        String::new()
-    } else {
+    let denied_reads = {
         file_system.entries.push(FileSystemSandboxEntry::new(
             denied_root.clone().into(),
             FileSystemAccessMode::Deny,

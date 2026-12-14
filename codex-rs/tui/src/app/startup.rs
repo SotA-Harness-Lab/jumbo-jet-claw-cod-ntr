@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; keys timed from when they were read
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable; keys timed from when they were read
 
 //! Startup bootstrap, draft handoff, and protected-input orchestration for the TUI app.
 //!
@@ -326,7 +326,6 @@ impl App {
         initial_permission_config: Option<Box<Config>>,
         feedback: codex_feedback::CodexFeedback,
         is_first_run: bool,
-        should_prompt_windows_sandbox_nux_at_startup: bool,
         app_server_target: AppServerTarget,
         state_db: Option<StateDbHandle>,
         environment_manager: Arc<EnvironmentManager>,
@@ -1095,17 +1094,6 @@ impl App {
             environment_manager.as_ref(),
         ));
         let thread_and_widget_ms = thread_and_widget_started_at.elapsed().as_millis();
-        chat_widget.windows_sandbox_local_server = !app_server_target.uses_remote_workspace()
-            && app_server.app_server_platform_os() == Some("windows");
-        chat_widget.windows_sandbox_host = if app_server_target.uses_remote_workspace() {
-            WindowsSandboxHost::Remote
-        } else {
-            initial_started_thread
-                .as_ref()
-                .map_or(WindowsSandboxHost::Unknown, |started| {
-                    started.session.windows_sandbox_host
-                })
-        };
         // This launch warning belongs to the TUI, independent of picker/trust client replacement.
         if let Some(warning) = daemon_startup_warning {
             app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
@@ -1196,11 +1184,6 @@ impl App {
             daemon_restart: None,
             remote_control_pending: false,
             pending_shutdown_exit_thread_id: None,
-            windows_sandbox: WindowsSandboxState {
-                prompt_after_trust: should_prompt_windows_sandbox_nux_at_startup
-                    || startup_defaults.prompt_windows_sandbox,
-                ..Default::default()
-            },
             threads: Default::default(),
             background_voice: None,
             issue_report: None,
@@ -1691,7 +1674,6 @@ impl App {
                     reporter.update_from_app(&app, &mut std::io::stdout());
                 }
                 app.publish_forced_exit_resume_target();
-                let draw_only = app.defer_input_for_editor();
                 // Sample after queued work and event handlers have applied their state changes.
                 app.chat_widget
                     .recheck_statusline_input(backends.session_at(displayed_session))
@@ -1875,7 +1857,7 @@ impl App {
                         }
                         AppRunControl::Continue
                     }
-                    event = tui_events.next_event(draw_only), if can_read_terminal
+                    event = tui_events.next_event(), if can_read_terminal
                         && (app.reconnect.offline || !block_terminal_input_for_pending_startup_events) => {
                         if let Some(event) = event {
                             // Timing between keys counts from when each key was read.
@@ -2208,15 +2190,6 @@ impl App {
         };
         let mut info = app.exit_info(exit_reason);
         info.archive_warnings = archive_warnings;
-        // Once raw mode is disabled, a second Ctrl+C becomes a console event.
-        // Subscribe before that handoff and keep the listener through the final write.
-        #[cfg(windows)]
-        if info.update_action.is_none() {
-            info.shutdown_ctrl_c = tokio::signal::windows::ctrl_c()
-                .inspect_err(|err| tracing::warn!("failed to handle Ctrl+C during exit: {err}"))
-                .ok()
-                .map(Arc::new);
-        }
         Ok(info)
     }
 }

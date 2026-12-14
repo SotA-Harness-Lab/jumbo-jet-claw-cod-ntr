@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::Stdio;
@@ -65,12 +70,8 @@ fn is_computer_use_helper(program: &str) -> bool {
 
     let name = program.rsplit(['/', '\\']).next().unwrap_or_default();
     let name = name.trim_end_matches([' ', '.']);
-    // Windows can resolve an executable even when its extension is omitted.
     name.eq_ignore_ascii_case("codex-computer-use.exe")
         || name.eq_ignore_ascii_case("codex-computer-use-arm64.exe")
-        || (cfg!(windows)
-            && (name.eq_ignore_ascii_case("codex-computer-use")
-                || name.eq_ignore_ascii_case("codex-computer-use-arm64")))
 }
 
 fn previous_notifier(args: &[String]) -> Option<Vec<String>> {
@@ -101,8 +102,6 @@ fn notify_commands(
 ) -> Option<(Command, Option<Command>)> {
     let prepare = |args: &[String], json: String| {
         let mut command = command_from_argv(args, environment.iter().cloned())?;
-        #[cfg(windows)]
-        let json = windows_notify_arg(args, json);
         command
             .arg(json)
             .stdin(Stdio::null())
@@ -157,28 +156,6 @@ pub(crate) fn notify_hook(argv: Vec<String>, environment: Arc<Vec<(OsString, OsS
             })
         }),
     }
-}
-
-#[cfg(windows)]
-fn windows_notify_arg(argv: &[String], json: String) -> String {
-    let program = argv[0].to_ascii_lowercase();
-    let batch = program.ends_with(".cmd") || program.ends_with(".bat");
-    let cmd = matches!(program.rsplit(['/', '\\']).next(), Some("cmd" | "cmd.exe"));
-    let limit = if batch || cmd { 8191 - 30 } else { 32766 };
-    let mut len = argv.len() + 260 * usize::from(batch && Path::new(&program).is_relative());
-    for part in argv.iter().chain([&json]).flat_map(|arg| arg.split('"')) {
-        len += part.encode_utf16().count() + 2 + 7 * usize::from(batch) * part.matches('%').count();
-        len += part.len() - part.trim_end_matches('\\').len();
-    }
-    if len > limit // Windows rejects long commands. cmd.exe can silently skip the script.
-        && let Ok(mut event) = serde_json::from_str::<serde_json::Value>(&json)
-    {
-        event["input-messages"] = serde_json::json!([]);
-        event["last-assistant-message"] = serde_json::Value::Null;
-        event["messages-omitted"] = true.into();
-        return std::cmp::min_by_key(json, event.to_string(), |s| s.encode_utf16().count());
-    }
-    json
 }
 
 #[cfg(test)]

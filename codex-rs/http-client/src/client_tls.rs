@@ -1,42 +1,14 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Validated TLS material for strict, route-aware HTTP clients.
 //! Explicit roots replace shared environment roots; PEM identities require HTTPS and rustls.
 
 use std::fmt;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use std::io;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use std::sync::Arc;
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use codex_utils_rustls_provider::ensure_rustls_crypto_provider;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use rustls::ClientConfig;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use rustls::RootCertStore;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use rustls_pki_types::CertificateDer;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use rustls_pki_types::PrivateKeyDer;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use rustls_pki_types::pem::PemObject;
 
 use crate::HttpError;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use crate::WindowsProxyTls;
 
 /// TLS configuration consumed by [`crate::HttpClientBuilder::build_with_tls`].
 /// Keeping this separate from the builder prevents combining it with legacy fallback APIs.
@@ -49,10 +21,6 @@ pub struct HttpClientTlsConfig {
 #[derive(Clone)]
 pub(crate) struct TlsMaterial<T> {
     pub(crate) reqwest: T,
-    // Reqwest does not expose its TLS material to the Windows proxy connector.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pem: Arc<[u8]>,
 }
 
 impl<T> TlsMaterial<T> {
@@ -62,9 +30,6 @@ impl<T> TlsMaterial<T> {
     ) -> Result<Self, HttpError> {
         Ok(Self {
             reqwest: parse(pem)?,
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            pem: pem.into(),
         })
     }
 }
@@ -89,42 +54,5 @@ impl HttpClientTlsConfig {
     pub fn with_client_identity_pem(mut self, pem: &[u8]) -> Result<Self, HttpError> {
         self.client_identity = Some(TlsMaterial::from_pem(pem, reqwest::Identity::from_pem)?);
         Ok(self)
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub(crate) fn windows_proxy_tls(&self) -> io::Result<WindowsProxyTls> {
-        if self.root_certificate.is_none() && self.client_identity.is_none() {
-            return Ok(WindowsProxyTls::Default);
-        }
-        let roots = if let Some(root) = &self.root_certificate {
-            let mut roots = RootCertStore::empty();
-            for certificate in CertificateDer::pem_slice_iter(&root.pem) {
-                roots
-                    .add(certificate.map_err(io::Error::other)?)
-                    .map_err(io::Error::other)?;
-            }
-            roots
-        } else {
-            crate::custom_ca::build_rustls_root_store_with_custom_ca().map_err(io::Error::other)?
-        };
-        ensure_rustls_crypto_provider();
-        let builder = ClientConfig::builder().with_root_certificates(roots);
-        let config = if let Some(identity) = &self.client_identity {
-            let certificates = CertificateDer::pem_slice_iter(&identity.pem)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(io::Error::other)?;
-            let key = PrivateKeyDer::pem_slice_iter(&identity.pem)
-                .last()
-                .transpose()
-                .map_err(io::Error::other)?
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing private key"))?;
-            builder
-                .with_client_auth_cert(certificates, key)
-                .map_err(io::Error::other)?
-        } else {
-            builder.with_no_client_auth()
-        };
-        Ok(WindowsProxyTls::Custom(Arc::new(config)))
     }
 }

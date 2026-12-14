@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Checks literal sandbox grants without traversing directory trees or probing deny rules.
 //!
 //! Filesystem calls run in disposable copies of this executable: a blocked mount
 //! must not occupy a Tokio blocking worker and delay doctor's runtime shutdown.
 //! Budgets bound helper waits, not synchronous process launch; policy is unchanged.
-//! Windows only lists paths: even local-looking paths can redirect to network shares.
 //! Restricted-read policies also only list paths: lexical checks cannot constrain symlinks.
 
 use std::collections::BTreeSet;
@@ -79,10 +78,6 @@ pub(super) async fn check(config: &Config) -> DoctorCheck {
     if read_restricted {
         check.summary =
             "configured filesystem paths listed; read restrictions prevent probes".to_string();
-    // WINDOWS-REMNANT
-    } else if cfg!(windows) {
-        check.summary =
-            "configured filesystem paths listed; probes disabled on Windows".to_string();
     }
     if let Some(profile) = config.permissions.active_permission_profile() {
         check
@@ -106,8 +101,6 @@ pub(super) async fn check(config: &Config) -> DoctorCheck {
         let probe_started = Instant::now();
         let outcome = match path.to_abs_path() {
             Ok(_) if read_restricted => ProbeResult::SkippedReadRestrictions,
-            // WINDOWS-REMNANT
-            Ok(_) if cfg!(windows) => ProbeResult::SkippedWindows,
             Ok(native) => {
                 let executable = match std::env::current_exe() {
                     Ok(executable) => executable,
@@ -150,10 +143,7 @@ pub(super) async fn check(config: &Config) -> DoctorCheck {
             .push(format!("{label} source: {}", source(config, path)));
         if !matches!(
             outcome,
-            ProbeResult::Resolved
-                | ProbeResult::Missing
-                | ProbeResult::SkippedWindows
-                | ProbeResult::SkippedReadRestrictions
+            ProbeResult::Resolved | ProbeResult::Missing | ProbeResult::SkippedReadRestrictions
         ) || slow
         {
             check.status = CheckStatus::Warning;
@@ -315,7 +305,6 @@ enum ProbeResult {
     TimedOut,
     Failed,
     Unsupported,
-    SkippedWindows,
     SkippedReadRestrictions,
 }
 
@@ -328,7 +317,6 @@ impl ProbeResult {
             Self::TimedOut => "path probe timed out",
             Self::Failed => "path probe failed",
             Self::Unsupported => "path is not native to this host; not probed",
-            Self::SkippedWindows => "not probed on Windows (network authentication risk)",
             Self::SkippedReadRestrictions => "not probed (filesystem read restrictions apply)",
         }
     }
@@ -348,7 +336,6 @@ async fn probe(command: &mut Command, budget: Duration) -> ProbeResult {
             Some(0) => ProbeResult::Resolved,
             Some(2) => ProbeResult::Missing,
             Some(3) => ProbeResult::Denied,
-            Some(5) => ProbeResult::SkippedWindows,
             _ => ProbeResult::Failed,
         },
         Ok(Err(_)) => ProbeResult::Failed,
@@ -362,12 +349,6 @@ async fn probe(command: &mut Command, budget: Duration) -> ProbeResult {
 }
 
 pub(super) fn probe_exit_code(path: &Path) -> i32 {
-    // Even drive-qualified paths can traverse reparse points to network shares.
-    // Do not initiate filesystem access on Windows from this unsandboxed helper.
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        return 5;
-    }
     match std::fs::canonicalize(path) {
         Ok(_) => 0,
         Err(error) => match error.kind() {

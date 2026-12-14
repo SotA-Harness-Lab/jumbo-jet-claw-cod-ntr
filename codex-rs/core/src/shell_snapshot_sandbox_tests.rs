@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox
+
 use super::*;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
@@ -69,7 +74,6 @@ async fn snapshot_failure_omits_credentials_and_stops_descendants(
             PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Enabled),
             SandboxSelection::Platform {
                 preference: SandboxablePreference::Auto,
-                windows_sandbox: SandboxType::None,
             },
             core_test_support::codex_linux_sandbox_exe_or_skip!(Ok(())),
         )
@@ -94,7 +98,7 @@ async fn snapshot_failure_omits_credentials_and_stops_descendants(
         sandbox_exe: sandbox_exe.as_ref(),
         use_legacy_landlock: false,
         windows_sandbox_type: SandboxType::None,
-        windows_sandbox_level: WindowsSandboxLevel::Disabled,
+        windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel::Disabled,
         network_denial_cancellation_token: cancellation.clone(),
         network_proxy: None,
     };

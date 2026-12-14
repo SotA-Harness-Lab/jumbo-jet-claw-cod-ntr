@@ -1,16 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use std::os::windows::fs::MetadataExt;
 
 /// The filesystem boundary within which migration detection or import runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,12 +96,7 @@ pub(super) fn is_redirected_destination(path: &Path) -> io::Result<bool> {
         Err(error) => return Err(error),
     };
 
-    let is_redirected = metadata.file_type().is_symlink();
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let is_redirected = is_redirected || metadata.file_attributes() & 0x0400 != 0;
-
-    Ok(is_redirected)
+    Ok(metadata.file_type().is_symlink())
 }
 
 #[cfg(test)]

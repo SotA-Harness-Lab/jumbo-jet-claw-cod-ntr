@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; no Windows branches
 
 //! Host loss must reach the model without replaying completed external effects.
 
@@ -53,15 +53,7 @@ async fn grpc_host_loss_reports_reset_without_replaying_side_effects() -> Result
     let harness = TestCodexHarness::with_auto_env_builder(builder).await?;
     let test = harness.test();
     let server = harness.server();
-    let (append, read) = match core_test_support::test_target_os() {
-        core_test_support::TestTargetOs::Windows => (
-            "[IO.File]::AppendAllText((Join-Path (Get-Location) 'effects.txt'), 'x')",
-            "[Console]::Write([IO.File]::ReadAllText((Join-Path (Get-Location) 'effects.txt')))",
-        ),
-        core_test_support::TestTargetOs::Linux | core_test_support::TestTargetOs::MacOs => {
-            ("printf x >> effects.txt", "cat effects.txt")
-        }
-    };
+    let (append, read) = ("printf x >> effects.txt", "cat effects.txt");
     let interrupted = format!(
         r#"// @exec: {{"yield_time_ms": 60000}}
 store("before-crash", true);

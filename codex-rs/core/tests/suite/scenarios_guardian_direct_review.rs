@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set;
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
 // a nested rewrite that leaves the approval to the reviewer
 
 //! Direct review matches live action rendering, and hook updates preserve Guardian review boundaries.
@@ -836,7 +836,7 @@ if payload["tool_input"]["command"] != "echo score-seed":
                 ),
             )
             .expect("write gated rewrite hook");
-            let python = if cfg!(windows) { "python" } else { "python3" };
+            let python = "python3";
             std::fs::write(
                 home.join("hooks.json"),
                 json!({"hooks": {"PreToolUse": [{
@@ -1090,7 +1090,7 @@ async fn recorded_patch_review_preserves_actor_context(
                 &std::fs::read(&config_path).expect("read patch hook config"),
             )
             .expect("parse patch hook config");
-            let python = if cfg!(windows) { "python" } else { "python3" };
+            let python = "python3";
             let rewrite = json!({
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -1492,7 +1492,7 @@ if payload["hook_event_name"] == "PreToolUse" and payload["tool_name"] == {tool_
 "#
         ),
     )?;
-    let python = if cfg!(windows) { "python" } else { "python3" };
+    let python = "python3";
     let group = json!({
         "matcher": "Bash|apply_patch",
         "hooks": [{"type": "command", "command": format!("{python} \"{}\"", script_path.display())}],
@@ -1723,8 +1723,6 @@ pub(in crate::suite) fn model_input(
     ))
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 #[tokio::test]
 async fn direct_exec_review_applies_hook_rewrite_before_policy_check() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -1827,8 +1825,6 @@ prefix_rule(pattern=["git", "init", "guardian-rewritten"], decision="prompt")
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 #[tokio::test]
 async fn direct_exec_review_honors_hook_denial_before_policy_skip() -> Result<()> {
     skip_if_no_network!(Ok(()));

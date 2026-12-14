@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; kept in a file of its own
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; kept in a file of its own
 
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
@@ -32,11 +32,6 @@ use tokio::time::timeout;
 async fn native_counts_follow_completed_messages_without_request_replay(
     mode: ModeKind,
 ) -> Result<()> {
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    const READ_TIMEOUT: Duration = Duration::from_secs(25);
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
     let server = responses::start_mock_server().await;

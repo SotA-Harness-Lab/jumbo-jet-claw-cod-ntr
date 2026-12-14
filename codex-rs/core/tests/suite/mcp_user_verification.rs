@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code;
+// no Wine test environment
 
 //! Configured MCP servers cannot activate verification or hold a turn waiting for proof.
 
@@ -14,7 +15,6 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_mcp_server;
@@ -75,7 +75,6 @@ enum CapabilitySource {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_user_verification_rejects_configured_servers(source: CapabilitySource) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
     let server = responses::start_mock_server().await;
     let test = test_codex()
         .build_with_remote_and_local_env(&server)
@@ -95,8 +94,7 @@ async fn mcp_user_verification_rejects_configured_servers(source: CapabilitySour
     let mut config = test.config.clone();
     config.mcp_servers.set(serde_json::from_value(json!({
         "verification": {
-            // WINDOWS-REMNANT
-            "command": if cfg!(windows) { "python" } else { "python3" },
+            "command": "python3",
             "cwd": std::env::current_dir()?,
             "args": ["-u", "-c", SERVER], "default_tools_approval_mode": "approve"
         }

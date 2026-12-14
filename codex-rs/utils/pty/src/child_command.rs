@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; group leaders die with this process
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; group leaders die with this process
 
 //! Explicit local launch settings shared by native and Tokio process creation.
 //!
@@ -9,7 +9,6 @@
 //! change settings that the native backend cannot inspect. Children receive only
 //! explicitly supplied environment variables and default to kill-on-drop. Stdio,
 //! descriptor inheritance, and compatibility fallbacks are configured independently.
-//! Windows children communicate over pipes and never allocate a console window.
 //! Original Unix inputs retain their NUL validation even when std replaces them.
 
 use std::ffi::OsStr;
@@ -18,9 +17,6 @@ use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 use std::process::Stdio as TokioStdio;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use winapi::um::winbase::CREATE_NO_WINDOW;
 
 use crate::child::Child;
 use crate::child::ChildKind;
@@ -73,9 +69,6 @@ pub enum ChildStdin {
     Null,
     #[cfg(unix)]
     File(std::os::fd::OwnedFd),
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    File(std::os::windows::io::OwnedHandle),
 }
 
 /// A local command whose complete launch contract is known to both backends.
@@ -110,9 +103,6 @@ impl Command {
             .stdin(TokioStdio::piped())
             .stdout(TokioStdio::piped())
             .stderr(TokioStdio::piped());
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        inner.creation_flags(CREATE_NO_WINDOW);
         Self {
             inner,
             #[cfg(unix)]
@@ -196,22 +186,6 @@ impl Command {
         self
     }
 
-    /// Supply the child endpoint of a Windows output pipe.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub fn stdout_handle(&mut self, handle: std::os::windows::io::OwnedHandle) -> &mut Self {
-        self.inner.stdout(TokioStdio::from(handle));
-        self
-    }
-
-    /// Supply the child endpoint of a Windows diagnostic pipe.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub fn stderr_handle(&mut self, handle: std::os::windows::io::OwnedHandle) -> &mut Self {
-        self.inner.stderr(TokioStdio::from(handle));
-        self
-    }
-
     pub fn descriptor_policy(&mut self, policy: DescriptorPolicy) -> &mut Self {
         self.descriptor_policy = policy;
         self
@@ -262,13 +236,6 @@ impl Command {
         self.inner.arg0(arg0.as_ref());
         self.arg0 = Some(arg0.as_ref().to_owned());
         self
-    }
-
-    /// Preserve Job Object assignment before the child begins executing on Windows.
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    pub fn prepare_suspended_spawn(&mut self, job: &crate::JobObject) {
-        job.prepare_suspended_spawn(&mut self.inner);
     }
 
     /// Reject original inputs that std replaced with a NUL-free placeholder.
@@ -334,9 +301,6 @@ impl Command {
             ChildStdin::Null => TokioStdio::null(),
             #[cfg(unix)]
             ChildStdin::File(fd) => TokioStdio::from(fd),
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            ChildStdin::File(handle) => TokioStdio::from(handle),
         });
         #[cfg(unix)]
         {

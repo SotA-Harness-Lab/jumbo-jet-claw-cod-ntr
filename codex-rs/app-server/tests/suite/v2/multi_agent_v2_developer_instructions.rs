@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; test through Claude Code's tool set
 
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
@@ -46,11 +46,6 @@ use tempfile::TempDir;
 use test_case::test_case;
 use tokio::time::timeout;
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-const READ_TIMEOUT: Duration = Duration::from_secs(25);
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const NAMESPACE: &str = "collaboration";
 const PARENT_INSTRUCTIONS: &str = "parent-only developer instructions";

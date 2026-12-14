@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; bounded the time
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; bounded the time
 // spent diffing a file
 
 use anyhow::Context;
@@ -16,9 +16,6 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use std::os::windows::fs::FileTypeExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -166,9 +163,6 @@ fn baseline_control(root: &Path) -> PathBuf {
 
 fn discard_baseline_path(path: &Path) -> anyhow::Result<()> {
     match path.symlink_metadata() {
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        Ok(meta) if meta.file_type().is_symlink_dir() => fs::remove_dir(path)?,
         Ok(meta) if meta.is_dir() => {
             // Invalidate before deletion: interruption must not leave trusted partial metadata.
             match fs::remove_file(path.join(BASELINE_VERSION_FILE)) {
@@ -223,8 +217,7 @@ fn reset_git_repository_sync(root: &Path, contents: BaselineContents) -> anyhow:
 }
 
 fn write_index_from_head(root: &Path) -> anyhow::Result<()> {
-    // Pin the index write to this worktree. Relative paths also work with Git for Windows
-    // when Rust has canonicalized the working directory to a verbatim path.
+    // Pin the index write to this worktree.
     run_git_for_status(
         root,
         ["read-tree", "--reset", "HEAD"],

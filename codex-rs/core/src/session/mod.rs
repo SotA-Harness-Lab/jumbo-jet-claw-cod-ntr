@@ -4,7 +4,7 @@
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks; added Claude Code's tool set; load Claude Code plugins;
 // keep estimating context use when a reply reports zero tokens
 // tell the model to finish the work before ending a turn; history folds
-// use the user's text for sections of a model's instructions
+// use the user's text for sections of a model's instructions; no Windows code
 
 pub(crate) mod startup;
 
@@ -103,6 +103,7 @@ use codex_mcp::McpToolStartup;
 use codex_models_manager::manager::ModelsManager;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::SharedModelsManager;
+use codex_network_proxy::ManagedProxyRouting;
 use codex_network_proxy::NetworkProxy;
 use codex_network_proxy::NetworkProxyAuditMetadata;
 use codex_network_proxy::normalize_host;
@@ -184,7 +185,6 @@ use codex_rollout_trace::CompactionTraceContext;
 use codex_rollout_trace::ThreadStartedTraceMetadata;
 use codex_rollout_trace::ThreadTraceContext;
 use codex_sandboxing::SandboxType;
-use codex_sandboxing::managed_proxy_routing_for_windows_sandbox;
 use codex_sandboxing::policy_transforms::intersect_permission_profiles_with_context;
 use codex_shell_command::parse_command::parse_command;
 use codex_state::SessionModelIdMapping;
@@ -347,9 +347,9 @@ use self::turn::collect_explicit_app_ids_from_skill_items;
 use self::turn::realtime_text_for_event;
 use self::turn_context::TurnContext;
 #[cfg(test)]
-mod rollout_reconstruction_tests;
-#[cfg(test)]
 mod history_fold_tests;
+#[cfg(test)]
+mod rollout_reconstruction_tests;
 
 use self::prompts::PendingRequestPermissions;
 use crate::exec_policy::ExecPolicyUpdateError;
@@ -779,7 +779,6 @@ impl Session {
                 "Local sessions are not allowed on this device.".to_string(),
             ));
         }
-        args.config.validate_windows_mxc_requirement()?;
         let SessionSpawnArgs {
             attached_thread,
             startup,
@@ -1159,7 +1158,7 @@ impl Session {
             allow_login_shell: config.permissions.allow_login_shell,
             shell_environment_policy: config.permissions.shell_environment_policy.clone(),
             windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
-            windows_sandbox_type: config.effective_local_windows_sandbox_type(),
+            windows_sandbox_type: config.windows_sandbox_type_from_config(),
             use_legacy_landlock: config.features.use_legacy_landlock(),
             legacy_fallback_cwd: config.cwd.clone(),
             runtime_workspace_roots: config.workspace_roots.clone(),
@@ -1184,7 +1183,6 @@ impl Session {
         session_configuration
             .validate(&environment_selections)
             .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
-        crate::windows_sandbox::log_windows_sandbox_startup(&config);
 
         // Generate a unique ID for the lifetime of this session.
         let session_source_clone = session_configuration.session_source.clone();
@@ -1576,7 +1574,7 @@ impl Session {
             .start_proxy(
                 hosting,
                 permission_profile,
-                managed_proxy_routing_for_windows_sandbox(windows_sandbox_type),
+                ManagedProxyRouting::SharedIngress,
                 local_binding_policy_for_sandbox(windows_sandbox_type, Some(std::env::consts::OS)),
                 network_policy_decider,
                 blocked_request_observer,
@@ -1647,18 +1645,15 @@ impl Session {
                 .set_snapshot_credential_broker(SnapshotCredentialBrokerState::Inactive);
             return;
         }
-        let managed_proxy_routing =
-            managed_proxy_routing_for_windows_sandbox(session_configuration.windows_sandbox_type);
         let broker_enabled = spec.credential_broker_enabled();
         let started_proxy = self.services.network_proxy.load_full();
         let network_policy_decider = started_proxy
             .as_ref()
             .and_then(|started_proxy| started_proxy.network_policy_decider());
         if let Some(started_proxy) = started_proxy
-            && started_proxy
-                .proxy()
-                .local_runtime()
-                .is_none_or(|local| local.managed_proxy_routing() == managed_proxy_routing)
+            && started_proxy.proxy().local_runtime().is_none_or(|local| {
+                local.managed_proxy_routing() == ManagedProxyRouting::SharedIngress
+            })
         {
             if let Err(err) = spec.apply_to_started_proxy(started_proxy.as_ref()).await {
                 warn!("failed to refresh managed network proxy for sandbox change: {err}");
@@ -2300,7 +2295,6 @@ impl Session {
         should_commit: impl FnOnce(&SessionConfiguration, &SessionConfiguration) -> bool + Send,
     ) -> ConstraintResult<Option<SessionSettingsCommit>> {
         let notify_config_contributors = !self.services.extensions.config_contributors().is_empty();
-        let windows_sandbox_changed;
         let (
             commit,
             previous_config,
@@ -2354,8 +2348,6 @@ impl Session {
                 self.mark_mcp_runtime_dirty(McpRefreshReason::SessionMcpInputsChanged);
             }
             // Save new environment defaults for future turns. The running turn keeps its own.
-            windows_sandbox_changed =
-                state.session_configuration.windows_sandbox_level != updated.windows_sandbox_level;
             self.services
                 .turn_environments
                 .set_configured_thread_defaults(updated.inferred_environment_config());
@@ -2410,13 +2402,6 @@ impl Session {
                 credential_masking_warning,
             )
         };
-        if windows_sandbox_changed {
-            crate::windows_sandbox::log_windows_sandbox_change(
-                commit.configuration.codex_home.as_path(),
-                commit.configuration.windows_sandbox_type,
-                commit.configuration.windows_sandbox_level,
-            );
-        }
         self.emit_config_changed_contributors(previous_config.as_ref(), new_config.as_ref());
         if refresh_network_proxy {
             self.refresh_managed_network_proxy_for_current_permission_profile()

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 /*
 Module: runtimes
@@ -150,25 +150,6 @@ pub(crate) fn prepare_powershell_command_for_windows_sandbox(
     shell_type: Option<&ShellType>,
     sandbox_requested: bool,
     windows_sandbox: WindowsSandboxSelection,
-    environment_is_remote: bool,
-) -> Vec<String> {
-    prepare_powershell_command_for_windows_sandbox_with_fallback(
-        command,
-        shell_type,
-        sandbox_requested,
-        windows_sandbox,
-        environment_is_remote,
-        codex_shell_command::shell_detect::fallback_powershell_shell_for_windows_sandbox,
-    )
-}
-
-fn prepare_powershell_command_for_windows_sandbox_with_fallback(
-    command: &[String],
-    shell_type: Option<&ShellType>,
-    sandbox_requested: bool,
-    windows_sandbox: WindowsSandboxSelection,
-    environment_is_remote: bool,
-    find_fallback: impl FnOnce(&Path) -> Option<codex_shell_command::shell_detect::DetectedShell>,
 ) -> Vec<String> {
     if shell_type != Some(&ShellType::PowerShell)
         || !sandbox_requested
@@ -182,10 +163,6 @@ fn prepare_powershell_command_for_windows_sandbox_with_fallback(
     }
 
     let mut command = command.to_vec();
-    if !environment_is_remote && let Some(fallback) = find_fallback(Path::new(&command[0])) {
-        command[0] = fallback.shell_path.to_string_lossy().to_string();
-    }
-
     if windows_sandbox != WindowsSandboxSelection::Elevated
         || command[1..]
             .iter()
@@ -211,38 +188,33 @@ pub(crate) fn prepare_brokered_shell_snapshot_env(
             .get(CREDENTIAL_BROKER_ACTIVE_ENV_KEY)
             .is_some_and(|active| active == "1")
     {
-        // WINDOWS-REMNANT
-        if !cfg!(windows) {
-            env.retain(|key, _| {
-                !key.starts_with(SNAPSHOT_BROKERED_VALUE_ENV_PREFIX)
-                    && !key.starts_with(SNAPSHOT_BROKERED_UNSET_ENV_PREFIX)
-            });
-            for key in codex_network_proxy::brokered_credential_value_env_keys(env) {
-                if is_valid_shell_variable_name(&key)
-                    && let Some(value) = env.get(&key).cloned()
-                {
-                    env.insert(format!("{SNAPSHOT_BROKERED_VALUE_ENV_PREFIX}{key}"), value);
-                }
+        env.retain(|key, _| {
+            !key.starts_with(SNAPSHOT_BROKERED_VALUE_ENV_PREFIX)
+                && !key.starts_with(SNAPSHOT_BROKERED_UNSET_ENV_PREFIX)
+        });
+        for key in codex_network_proxy::brokered_credential_value_env_keys(env) {
+            if is_valid_shell_variable_name(&key)
+                && let Some(value) = env.get(&key).cloned()
+            {
+                env.insert(format!("{SNAPSHOT_BROKERED_VALUE_ENV_PREFIX}{key}"), value);
             }
-            for key in codex_network_proxy::brokered_credential_marker_env_keys(env) {
-                if !is_valid_shell_variable_name(&key) {
-                    continue;
-                }
-                if let Some(value) = env.get(&key).cloned() {
-                    env.entry(format!("{SNAPSHOT_BROKERED_VALUE_ENV_PREFIX}{key}"))
-                        .or_insert(value);
-                } else {
-                    env.insert(
-                        format!("{SNAPSHOT_BROKERED_UNSET_ENV_PREFIX}{key}"),
-                        "1".to_string(),
-                    );
-                }
+        }
+        for key in codex_network_proxy::brokered_credential_marker_env_keys(env) {
+            if !is_valid_shell_variable_name(&key) {
+                continue;
+            }
+            if let Some(value) = env.get(&key).cloned() {
+                env.entry(format!("{SNAPSHOT_BROKERED_VALUE_ENV_PREFIX}{key}"))
+                    .or_insert(value);
+            } else {
+                env.insert(
+                    format!("{SNAPSHOT_BROKERED_UNSET_ENV_PREFIX}{key}"),
+                    "1".to_string(),
+                );
             }
         }
         let bash_env = env.remove("BASH_ENV");
-        // WINDOWS-REMNANT
-        if !cfg!(windows)
-            && let Some(bash_env) = bash_env
+        if let Some(bash_env) = bash_env
             && !bash_env.is_empty()
         {
             env.insert(SNAPSHOT_ORIGINAL_BASH_ENV_ENV_KEY.to_string(), bash_env);
@@ -297,11 +269,6 @@ pub(crate) fn maybe_wrap_shell_lc_with_snapshot(
     env: &HashMap<String, String>,
     runtime_path_prepends: &RuntimePathPrepends,
 ) -> Vec<String> {
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        return command.to_vec();
-    }
-
     let Some(snapshot) = shell_snapshot else {
         return command.to_vec();
     };
@@ -663,7 +630,6 @@ mod prepare_powershell_command_tests {
             Some(&ShellType::PowerShell),
             /*sandbox_requested*/ true,
             WindowsSandboxSelection::Elevated,
-            /*environment_is_remote*/ false,
         );
 
         assert_eq!(
@@ -690,7 +656,6 @@ mod prepare_powershell_command_tests {
             Some(&ShellType::PowerShell),
             /*sandbox_requested*/ true,
             WindowsSandboxSelection::Elevated,
-            /*environment_is_remote*/ false,
         );
 
         assert_eq!(
@@ -719,7 +684,6 @@ mod prepare_powershell_command_tests {
             Some(&ShellType::PowerShell),
             /*sandbox_requested*/ true,
             windows_sandbox,
-            /*environment_is_remote*/ false,
         );
 
         assert_eq!(rewritten, command);
@@ -739,7 +703,6 @@ mod prepare_powershell_command_tests {
             Some(&ShellType::PowerShell),
             /*sandbox_requested*/ true,
             WindowsSandboxSelection::RestrictedToken,
-            /*environment_is_remote*/ false,
         );
 
         assert_eq!(rewritten, command);
@@ -760,7 +723,6 @@ mod prepare_powershell_command_tests {
             Some(&ShellType::PowerShell),
             /*sandbox_requested*/ false,
             windows_sandbox,
-            /*environment_is_remote*/ false,
         );
 
         assert_eq!(rewritten, command);
@@ -780,51 +742,14 @@ mod prepare_powershell_command_tests {
             Some(&ShellType::Bash),
             /*sandbox_requested*/ true,
             windows_sandbox,
-            /*environment_is_remote*/ false,
         );
 
         assert_eq!(rewritten, command);
     }
-    #[test_case::test_case(WindowsSandboxSelection::Elevated, &["-NoProfile", "-Command", "Write-Output ok"]; "elevated")]
-    #[test_case::test_case(WindowsSandboxSelection::Mxc, &["-Command", "Write-Output ok"]; "mxc")]
-    fn local_sandboxed_powershell_uses_discovered_fallback(
-        windows_sandbox: WindowsSandboxSelection,
-        expected_args: &[&str],
-    ) {
-        let command = vec![
-            r"C:\Program Files\WindowsApps\Microsoft.PowerShell_7.6.4.0_x64__8wekyb3d8bbwe\pwsh.exe"
-                .to_string(),
-            "-Command".to_string(),
-            "Write-Output ok".to_string(),
-        ];
-        let fallback_path = std::path::PathBuf::from(r"C:\Program Files\PowerShell\7\pwsh.exe");
-
-        let rewritten = prepare_powershell_command_for_windows_sandbox_with_fallback(
-            &command,
-            Some(&ShellType::PowerShell),
-            /*sandbox_requested*/ true,
-            windows_sandbox,
-            /*environment_is_remote*/ false,
-            |_| {
-                Some(codex_shell_command::shell_detect::DetectedShell {
-                    shell_type: ShellType::PowerShell,
-                    shell_path: fallback_path.clone(),
-                })
-            },
-        );
-
-        assert_eq!(
-            rewritten,
-            vec![fallback_path.to_string_lossy().to_string()]
-                .into_iter()
-                .chain(expected_args.iter().map(std::string::ToString::to_string))
-                .collect::<Vec<_>>()
-        );
-    }
 
     #[test_case::test_case(WindowsSandboxSelection::Elevated, &["-NoProfile", "-Command", "Write-Output ok"]; "elevated")]
     #[test_case::test_case(WindowsSandboxSelection::Mxc, &["-Command", "Write-Output ok"]; "mxc")]
-    fn remote_sandboxed_powershell_keeps_remote_store_path(
+    fn sandboxed_powershell_keeps_store_path(
         windows_sandbox: WindowsSandboxSelection,
         expected_args: &[&str],
     ) {
@@ -835,23 +760,13 @@ mod prepare_powershell_command_tests {
             "Write-Output ok".to_string(),
         ];
 
-        let mut discovery_called = false;
-        let rewritten = prepare_powershell_command_for_windows_sandbox_with_fallback(
+        let rewritten = prepare_powershell_command_for_windows_sandbox(
             &command,
             Some(&ShellType::PowerShell),
             /*sandbox_requested*/ true,
             windows_sandbox,
-            /*environment_is_remote*/ true,
-            |_| {
-                discovery_called = true;
-                Some(codex_shell_command::shell_detect::DetectedShell {
-                    shell_type: ShellType::PowerShell,
-                    shell_path: std::path::PathBuf::from(r"C:\Program Files\PowerShell\7\pwsh.exe"),
-                })
-            },
         );
 
-        assert!(!discovery_called);
         assert_eq!(
             rewritten,
             vec![command[0].clone()]

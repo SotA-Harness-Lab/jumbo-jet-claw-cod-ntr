@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: imported the version constant the tests use
+// Modified by Tianyu (Sky) Lu in 2026: imported the version constant the tests use; tests no longer conditional on Windows
 
 use super::helpers::drain_insert_history_transcript;
 use super::*;
@@ -69,7 +69,7 @@ pub(super) fn configured_thread_session(
         )),
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -874,11 +874,7 @@ async fn thread_settings_updated_updates_visible_state_without_transcript() {
     });
     let _ = drain_insert_history(&mut rx);
 
-    let remote_cwd = if cfg!(windows) {
-        "/home/alice/repo"
-    } else {
-        r"D:\repo"
-    };
+    let remote_cwd = r"D:\repo";
     let mut notification = thread_settings_for_test("gpt-5.4", thread_id);
     notification.thread_settings.cwd =
         codex_utils_path_uri::LegacyAppPathString::from_string(remote_cwd);

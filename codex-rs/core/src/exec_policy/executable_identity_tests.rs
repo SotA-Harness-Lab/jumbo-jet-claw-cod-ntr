@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::shell_approval_command;
 use crate::shell::Shell;
@@ -11,31 +11,10 @@ use std::path::PathBuf;
 
 #[test]
 fn parent_directory_traversal_is_not_a_trusted_system_shell() {
-    // WINDOWS-REMNANT
-    let (configured_executable, unfamiliar_executable) = if cfg!(windows) {
-        let system_root = std::env::var_os("SystemRoot").expect("Windows SystemRoot");
-        let system_directory = PathBuf::from(system_root).join("System32");
-        (
-            system_directory.join("cmd.exe"),
-            system_directory
-                .join("..")
-                .join("workspace")
-                .join("powershell.exe"),
-        )
-    } else {
-        (
-            PathBuf::from("/bin/sh"),
-            PathBuf::from("/bin/../workspace/bash"),
-        )
-    };
+    let unfamiliar_executable = PathBuf::from("/bin/../workspace/bash");
     let shell = Shell {
-        // WINDOWS-REMNANT
-        shell_type: if cfg!(windows) {
-            ShellType::Cmd
-        } else {
-            ShellType::Sh
-        },
-        shell_path: configured_executable,
+        shell_type: ShellType::Sh,
+        shell_path: PathBuf::from("/bin/sh"),
     };
     let command = vec![
         unfamiliar_executable.to_string_lossy().into_owned(),
@@ -44,33 +23,4 @@ fn parent_directory_traversal_is_not_a_trusted_system_shell() {
     ];
 
     assert_eq!(shell_approval_command(&command, &shell), &command[..1],);
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-#[test]
-fn windows_shell_identity_is_case_insensitive() {
-    let configured_executable = PathBuf::from(r"C:\Custom\pwsh.exe");
-    let configured_shell = Shell {
-        shell_type: ShellType::PowerShell,
-        shell_path: configured_executable.clone(),
-    };
-    let system_root = std::env::var_os("SystemRoot").expect("Windows SystemRoot");
-    let system_executable = PathBuf::from(system_root.to_string_lossy().to_ascii_uppercase())
-        .join("SYSTEM32")
-        .join("WINDOWSPOWERSHELL")
-        .join("V1.0")
-        .join("POWERSHELL.EXE");
-
-    for executable in [
-        configured_executable.to_string_lossy().to_ascii_uppercase(),
-        system_executable.to_string_lossy().into_owned(),
-    ] {
-        let command = vec![executable, "-Command".to_string(), "echo safe".to_string()];
-
-        assert_eq!(
-            shell_approval_command(&command, &configured_shell),
-            command.as_slice(),
-        );
-    }
 }

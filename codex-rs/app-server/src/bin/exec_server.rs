@@ -1,7 +1,11 @@
-//! Cargo entry point for the minimal exec-server integration-test fixture.
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the reference to the Bazel fixture
+
+//! The minimal exec-server integration-test fixture.
 //!
-//! This mirrors `//codex-rs/exec-server/testing:exec-server` so Cargo-backed
-//! app-server integration tests can receive `CARGO_BIN_EXE_exec-server`. It
+//! App-server integration tests receive it as `CARGO_BIN_EXE_exec-server`. It
 //! also handles the helper argv modes because exec-server re-execs
 //! `codex_self_exe` for sandboxed filesystem and process requests.
 

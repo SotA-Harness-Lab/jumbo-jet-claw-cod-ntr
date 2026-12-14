@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use crate::StartThreadOptions;
@@ -2319,14 +2319,7 @@ async fn spawn_agent_reapplies_runtime_sandbox_after_role_config() {
             path: FileSystemPath::GlobPattern {
                 pattern: "**/.env".to_string(),
             },
-            // TODO(anp): Configure this fixture with the elevated Windows backend so it can
-            // enforce denied reads while reapplying the owner's restrictive policy.
-            // WINDOWS-REMNANT
-            access: if cfg!(windows) {
-                FileSystemAccessMode::Read
-            } else {
-                FileSystemAccessMode::Deny
-            },
+            access: FileSystemAccessMode::Deny,
             missing_path_behavior: None,
         });
     let expected_permission_profile = PermissionProfile::from_runtime_permissions_with_enforcement(

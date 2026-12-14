@@ -1,19 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 #[cfg(unix)]
 use dns_lookup::AddrInfoHints;
 #[cfg(unix)]
 use dns_lookup::getaddrinfo;
 use std::sync::LazyLock;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use winapi_util::sysinfo::ComputerNameKind;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use winapi_util::sysinfo::get_computer_name;
 
 static HOST_NAME: LazyLock<Option<String>> = LazyLock::new(compute_host_name);
 static OS_HOST_NAME: LazyLock<Option<String>> = LazyLock::new(|| {
@@ -69,17 +63,7 @@ fn local_fqdn_for_hostname(hostname: &str) -> Option<String> {
         .find_map(|hostname| normalize_fqdn_candidate(&hostname))
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn local_fqdn_for_hostname(_hostname: &str) -> Option<String> {
-    get_computer_name(ComputerNameKind::PhysicalDnsFullyQualified)
-        .ok()
-        .and_then(|hostname| hostname.into_string().ok())
-        .and_then(|hostname| normalize_fqdn_candidate(&hostname))
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 fn local_fqdn_for_hostname(_hostname: &str) -> Option<String> {
     None
 }

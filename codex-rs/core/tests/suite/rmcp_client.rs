@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program;
-// test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; renamed the program;
+// test through Claude Code's tool set; no Wine test environment
 
 use anyhow::Context as _;
 use anyhow::ensure;
@@ -116,7 +116,6 @@ use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_no_remote_env;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::stdio_server_bin;
 use core_test_support::submit_thread_settings;
 use core_test_support::test_codex::TestCodex;
@@ -498,10 +497,6 @@ async fn agent_metadata_is_only_sent_to_the_selected_plugin(
     case: AgentMetadataCase,
     cyber_access_program: Option<CyberAccessProgram>,
 ) -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     let server = start_mock_server().await;
     let home = Arc::new(tempdir()?);
     let plugin_root = super::plugins::write_sample_plugin_manifest_and_config(&home);
@@ -579,11 +574,6 @@ async fn openai_form_capability_is_not_advertised_by_default() -> anyhow::Result
 }
 
 async fn assert_openai_form_capability_advertisement(expected: bool) -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
-
     let server = start_mock_server().await;
     let server_name = "capabilities";
     let command = stdio_server_bin()?;
@@ -647,10 +637,6 @@ fn assert_cwd_tool_output(structured: &Value, expected_cwd: &Path) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_namespace_instructions_are_preserved_without_hiding_tools() -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -722,10 +708,6 @@ async fn mcp_namespace_instructions_are_preserved_without_hiding_tools() -> anyh
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn text_only_mcp_content_uses_content_items() -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -812,10 +794,6 @@ async fn text_only_mcp_content_uses_content_items() -> anyhow::Result<()> {
 async fn environment_mcp_policy_filters_runtime_config_and_model_tools(
     from_plugin: bool,
 ) -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -1001,10 +979,6 @@ async fn environment_mcp_policy_filters_runtime_config_and_model_tools(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn future_environment_mcp_policy_applies_on_the_next_turn() -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -1155,7 +1129,6 @@ async fn discovers_and_calls_new_mcp_tool_in_same_turn(
     enabled: bool,
 ) -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     mcp_tool_discovery_scenario(ToolMode::Direct, invalidation, enabled)
         .await
         .map(|_| ())
@@ -1288,11 +1261,6 @@ pub(super) async fn mcp_tool_discovery_scenario(
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(mcp_test_value)]
 async fn stdio_server_round_trip(server_name: &'static str, namespace: &str) -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -1471,10 +1439,6 @@ async fn stdio_server_round_trip(server_name: &'static str, namespace: &str) -> 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stdio_mcp_tool_names_respect_selected_servers() -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -1588,10 +1552,6 @@ server_names = ["history", "notes"]
 async fn mcp_pagination_preserves_valid_tools_and_rejects_oversized_cursors(
     protocol_mode: McpProtocolMode,
 ) -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -1888,10 +1848,6 @@ enum PrewarmMcpScenario {
 async fn startup_prewarm_connects_before_delayed_mcp_tools_then_reuses_socket(
     scenario: PrewarmMcpScenario,
 ) -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
     let use_responses_lite = scenario == PrewarmMcpScenario::ResponsesLite;
     let close_eager_socket = scenario == PrewarmMcpScenario::EagerSocketCloses;
@@ -2239,11 +2195,6 @@ async fn interrupt_during_mcp_startup_preserves_user_input_in_history(
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(mcp_cwd)]
 async fn stdio_server_uses_configured_cwd_before_runtime_fallback() -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -2528,22 +2479,20 @@ async fn local_stdio_server_uses_runtime_fallback_cwd_when_config_omits_cwd() ->
     Ok(())
 }
 
-#[test_case("rmcp", false, false, false, Some("catalog policy"), Some("native catalog policy"), false; "both disabled")]
-#[test_case("rmcp", true, false, false, Some("catalog policy"), Some("native catalog policy"), false; "auto review required")]
-#[test_case("rmcp", false, true, false, Some("catalog policy"), Some("native catalog policy"), false; "disabled")]
-#[test_case("rmcp", true, true, false, Some("catalog policy"), Some("native catalog policy"), false; "both enabled")]
-#[test_case("rmcp", false, false, true, Some("catalog policy"), Some("native catalog policy"), false; "attachment-owned permissions preserve foreign workspace roots")]
-#[test_case("node_repl", false, false, false, Some("  # Policy A\r\n{literal} <raw> & café\n"), Some("\t# Native A\n{{literal}} & desktop\r\n"), false; "node repl raw policy")]
-#[test_case("cua_repl", false, false, false, Some("\t# Policy B\n${literal} </policy>\r\n "), Some("  # Native B\r\n<computer> ${native}\n "), false; "cua repl raw policy")]
-#[test_case("node_repl", false, false, false, None, None, false; "node repl missing policy")]
-#[test_case("cua_repl", false, false, false, Some(""), Some("native retained"), false; "cua repl empty policy")]
-#[test_case("node_repl", false, false, false, Some(" \r\n\t"), Some("native retained"), false; "node repl blank policy")]
-#[test_case("node_repl", false, false, false, None, Some("native retained"), false; "node repl missing browser policy")]
-#[test_case("cua_repl", false, false, false, Some("browser retained"), None, false; "cua repl missing computer policy")]
-#[test_case("node_repl", false, false, false, Some("browser retained"), Some(""), false; "node repl empty computer policy")]
-#[test_case("cua_repl", false, false, false, Some("browser retained"), Some(" \r\n\t"), false; "cua repl blank computer policy")]
-#[test_case("cua_repl", false, false, false, None, None, true; "mxc backend handoff")]
-#[test_case("cua_repl", false, false, true, None, None, true; "mxc preference does not leak to attachment")]
+#[test_case("rmcp", false, false, false, Some("catalog policy"), Some("native catalog policy"); "both disabled")]
+#[test_case("rmcp", true, false, false, Some("catalog policy"), Some("native catalog policy"); "auto review required")]
+#[test_case("rmcp", false, true, false, Some("catalog policy"), Some("native catalog policy"); "disabled")]
+#[test_case("rmcp", true, true, false, Some("catalog policy"), Some("native catalog policy"); "both enabled")]
+#[test_case("rmcp", false, false, true, Some("catalog policy"), Some("native catalog policy"); "attachment-owned permissions preserve foreign workspace roots")]
+#[test_case("node_repl", false, false, false, Some("  # Policy A\r\n{literal} <raw> & café\n"), Some("\t# Native A\n{{literal}} & desktop\r\n"); "node repl raw policy")]
+#[test_case("cua_repl", false, false, false, Some("\t# Policy B\n${literal} </policy>\r\n "), Some("  # Native B\r\n<computer> ${native}\n "); "cua repl raw policy")]
+#[test_case("node_repl", false, false, false, None, None; "node repl missing policy")]
+#[test_case("cua_repl", false, false, false, Some(""), Some("native retained"); "cua repl empty policy")]
+#[test_case("node_repl", false, false, false, Some(" \r\n\t"), Some("native retained"); "node repl blank policy")]
+#[test_case("node_repl", false, false, false, None, Some("native retained"); "node repl missing browser policy")]
+#[test_case("cua_repl", false, false, false, Some("browser retained"), None; "cua repl missing computer policy")]
+#[test_case("node_repl", false, false, false, Some("browser retained"), Some(""); "node repl empty computer policy")]
+#[test_case("cua_repl", false, false, false, Some("browser retained"), Some(" \r\n\t"); "cua repl blank computer policy")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn stdio_mcp_tool_call_includes_sandbox_state_meta(
     server_name: &'static str,
@@ -2552,13 +2501,7 @@ async fn stdio_mcp_tool_call_includes_sandbox_state_meta(
     attachment_owned_permissions: bool,
     browser_policy: Option<&str>,
     computer_policy: Option<&str>,
-    prefer_mxc: bool,
 ) -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -2626,7 +2569,6 @@ async fn stdio_mcp_tool_call_includes_sandbox_state_meta(
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_model("gpt-5.5")
         .with_config(move |config| {
-            config.prefer_mxc = prefer_mxc;
             // The real CLI is explicitly provided; the test harness is not a CLI.
             config.codex_self_exe = Some(
                 AbsolutePathBuf::from_absolute_path_checked(
@@ -2684,12 +2626,7 @@ async fn stdio_mcp_tool_call_includes_sandbox_state_meta(
             .into_iter()
             .find(|selection| selection.environment_id == remote_aware_environment_id())
             .context("thread should select the MCP server's executor environment")?;
-        // WINDOWS-REMNANT
-        let workspace_roots = vec![PathUri::parse(if cfg!(windows) {
-            "file:///foreign/workspace"
-        } else {
-            "file:///C:/workspace"
-        })?];
+        let workspace_roots = vec![PathUri::parse("file:///C:/workspace")?];
         submit_thread_settings(
             &fixture.codex,
             ThreadSettingsOverrides {
@@ -2845,8 +2782,7 @@ async fn stdio_mcp_tool_call_includes_sandbox_state_meta(
         codex_linux_sandbox_exe: fixture.config.codex_linux_sandbox_exe.clone(),
         sandbox_cwd: PathUri::from_abs_path(&fixture.config.cwd),
         use_legacy_landlock: false,
-        // WINDOWS-REMNANT
-        use_mxc: prefer_mxc && cfg!(windows) && !attachment_owned_permissions,
+        use_mxc: false,
     })?;
     let expected_launcher = (remote_aware_environment_id()
         == codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID)
@@ -2873,11 +2809,6 @@ async fn stdio_mcp_tool_call_includes_sandbox_state_meta(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stdio_mcp_parallel_tool_calls_default_false_runs_serially() -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -2993,11 +2924,6 @@ async fn stdio_mcp_parallel_tool_calls_default_false_runs_serially() -> anyhow::
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stdio_mcp_read_only_tool_calls_run_concurrently_without_server_opt_in()
 -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3095,11 +3021,6 @@ async fn stdio_mcp_read_only_tool_calls_run_concurrently_without_server_opt_in()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stdio_mcp_parallel_tool_calls_opt_in_runs_concurrently() -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3189,10 +3110,6 @@ async fn stdio_mcp_parallel_tool_calls_opt_in_runs_concurrently() -> anyhow::Res
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(mcp_test_value)]
 async fn stdio_encrypted_content_responses_round_trip() -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3279,11 +3196,6 @@ async fn stdio_encrypted_content_responses_round_trip() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(mcp_test_value)]
 async fn stdio_image_responses_round_trip() -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3438,11 +3350,6 @@ async fn stdio_image_responses_round_trip() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(mcp_test_value)]
 async fn stdio_image_responses_resize_large_image() -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3540,11 +3447,6 @@ async fn stdio_image_responses_resize_large_image() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(mcp_test_value)]
 async fn stdio_image_responses_preserve_original_detail_metadata() -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3631,11 +3533,6 @@ async fn stdio_image_responses_preserve_original_detail_metadata() -> anyhow::Re
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(mcp_test_value)]
 async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3804,11 +3701,6 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(mcp_test_value)]
 async fn stdio_server_propagates_whitelisted_env_vars() -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -3926,11 +3818,6 @@ async fn stdio_server_propagates_whitelisted_env_vars() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(mcp_env_source)]
 async fn stdio_server_propagates_explicit_local_env_var_source() -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -4022,11 +3909,6 @@ async fn stdio_server_propagates_explicit_local_env_var_source() -> anyhow::Resu
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 #[serial(mcp_env_source)]
 async fn remote_stdio_env_var_source_does_not_copy_local_env() -> anyhow::Result<()> {
-    // TODO(anp): Remove after packaging a Windows stdio test server for Wine exec.
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
     skip_if_no_remote_env!(Ok(()));
 
@@ -4284,9 +4166,6 @@ async fn streamable_http_tool_call_round_trip(mode: HeadersHelperMode) -> anyhow
                     .display(),
                 helper_invocations.display(),
             )
-        // WINDOWS-REMNANT
-        } else if cfg!(windows) {
-            r#"echo {"Proxy-Authorization":"Bearer gateway-token"}"#.to_string()
         } else {
             r#"printf '{"Proxy-Authorization":"Bearer gateway-token"}'"#.to_string()
         }

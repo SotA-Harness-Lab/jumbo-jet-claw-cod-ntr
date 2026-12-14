@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use codex_protocol::ThreadId;
@@ -256,19 +256,6 @@ fn rejects_ambiguous_cur_project_with_multiple_punctuated_ancestors() {
 }
 
 #[test]
-fn parses_windows_cursor_fixture_project_directory() {
-    assert_eq!(
-        decode_cur_windows_project_drive("C--Users-fixture-Cursor"),
-        Some(('C', "-Users-fixture-Cursor"))
-    );
-    assert_eq!(
-        decode_cur_windows_project_drive("C-Users-fixture-Cursor"),
-        Some(('C', "Users-fixture-Cursor"))
-    );
-    assert_eq!(decode_cur_windows_project_drive("1-Users-fixture"), None);
-}
-
-#[test]
 fn ignores_cur_sessions_older_than_import_window() {
     let root = TempDir::new().expect("tempdir");
     let project_root = root.path().join("workspace");
@@ -424,14 +411,6 @@ fn set_modified_at(path: &Path, modified_at: SystemTime) {
         .expect("set transcript modified time");
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn encode_project_path(path: &Path) -> String {
-    path.to_string_lossy().replace([':', '\\', '/'], "-")
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 fn encode_project_path(path: &Path) -> String {
     path.to_string_lossy()
         .trim_start_matches('/')

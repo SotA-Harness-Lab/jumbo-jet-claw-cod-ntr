@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: renamed the program
+// Modified by Tianyu (Sky) Lu in 2026: renamed the program; tests no longer conditional on Windows
 
 #[path = "archived_thread_tests.rs"]
 mod archived_thread_tests;
@@ -70,7 +70,7 @@ async fn diff_result_matches_the_server_session_thread_and_cwd() -> Result<()> {
         crate::ThreadParamsMode::Cloud,
     );
     let mut tui = crate::tui::test_support::make_test_tui()?;
-    let foreign_cwd = if cfg!(windows) { "/repo" } else { r"D:\repo" };
+    let foreign_cwd = r"D:\repo";
     let cwd = PathUri::try_from(LegacyAppPathString::from_string(foreign_cwd))?;
     let mut session = test_thread_session(ThreadId::new(), app.config.cwd.to_path_buf());
     session.cwd = cwd.clone();

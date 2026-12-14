@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; renamed the program; /feedback writes an issue report
+// Modified by Tianyu (Sky) Lu in 2026: tests no longer conditional on Windows; renamed the program; /feedback writes an issue report
 
 //! App-level orchestration tests for the TUI.
 
@@ -102,7 +102,6 @@ mod recap_generation;
 #[path = "tests/resume_shutdown_tests.rs"]
 mod resume_shutdown_tests;
 mod safety_buffering;
-#[cfg(not(windows))]
 pub(super) use safety_buffering::wait_for_turn_completed;
 #[path = "tests/saved_chat_loading_tests.rs"]
 mod saved_chat_loading;
@@ -4056,7 +4055,7 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
 async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()> {
     let (mut app, mut app_event_rx, mut op_rx) = make_test_app_with_channels().await;
     app.app_event_tx = AppEventSender::for_app(app.app_event_tx.channel());
-    // Both pane footers should fit the same way on Unix and Windows.
+    // Both pane footers should fit the same way on every system.
     std::fs::write(
         &app.local_settings.user_config_path,
         "[tui]\nstatus_line = ['model-with-reasoning', 'thread-name']\n",
@@ -7521,7 +7520,7 @@ async fn inactive_thread_started_notification_initializes_replay_session() -> Re
             },
         })),
         daybreak_enabled: false,
-        windows_sandbox_host: WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         approval_policy: AskForApproval::OnRequest,
         permission_profile: PermissionProfile::workspace_write(),
         runtime_workspace_roots: vec![primary_cwd.clone().into(), shared_root.clone().into()],
@@ -7603,7 +7602,10 @@ async fn inactive_thread_started_notification_initializes_replay_session() -> Re
     assert!(!session.read_only_history);
     assert_eq!(session.thread_id, agent_thread_id);
     assert!(session.daybreak_enabled);
-    assert_eq!(session.windows_sandbox_host, WindowsSandboxHost::Remote);
+    assert_eq!(
+        session.executor_host,
+        crate::session_state::ExecutorHost::Remote
+    );
     assert_eq!(session.thread_name, Some("agent thread".to_string()));
     assert_eq!(session.model, "gpt-agent");
     assert_eq!(session.model_provider_id, "openai");
@@ -8253,7 +8255,7 @@ async fn side_thread_snapshot_hides_forked_parent_transcript() {
     let mut store = ThreadEventStore::new(/*capacity*/ 4);
     let session = ThreadSessionState {
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         forked_from_id: Some(parent_thread_id),
         fork_parent_title: None,
         ..test_thread_session(side_thread_id, test_path_buf("/tmp/side"))
@@ -8324,7 +8326,7 @@ async fn side_thread_snapshot_skips_session_header_preamble() {
         delegated_turns: Vec::new(),
         session: Some(ThreadSessionState {
             daybreak_enabled: false,
-            windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+            executor_host: crate::session_state::ExecutorHost::Local,
             forked_from_id: Some(parent_thread_id),
             fork_parent_title: None,
             ..test_thread_session(side_thread_id, test_path_buf("/tmp/side"))
@@ -8936,7 +8938,7 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             confirmed_permissions: None,
             default_environment_cwd: None,
             daybreak_enabled: false,
-            windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+            executor_host: crate::session_state::ExecutorHost::Local,
             thread_id: ThreadId::new(),
             forked_from_id: None,
             fork_parent_title: None,
@@ -9008,10 +9010,6 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
 }
 
 #[tokio::test]
-#[cfg_attr(
-    target_os = "windows",
-    ignore = "snapshot path rendering differs on Windows"
-)]
 async fn clear_ui_after_long_transcript_snapshots_fresh_header_only() {
     let rendered = render_clear_ui_header_after_long_transcript_for_snapshot().await;
     assert_app_snapshot!("clear_ui_after_long_transcript_fresh_header_only", rendered);
@@ -9214,7 +9212,6 @@ async fn make_test_app() -> Box<App> {
         daemon_restart: None,
         remote_control_pending: false,
         pending_shutdown_exit_thread_id: None,
-        windows_sandbox: WindowsSandboxState::default(),
         threads: Default::default(),
         background_voice: None,
         issue_report: None,
@@ -9331,7 +9328,6 @@ pub(super) async fn make_test_app_with_channels() -> (
             daemon_restart: None,
             remote_control_pending: false,
             pending_shutdown_exit_thread_id: None,
-            windows_sandbox: WindowsSandboxState::default(),
             threads: Default::default(),
             background_voice: None,
             issue_report: None,
@@ -9641,7 +9637,7 @@ pub(super) fn test_thread_session(thread_id: ThreadId, cwd: PathBuf) -> ThreadSe
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -10748,7 +10744,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
             confirmed_permissions: None,
             default_environment_cwd: None,
             daybreak_enabled: false,
-            windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+            executor_host: crate::session_state::ExecutorHost::Local,
             thread_id: ThreadId::new(),
             forked_from_id: None,
             fork_parent_title: None,
@@ -10824,7 +10820,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_branch() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id: base_id,
         forked_from_id: None,
         fork_parent_title: None,
@@ -11057,18 +11053,13 @@ async fn remote_resume_keeps_server_only_cwd_out_of_local_config() -> Result<()>
     use codex_config::types::StatusLineProviderId;
     use codex_config::types::StatusLineSelection;
 
-    // Keep the large setup and resume futures off the Windows test stack.
+    // Keep the large setup and resume futures off the test stack.
     let (mut app, _app_event_rx, _op_rx) = Box::pin(make_test_app_with_channels()).await;
     let local_cwd = app.config.cwd.to_path_buf();
     let local_workspace_roots = Box::pin(app.rebuild_config_for_cwd(local_cwd.clone()))
         .await?
         .workspace_roots;
-    // WINDOWS-REMNANT
-    let remote_cwd = if cfg!(windows) {
-        PathBuf::from("/srv/remote/project")
-    } else {
-        PathBuf::from(r"C:\remote\project")
-    };
+    let remote_cwd = PathBuf::from(r"C:\remote\project");
     let filename_timestamp = "2025-01-05T12-00-00";
     let thread_id = app_test_support::create_fake_rollout(
         app.config.codex_home.as_path(),
@@ -12246,7 +12237,7 @@ async fn new_session_requests_shutdown_for_previous_conversation() {
             confirmed_permissions: None,
             default_environment_cwd: None,
             daybreak_enabled: false,
-            windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+            executor_host: crate::session_state::ExecutorHost::Local,
             thread_id,
             forked_from_id: None,
             fork_parent_title: None,
@@ -13049,7 +13040,7 @@ async fn clear_only_ui_reset_preserves_chat_session_state() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,

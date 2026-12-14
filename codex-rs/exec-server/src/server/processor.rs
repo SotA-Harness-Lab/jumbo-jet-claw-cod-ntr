@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -666,19 +666,10 @@ mod tests {
     }
 
     fn sleep_then_print_argv() -> Vec<String> {
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            vec![
-                std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string()),
-                "/C".to_string(),
-                "ping -n 3 127.0.0.1 >NUL && echo late".to_string(),
-            ]
-        } else {
-            vec![
-                "/bin/sh".to_string(),
-                "-c".to_string(),
-                "sleep 1; printf late".to_string(),
-            ]
-        }
+        vec![
+            "/bin/sh".to_string(),
+            "-c".to_string(),
+            "sleep 1; printf late".to_string(),
+        ]
     }
 }

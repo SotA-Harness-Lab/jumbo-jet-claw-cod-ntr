@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -489,8 +489,6 @@ fn local_redirect_uri(server: &Server) -> Result<String> {
             let port = addr.port();
             Ok(format!("http://[{ip}]:{port}/callback"))
         }
-        // WINDOWS-REMNANT
-        #[cfg(not(target_os = "windows"))]
         _ => Err(anyhow!("unable to determine callback address")),
     }
 }

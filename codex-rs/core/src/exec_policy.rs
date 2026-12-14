@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read Claude Code's configuration in place; added Claude Code's tool set; load Claude Code plugins; Full Access runs what Codex would ask about and still asks for the user's rules; an allow rule taken from Claude Code's settings does not lift the sandbox
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; read Claude Code's configuration in place; added Claude Code's tool set; load Claude Code plugins; Full Access runs what Codex would ask about and still asks for the user's rules; an allow rule taken from Claude Code's settings does not lift the sandbox
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -181,9 +181,6 @@ pub(crate) enum ExecPolicyCommandOrigin {
 pub(crate) struct UnmatchedCommandContext<'a> {
     pub(crate) approval_policy: AskForApproval,
     pub(crate) permission_profile: &'a PermissionProfile,
-    // TODO(anp): Reconcile this decision input with TurnEnvironment::sandbox_context
-    // so approval heuristics match the selected environment's Windows backend.
-    pub(crate) windows_sandbox_level: WindowsSandboxLevel,
     pub(crate) sandbox_permissions: SandboxPermissions,
     pub(crate) command_origin: ExecPolicyCommandOrigin,
 }
@@ -409,7 +406,6 @@ impl ExecPolicyManager {
                 UnmatchedCommandContext {
                     approval_policy,
                     permission_profile: &permission_profile,
-                    windows_sandbox_level,
                     sandbox_permissions,
                     command_origin,
                 },
@@ -903,28 +899,18 @@ fn render_decision_for_unmatched_command_for_platform(
     let UnmatchedCommandContext {
         approval_policy,
         permission_profile,
-        windows_sandbox_level,
         sandbox_permissions,
         command_origin: _,
     } = context;
     let file_system_sandbox_policy = permission_profile.file_system_sandbox_policy();
-    // When the Windows sandbox backend is disabled, managed filesystem
-    // restrictions are only a policy shape; there is no platform sandbox to
-    // enforce the boundary. Keep that legacy case conservative while still
-    // relying on the real Windows sandbox when it is enabled.
-    // WINDOWS-REMNANT
-    let windows_managed_fs_restrictions_without_sandbox_backend = cfg!(windows)
-        && windows_sandbox_level == WindowsSandboxLevel::Disabled
-        && profile_has_managed_filesystem_restrictions(permission_profile);
 
-    // If the command is flagged as dangerous or we have no sandbox protection,
-    // we should never allow it to run without approval.
+    // If the command is flagged as dangerous, we should never allow it to run
+    // without approval.
     //
     // We prefer to prompt the user rather than outright forbid the command,
     // but if the user has explicitly disabled prompts, we must
     // forbid the command.
-    if dangerous_command_match.is_some() || windows_managed_fs_restrictions_without_sandbox_backend
-    {
+    if dangerous_command_match.is_some() {
         return match approval_policy {
             // Full Access runs what Codex itself would have asked about.
             AskForApproval::Never if has_full_access(approval_policy, permission_profile) => {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use crate::manifest::LoadedPluginManifest;
 use crate::manifest::ManifestCache;
@@ -93,8 +93,7 @@ impl MarketplacePluginManifestFallback {
     pub(crate) fn parse_for_listing(&self) -> Option<crate::manifest::PluginManifest> {
         // Materialized sources have no plugin root before install. Parse against a host-native
         // synthetic absolute root, then discard path-bearing fields so listings expose metadata only.
-        // WINDOWS-REMNANT
-        let plugin_root = Path::new(if cfg!(windows) { r"C:\" } else { "/" });
+        let plugin_root = Path::new("/");
         let mut manifest = self.parse_for_plugin_root(plugin_root)?;
         manifest.paths = crate::manifest::PluginManifestPaths {
             onboarding_skill: None,

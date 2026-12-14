@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::CredentialAuthMethod;
 use super::CredentialProviderConfig;
@@ -115,10 +115,7 @@ impl ConfiguredCredentialProvider {
         if let Some(key) = config.url_prefix_from_env.as_deref() {
             ensure!(
                 valid_environment_key(key)
-                    && !config.env.iter().any(|source| {
-                        // WINDOWS-REMNANT
-                        source.as_str() == key || cfg!(windows) && source.eq_ignore_ascii_case(key)
-                    }),
+                    && !config.env.iter().any(|source| source.as_str() == key),
                 "credential provider `{id}` has an invalid host environment key"
             );
         }

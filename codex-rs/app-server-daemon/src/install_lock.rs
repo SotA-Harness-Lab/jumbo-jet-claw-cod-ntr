@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! Coordinates package selection with the shell and PowerShell installers.
 
@@ -100,12 +100,6 @@ pub(crate) async fn acquire_install_lock(root: &Path) -> Result<InstallLock> {
     };
     let mut options = OpenOptions::new();
     options.create(true).truncate(false).write(true);
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.share_mode(0);
-    }
     loop {
         let acquired = options.open(&lock);
         #[cfg(unix)]
@@ -131,12 +125,7 @@ pub(crate) async fn acquire_install_lock(root: &Path) -> Result<InstallLock> {
                     _directory_owner: None,
                 });
             }
-            Err(error)
-                if error.kind() == std::io::ErrorKind::WouldBlock
-                    // WINDOWS-REMNANT
-                    || cfg!(windows)
-                        && (error.raw_os_error() == Some(32)
-                            || error.kind() == std::io::ErrorKind::PermissionDenied) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(error) => return Err(error).context("failed to acquire daemon installer lock"),
         }
         if tokio::time::Instant::now() >= deadline {

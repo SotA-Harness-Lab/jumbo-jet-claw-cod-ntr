@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+
 //! Selection of a conversation that is still attached to its original event stream.
 //!
 //! A retained view owns the live widget and its transcript. Selecting it transfers
@@ -414,15 +419,6 @@ impl App {
             chat_widget.app_server_path_convention = previous.app_server_path_convention;
             chat_widget.pending_cloud_turn_settings = previous.pending_cloud_turn_settings.clone();
             chat_widget.set_local_worktree_operations(previous.local_worktree_operations);
-            chat_widget.windows_sandbox_local_server = previous.windows_sandbox_local_server;
-            if replacing {
-                chat_widget.windows_sandbox_host = WindowsSandboxHost::Unknown;
-            }
-            #[cfg(any(target_os = "windows", test))]
-            {
-                chat_widget.windows_sandbox_elevated_setup_complete =
-                    previous.windows_sandbox_elevated_setup_complete;
-            }
         }
         // Different providers can report identical account details.
         let thread_provider =

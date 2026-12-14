@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only test steps
+
 #![cfg(test)]
 
 //! Exercise the production mailbox across widget binding, replacement and recovery.
@@ -1355,13 +1360,6 @@ async fn parked_editor_keeps_accepted_permission_actions_in_order() -> Result<()
     let keys = toml::from_str("[chat]\nnext_permission_mode = 'f8'")?;
     let runtime = crate::keymap::RuntimeKeymap::from_config(&keys).unwrap();
     app.chat_widget.apply_keymap_update(keys, &runtime);
-    #[cfg(target_os = "windows")]
-    {
-        app.chat_widget.windows_sandbox_host = WindowsSandboxHost::Local;
-        app.chat_widget.set_windows_sandbox_mode(Some(
-            codex_app_server_protocol::WindowsSandboxSetupMode::Unelevated,
-        ));
-    }
     app.chat_widget.handle_key_event(KeyCode::F(8).into());
     let writable = ":workspace";
     let read_only = ":read-only";

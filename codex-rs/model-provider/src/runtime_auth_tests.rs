@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use crate::ProviderAuthContext;
@@ -74,17 +74,6 @@ async fn explicit_keys_and_commands_use_their_own_shared_runtime() {
         };
         #[cfg(unix)]
         let (command, args) = ("sh", vec!["-c".into(), "printf command-key".into()]);
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let (command, args) = (
-            "cmd.exe",
-            vec![
-                "/D".into(),
-                "/Q".into(),
-                "/C".into(),
-                "echo command-key".into(),
-            ],
-        );
         let commanded = ModelProviderInfo {
             auth: Some(ModelProviderAuthInfo {
                 command: command.into(),

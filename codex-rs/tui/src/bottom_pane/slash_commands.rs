@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; leave out skills that are not user-invocable; show argument hints
+// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; leave out skills that are not user-invocable; show argument hints; removed the Windows sandbox setup flow
 
 //! Shared helpers for filtering and matching built-in and model service-tier slash commands.
 //!
@@ -112,7 +112,6 @@ pub(crate) struct BuiltinCommandFlags {
     pub(crate) dots_enabled: bool,
     pub(crate) voice_command_enabled: bool,
     pub(crate) worktrees_enabled: bool,
-    pub(crate) allow_elevate_sandbox: bool,
     pub(crate) side_conversation_active: bool,
 }
 
@@ -120,7 +119,6 @@ pub(crate) struct BuiltinCommandFlags {
 pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static str, SlashCommand)> {
     built_in_slash_commands()
         .into_iter()
-        .filter(|(_, cmd)| flags.allow_elevate_sandbox || *cmd != SlashCommand::ElevateSandbox)
         .filter(|(_, cmd)| flags.collaboration_modes_enabled || *cmd != SlashCommand::Plan)
         .filter(|(_, cmd)| flags.connectors_enabled || *cmd != SlashCommand::Apps)
         .filter(|(_, cmd)| flags.plugins_command_enabled || *cmd != SlashCommand::Plugins)
@@ -253,7 +251,6 @@ mod tests {
             dots_enabled: true,
             voice_command_enabled: true,
             worktrees_enabled: true,
-            allow_elevate_sandbox: true,
             side_conversation_active: false,
         }
     }

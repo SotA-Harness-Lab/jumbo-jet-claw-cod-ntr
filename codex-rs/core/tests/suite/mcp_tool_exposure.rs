@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set;
+// no Wine test environment
 
 use anyhow::Result;
 use codex_config::Constrained;
@@ -431,7 +432,6 @@ async fn root_and_spawned_subagent_receive_distinct_mcp_session_sources() -> Res
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn first_turn_reuses_local_and_cloud_servers_after_cancelled_refresh() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    core_test_support::skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server");
 
     let fixture = CloudRefreshFixture::new(/*other_server*/ None).await?;
     let release_startup = fixture.startup.hold_next_successful_initialize();
@@ -452,7 +452,6 @@ async fn first_turn_reuses_local_and_cloud_servers_after_cancelled_refresh() -> 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn first_turn_recovers_server_that_failed_during_cloud_refresh() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    core_test_support::skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server");
 
     // A configured server has already failed when the plugin adds the calendar.
     let other = responses::start_mock_server().await;
@@ -473,7 +472,6 @@ async fn first_turn_recovers_server_that_failed_during_cloud_refresh() -> Result
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cloud_refresh_retries_persistent_startup_failure_only_once() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    core_test_support::skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server");
 
     let fixture = CloudRefreshFixture::new(/*other_server*/ None).await?;
     fixture.refresh_with_startup_failures(usize::MAX).await?;

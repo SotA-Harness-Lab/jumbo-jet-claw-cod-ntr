@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Bounded same-build controls and redacted signaling; audio never crosses this pipe.
 
@@ -88,11 +88,7 @@ pub const RUNTIME_ENVIRONMENT: [(&str, &str); 7] = [
     ("GST_PLUGIN_PATH_1_0", ""),
     ("GST_PLUGIN_SYSTEM_PATH", ""),
     ("GST_PLUGIN_SYSTEM_PATH_1_0", ""),
-    (
-        "GST_REGISTRY",
-        // WINDOWS-REMNANT
-        if cfg!(windows) { "NUL" } else { "/dev/null" },
-    ),
+    ("GST_REGISTRY", "/dev/null"),
     ("GST_REGISTRY_UPDATE", "no"),
     ("GST_REGISTRY_FORK", "no"),
 ];

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -1170,10 +1170,6 @@ fn live_elicitation_timeout_pause(
     script: Option<PathBuf>,
     hold_seconds: u64,
 ) -> Result<()> {
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        bail!("live-elicitation-timeout-pause currently requires a POSIX shell");
-    }
     if hold_seconds <= 10 {
         bail!("--hold-seconds must be greater than 10 to exceed the unified exec timeout");
     }

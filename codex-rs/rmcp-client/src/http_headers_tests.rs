@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 #[cfg(unix)]
@@ -12,12 +12,7 @@ use pretty_assertions::assert_eq;
 async fn reserved_header_errors_do_not_echo_secrets() {
     let dir = tempfile::tempdir().expect("helper directory");
     std::fs::write(dir.path().join("headers.json"), r#"{"Host":"secret"}"#).expect("write headers");
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        "type headers.json"
-    } else {
-        "cat headers.json"
-    };
+    let command = "cat headers.json";
     let error = run_helper(&McpHttpHeadersHelper::new(command), dir.path())
         .await
         .expect_err("reserved header");
@@ -41,17 +36,6 @@ async fn ungranted_helper_runs_an_absolute_script_without_a_shebang() -> anyhow:
     let headers = run_helper(&helper, dir.path()).await?;
     assert_eq!(headers["x-gateway"], HeaderValue::from_static("token"));
     Ok(())
-}
-
-#[cfg(windows)]
-#[test]
-fn granted_helper_requires_an_explicit_exe_at_startup() {
-    let mut helper = McpHttpHeadersHelper::new(r"C:\Tools\helper.cmd");
-    helper.env_vars = Some(vec!["HTTPS_PROXY".to_string().into()]);
-    let error = HttpHeadersProvider::new("https://example.com", &helper, PathBuf::new())
-        .err()
-        .expect("invalid granted helper");
-    assert!(error.to_string().contains("absolute .exe path"));
 }
 
 #[cfg(unix)]
@@ -185,18 +169,10 @@ async fn helper_attempt_is_shared_after_cancellation() {
 async fn nonzero_helper_exit_is_cached() {
     let temp = tempfile::tempdir().expect("temporary helper directory");
     let failed_invocations = temp.path().join("failed-invocations");
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        format!(
-            r#"echo x>>"{0}" & echo {{"X-Gateway":"valid"}} & exit /b 23"#,
-            failed_invocations.display()
-        )
-    } else {
-        format!(
-            "echo x >> '{0}'; printf '{{\"X-Gateway\":\"valid\"}}'; exit 23",
-            failed_invocations.display()
-        )
-    };
+    let command = format!(
+        "echo x >> '{0}'; printf '{{\"X-Gateway\":\"valid\"}}'; exit 23",
+        failed_invocations.display()
+    );
     let failed = HttpHeadersProvider::new(
         "https://example.com/mcp",
         &McpHttpHeadersHelper::new(command),

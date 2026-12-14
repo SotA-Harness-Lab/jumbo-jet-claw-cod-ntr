@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; removed the Bazel build
 
 [package]
 name = "codex-voice-host"
@@ -14,8 +14,7 @@ name = "codex-voice-host"
 path = "src/main.rs"
 
 # These tests need a correctly linked helper and a matching prepared runtime.
-# Bazel supplies declared runtime inputs and runs this target automatically.
-# Cargo runs it explicitly with --test installed_client.
+# They run only when asked for with --test installed_client.
 [[test]]
 name = "installed_client"
 test = false
@@ -33,8 +32,7 @@ rtc = "=0.21.2"
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 webrtc = "=0.21.2"
 
-# WINDOWS-REMNANT
-[target.'cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu"), all(windows, target_env = "msvc")))'.dependencies]
+[target.'cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))'.dependencies]
 cpal = "=0.18.2"
 crossbeam-queue = "0.3.12"
 gstreamer = { version = "=0.25.3", features = ["v1_28"] }

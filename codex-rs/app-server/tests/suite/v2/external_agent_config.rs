@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use codex_utils_absolute_path::test_support::PathExt;
 use std::time::Duration;
@@ -73,13 +73,7 @@ fn connector_metadata_root(home: &Path) -> PathBuf {
     {
         home.join("Library/Application Support/Claude")
     }
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    {
-        home.join("AppData/Roaming/Claude")
-    }
-    // WINDOWS-REMNANT
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(target_os = "macos"))]
     {
         home.join(".config/Claude")
     }

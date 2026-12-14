@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use anyhow::Context;
 use anyhow::Result;
@@ -27,19 +27,6 @@ fn read_api_key_with(
     read_auth_header_with::<BUFFER_SIZE>(read_fn, validate_auth_header_bytes, || {
         anyhow!("API key is too large to fit in the {BUFFER_SIZE}-byte buffer")
     })
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub(crate) fn read_from_stdin(buffer: &mut [u8]) -> std::io::Result<usize> {
-    use std::io::Read;
-
-    // Use of `stdio::io::stdin()` has the problem mentioned in the docstring on
-    // the UNIX version of `read_from_stdin()`, so this should ultimately
-    // be replaced the low-level Windows equivalent. Because we do not have an
-    // equivalent of mlock() on Windows right now, it is not pressing until we
-    // address that issue.
-    std::io::stdin().read(buffer)
 }
 
 /// We perform a low-level read with `read(2)` because `stdio::io::stdin()` has

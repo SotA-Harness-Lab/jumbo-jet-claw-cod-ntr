@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 [package]
 edition.workspace = true
@@ -30,6 +30,7 @@ codex-protocol = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
 codex-utils-output-truncation = { workspace = true }
 codex-utils-path-uri = { workspace = true }
+codex-utils-pty = { workspace = true }
 futures = { workspace = true, features = ["alloc"] }
 regex = { workspace = true }
 reqwest = { workspace = true }
@@ -47,7 +48,3 @@ uuid = { workspace = true, features = ["v4"] }
 libc = { workspace = true }
 pretty_assertions = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
-
-# WINDOWS-REMNANT
-[target.'cfg(any(unix, windows))'.dependencies]
-codex-utils-pty = { workspace = true }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use codex_models_manager::ModelsManagerConfig;
 use codex_protocol::config_types::ModelProviderAuthInfo;
@@ -187,19 +187,6 @@ async fn credential_files_scope_token_caches_and_refreshes() {
             "cat \"$GOOGLE_APPLICATION_CREDENTIALS\"".into(),
         ],
     );
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let (command, args) = {
-        std::fs::write(
-            tempdir.path().join("read-token.cmd"),
-            "@type \"%GOOGLE_APPLICATION_CREDENTIALS%\"\r\n",
-        )
-        .unwrap();
-        (
-            "cmd.exe".to_string(),
-            vec!["/d".into(), "/c".into(), r".\read-token.cmd".into()],
-        )
-    };
     let mut first_info = ModelProviderInfo::create_gcp_provider();
     first_info.auth = Some(ModelProviderAuthInfo {
         command,

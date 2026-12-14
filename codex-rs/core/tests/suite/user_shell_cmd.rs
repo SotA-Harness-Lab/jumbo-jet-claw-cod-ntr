@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 use anyhow::Context;
 use codex_core::TurnInputRequest;
@@ -107,7 +107,7 @@ async fn user_shell_cmd_ls_and_cat_in_temp_dir() {
         .unwrap();
     let msg = wait_for_event(&codex, |ev| matches!(ev, EventMsg::ExecCommandEnd(_))).await;
     let EventMsg::ExecCommandEnd(ExecCommandEndEvent {
-        mut aggregated_output,
+        aggregated_output,
         exit_code,
         ..
     }) = msg
@@ -115,11 +115,6 @@ async fn user_shell_cmd_ls_and_cat_in_temp_dir() {
         unreachable!()
     };
     assert_eq!(exit_code, 0);
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        // Windows shells emit CRLF line endings; normalize so the assertion remains portable.
-        aggregated_output = aggregated_output.replace("\r\n", "\n");
-    }
     assert_eq!(aggregated_output, contents);
 }
 
@@ -293,12 +288,7 @@ async fn user_shell_command_does_not_replace_active_turn() -> anyhow::Result<()>
     let fixture = builder.build(&server).await?;
 
     let call_id = "active-turn-shell-call";
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        "Start-Sleep -Seconds 2; Write-Output model-shell"
-    } else {
-        "sleep 2; echo model-shell"
-    };
+    let command = "sleep 2; echo model-shell";
     let first = sse(vec![
         ev_response_created("resp-1"),
         ev_bash_call(call_id, command),
@@ -349,11 +339,6 @@ async fn user_shell_command_does_not_replace_active_turn() -> anyhow::Result<()>
     })
     .await;
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let user_shell_command = "Write-Output user-shell".to_string();
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let user_shell_command = "printf user-shell".to_string();
     fixture
         .codex
@@ -417,11 +402,6 @@ async fn user_shell_command_history_is_persisted_and_shared_with_model() -> anyh
     });
     let test = builder.build(&server).await?;
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let command = r#"$val = $env:CODEX_SANDBOX; if ([string]::IsNullOrEmpty($val)) { $val = 'not-set' } ; [System.Console]::Write($val)"#.to_string();
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let command = r#"sh -c "printf '%s' \"${CODEX_SANDBOX:-not-set}\"""#.to_string();
 
     test.codex
@@ -506,11 +486,6 @@ async fn user_shell_command_does_not_set_network_sandbox_env_var() -> anyhow::Re
     });
     let test = builder.build(&server).await?;
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let command = r#"$val = $env:CODEX_SANDBOX_NETWORK_DISABLED; if ([string]::IsNullOrEmpty($val)) { $val = 'not-set' } ; [System.Console]::Write($val)"#.to_string();
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let command =
         r#"sh -c "printf '%s' \"${CODEX_SANDBOX_NETWORK_DISABLED:-not-set}\"""#.to_string();
 
@@ -541,8 +516,6 @@ async fn user_shell_command_does_not_set_network_sandbox_env_var() -> anyhow::Re
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))] // TODO: unignore on windows
 async fn user_shell_command_output_is_truncated_in_history() -> anyhow::Result<()> {
     let server = responses::start_mock_server().await;
     let builder = core_test_support::test_codex::test_codex();
@@ -553,11 +526,6 @@ async fn user_shell_command_output_is_truncated_in_history() -> anyhow::Result<(
         .build(&server)
         .await?;
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let command = r#"for ($i=1; $i -le 400; $i++) { Write-Output $i }"#.to_string();
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let command = "seq 1 400".to_string();
 
     test.codex
@@ -620,12 +588,7 @@ async fn user_shell_command_is_truncated_only_once() -> anyhow::Result<()> {
     let fixture = builder.build(&server).await?;
 
     let call_id = "user-shell-double-truncation";
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        "for ($i=1; $i -le 2000; $i++) { Write-Output $i }"
-    } else {
-        "seq 1 2000"
-    };
+    let command = "seq 1 2000";
 
     mount_sse_once(
         &server,

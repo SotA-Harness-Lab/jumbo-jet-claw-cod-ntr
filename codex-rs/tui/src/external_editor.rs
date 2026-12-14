@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use std::env;
 use std::fs;
@@ -9,13 +9,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Stdio;
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use codex_protocol::permissions::FileSystemSpecialPath;
 use color_eyre::eyre::Report;
 use color_eyre::eyre::Result;
 use tempfile::Builder;
@@ -26,22 +20,10 @@ use tokio::process::Command;
 pub(crate) enum EditorError {
     #[error("neither VISUAL nor EDITOR is set")]
     MissingEditor,
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     #[error("failed to parse editor command")]
     ParseFailed,
     #[error("editor command is empty")]
     EmptyCommand,
-}
-
-/// Tries to resolve the full path to a Windows program, respecting PATH + PATHEXT.
-/// Falls back to the original program name if resolution fails.
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn resolve_windows_program(program: &str) -> std::path::PathBuf {
-    // On Windows, `Command::new("code")` will not resolve `code.cmd` shims on PATH.
-    // Use `which` so we respect PATH + PATHEXT (e.g., `code` -> `code.cmd`).
-    which::which(program).unwrap_or_else(|_| std::path::PathBuf::from(program))
 }
 
 /// Resolve the editor command from environment variables.
@@ -50,18 +32,7 @@ pub(crate) fn resolve_editor_command() -> std::result::Result<Vec<String>, Edito
     let raw = env::var("VISUAL")
         .or_else(|_| env::var("EDITOR"))
         .map_err(|_| EditorError::MissingEditor)?;
-    let parts = {
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            winsplit::split(&raw)
-        }
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
-        {
-            shlex::split(&raw).ok_or(EditorError::ParseFailed)?
-        }
-    };
+    let parts = shlex::split(&raw).ok_or(EditorError::ParseFailed)?;
     if parts.is_empty() {
         return Err(EditorError::EmptyCommand);
     }
@@ -74,30 +45,6 @@ pub(super) fn editor_directory(
     cwd: &Path,
 ) -> Result<PathBuf> {
     let writable_roots = file_system_policy.get_writable_roots_with_cwd(cwd);
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let windows_temporary_roots = if !file_system_policy.has_full_disk_write_access()
-        && file_system_policy.entries.iter().any(|entry| {
-            matches!(
-                &entry.path,
-                FileSystemPath::Special {
-                    value: FileSystemSpecialPath::Tmpdir
-                }
-            ) && entry.access.can_write()
-        }) {
-        ["TEMP", "TMP"]
-            .into_iter()
-            .filter_map(env::var_os)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .flat_map(|path| {
-                let canonical_path = dunce::canonicalize(&path).ok();
-                std::iter::once(path).chain(canonical_path)
-            })
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
     let mut error = Report::msg("editor directory must not be writable");
     let mut rejected_writable = false;
 
@@ -138,22 +85,12 @@ pub(super) fn editor_directory(
                     let Some(parent) = directory.parent() else {
                         return true;
                     };
-                    let is_writable = file_system_policy
-                        .can_write_local_path_with_cwd(directory, cwd)
+                    file_system_policy.can_write_local_path_with_cwd(directory, cwd)
                         || file_system_policy.can_write_local_path_with_cwd(parent, cwd)
                         || writable_roots.iter().any(|root| {
                             root.is_path_writable(directory)
                                 || root.root.as_path().starts_with(directory)
-                        });
-                    // WINDOWS-REMNANT
-                    #[cfg(windows)]
-                    let is_writable = is_writable
-                        || windows_temporary_roots.iter().any(|root| {
-                            directory.starts_with(root)
-                                || parent.starts_with(root)
-                                || root.starts_with(directory)
-                        });
-                    is_writable
+                        })
                 })
         {
             error = Report::msg("editor directory must not be writable");
@@ -205,26 +142,14 @@ pub(crate) async fn run_editor(
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     candidate_homes.push(&project_codex_home);
     let editor_directory = editor_directory(&candidate_homes, file_system_policy, cwd)?;
-    // Convert to TempPath immediately so no file handle stays open on Windows.
+    // Convert to TempPath immediately so no file handle stays open while the editor runs.
     let temp_path = Builder::new()
         .suffix(".md")
         .tempfile_in(editor_directory)?
         .into_temp_path();
     fs::write(&temp_path, seed)?;
 
-    let mut cmd = {
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            // handles .cmd/.bat shims
-            Command::new(resolve_windows_program(&editor_cmd[0]))
-        }
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
-        {
-            Command::new(&editor_cmd[0])
-        }
-    };
+    let mut cmd = Command::new(&editor_cmd[0]);
     if editor_cmd.len() > 1 {
         cmd.args(&editor_cmd[1..]);
     }

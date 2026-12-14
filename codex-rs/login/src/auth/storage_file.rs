@@ -1,13 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 //! Atomic credential-file replacement without broadening existing file permissions.
 //! Symlinks retain their target; hard links and read-only files fail rather than split identity.
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 use std::fs::File;
 use std::io;
 use std::path::Path;
@@ -64,15 +62,9 @@ pub(super) fn check_replaceable(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 pub(super) fn replacement(path: &Path) -> io::Result<tempfile::NamedTempFile<File>> {
     tempfile::Builder::new().prefix(".auth-").tempfile_in(
         path.parent()
             .ok_or_else(|| io::Error::other("credential file has no parent"))?,
     )
 }
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub(super) use windows::replacement;

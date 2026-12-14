@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 use axum::http::HeaderValue;
 use codex_login::default_client::SetOriginatorError;
@@ -180,23 +180,6 @@ impl InitializeRequestProcessor {
         set_default_client_residency_requirement(self.config.enforce_residency.value());
         if mutates_global_identity && let Ok(mut suffix) = USER_AGENT_SUFFIX.lock() {
             *suffix = Some(user_agent_suffix);
-        }
-
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        if matches!(session.origin, ConnectionOrigin::Stdio) && name == "Codex Desktop" {
-            // Uninstall ownership must not depend on account sign-in or sandbox setup.
-            // Keep this bounded attempt ahead of the response; background registration can race uninstall.
-            let home = codex_home.clone();
-            if !matches!(
-                tokio::task::spawn_blocking(move || {
-                    codex_windows_sandbox::register_desktop_installation(&home)
-                })
-                .await,
-                Ok(Ok(()))
-            ) {
-                tracing::warn!("could not register desktop uninstall ownership");
-            }
         }
 
         let user_agent = get_codex_user_agent();

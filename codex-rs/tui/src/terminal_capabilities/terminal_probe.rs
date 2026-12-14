@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 //! Short, best-effort terminal response probes for TUI startup, resume, and exit.
 //!
@@ -25,22 +25,11 @@ mod startup_replay;
 #[path = "terminal_probe/exit_report_tests.rs"]
 mod exit_report_tests;
 
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-#[path = "terminal_probe/windows_replay.rs"]
-mod windows_replay;
-
 /// Default wall-clock budget for each terminal probe or startup probe group.
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_millis(/*millis*/ 250);
 
-/// Query bracketed paste and Win32 reporting with the shared event reader paused.
-#[cfg(windows)]
-pub(crate) fn prepare_framed_paste() -> std::io::Result<Option<crossterm::event::Win32InputMode>> {
-    crossterm::event::prepare_windows_framed_paste(DEFAULT_TIMEOUT)
-}
-
-/// A complete foreground/background pair from the Windows probe or a test fixture.
-#[cfg(any(windows, test))]
+/// A complete foreground/background pair from a test fixture.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) struct DefaultColors {
     /// Default foreground color as an 8-bit RGB tuple.
@@ -941,8 +930,6 @@ mod imp {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows, test))]
 fn parse_osc_color(buffer: &[u8], slot: u8) -> Option<(u8, u8, u8)> {
     let prefix = format!("\x1B]{slot};");
     let start = find_subslice(buffer, prefix.as_bytes())?;
@@ -964,8 +951,6 @@ fn parse_default_colors(buffer: &[u8]) -> Option<crate::terminal_palette::Defaul
     replies.colors()
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows, test))]
 fn osc_payload_end(buffer: &[u8]) -> Option<(usize, usize)> {
     let mut idx = 0;
     while idx < buffer.len() {
@@ -978,8 +963,6 @@ fn osc_payload_end(buffer: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows, test))]
 fn parse_osc_rgb(payload: &str) -> Option<(u8, u8, u8)> {
     match crossterm::style::Color::from_osc_rgb(payload)? {
         crossterm::style::Color::Rgb { r, g, b } => Some((r, g, b)),
@@ -987,16 +970,12 @@ fn parse_osc_rgb(payload: &str) -> Option<(u8, u8, u8)> {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows, test))]
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(unix, windows))]
 pub(crate) use imp::*;
 
 #[cfg(test)]

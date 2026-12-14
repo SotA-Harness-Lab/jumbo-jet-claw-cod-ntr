@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 //! Shared hosted worker and root evidence provider for Guardian integration tests.
 use codex_core::AgentExecutionGuard;
 use codex_core::AgentGuardianContext;
@@ -15,16 +20,13 @@ use codex_protocol::protocol::SessionSource;
 use futures::future::BoxFuture;
 use std::sync::Arc;
 use std::sync::Mutex;
-#[cfg(not(target_os = "windows"))]
 use tokio::sync::Notify;
 
 #[derive(Clone, Copy)]
 pub(super) enum HostRead {
     Current,
     Unavailable,
-    #[cfg(not(target_os = "windows"))]
     Reloaded,
-    #[cfg(not(target_os = "windows"))]
     Stalled,
 }
 
@@ -32,7 +34,6 @@ pub(super) struct HostGuardianContext {
     evidence: GuardianRootEvidence,
     worker_path: AgentPath,
     pub(super) read: Mutex<HostRead>,
-    #[cfg(not(target_os = "windows"))]
     pub(super) stalled: Notify,
 }
 
@@ -47,13 +48,11 @@ impl AgentGuardianContext for HostGuardianContext {
                     return Err(CodexErr::Fatal("root context unavailable".into()));
                 }
                 // Keep every counter unchanged across a root reload.
-                #[cfg(not(target_os = "windows"))]
                 HostRead::Reloaded => {
                     let mut snapshot = snapshot;
                     snapshot.authorization_version.root_runtime_id = Some([1; 16]);
                     return Ok(snapshot);
                 }
-                #[cfg(not(target_os = "windows"))]
                 HostRead::Stalled => {
                     // A concurrent startup prewarm must not release the review gate.
                     if codex_guardian_reviewer::root_evidence_limits().is_some() {
@@ -87,7 +86,6 @@ impl HostGuardianContext {
             evidence,
             worker_path: AgentPath::try_from("/root/worker").expect("worker path"),
             read: Mutex::new(HostRead::Current),
-            #[cfg(not(target_os = "windows"))]
             stalled: Notify::new(),
         });
         let admission: Arc<dyn AgentTurnAdmission> = Arc::new(AllowAdmission);

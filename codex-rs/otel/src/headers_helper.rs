@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Periodically refresh collector credentials without rebuilding OTel providers.
 //! One worker serves all explicit HTTP signals. Failed refreshes replace the cache
@@ -151,11 +151,6 @@ async fn run_configured_helper(config: &OtelHeadersHelper) -> HeaderResult {
 }
 
 async fn run_helper(command: &str, cwd: &Path) -> HeaderResult {
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let mut process = codex_http_headers_helper::shell_command(command);
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let mut process = {
         // Executable paths containing spaces need no shell quoting.
         let executable = cwd.join(command);

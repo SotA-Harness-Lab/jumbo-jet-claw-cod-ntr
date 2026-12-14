@@ -2346,7 +2346,6 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2521,7 +2520,6 @@ dependencies = [
  "codex-utils-pty",
  "dotenvy",
  "insta",
- "pathdiff",
  "pretty_assertions",
  "tempfile",
  "tokio",
@@ -2783,7 +2781,6 @@ dependencies = [
  "url",
  "vt100",
  "which 8.0.0",
- "windows-sys 0.61.2",
  "wiremock",
  "zstd 0.13.3",
 ]
@@ -3020,9 +3017,6 @@ dependencies = [
  "tracing",
  "unicode-general-category",
  "wildmatch",
- "winapi-util",
- "windows-sys 0.61.2",
- "winreg 0.55.0",
 ]
 
 [[package]]
@@ -3237,7 +3231,6 @@ dependencies = [
  "walkdir",
  "which 8.0.0",
  "whoami 1.6.1",
- "windows-sys 0.61.2",
  "wiremock",
  "zstd 0.13.3",
 ]
@@ -3495,7 +3488,6 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
- "windows-sys 0.61.2",
  "wiremock",
 ]
 
@@ -4064,7 +4056,6 @@ dependencies = [
  "bytes",
  "codex-utils-cargo-bin",
  "codex-utils-rustls-provider",
- "curl",
  "futures",
  "http 1.4.0",
  "http-body 1.0.1",
@@ -4079,22 +4070,18 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
- "rustls-platform-verifier",
  "serde",
  "serde_json",
  "serde_urlencoded",
  "sha2 0.10.9",
- "socket2 0.6.3",
  "system-configuration",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
- "tokio-rustls",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
- "windows-sys 0.61.2",
  "zstd 0.13.3",
 ]
 
@@ -4263,7 +4250,6 @@ dependencies = [
  "url",
  "urlencoding",
  "webbrowser",
- "windows-sys 0.61.2",
  "wiremock",
 ]
 
@@ -4665,7 +4651,6 @@ dependencies = [
  "regex-automata",
  "regex-syntax",
  "rustls-native-certs",
- "schannel",
  "schemars 0.8.22",
  "security-framework 3.5.1",
  "serde",
@@ -4680,7 +4665,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5028,10 +5012,8 @@ dependencies = [
  "tracing-test",
  "url",
  "urlencoding",
- "uuid",
  "webbrowser",
  "which 8.0.0",
- "windows-sys 0.61.2",
  "wiremock",
 ]
 
@@ -5123,13 +5105,11 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "codex-network-proxy",
- "codex-otel",
  "codex-protocol",
  "codex-shell-command",
  "codex-uds",
  "codex-utils-absolute-path",
  "codex-utils-cargo-bin",
- "codex-utils-home-dir",
  "codex-utils-path-uri",
  "codex-utils-pty",
  "dunce",
@@ -5186,7 +5166,6 @@ dependencies = [
  "tree-sitter-powershell",
  "url",
  "which 8.0.0",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5429,7 +5408,6 @@ dependencies = [
  "cap-std",
  "chrono",
  "clap",
- "clipboard-win",
  "codex-ansi-escape",
  "codex-api",
  "codex-app-server-client",
@@ -5558,9 +5536,6 @@ dependencies = [
  "vt100",
  "vtparse",
  "webbrowser",
- "which 8.0.0",
- "windows-sys 0.61.2",
- "winsplit",
  "wiremock",
  "wl-clipboard-rs",
  "zbus",
@@ -5578,14 +5553,10 @@ dependencies = [
 name = "codex-uds"
 version = "0.0.0"
 dependencies = [
- "async-io",
  "libc",
  "pretty_assertions",
  "tempfile",
  "tokio",
- "tokio-util",
- "uds_windows",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5684,7 +5655,6 @@ name = "codex-utils-cargo-bin"
 version = "0.0.0"
 dependencies = [
  "assert_cmd",
- "runfiles",
  "thiserror 2.0.18",
 ]
 
@@ -5813,7 +5783,6 @@ dependencies = [
  "dunce",
  "pretty_assertions",
  "tempfile",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5858,17 +5827,12 @@ dependencies = [
  "codex-utils-cargo-bin",
  "codex-utils-lifeline",
  "ctor 0.6.3",
- "filedescriptor",
- "lazy_static",
  "libc",
- "log",
  "nix 0.28.0",
  "portable-pty",
  "pretty_assertions",
- "shared_library",
  "tempfile",
  "tokio",
- "winapi",
 ]
 
 [[package]]
@@ -5903,7 +5867,6 @@ dependencies = [
  "core-foundation 0.9.4",
  "libc",
  "tracing",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6697,36 +6660,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38d28fb6aa7dd680b3ffd1a3e64e115c177bdba63c0ae7f9cd48129ff05c4fa0"
 dependencies = [
  "cmov",
-]
-
-[[package]]
-name = "curl"
-version = "0.4.50"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a45ee8994e5307cb4c60cfc1c20bf7263ffb771ddc135c9f768a14bcbc15b09"
-dependencies = [
- "curl-sys",
- "libc",
- "openssl-probe 0.1.6",
- "openssl-sys",
- "schannel",
- "socket2 0.6.3",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "curl-sys"
-version = "0.4.90+curl-8.21.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97799a0d220bfb3361e0fe4936966ff8c4b24d65c3f06dfc70d7b680b44e7897"
-dependencies = [
- "cc",
- "libc",
- "libz-sys",
- "openssl-sys",
- "pkg-config",
- "vcpkg",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10429,14 +10362,12 @@ version = "3.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eebcc3aff044e5944a8fbaf69eb277d11986064cba30c468730e8b9909fb551c"
 dependencies = [
- "byteorder",
  "dbus-secret-service",
  "linux-keyutils",
  "log",
  "secret-service",
  "security-framework 2.11.1",
  "security-framework 3.5.1",
- "windows-sys 0.60.2",
  "zbus",
  "zeroize",
 ]
@@ -10554,18 +10485,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3"
 dependencies = [
  "cc",
- "pkg-config",
- "vcpkg",
-]
-
-[[package]]
-name = "libz-sys"
-version = "1.1.33"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fee3f59f4321dab0c78d828942e7aa09d0bd8ad6e78a501977e6bf3d02938045"
-dependencies = [
- "cc",
- "libc",
  "pkg-config",
  "vcpkg",
 ]
@@ -14066,11 +13985,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "runfiles"
-version = "0.1.0"
-source = "git+https://github.com/dzbarsky/rules_rust?rev=b56cbaa8465e74127f1ea216f813cd377295ad81#b56cbaa8465e74127f1ea216f813cd377295ad81"
-
-[[package]]
 name = "rust-embed"
 version = "8.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14217,33 +14131,6 @@ dependencies = [
  "web-time",
  "zeroize",
 ]
-
-[[package]]
-name = "rustls-platform-verifier"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26d1e2536ce4f35f4846aa13bff16bd0ff40157cdb14cc056c7b14ba41233ba0"
-dependencies = [
- "core-foundation 0.10.1",
- "core-foundation-sys",
- "jni",
- "log",
- "once_cell",
- "rustls",
- "rustls-native-certs",
- "rustls-platform-verifier-android",
- "rustls-webpki",
- "security-framework 3.5.1",
- "security-framework-sys",
- "webpki-root-certs",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "rustls-platform-verifier-android"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f87165f0995f63a9fbeea62b64d10b4d9d8e78ec6d7d51fb2125fda7bb36788f"
 
 [[package]]
 name = "rustls-webpki"
@@ -17547,15 +17434,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "webpki-root-certs"
-version = "1.0.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58ec80e73fd8baf57bf0d9615554c75348bda990d6d5bbeab964dd068319fecb"
-dependencies = [
- "rustls-pki-types",
-]
-
-[[package]]
 name = "webpki-roots"
 version = "1.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -18148,26 +18026,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "winreg"
-version = "0.55.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb5a765337c50e9ec252c2069be9bf91c7df47afb103b642ba3a53bf8101be97"
-dependencies = [
- "cfg-if",
- "windows-sys 0.59.0",
-]
-
-[[package]]
 name = "winsafe"
 version = "0.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d135d17ab770252ad95e9a872d365cf3090e3be864a34ab46f48555993efc904"
-
-[[package]]
-name = "winsplit"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ab703352da6a72f35c39a533526393725640575bb211f61987a2748323ad956"
 
 [[package]]
 name = "winx"

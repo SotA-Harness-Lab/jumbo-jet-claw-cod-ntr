@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: tests use POSIX paths only
 
 //! Tracks pending approvals and questions on their originating connections.
 //! A question or permission reply consumes only the matching thread and RPC ID.
@@ -734,8 +734,7 @@ mod tests {
                         "turnId": "turn-1",
                         "itemId": "shared-id",
                         "startedAtMs": 0,
-                        // WINDOWS-REMNANT
-                        "cwd": if cfg!(windows) { r"C:\tmp" } else { "/tmp" },
+                        "cwd": "/tmp",
                         "permissions": {},
                     },
                 }))
@@ -780,13 +779,7 @@ mod tests {
         };
         let localization_error =
             RequestPermissionProfile::try_from(permissions.clone()).expect_err("relative path");
-        // WINDOWS-REMNANT
-        let cwd = AbsolutePathBuf::try_from(PathBuf::from(if cfg!(windows) {
-            r"C:\tmp"
-        } else {
-            "/tmp"
-        }))
-        .expect("path must be absolute");
+        let cwd = AbsolutePathBuf::try_from(PathBuf::from("/tmp")).expect("path must be absolute");
 
         assert_eq!(
             pending.note_server_request(&ServerRequest::PermissionsRequestApproval {
@@ -814,18 +807,8 @@ mod tests {
     #[test]
     fn resolves_permissions_and_user_input_through_app_server_request_id() {
         let mut pending = PendingAppServerRequests::default();
-        // WINDOWS-REMNANT
-        let read_path = if cfg!(windows) {
-            r"C:\tmp\read-only"
-        } else {
-            "/tmp/read-only"
-        };
-        // WINDOWS-REMNANT
-        let write_path = if cfg!(windows) {
-            r"C:\tmp\write"
-        } else {
-            "/tmp/write"
-        };
+        let read_path = "/tmp/read-only";
+        let write_path = "/tmp/write";
         let absolute_path = |path: &str| {
             AbsolutePathBuf::try_from(PathBuf::from(path)).expect("path must be absolute")
         };
@@ -838,8 +821,7 @@ mod tests {
                 item_id: "perm-1".to_string(),
                 environment_id: None,
                 started_at_ms: 0,
-                // WINDOWS-REMNANT
-                cwd: absolute_path(if cfg!(windows) { r"C:\tmp" } else { "/tmp" }).into(),
+                cwd: absolute_path("/tmp").into(),
                 reason: None,
                 permissions: serde_json::from_value(json!({
                     "network": { "enabled": null }

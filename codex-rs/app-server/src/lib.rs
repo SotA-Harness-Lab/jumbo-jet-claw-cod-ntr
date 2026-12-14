@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 #![recursion_limit = "256"]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
@@ -37,7 +37,6 @@ use crate::outgoing_message::OutgoingMessageSender;
 use crate::plugin_config_reload::PluginStartupConfig;
 use crate::transport::CHANNEL_CAPACITY;
 use crate::transport::ConnectionOrigin;
-use crate::transport::DaemonShutdownAccess;
 use crate::transport::OutboundConnectionState;
 use crate::transport::RemoteControlPolicy;
 use crate::transport::RemoteControlStartConfig;
@@ -239,19 +238,6 @@ async fn shutdown_signal() -> IoResult<ShutdownSignal> {
             _ = term.recv() => Ok(ShutdownSignal::Forceable),
             _ = hangup.recv() => Ok(ShutdownSignal::GracefulOnly),
         }
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        let console_signal = async {
-            if tokio::signal::ctrl_c().await.is_err() {
-                // A detached daemon has no console; keep its local control path active.
-                std::future::pending::<()>().await;
-            }
-        };
-        console_signal.await;
-        Ok(ShutdownSignal::Forceable)
     }
 }
 
@@ -530,9 +516,6 @@ pub async fn run_main_with_transport_options(
         }
         None => None,
     };
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    let _registered_core = codex_windows_sandbox::registered_core_requested();
     let managed_daemon = matches!(&transport, AppServerTransport::UnixSocket { .. })
         && runtime_options.managed_daemon;
     #[cfg(unix)]
@@ -598,7 +581,6 @@ pub async fn run_main_with_transport_options(
             })?
         }
     };
-    config.validate_windows_mxc_requirement()?;
     config.auth_config().validate()?;
     let auth_manager =
         AuthManager::shared_from_config(&config, /*enable_codex_api_key_env*/ false)
@@ -840,15 +822,6 @@ pub async fn run_main_with_transport_options(
                 socket_path.clone(),
                 transport_event_tx.clone(),
                 transport_shutdown_token.clone(),
-                // WINDOWS-REMNANT
-                if cfg!(windows)
-                    && std::env::var_os(codex_app_server_transport::DAEMON_SHUTDOWN_SOCKET_ENV)
-                        .is_some()
-                {
-                    DaemonShutdownAccess::Managed
-                } else {
-                    DaemonShutdownAccess::Disabled
-                },
                 websocket_compression,
             )
             .await?;
@@ -1151,16 +1124,13 @@ pub async fn run_main_with_transport_options(
                         let Some(event) = event else {
                             break "transport_channel_closed";
                         };
-                        if ready_to_exit && !matches!(event, TransportEvent::DaemonShutdown) {
+                        if ready_to_exit {
                             if let TransportEvent::ConnectionOpened { disconnect_sender: Some(token), .. } = event {
                                 token.cancel();
                             }
                             continue;
                         }
                         match event {
-                            TransportEvent::DaemonShutdown => {
-                                shutdown_state.on_signal(ShutdownSignal::Forceable, connections.len(), *running_turn_count_rx.borrow(), &processor.turn_admission);
-                            }
                             TransportEvent::ConnectionOpened {
                                 connection_id,
                                 origin,

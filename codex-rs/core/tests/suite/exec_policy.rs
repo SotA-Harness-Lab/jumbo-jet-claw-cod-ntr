@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 #![allow(clippy::unwrap_used)]
 
@@ -41,8 +42,6 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_completed;
 use core_test_support::responses::start_mock_server;
-use core_test_support::skip_if_target_windows;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::TestCodexHarness;
 use core_test_support::test_codex::local_requests;
 use core_test_support::test_codex::test_codex;
@@ -121,8 +120,6 @@ fn assert_no_matched_rules_invariant(output_item: &Value) {
 #[test_case::test_case(ReviewDecision::Approved; "approve")]
 #[tokio::test]
 async fn git_status_requires_approval_under_unless_trusted(decision: ReviewDecision) -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "command approval requires host-native paths");
-
     let server = start_mock_server().await;
     let mut builder = test_codex().with_model("gpt-5.2").with_config(|config| {
         config
@@ -276,8 +273,6 @@ prefix_rule(pattern=["git", "status"], decision="allow")
 
 #[tokio::test]
 async fn never_complex_forced_rm_denial_explains_why_the_command_was_rejected() -> Result<()> {
-    skip_if_target_windows!(Ok(()), "uses a POSIX shell command fixture");
-
     let server = start_mock_server().await;
     let mut builder = test_codex();
     let test = builder.build_with_auto_env(&server).await?;
@@ -338,8 +333,6 @@ async fn granular_dangerous_command_approval_preserves_permissions(
     decision: ReviewDecision,
     sentinel_survives: bool,
 ) -> Result<()> {
-    skip_if_target_windows!(Ok(()), "uses a POSIX shell command fixture");
-
     let harness =
         TestCodexHarness::with_auto_env_builder(test_codex().with_config(move |config| {
             config.permissions.approval_policy =
@@ -432,8 +425,6 @@ async fn granular_dangerous_command_approval_preserves_permissions(
 #[tokio::test]
 async fn deeply_nested_forced_rm_is_rejected_before_execution_when_approvals_are_disabled()
 -> Result<()> {
-    skip_if_target_windows!(Ok(()), "uses a POSIX shell command fixture");
-
     let server = start_mock_server().await;
     let mut builder = test_codex();
     let test = builder.build_with_auto_env(&server).await?;
@@ -491,162 +482,6 @@ async fn deeply_nested_forced_rm_is_rejected_before_execution_when_approvals_are
     );
     assert!(sentinel.exists(), "the rejected command must not execute");
 
-    Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-#[tokio::test]
-async fn unified_exec_disabled_windows_sandbox_rejects_managed_read_only_command() -> Result<()> {
-    let server = start_mock_server().await;
-    let mut builder = test_codex().with_config(|config| {
-        config
-            .features
-            .enable(Feature::UnifiedExec)
-            .expect("test config should allow feature update");
-        config
-            .features
-            .disable(Feature::WindowsSandbox)
-            .expect("test config should allow feature update");
-        config
-            .features
-            .disable(Feature::WindowsSandboxElevated)
-            .expect("test config should allow feature update");
-        config.set_windows_sandbox_enabled(false);
-        config.set_windows_elevated_sandbox_enabled(false);
-    });
-    let test = builder.build(&server).await?;
-    let call_id = "unified-exec-disabled-windows-sandbox-read-only";
-    let args = json!({ "command": "cmd.exe /c dir" });
-
-    mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-disabled-windows-sandbox-1"),
-            ev_bash_call_with_args(call_id, &args),
-            ev_completed("resp-disabled-windows-sandbox-1"),
-        ]),
-    )
-    .await;
-    let results_mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-disabled-windows-sandbox-1", "done"),
-            ev_completed("resp-disabled-windows-sandbox-2"),
-        ]),
-    )
-    .await;
-
-    submit_user_turn(
-        &test,
-        "run unified exec with disabled Windows sandbox",
-        AskForApproval::Never,
-        PermissionProfile::read_only(),
-        None,
-    )
-    .await?;
-
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    let output_item = results_mock.single_request().function_call_output(call_id);
-    let output = output_item
-        .get("output")
-        .and_then(Value::as_str)
-        .expect("function call output should include a string output payload");
-    assert!(
-        output.contains("cmd.exe /c dir") && output.contains("rejected: blocked by policy"),
-        "unexpected output: {output}",
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
-// WINDOWS-REMNANT
-#[cfg_attr(not(windows), ignore = "requires native Windows PowerShell execution")]
-async fn powershell_independent_literal_commands_preserve_url_launch_checks() -> Result<()> {
-    core_test_support::skip_if_remote!(Ok(()), "requires local Windows PowerShell execution");
-    let shell_path = codex_shell_command::powershell::try_find_powershell_executable_blocking()
-        .ok_or_else(|| anyhow::anyhow!("Windows PowerShell is unavailable"))?
-        .to_path_buf();
-
-    for (script, expected_output) in [
-        (
-            "Write-Output start 'https://example.invalid/diagnostic'",
-            Some("https://example.invalid/diagnostic"),
-        ),
-        (
-            "Start-Process cmd.exe -ArgumentList '/c exit 0' -Wait; Write-Output 'https://example.invalid/diagnostic'",
-            Some("https://example.invalid/diagnostic"),
-        ),
-        ("Start-Process 'https://example.invalid/diagnostic'", None),
-        (
-            "wt.exe cmd.exe /c start https://example.invalid/diagnostic",
-            None,
-        ),
-        (
-            "Write-Output start 'https://example.invalid/diagnostic' | Out-String",
-            None,
-        ),
-        (
-            "$target = 'https://example.invalid/diagnostic'; Start-Process $target",
-            None,
-        ),
-    ] {
-        let server = start_mock_server().await;
-        let user_shell = codex_shell_command::shell_detect::DetectedShell {
-            shell_type: codex_shell_command::shell_detect::ShellType::PowerShell,
-            shell_path: shell_path.clone(),
-        }
-        .into();
-        let mut builder = test_codex()
-            .with_user_shell(user_shell)
-            .with_config(|config| {
-                config
-                    .features
-                    .enable(Feature::UnifiedExec)
-                    .expect("test config should allow feature update");
-            });
-        let test = builder.build_with_auto_env(&server).await?;
-        let call_id = "powershell-policy";
-        let args = json!({ "command": script });
-        mount_sse_once(
-            &server,
-            sse(vec![
-                ev_response_created("powershell-command"),
-                ev_bash_call_with_args(call_id, &args),
-                ev_completed("powershell-command"),
-            ]),
-        )
-        .await;
-        let results_mock = mount_sse_once(
-            &server,
-            sse(vec![
-                ev_assistant_message("done", "done"),
-                ev_completed("powershell-result"),
-            ]),
-        )
-        .await;
-
-        test.submit_turn("run the PowerShell command").await?;
-        let output = results_mock
-            .single_request()
-            .function_call_output_text(call_id)
-            .expect("shell call should produce a tool response");
-        match expected_output {
-            Some(expected_output) => {
-                assert!(!output.starts_with("Exit code"), "{script}: {output}");
-                assert!(output.contains(expected_output), "{script}: {output}");
-            }
-            None => assert!(
-                output.contains("rejected: blocked by policy"),
-                "{script}: {output}"
-            ),
-        }
-    }
     Ok(())
 }
 
@@ -736,7 +571,6 @@ async fn execpolicy_blocks_shell_invocation() -> Result<()> {
 
 #[tokio::test]
 async fn inherited_policy_allows_remembered_commands_and_enforces_managed_denials() -> Result<()> {
-    skip_if_target_windows!(Ok(()), "uses POSIX touch");
     let server = start_mock_server().await;
     let test = test_codex()
         .with_cloud_config_bundle(CloudConfigBundleFixture::loader_with_enterprise_requirement(
@@ -818,11 +652,6 @@ prefix_rules = [{ pattern = [{ token = "touch" }, { token = "denied-ma\u0301rker
 
 #[tokio::test]
 async fn malformed_custom_rules_preserve_managed_forbidden_prefix() -> Result<()> {
-    skip_if_target_windows!(
-        Ok(()),
-        "managed prefix fixture uses POSIX executable semantics"
-    );
-
     let mut builder = test_codex()
         .with_cloud_config_bundle(
             CloudConfigBundleFixture::loader_with_enterprise_requirement(
@@ -893,11 +722,6 @@ prefix_rules = [
 
 #[tokio::test]
 async fn environment_command_restrictions_override_saved_prefix_approvals() -> Result<()> {
-    skip_if_target_windows!(
-        Ok(()),
-        "managed prefix fixture uses POSIX executable semantics"
-    );
-
     let mut builder = test_codex().with_config(|config| {
         config
             .features
@@ -1016,11 +840,6 @@ async fn environment_command_restrictions_override_saved_prefix_approvals() -> R
 
 #[tokio::test]
 async fn environment_command_policy_changes_invalidate_session_approvals() -> Result<()> {
-    skip_if_target_windows!(
-        Ok(()),
-        "managed prefix fixture uses POSIX executable semantics"
-    );
-
     let mut builder = test_codex().with_config(|config| {
         config
             .features

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels; removed the Windows sandbox setup flow
 
 use super::*;
 use codex_app_server_protocol::ThreadItem;
@@ -1322,7 +1322,7 @@ async fn bang_shell_enter_while_task_running_submits_run_user_shell_command() {
         confirmed_permissions: None,
         default_environment_cwd: None,
         daybreak_enabled: false,
-        windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
+        executor_host: crate::session_state::ExecutorHost::Local,
         thread_id,
         forked_from_id: None,
         fork_parent_title: None,

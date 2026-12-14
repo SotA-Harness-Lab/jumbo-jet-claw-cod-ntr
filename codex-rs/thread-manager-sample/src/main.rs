@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: fill the Config fields the fork added
+// Modified by Tianyu (Sky) Lu in 2026: fill the Config fields the fork added;
+// no local Windows sandbox
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -422,7 +423,6 @@ async fn new_config(
         sleep_tool_mode: Default::default(),
         runtime_auth_mode: Default::default(),
         features: Default::default(),
-        prefer_mxc: false,
 
         runtime_feature_defaults: Default::default(),
         suppress_unstable_features_warning: false,

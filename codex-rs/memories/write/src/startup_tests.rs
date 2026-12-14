@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no descriptive turn metadata
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; no descriptive turn metadata
 
 use crate::extensions::seed_extension_instructions;
 use crate::memory_root;
@@ -241,8 +241,7 @@ async fn memories_startup_phase2_scopes_stop_hooks() -> anyhow::Result<()> {
         .await?;
         seed_required_memory_artifacts(&root).await?;
 
-        // WINDOWS-REMNANT
-        let python = if cfg!(windows) { "python" } else { "python3" };
+        let python = "python3";
         let hook_script = home.path().join("memory_hook.py");
         let hook_log = home.path().join("stop");
         let notify_log = home.path().join("notify");

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
+# Modified by Tianyu (Sky) Lu in 2026: removed Windows support
 
 [package]
 name = "codex-network-proxy"
@@ -75,14 +75,3 @@ rama-unix = { version = "=0.3.0-alpha.4" }
 rama-dns = { version = "=0.3.0-alpha.4" }
 security-framework = "3"
 
-# WINDOWS-REMNANT
-[target.'cfg(windows)'.dependencies]
-schannel = "0.1"
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_NetworkManagement_IpHelper",
-    "Win32_Networking_WinSock",
-    "Win32_Security",
-    "Win32_Security_Authorization",
-    "Win32_System_Threading",
-] }

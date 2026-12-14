@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: tests read captures from a directory, as the tool does without Bazel
+
 """Run with the same Pillow and BLAKE3 dependencies as the preview tool."""
 
 from html import unescape
@@ -8,7 +13,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from zipfile import ZipFile
 
 
 TOOL = Path(__file__).resolve().with_name("ui_tree_previews.py")
@@ -51,11 +55,11 @@ class DigestTest(unittest.TestCase):
                     f'<a href="#sample--{target}">sample</a>', output.read_text()
                 )
 
-    def test_local_bazel_report_fails_on_stale_digest_and_missing_captures(self):
+    def test_report_fails_on_stale_digest_and_missing_captures(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            captures = root / "codex-rs/tui/tui-unit-tests/test.outputs/ui-tree-review"
-            captures.mkdir(parents=True)
+            captures = root / "captures"
+            captures.mkdir()
             cell = dict(
                 width=1,
                 text="A",
@@ -83,10 +87,15 @@ class DigestTest(unittest.TestCase):
             report = root / "review.html"
             command = [
                 sys.executable,
-                TOOL.with_name("ui_tree_review.py"),
-                "--bazel-testlogs",
-                root,
+                TOOL,
+                "--captures",
+                captures,
+                "--verify",
+                "--revision",
+                "test",
+                "--html",
                 report,
+                root / "previews",
             ]
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
@@ -110,8 +119,8 @@ class DigestTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             output = root / "output"
-            logs = root / "codex-rs/tui/tui-unit-tests/test.outputs"
-            logs.mkdir(parents=True)
+            captures = root / "captures"
+            captures.mkdir()
             cell = dict(
                 width=1, text="A", cell="A", fg="reset", bg="reset", modifiers=[]
             )
@@ -129,17 +138,16 @@ class DigestTest(unittest.TestCase):
             )
 
             def run(files):
-                with ZipFile(logs / "outputs.zip", "w") as archive:
-                    for name, value in files.items():
-                        archive.writestr(
-                            f"ui-tree-review/{name}.json", json.dumps(value)
-                        )
+                for path in captures.glob("*.json"):
+                    path.unlink()
+                for name, value in files.items():
+                    (captures / f"{name}.json").write_text(json.dumps(value))
                 return subprocess.run(
                     [
                         sys.executable,
                         TOOL,
-                        "--bazel-testlogs",
-                        root,
+                        "--captures",
+                        captures,
                         "--revision",
                         "test",
                         output,
@@ -199,9 +207,8 @@ class DigestTest(unittest.TestCase):
     def test_link_changes_survive_regeneration_and_reach_both_reports(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target = root / "codex-rs/tui/tui-unit-tests"
-            base = target / "test.outputs"
-            head = target / "shard_3_of_8/test.outputs"
+            base = root / "base"
+            head = root / "head"
             key = "link--default"
             old = dict(
                 width=1,
@@ -226,9 +233,8 @@ class DigestTest(unittest.TestCase):
             output = root / "review"
             before = root / "before.json"
 
-            def capture(directory, args, status):
-                data = directory / "ui-tree-review"
-                data.mkdir(parents=True, exist_ok=True)
+            def capture(data, args, status):
+                data.mkdir(exist_ok=True)
                 (data / "expected.json").write_text(json.dumps([key]))
                 (data / "link.json").write_text(json.dumps(case))
                 result = subprocess.run(
@@ -247,13 +253,12 @@ class DigestTest(unittest.TestCase):
                 self.assertEqual(result.returncode, status, result.stderr)
                 return json.loads((output / "captures.json").read_bytes())["cases"][key]
 
-            args = ["--bazel-outputs", base, "--save-cells", before]
+            args = ["--captures", base, "--save-cells", before]
             digest = capture(base, args, 1)["digest"]
             self.assertFalse(before.exists())
             case["digest"] = digest
             capture(base, args, 0)
-            base.rename(root / "saved-base")
-            args = ["--bazel-testlogs", root, "--before", before]
+            args = ["--captures", head, "--before", before]
             case.update(actual=[new], difference=0)
             failed = capture(head, args, 1)
             self.assertIn('href. Expected "/old", actual "/new"', failed["problems"][0])

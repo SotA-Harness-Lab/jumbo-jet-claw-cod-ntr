@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; no Windows test skips
 
 use super::agent_control::HostRuntime;
 use anyhow::Context;
@@ -831,7 +831,7 @@ async fn websocket_test_codex_shell_chain() -> Result<()> {
     ]])
     .await;
 
-    let mut builder = test_codex().with_windows_cmd_shell();
+    let mut builder = test_codex();
 
     let test = builder.build_with_websocket_server(&server).await?;
     test.submit_turn_with_permission_profile(
@@ -1178,7 +1178,7 @@ async fn websocket_v2_test_codex_shell_chain() -> Result<()> {
     ]])
     .await;
 
-    let mut builder = test_codex().with_windows_cmd_shell().with_config(|config| {
+    let mut builder = test_codex().with_config(|config| {
         config
             .features
             .enable(Feature::ResponsesWebsocketsV2)

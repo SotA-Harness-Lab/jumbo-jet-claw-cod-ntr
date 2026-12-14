@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 #![allow(clippy::expect_used)]
 
@@ -416,13 +416,6 @@ async fn remote_file_system_can_read_after_checkout_removal_with_legacy_helper_l
         };
         #[cfg(unix)]
         let mut command = tokio::process::Command::new("cat");
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let mut command = {
-            let mut command = tokio::process::Command::new("cmd.exe");
-            command.args(["/C", "type"]);
-            command
-        };
         let output = command
             .current_dir(helper_cwd)
             .arg(params.path.to_abs_path().expect("native file").as_path())
@@ -976,9 +969,6 @@ async fn record_metadata_params(
 fn non_native_cwd() -> PathUri {
     #[cfg(unix)]
     let uri = "file://server/share/checkout";
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let uri = "file:///usr/local/checkout";
 
     PathUri::parse(uri).expect("non-native cwd URI")
 }

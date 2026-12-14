@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; the feedback table is ignored
+// Modified by Tianyu (Sky) Lu in 2026: no Windows host code; no feedback or analytics settings
 
 //! Types used to define loaded and effective Codex configuration values.
 
@@ -188,24 +188,14 @@ pub enum OAuthCredentialsStoreMode {
 }
 
 /// Determine how auth credentials should use keyring-backed storage.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthKeyringBackendKind {
     /// Store the serialized auth payload directly in the OS keyring.
+    #[default]
     Direct,
     /// Store auth payloads in the local encrypted secrets file, with the file key in the OS keyring.
     Secrets,
-}
-
-impl Default for AuthKeyringBackendKind {
-    fn default() -> Self {
-        // WINDOWS-REMNANT
-        if cfg!(windows) {
-            Self::Secrets
-        } else {
-            Self::Direct
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
@@ -264,24 +254,6 @@ pub enum HistoryPersistence {
     SaveAll,
     /// Do not write history to disk.
     None,
-}
-
-// ===== Analytics configuration =====
-
-/// Compatibility-only `[analytics]` table: it loads and has no effect.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct AnalyticsConfigToml {
-    /// No-op setting retained for compatibility.
-    pub enabled: Option<bool>,
-}
-
-/// Compatibility-only `[feedback]` table: it loads and has no effect.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct FeedbackConfigToml {
-    /// No-op setting retained for compatibility.
-    pub enabled: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, JsonSchema)]

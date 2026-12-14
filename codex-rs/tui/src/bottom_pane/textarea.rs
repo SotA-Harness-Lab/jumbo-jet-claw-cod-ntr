@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only test; made the interface translatable
 
 //! The textarea owns editable composer text, placeholder elements, cursor/wrap state, and a
 //! single-entry kill buffer, including atomic ranges; rich payloads remain composer-owned.
@@ -33,7 +33,6 @@
 //! Characterwise `P` inserts before the cursor, keeping atomic register elements intact.
 
 use crate::key_hint::KeyBindingListExt;
-use crate::key_hint::is_altgr;
 use crate::keymap::EditorKeymap;
 use crate::keymap::KeymapContext;
 use crate::keymap::RuntimeKeymap;
@@ -774,19 +773,6 @@ impl TextArea {
 
         if keymap.delete_backward_word.is_pressed(event) {
             self.apply_vim_insert_action(VimAction::DeleteBackwardWord);
-            return;
-        }
-
-        // Windows AltGr generates ALT|CONTROL. Preserve typed characters for AltGr users
-        // unless a specific shortcut already matched above.
-        if let KeyEvent {
-            code: KeyCode::Char(c),
-            modifiers,
-            ..
-        } = event
-            && is_altgr(modifiers)
-        {
-            self.insert_str(&c.to_string());
             return;
         }
 
@@ -3890,19 +3876,6 @@ mod tests {
         t.input(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
         assert_eq!(t.text(), "124");
         assert_eq!(t.cursor(), 3);
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg_attr(not(windows), ignore = "AltGr modifier only applies on Windows")]
-    #[test]
-    fn altgr_ctrl_alt_char_inserts_literal() {
-        let mut t = ta_with("");
-        t.input(KeyEvent::new(
-            KeyCode::Char('c'),
-            KeyModifiers::CONTROL | KeyModifiers::ALT,
-        ));
-        assert_eq!(t.text(), "c");
-        assert_eq!(t.cursor(), 1);
     }
 
     #[test]

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only helper path rule
+
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -58,12 +63,7 @@ impl HttpHeadersProvider {
         if helper.env_vars.is_some() {
             anyhow::ensure!(
                 is_absolute_helper_executable(&helper.command),
-                "MCP HTTP headers helper with http_headers_helper_env_vars requires {}",
-                if cfg!(windows) {
-                    "an absolute .exe path on Windows"
-                } else {
-                    "an absolute executable path"
-                }
+                "MCP HTTP headers helper with http_headers_helper_env_vars requires an absolute executable path"
             );
         }
         let cached = Self::helper_attempt(helper.clone(), cwd.clone());
@@ -361,12 +361,7 @@ impl HttpClient for HttpHeadersClient {
 }
 
 fn is_absolute_helper_executable(command: &str) -> bool {
-    // Match the literal suffix checked by Rust's Windows process launcher.
     Path::new(command).is_absolute()
-        && (!cfg!(windows)
-            || command
-                .rsplit_once('.')
-                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe")))
 }
 
 async fn run_helper(helper: &McpHttpHeadersHelper, cwd: &Path) -> Result<HeaderMap> {

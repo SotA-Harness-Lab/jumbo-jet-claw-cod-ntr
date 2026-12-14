@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry
+// Modified by Tianyu (Sky) Lu in 2026: carry no vendor telemetry; no Windows code
 
 use super::process::OutputDrainPolicy;
 use super::*;
@@ -83,13 +83,6 @@ fn test_exec_request(
         ExecExpiration::DefaultTimeout,
         ExecCapturePolicy::ShellTool,
         SandboxType::None,
-        turn.config
-            .effective_workspace_roots()
-            .iter()
-            .map(PathUri::to_abs_path)
-            .collect::<std::io::Result<Vec<_>>>()
-            .expect("test workspace roots are host-native"),
-        turn.windows_sandbox_level,
         permission_profile,
         arg0,
     )
@@ -830,7 +823,6 @@ async fn completed_local_commands_preserve_exit_code(tty: bool) -> anyhow::Resul
                 network: None,
                 network_environment_id: None,
                 sandbox_permissions: SandboxPermissions::UseDefault,
-                windows_sandbox_level: turn.windows_sandbox_level,
                 justification: None,
                 arg0: None,
             },
@@ -838,8 +830,6 @@ async fn completed_local_commands_preserve_exit_code(tty: bool) -> anyhow::Resul
             &cwd,
             &[],
             &Some(helper),
-            /*codex_self_exe*/ &None,
-            SandboxType::None,
             /*use_legacy_landlock*/ false,
         )
         .await?

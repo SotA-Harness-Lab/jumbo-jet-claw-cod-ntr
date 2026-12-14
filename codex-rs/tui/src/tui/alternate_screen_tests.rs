@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Replay emitted screen transitions against independent main/alternate keyboard stacks.
 
@@ -465,8 +465,6 @@ fn failed_mouse_cleanup_still_leaves_owned_screen_and_remains_retryable() {
     );
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 #[test]
 fn pager_capture_restores_picker_input_without_a_screen_transition() {
     let screen = AlternateScreen::default();
@@ -530,8 +528,6 @@ fn pager_capture_restores_picker_input_without_a_screen_transition() {
     screen.leave(&mut output).unwrap();
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 #[test]
 fn failed_pager_capture_setup_restores_requested_and_actual_picker_policy() {
     let screen = AlternateScreen::default();
@@ -570,8 +566,6 @@ fn failed_pager_capture_setup_restores_requested_and_actual_picker_policy() {
     screen.leave(&mut writer).unwrap();
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 #[test]
 fn identical_default_request_retries_after_failed_fallback_cleanup() {
     struct PartialFailure {

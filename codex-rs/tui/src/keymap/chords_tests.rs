@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::KeyChordMatch;
 use super::KeyChordMatcher;
@@ -367,19 +367,6 @@ fn rejects_unix_suspend_key_in_any_chord_stroke() {
 
         assert!(error.contains("suspending"), "{error}");
     }
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-#[test]
-fn rejects_windows_altgr_prefixes_outside_vim() {
-    let mut config = TuiKeymap::default();
-    config.composer.submit = Some(binding("ctrl-alt-x enter"));
-
-    let error =
-        RuntimeKeymap::from_config(&config).expect_err("AltGr may be ordinary Windows text input");
-
-    assert!(error.contains("AltGr"), "{error}");
 }
 
 #[test]

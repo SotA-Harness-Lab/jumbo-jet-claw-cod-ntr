@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; finished a browser sign-in from a pasted callback address
+// no Windows code
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -52,7 +53,6 @@ use crate::request_processors::ThreadRequestProcessor;
 use crate::request_processors::ThreadResumeTarget;
 use crate::request_processors::ThreadSearchDelivery;
 use crate::request_processors::TurnRequestProcessor;
-use crate::request_processors::WindowsSandboxRequestProcessor;
 use crate::request_processors::account_processor::handle_gcp_setup;
 use crate::request_processors::read_server_diagnostics;
 use crate::request_processors::thread_list_state::ThreadListState;
@@ -186,7 +186,6 @@ pub(crate) struct MessageProcessor {
     thread_queue_processor: ThreadQueueRequestProcessor,
     thread_processor: ThreadRequestProcessor,
     turn_processor: TurnRequestProcessor,
-    windows_sandbox_processor: WindowsSandboxRequestProcessor,
     request_serialization_queues: RequestSerializationQueues,
 }
 
@@ -640,7 +639,7 @@ impl MessageProcessor {
                 outgoing: outgoing.clone(),
                 thread_manager: Arc::clone(&thread_manager),
                 thread_store: Arc::clone(&thread_store),
-                config_manager: config_manager.clone(),
+                config_manager,
                 config_processor: config_processor.clone(),
                 state_db,
                 arg0_paths,
@@ -651,11 +650,6 @@ impl MessageProcessor {
         let fs_processor = FsRequestProcessor::new(
             Arc::clone(&environment_manager_for_requests),
             FsWatchManager::new(outgoing.clone()),
-        );
-        let windows_sandbox_processor = WindowsSandboxRequestProcessor::new(
-            outgoing.clone(),
-            Arc::clone(&config),
-            config_manager,
         );
 
         Self {
@@ -689,7 +683,6 @@ impl MessageProcessor {
             thread_queue_processor,
             thread_processor,
             turn_processor,
-            windows_sandbox_processor,
             request_serialization_queues,
         }
     }
@@ -1250,11 +1243,6 @@ impl MessageProcessor {
                 .read(params)
                 .await
                 .map(|response| Some(response.into())),
-            ClientRequest::WindowsSandboxReadiness { .. } => {
-                self.windows_sandbox_processor
-                    .windows_sandbox_readiness(&request_id)
-                    .await
-            }
             ClientRequest::ExternalAgentConfigDetect { params, .. } => self
                 .external_agent_config_processor
                 .detect(params)
@@ -1961,11 +1949,6 @@ impl MessageProcessor {
             ClientRequest::McpServerToolCall { params, .. } => {
                 self.mcp_processor
                     .mcp_server_tool_call(&request_id, params)
-                    .await
-            }
-            ClientRequest::WindowsSandboxSetupStart { params, .. } => {
-                self.windows_sandbox_processor
-                    .windows_sandbox_setup_start(&request_id, params)
                     .await
             }
             ClientRequest::LoginAccount { params, .. } => {

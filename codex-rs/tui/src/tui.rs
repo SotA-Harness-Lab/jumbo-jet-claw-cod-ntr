@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; Ctrl+C ends a stuck interface
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; Ctrl+C ends a stuck interface
 
 use std::fmt;
 use std::future::Future;
@@ -26,8 +26,6 @@ use crossterm::cursor::SetCursorStyle;
 use crossterm::event::DisableBracketedPaste;
 use crossterm::event::DisableFocusChange;
 use crossterm::event::EnableBracketedPaste;
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 use crossterm::event::EnableFocusChange;
 use crossterm::event::KeyEvent;
 use crossterm::event::MouseEvent;
@@ -81,9 +79,6 @@ mod job_control;
 mod link_pointer;
 #[cfg(unix)]
 mod palette_source;
-#[cfg(all(test, windows))]
-#[path = "tui/windows_console_tests.rs"]
-mod windows_console_tests;
 pub(crate) use link_pointer::PointerShape;
 #[cfg(test)]
 #[path = "tui/inline_image_history_tests.rs"]
@@ -105,14 +100,6 @@ mod startup_tests;
 mod terminal_stderr;
 #[cfg(test)]
 pub(crate) mod test_support;
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-mod windows_console;
-#[cfg(windows)]
-pub(crate) use windows_console::framed_paste_enabled;
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-mod windows_key_sequence;
 
 pub(crate) use selection_clipboard::SelectionCopy;
 
@@ -184,26 +171,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_console_input_modes_preserve_original_vt_input_state() {
-        let input_record_mode = super::windows_console::input_record_mode(/*mode*/ 0x398);
-        assert_eq!(input_record_mode, 0x198);
-        assert_eq!(
-            super::windows_console::restored_input_mode(
-                input_record_mode,
-                super::windows_console::VirtualTerminalInput::Enabled,
-            ),
-            0x398
-        );
-        assert_eq!(
-            super::windows_console::restored_input_mode(
-                /*mode*/ 0x198,
-                super::windows_console::VirtualTerminalInput::Disabled,
-            ),
-            0x198
-        );
-    }
-
-    #[test]
     fn unfocused_notification_condition_emits_when_unfocused() {
         assert!(should_emit_notification(
             NotificationCondition::Unfocused,
@@ -268,14 +235,9 @@ mod tests {
 }
 
 fn set_modes() -> Result<terminal_capabilities::SessionCapabilities> {
-    ensure_virtual_terminal_processing()?;
-
     execute!(stdout(), EnableBracketedPaste)?;
 
     enable_raw_mode()?;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    windows_console::set_input_record_mode()?;
     // Enable keyboard enhancement flags so modifiers for keys like Enter are disambiguated.
     // chat_composer.rs is using a keyboard event listener to enter for any modified keys
     // to create a new line that require this.
@@ -284,12 +246,7 @@ fn set_modes() -> Result<terminal_capabilities::SessionCapabilities> {
     // gracefully if unsupported.
     let options = keyboard_modes::enable_keyboard_enhancement(&mut stdout());
 
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let _ = execute!(stdout(), EnableFocusChange);
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let _ = execute!(stdout(), DisableFocusChange);
     Ok(options)
 }
 
@@ -300,20 +257,6 @@ impl Command for EnableAlternateScroll {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
         write!(f, "\x1b[?1007h")
     }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> Result<()> {
-        Err(std::io::Error::other(
-            "tried to execute EnableAlternateScroll using WinAPI; use ANSI instead",
-        ))
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        true
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,20 +265,6 @@ struct DisableAlternateScroll;
 impl Command for DisableAlternateScroll {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
         write!(f, "\x1b[?1007l")
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> Result<()> {
-        Err(std::io::Error::other(
-            "tried to execute DisableAlternateScroll using WinAPI; use ANSI instead",
-        ))
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        true
     }
 }
 
@@ -365,7 +294,7 @@ fn restore_common(
     keyboard_restore: KeyboardRestore,
     handoff: TerminalHandoff,
 ) -> Result<()> {
-    let mut first_error = ensure_virtual_terminal_processing().err();
+    let mut first_error: Option<io::Error> = None;
     #[cfg(unix)]
     let mouse_was_active = ALTERNATE_SCREEN.is_mouse_active();
 
@@ -397,11 +326,6 @@ fn restore_common(
     if !matches!(raw_mode_restore, RawModeRestore::Keep)
         && let Err(err) = disable_raw_mode()
     {
-        first_error.get_or_insert(err);
-    }
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    if let Err(err) = windows_console::restore_input_mode() {
         first_error.get_or_insert(err);
     }
     let mut out = stdout().lock();
@@ -525,35 +449,6 @@ fn flush_terminal_input_buffer() {
     }
 }
 
-/// Flush the underlying stdin buffer to clear any input that may be buffered at the terminal level.
-/// For example, clears any user input that occurred while the crossterm EventStream was dropped.
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn flush_terminal_input_buffer() {
-    use windows_sys::Win32::Foundation::GetLastError;
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::System::Console::FlushConsoleInputBuffer;
-    use windows_sys::Win32::System::Console::GetStdHandle;
-    use windows_sys::Win32::System::Console::STD_INPUT_HANDLE;
-
-    let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-        let err = unsafe { GetLastError() };
-        tracing::warn!("failed to get stdin handle for flush: error {err}");
-        return;
-    }
-
-    let result = unsafe { FlushConsoleInputBuffer(handle) };
-    if result == 0 {
-        let err = unsafe { GetLastError() };
-        tracing::warn!("failed to flush stdin buffer: error {err}");
-    }
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
-pub(crate) fn flush_terminal_input_buffer() {}
-
 /// Initialize the terminal (inline viewport; history stays in normal scrollback)
 pub(crate) fn init() -> Result<InitializedTerminal> {
     if !stdin().is_terminal() {
@@ -567,9 +462,6 @@ pub(crate) fn init() -> Result<InitializedTerminal> {
     let session = set_modes()?;
 
     set_panic_hook();
-
-    #[cfg(windows)]
-    windows_console::negotiate_framed_paste();
 
     #[cfg(unix)]
     let backend = CrosstermBackend::new(stdout());
@@ -646,12 +538,6 @@ pub(crate) fn init() -> Result<InitializedTerminal> {
     #[cfg(not(unix))]
     let enhanced_keys_supported = keyboard_modes::detect_keyboard_enhancement_supported();
 
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    // OSC replies can arrive after their deadline. Defer OSC color queries until directory
-    // trust and other protected startup screens have finished accepting their security decisions.
-    crate::terminal_palette::set_default_colors(/*colors*/ None);
-
     let mut tui = CustomTerminal::with_options_and_cursor_position(backend, cursor_pos)?;
     #[cfg(unix)]
     let implicit_bidi = startup_probe.implicit_bidi;
@@ -685,29 +571,6 @@ fn cursor_position_with_crossterm(backend: &mut CrosstermBackend<Stdout>) -> Pos
         tracing::warn!("failed to read initial cursor position; defaulting to origin: {err}");
         Position { x: 0, y: 0 }
     })
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn probe_windows_default_colors() {
-    let started_at = std::time::Instant::now();
-    match crate::terminal_probe::default_colors(crate::terminal_probe::DEFAULT_TIMEOUT) {
-        Ok(colors) => {
-            tracing::info!(
-                duration_ms = %started_at.elapsed().as_millis(),
-                default_colors = colors.is_some(),
-                "terminal default color probe completed"
-            );
-            crate::terminal_palette::set_default_colors(colors);
-        }
-        Err(err) => {
-            tracing::warn!(
-                duration_ms = %started_at.elapsed().as_millis(),
-                "terminal default color probe failed: {err}"
-            );
-            crate::terminal_palette::set_default_colors(/*colors*/ None);
-        }
-    }
 }
 
 fn set_panic_hook() {
@@ -1078,25 +941,11 @@ impl Tui {
             self.event_broker
                 .enable_palette_source(self.frame_requester());
         }
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            self.pause_events();
-            probe_windows_default_colors();
-            self.resume_events();
-            self.frame_requester.schedule_frame();
-        }
     }
 
     /// Reclaim terminal modes and stderr after a panic hook ran inside a recovery boundary.
     pub(crate) fn recover_after_caught_panic(&mut self) -> Result<()> {
         set_modes()?;
-        #[cfg(windows)]
-        {
-            self.pause_events();
-            windows_console::negotiate_framed_paste();
-            self.resume_events();
-        }
         self._stderr_guard.recover_after_caught_panic()?;
         self.terminal.invalidate_cursor_state();
         if self.is_owned_screen() || self.mouse_capture != MouseCapture::Inherit {
@@ -1168,17 +1017,8 @@ impl Tui {
 
     /// On failure the current screen retains input and can process another batch.
     pub(crate) fn pause_for_handoff(&mut self, _handoff: TerminalHandoff) -> io::Result<()> {
-        #[cfg(windows)]
-        if matches!(_handoff, TerminalHandoff::Picker)
-            && self.event_broker.has_pending_windows_input()
-        {
-            return Err(io::ErrorKind::WouldBlock.into());
-        }
         self.link_hover.mouse = None;
-        if let Err(err) = self.event_broker.pause_for_handoff(
-            #[cfg(windows)]
-            _handoff,
-        ) {
+        if let Err(err) = self.event_broker.pause_for_handoff() {
             self.resume_events();
             return Err(err);
         }
@@ -1271,8 +1111,6 @@ impl Tui {
         self.terminal.invalidate_cursor_state();
         // After the external program `f` finishes, reset terminal state and flush any buffered keypresses.
         flush_terminal_input_buffer();
-        #[cfg(windows)]
-        windows_console::negotiate_framed_paste();
 
         if was_alt_screen {
             let _ = self.enter_alt_screen();
@@ -1741,8 +1579,6 @@ impl Tui {
             self.pending_viewport_area(screen_size)?
         };
 
-        ensure_virtual_terminal_processing()?;
-
         stdout().sync_update(|_| {
             #[cfg(unix)]
             if let Some(prepared) = prepared_resume.take() {
@@ -1830,10 +1666,6 @@ impl Tui {
         if request.is_none() && self.ambient_pet_image_state == Default::default() {
             return Ok(());
         }
-        if let Err(err) = ensure_virtual_terminal_processing() {
-            return Err(crate::pets::PetImageRenderError::Terminal(err));
-        }
-
         let terminal = &mut self.terminal;
         terminal.mark_pet_placeholders(request.as_ref());
         let state = &mut self.ambient_pet_image_state;
@@ -1850,10 +1682,6 @@ impl Tui {
         &mut self,
         request: Option<crate::pets::AmbientPetDraw>,
     ) -> std::result::Result<(), crate::pets::PetImageRenderError> {
-        if let Err(err) = ensure_virtual_terminal_processing() {
-            return Err(crate::pets::PetImageRenderError::Terminal(err));
-        }
-
         let terminal = &mut self.terminal;
         terminal.mark_pet_placeholders(request.as_ref());
         let state = &mut self.pet_picker_preview_image_state;
@@ -1873,10 +1701,6 @@ impl Tui {
     pub fn clear_ambient_pet_image(
         &mut self,
     ) -> std::result::Result<(), crate::pets::PetImageRenderError> {
-        if let Err(err) = ensure_virtual_terminal_processing() {
-            return Err(crate::pets::PetImageRenderError::Terminal(err));
-        }
-
         crate::pets::render_ambient_pet_image(
             self.terminal.backend_mut(),
             &mut self.ambient_pet_image_state,
@@ -1905,8 +1729,6 @@ impl Tui {
         let mut prepared_resume = self
             .suspend_context
             .prepare_resume_action(&mut self.alt_saved_viewport);
-
-        ensure_virtual_terminal_processing()?;
 
         stdout().sync_update(|_| {
             #[cfg(unix)]
@@ -1984,54 +1806,4 @@ impl Tui {
         }
         Ok(None)
     }
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn ensure_virtual_terminal_processing() -> Result<()> {
-    use windows_sys::Win32::Foundation::HANDLE;
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::System::Console::ENABLE_PROCESSED_OUTPUT;
-    use windows_sys::Win32::System::Console::ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-    use windows_sys::Win32::System::Console::GetConsoleMode;
-    use windows_sys::Win32::System::Console::GetStdHandle;
-    use windows_sys::Win32::System::Console::STD_ERROR_HANDLE;
-    use windows_sys::Win32::System::Console::STD_OUTPUT_HANDLE;
-    use windows_sys::Win32::System::Console::SetConsoleMode;
-
-    fn enable_for_handle(handle: HANDLE) -> Result<()> {
-        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-            return Ok(());
-        }
-
-        let mut mode = 0;
-        if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
-            return Ok(());
-        }
-
-        let requested = ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-        if mode & requested == requested {
-            return Ok(());
-        }
-
-        if unsafe { SetConsoleMode(handle, mode | requested) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-
-        Ok(())
-    }
-
-    let stdout_handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
-    enable_for_handle(stdout_handle)?;
-
-    let stderr_handle = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-    enable_for_handle(stderr_handle)?;
-
-    Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
-fn ensure_virtual_terminal_processing() -> Result<()> {
-    Ok(())
 }

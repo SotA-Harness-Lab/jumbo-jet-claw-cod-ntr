@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; write Claude Code auto memory; load Claude Code plugins;
-// follow more of Claude Code's behaviour; the user's text for sections of a model's instructions
+// follow more of Claude Code's behaviour; the user's text for sections of a model's instructions; no Windows code in
+// the default permission profile
 
 use crate::config::edit::ConfigEdit;
 use crate::config::edit::ConfigEditsBuilder;
 use crate::context::world_state::validate_managed_developer_instructions;
-use crate::path_utils::normalize_for_native_workdir;
 use crate::unified_exec::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
 use crate::unified_exec::MIN_EMPTY_YIELD_TIME_MS;
 use crate::windows_sandbox::WindowsSandboxLevelExt;
@@ -251,10 +251,7 @@ pub use permissions::resolve_permission_profile;
 pub(crate) use resolved_permission_profile::PermissionProfileState;
 pub use token_budget_startup::TokenBudgetStartupConfig;
 pub use windows_sandbox_config::PreparedWindowsSandboxConfig;
-use windows_sandbox_config::config_allows_mxc;
 pub use windows_sandbox_config::prepare_windows_sandbox_config;
-use windows_sandbox_config::resolve_windows_sandbox_type;
-pub use windows_sandbox_config::windows_mxc_allowed_by_config;
 
 const DEFAULT_IGNORE_LARGE_UNTRACKED_DIRS: i64 = 200;
 const DEFAULT_IGNORE_LARGE_UNTRACKED_FILES: i64 = 10 * 1024 * 1024;
@@ -419,7 +416,7 @@ pub struct Permissions {
     /// Effective Windows sandbox mode derived from `[windows].sandbox` or
     /// legacy feature keys.
     pub windows_sandbox_mode: Option<WindowsSandboxModeToml>,
-    /// Configured Windows backend; use `Config::effective_local_windows_sandbox_type()` for local selection.
+    /// Configured Windows backend, which remote executors inherit.
     pub windows_sandbox_type: SandboxType,
 }
 
@@ -1279,9 +1276,6 @@ pub struct Config {
 
     /// Centralized feature flags; source of truth for feature gating.
     pub features: ManagedFeatures,
-
-    /// Local rollout preference after checking network restrictions and native availability.
-    pub prefer_mxc: bool,
 
     /// Host feature defaults retained beneath explicit configuration overrides.
     pub runtime_feature_defaults: BTreeMap<Feature, bool>,
@@ -3897,7 +3891,7 @@ impl Config {
             &mut constrained_windows_sandbox_mode,
             &mut startup_warnings,
         )?;
-        let resolved_cwd = AbsolutePathBuf::try_from(normalize_for_native_workdir({
+        let resolved_cwd = AbsolutePathBuf::try_from({
             use std::env;
 
             match cwd {
@@ -3914,7 +3908,7 @@ impl Config {
                     current
                 }
             }
-        }))?;
+        })?;
         let requested_additional_writable_roots: Vec<AbsolutePathBuf> = additional_writable_roots
             .into_iter()
             .map(|path| AbsolutePathBuf::resolve_path_against_base(path, resolved_cwd.as_path()))
@@ -4030,21 +4024,8 @@ impl Config {
             default_permissions_override.as_deref(),
             permission_config,
         );
-        let prefer_mxc = features.enabled(Feature::PreferMxc)
-            && config_allows_mxc(
-                &constrained_windows_sandbox_mode,
-                &effective_permission_selection,
-                profiles_are_active,
-                permission_profile.as_ref(),
-                network_requirements.as_ref(),
-                &cfg,
-                enable_network_proxy,
-            )?
-            && codex_sandboxing::windows_mxc_available();
-        let local_windows_sandbox_type =
-            resolve_windows_sandbox_type(windows_sandbox_type, prefer_mxc);
         let legacy_windows_sandbox_level = windows_sandbox_level_for_legacy_checks(
-            local_windows_sandbox_type,
+            windows_sandbox_type,
             windows_sandbox_level,
         );
         let explicit_permission_profile_mode = effective_permission_selection
@@ -4116,10 +4097,7 @@ impl Config {
                     let default_permissions = effective_permission_selection
                         .selected_profile_id
                         .unwrap_or_else(|| {
-                            default_builtin_permission_profile_name(
-                                &active_project,
-                                legacy_windows_sandbox_level,
-                            )
+                            default_builtin_permission_profile_name(&active_project)
                         });
                     network_proxy_config_for_profile_selection(
                         effective_permission_selection.profiles.as_ref(),
@@ -4138,12 +4116,7 @@ impl Config {
         } else if profiles_are_active {
             let default_permissions = effective_permission_selection
                 .selected_profile_id
-                .unwrap_or_else(|| {
-                    default_builtin_permission_profile_name(
-                        &active_project,
-                        legacy_windows_sandbox_level,
-                    )
-                });
+                .unwrap_or_else(|| default_builtin_permission_profile_name(&active_project));
             let builtin_workspace_write_settings = if using_implicit_builtin_profile {
                 cfg.sandbox_workspace_write.as_ref().map(|settings| WorkspaceWriteSettings {
                     writable_roots: settings.writable_roots.iter().map(PathUri::from_abs_path).collect(),
@@ -5113,7 +5086,6 @@ impl Config {
         let otel = otel::resolve_config(cfg.otel.unwrap_or_default(), &mut startup_warnings);
         let mut config = Self {
             plugins: cfg.plugins,
-            prefer_mxc,
             model,
             daybreak_enabled: cfg.daybreak.unwrap_or(false),
             service_tier,

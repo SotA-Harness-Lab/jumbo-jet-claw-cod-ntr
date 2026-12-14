@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 //! Verifies executor discovery, merged plugin routing, acceptance across auth changes, and caching.
 
@@ -227,8 +227,6 @@ pub(super) enum DiscoveryFailure {
     Server,
     Disconnect,
     NoReply,
-    // WINDOWS-REMNANT
-    #[cfg_attr(windows, expect(dead_code, reason = "executor hook tests run on Unix"))]
     TurnGrant,
 }
 
@@ -460,8 +458,6 @@ async fn guardian_reviewer_skips_executor_capability_discovery() -> Result<()> {
             info.auto_review_model_override = Some(info.slug.clone());
         })
         .with_config(|config| {
-            #[cfg(windows)]
-            config.set_windows_sandbox_enabled(/*value*/ true);
             config.project_doc_max_bytes = 0;
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config.approvals_reviewer = ApprovalsReviewer::User;

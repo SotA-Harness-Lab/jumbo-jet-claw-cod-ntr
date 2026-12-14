@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code; renamed the program; depends on codex-claude-compat and codex-prompts
+# Modified by Tianyu (Sky) Lu in 2026: removed Windows support; renamed the program; depends on codex-claude-compat and codex-prompts; removed the Bazel-only benchmarks
 
 [package]
 name = "codex-cli"
@@ -127,15 +127,6 @@ which = { workspace = true }
 [target.'cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 tikv-jemallocator = { workspace = true }
 
-# WINDOWS-REMNANT
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_Storage_Packaging_Appx",
-    "Win32_System_Console",
-    "Win32_System_Threading",
-] }
-
 [dev-dependencies]
 app_test_support = { workspace = true }
 assert_cmd = { workspace = true }
@@ -155,8 +146,3 @@ tokio-tungstenite = { workspace = true }
 vt100 = { workspace = true }
 wiremock = { workspace = true }
 zstd = { workspace = true }
-
-[package.metadata.cargo-shear]
-# These Rust sources are intentionally Bazel-only macrobenchmarks rather than
-# Cargo targets.
-ignored-paths = ["e2e_benches/*.rs"]

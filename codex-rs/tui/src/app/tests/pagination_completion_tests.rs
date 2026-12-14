@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: tests no longer conditional on Windows
 
 //! Older page completion preserves answer order, navigation intent, and pending request ownership.
 
@@ -654,8 +654,6 @@ async fn stale_history_completions_preserve_the_current_request_and_failure_can_
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 #[tokio::test]
 async fn closing_the_first_preview_populates_the_files_chooser() -> Result<()> {
     let (mut app, _codex_home, thread_id) =
@@ -711,8 +709,6 @@ async fn closing_the_first_preview_populates_the_files_chooser() -> Result<()> {
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 #[tokio::test]
 async fn sidebar_files_load_older_items_without_advancing_transcript_history() -> Result<()> {
     let (mut app, _codex_home, thread_id) =

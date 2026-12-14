@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Collect staged, unstaged, and untracked patches relative to the worktree root for `/diff`.
 //! Both comparisons are needed even when the working tree matches the last commit.
@@ -26,12 +26,7 @@ const DIFF_ARGS: &[&str] = &[
     "--color",
 ];
 const DIFF_COMMAND_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);
-// WINDOWS-REMNANT
-const DISABLE_HOOKS_CONFIG: &str = if cfg!(windows) {
-    "core.hooksPath=NUL"
-} else {
-    "core.hooksPath=/dev/null"
-};
+const DISABLE_HOOKS_CONFIG: &str = "core.hooksPath=/dev/null";
 const WORKTREE_PROBE: &[&str] = &[
     "rev-parse",
     "--is-inside-work-tree",

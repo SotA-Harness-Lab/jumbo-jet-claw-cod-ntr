@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; removed the Windows sandbox setup flow
 
 //! Thread routing, buffering, and app-server operation submission for the TUI app.
 //!
@@ -1577,7 +1577,7 @@ impl App {
         // The primary session supplies defaults. The new thread supplies its own fork parent.
         session.set_fork_parent(notification.thread.forked_from_id.as_deref());
         session.daybreak_enabled = notification.thread.daybreak_enabled.unwrap_or(false);
-        session.windows_sandbox_host = crate::windows_sandbox::host_from_environments(
+        session.executor_host = crate::session_state::ExecutorHost::from_environments(
             notification.thread.environments.as_deref(),
         );
         // A parent’s collaboration mode can override the child’s reported model and effort.

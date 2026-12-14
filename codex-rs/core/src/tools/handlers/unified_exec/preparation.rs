@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep a command running past its timeout and its long output on disk,
 // record where a Claude Bash command ends up, run a Claude Bash command under zsh without `=` expansion,
-// take a request to leave the sandbox in Full Access, and have listed commands leave it from the start
+// take a request to leave the sandbox in Full Access, and have listed commands leave it from the start;
+// no local Windows sandbox
 
 //! Resolves exec arguments against the selected environment and effective turn permissions.
 //! The live handler emits its skill event between parsing and preparation.
@@ -237,10 +238,6 @@ impl<'a> ParsedExecCommand<'a> {
             && SandboxManager::new().select_initial(
                 turn_environment.permission_profile(),
                 SandboxablePreference::Auto,
-                codex_protocol::sandbox::effective_windows_sandbox_type(
-                    turn_environment.config().windows_sandbox_type,
-                    turn_environment.config().windows_sandbox_level,
-                ),
                 step.turn
                     .network_for(turn_environment.permission_profile())
                     .is_some(),

@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 use anyhow::Result;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_protocol::protocol::TurnEnvironmentRequests;
@@ -46,9 +45,7 @@ use codex_protocol::user_input::UserInput;
 use codex_sandboxing::linux::CODEX_LINUX_SANDBOX_ARG0;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
-use core_test_support::TestTargetOs;
 use core_test_support::assert_regex_match;
-use core_test_support::is_wine_exec_test_environment;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::ev_claude_tool_call;
@@ -57,22 +54,18 @@ use core_test_support::responses::ev_edit_call;
 use core_test_support::responses::ev_read_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::ev_write_call;
-use core_test_support::responses::mount_function_call_agent_response;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_no_remote_env;
 use core_test_support::skip_if_remote;
-use core_test_support::skip_if_target_windows;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::TestCodexBuilder;
 use core_test_support::test_codex::TestCodexHarness;
 use core_test_support::test_codex::executor_path_uri;
 use core_test_support::test_codex::local;
 use core_test_support::test_codex::test_codex;
 use core_test_support::test_codex::turn_permission_fields;
-use core_test_support::test_target_os;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_with_timeout;
 use serde_json::json;
@@ -149,11 +142,6 @@ fn restrictive_workspace_write_profile() -> PermissionProfile {
 }
 
 fn workspace_write_with_read_only_root(read_only_root: AbsolutePathBuf) -> PermissionProfile {
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        return restrictive_workspace_write_profile();
-    }
-
     let file_system_sandbox_policy = FileSystemSandboxPolicy::restricted(vec![
         // TODO(anp): Rationalize these write-confinement tests so sandboxed project-instruction
         // discovery works on macOS without unrestricted reads.
@@ -215,14 +203,7 @@ fn create_file_symlink(source: &std::path::Path, link: &std::path::Path) -> std:
     std::os::unix::fs::symlink(source, link)
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn create_file_symlink(source: &std::path::Path, link: &std::path::Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_file(source, link)
-}
-
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 fn create_file_symlink(_source: &std::path::Path, _link: &std::path::Path) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -368,70 +349,6 @@ async fn mount_read_then_edit_file(
     .await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mxc_config_routes_command_and_patch_to_the_windows_executor() -> Result<()> {
-    if !is_wine_exec_test_environment() {
-        return Ok(());
-    }
-
-    let harness = apply_patch_harness_with(|builder| {
-        builder.with_pre_build_hook(|home| {
-            fs::write(home.join("config.toml"), "[windows]\nsandbox = \"mxc\"\n")
-                .expect("write MXC config");
-        })
-    })
-    .await?;
-    let exec_response = mount_function_call_agent_response(
-        harness.server(),
-        "mxc-exec",
-        &json!({"command": "Write-Output should-not-run"}).to_string(),
-        "Bash",
-    )
-    .await;
-    harness
-        .submit_with_permission_profile(
-            "exercise MXC command routing",
-            PermissionProfile::workspace_write(),
-        )
-        .await?;
-    mount_write(
-        &harness,
-        "mxc-patch",
-        "should-not-exist.txt",
-        "blocked\n",
-        "done",
-    )
-    .await?;
-    harness
-        .submit_with_permission_profile(
-            "exercise MXC patch routing",
-            PermissionProfile::workspace_write(),
-        )
-        .await?;
-
-    let exec_output = harness.function_call_stdout("mxc-exec").await;
-    assert!(
-        exec_output.contains("native MXC is unavailable"),
-        "expected MXC unavailability error, got: {exec_output:?}"
-    );
-    let patch_output = harness.function_call_stdout("mxc-patch").await;
-    assert!(
-        patch_output.contains("Failed to write file"),
-        "expected the write to fail, got: {patch_output:?}"
-    );
-    let metadata: serde_json::Value = serde_json::from_str(
-        &exec_response
-            .function_call
-            .single_request()
-            .header("x-codex-turn-metadata")
-            .expect("turn metadata header"),
-    )?;
-    // The sandbox label stays local.
-    assert_eq!(metadata.get("sandbox"), None);
-
-    Ok(())
-}
-
 /// How a test of line endings changes the file.
 #[derive(Clone, Copy)]
 enum CrLfUpdate {
@@ -484,14 +401,12 @@ async fn apply_patch_preserves_crlf_by_default() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_shell_heredoc_preserves_crlf_by_default() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     assert_apply_patch_crlf_update(CrLfUpdate::PatchHeredoc).await
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_uses_codex_self_exe_with_linux_sandbox_helper_alias() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -526,7 +441,6 @@ async fn apply_patch_cli_uses_codex_self_exe_with_linux_sandbox_helper_alias() -
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn applied_patch_leaves_a_checkpoint_to_rewind_to() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| {
@@ -623,7 +537,6 @@ async fn applied_patch_leaves_a_checkpoint_to_rewind_to() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_multiple_operations_integration() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
@@ -663,7 +576,6 @@ D delete.txt
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_preserves_distinct_updated_paths() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -691,7 +603,6 @@ async fn apply_patch_cli_preserves_distinct_updated_paths() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_rejects_duplicate_resolved_paths() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -719,7 +630,6 @@ async fn apply_patch_cli_rejects_duplicate_resolved_paths() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_multiple_chunks() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -743,7 +653,6 @@ async fn apply_patch_cli_multiple_chunks() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_moves_file_to_new_directory() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -795,7 +704,6 @@ async fn apply_patch_cli_updates_file_appends_trailing_newline() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_insert_only_hunk_modifies_file() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -819,7 +727,6 @@ async fn apply_patch_cli_insert_only_hunk_modifies_file() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_move_overwrites_existing_destination() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -845,7 +752,6 @@ async fn apply_patch_cli_move_overwrites_existing_destination() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_move_without_content_change_has_no_turn_diff() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -879,7 +785,6 @@ async fn apply_patch_cli_move_without_content_change_has_no_turn_diff() -> Resul
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_add_overwrites_existing_file() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -901,7 +806,6 @@ async fn apply_patch_cli_add_overwrites_existing_file() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_rejects_invalid_hunk_header() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -927,7 +831,6 @@ async fn apply_patch_cli_rejects_invalid_hunk_header() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_reports_missing_context() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -955,49 +858,8 @@ async fn apply_patch_cli_reports_missing_context() -> Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
-#[test_case("cmd.exe /c 'echo patch denied 1>&2 & exit /b 2'"; "native")]
-#[test_case("end { [Console]::Error.WriteLine('patch denied'); exit 2 }"; "named block")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn powershell_hook_denies_patch_before_approval(command: &'static str) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let harness = apply_patch_harness_with(|builder| {
-        builder
-            .with_pre_build_hook(move |home| {
-                let hooks = json!({"hooks": {"PreToolUse": [{
-                    "matcher": "^apply_patch$",
-                    "hooks": [{"type": "command", "command": command}]
-                }]}});
-                fs::write(home.join("hooks.json"), hooks.to_string()).expect("write hook");
-            })
-            .with_config(core_test_support::hooks::trust_discovered_hooks)
-    })
-    .await?;
-    let call_id = "denied-patch";
-    let patch = "*** Begin Patch\n*** Add File: denied.txt\n+blocked\n*** End Patch";
-    mount_apply_patch(&harness, call_id, patch, "done").await;
-    harness
-        .test()
-        .submit_turn_with_policies(
-            "apply the patch",
-            AskForApproval::OnRequest,
-            SandboxPolicy::new_read_only_policy(),
-        )
-        .await?;
-
-    let output = harness.apply_patch_output(call_id).await;
-    assert!(
-        output.contains("Command blocked by PreToolUse hook: patch denied"),
-        "{output}"
-    );
-    assert!(!harness.path_exists("denied.txt").await?);
-    Ok(())
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_reports_missing_target_file() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -1027,7 +889,6 @@ async fn apply_patch_cli_reports_missing_target_file() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_delete_missing_file_reports_error() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -1058,7 +919,6 @@ async fn apply_patch_cli_delete_missing_file_reports_error() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_rejects_empty_patch() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -1079,7 +939,6 @@ async fn apply_patch_cli_rejects_empty_patch() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_delete_directory_reports_verification_error() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -1100,8 +959,6 @@ async fn apply_patch_cli_delete_directory_reports_verification_error() -> Result
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_rejects_path_traversal_outside_workspace() -> Result<()> {
-    // TODO(anp): Remove after apply_patch path handling supports target-native Windows paths.
-    skip_if_wine_exec!(Ok(()), "asserts POSIX path traversal behavior");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -1143,7 +1000,6 @@ async fn apply_patch_cli_rejects_path_traversal_outside_workspace() -> Result<()
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn intercepted_apply_patch_verification_uses_local_sandbox() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
     skip_if_remote!(Ok(()), "symlink setup needs local filesystem link creation");
 
@@ -1198,10 +1054,6 @@ async fn intercepted_apply_patch_verification_uses_local_sandbox() -> Result<()>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn intercepted_apply_patch_updates_absolute_target_after_turn_cwd_is_removed() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_target_windows!(
-        Ok(()),
-        "the default Windows restricted-token test backend cannot enforce denied reads"
-    );
 
     let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
     let test = harness.test();
@@ -1455,15 +1307,7 @@ async fn apply_patch_cli_does_not_write_through_symlink_escape_outside_workspace
 
     let link_rel = "soft-link.txt";
     let link_path = harness.path(link_rel);
-    match create_file_symlink(&outside_file, &link_path) {
-        Ok(()) => {}
-        // WINDOWS-REMNANT
-        Err(error) if cfg!(windows) => {
-            eprintln!("Skipping Windows symlink apply_patch sandbox test: {error}");
-            return Ok(());
-        }
-        Err(error) => return Err(error.into()),
-    }
+    create_file_symlink(&outside_file, &link_path)?;
 
     let call_id = "apply-symlink-escape";
     mount_read_then_edit_file(
@@ -1497,7 +1341,6 @@ async fn apply_patch_cli_does_not_write_through_symlink_escape_outside_workspace
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_does_not_widen_permissions_for_workspace_directory_target() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
     skip_if_remote!(
         Ok(()),
@@ -1612,32 +1455,6 @@ async fn apply_patch_cli_preserves_existing_hard_link_outside_workspace() -> Res
         .await?;
 
     let out = harness.function_call_stdout(call_id).await;
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        assert!(
-            out.contains("patch rejected: writing outside of the project"),
-            "Windows sandboxing intentionally rejects writes through existing hard links to files outside the workspace; tool output: {out}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&outside_file)?,
-            "original outside content\n",
-            "Windows rejection must leave the outside hard-link target unchanged"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&link_path)?,
-            "original outside content\n",
-            "Windows rejection must leave the workspace hard-link path unchanged"
-        );
-
-        std::fs::write(&outside_file, "post-reject outside write\n")?;
-        assert_eq!(
-            std::fs::read_to_string(&link_path)?,
-            "post-reject outside write\n",
-            "Windows rejection must not unlink or replace an existing hard link"
-        );
-
-        return Ok(());
-    }
 
     assert_eq!(
         out,
@@ -1670,9 +1487,6 @@ async fn apply_patch_cli_preserves_existing_hard_link_outside_workspace() -> Res
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_rejects_move_path_traversal_outside_workspace() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
-    // TODO(anp): Remove after apply-patch fixtures use target-native paths.
-    skip_if_target_windows!(Ok(()), "asserts POSIX workspace traversal behavior");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -1716,7 +1530,6 @@ async fn apply_patch_cli_rejects_move_path_traversal_outside_workspace() -> Resu
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_verification_failure_has_no_side_effects() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -1738,7 +1551,6 @@ async fn apply_patch_cli_verification_failure_has_no_side_effects() -> Result<()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn intercepted_patch_requires_a_valid_working_directory() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc and cd command");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
@@ -1778,8 +1590,6 @@ EOF";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_exec_command_heredoc_with_cd_updates_relative_workdir() -> Result<()> {
-    // TODO(anp): Remove after apply_patch shell fixtures use target-native commands.
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc and cd command");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
@@ -1821,9 +1631,7 @@ async fn apply_patch_cli_can_use_exec_command_output_as_patch_input() -> Result<
         "the command's output producer runs in the test runner, not in the remote workspace",
     );
 
-    let harness =
-        apply_patch_harness_with(|builder| builder.with_model("gpt-5.5").with_windows_cmd_shell())
-            .await?;
+    let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
 
     let source_contents = "line1\nnaïve café\nline3\n";
     harness.write_file("source.txt", source_contents).await?;
@@ -1867,24 +1675,7 @@ async fn apply_patch_cli_can_use_exec_command_output_as_patch_input() -> Result<
             let call_num = self.num_calls.fetch_add(1, Ordering::SeqCst);
             match call_num {
                 0 => {
-                    // WINDOWS-REMNANT
-                    let command = if cfg!(windows) {
-                        // Encode the nested PowerShell script so `cmd.exe /c` does not leave the
-                        // read command wrapped in quotes, and suppress progress records so the
-                        // shell tool only returns the file contents back to apply_patch.
-                        let script = "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [System.IO.File]::ReadAllText('source.txt', [System.Text.UTF8Encoding]::new($false))";
-                        let encoded = BASE64_STANDARD.encode(
-                            script
-                                .encode_utf16()
-                                .flat_map(u16::to_le_bytes)
-                                .collect::<Vec<u8>>(),
-                        );
-                        format!(
-                            "powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}"
-                        )
-                    } else {
-                        "cat source.txt".to_string()
-                    };
+                    let command = "cat source.txt".to_string();
                     let body = sse(vec![
                         ev_response_created("resp-1"),
                         ev_bash_call(&self.read_call_id, &command),
@@ -1949,8 +1740,6 @@ async fn apply_patch_cli_can_use_exec_command_output_as_patch_input() -> Result<
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_exec_command_heredoc_with_cd_emits_turn_diff() -> Result<()> {
-    // TODO(anp): Remove after apply_patch shell fixtures use target-native commands.
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc and cd command");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
@@ -2012,8 +1801,6 @@ async fn apply_patch_exec_command_heredoc_with_cd_emits_turn_diff() -> Result<()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_turn_diff_paths_stay_repo_relative_when_session_cwd_is_nested() -> Result<()> {
-    // TODO(anp): Remove after apply_patch diff fixtures use target-native paths.
-    skip_if_wine_exec!(Ok(()), "asserts POSIX repository paths");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| {
@@ -2112,7 +1899,6 @@ async fn apply_patch_turn_diff_skips_git_root_when_feature_is_enabled(
     cwd_relative_turn_diffs: bool,
     expected_path: &str,
 ) -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "asserts POSIX repository paths");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| {
@@ -2213,8 +1999,6 @@ async fn apply_patch_turn_diff_skips_git_root_when_feature_is_enabled(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_exec_command_failure_propagates_error_and_skips_diff() -> Result<()> {
-    // TODO(anp): Remove after apply_patch shell fixtures use target-native commands.
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
@@ -2271,8 +2055,6 @@ async fn apply_patch_exec_command_failure_propagates_error_and_skips_diff() -> R
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_shell_accepts_lenient_heredoc_wrapped_patch() -> Result<()> {
-    // TODO(anp): Remove after apply_patch shell fixtures use target-native commands.
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -2304,7 +2086,6 @@ async fn apply_patch_shell_accepts_lenient_heredoc_wrapped_patch() -> Result<()>
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_end_of_file_anchor() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -2322,7 +2103,6 @@ async fn apply_patch_cli_end_of_file_anchor() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_missing_second_chunk_context_rejected() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -2414,10 +2194,7 @@ async fn apply_patch_turn_diff_emits_portable_paths_for_remote_cwd() -> Result<(
 
     let cwd = &test.executor_environment().selection().cwd;
     let file_uri = cwd.join(file)?;
-    let expected_relative_path = match test_target_os() {
-        TestTargetOs::Linux | TestTargetOs::MacOs => "nested/foreign.txt",
-        TestTargetOs::Windows => r"nested\foreign.txt",
-    };
+    let expected_relative_path = "nested/foreign.txt";
     assert_eq!(
         file_uri.relative_path_from(cwd).as_deref(),
         Some(expected_relative_path)
@@ -2444,11 +2221,6 @@ index 0000000000000000000000000000000000000000..ce013625030ba8dba906f756967f9e9c
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_turn_diff_tracks_local_and_remote_environment_paths() -> Result<()> {
-    // TODO(anp): Remove after shared-cwd helpers use target-native paths.
-    skip_if_target_windows!(
-        Ok(()),
-        "requires a cwd valid in local POSIX and remote Windows environments"
-    );
     skip_if_no_network!(Ok(()));
     skip_if_no_remote_env!(Ok(()));
 
@@ -2662,7 +2434,6 @@ async fn apply_patch_aggregates_diff_across_multiple_tool_calls() -> Result<()> 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_aggregates_diff_preserves_success_after_failure() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -2732,7 +2503,6 @@ async fn apply_patch_aggregates_diff_preserves_success_after_failure() -> Result
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_clears_aggregated_diff_after_inexact_delta() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| {
@@ -2800,7 +2570,6 @@ async fn apply_patch_clears_aggregated_diff_after_inexact_delta() -> Result<()> 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_change_context_disambiguates_target() -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;

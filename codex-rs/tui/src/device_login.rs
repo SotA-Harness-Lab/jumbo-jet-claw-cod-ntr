@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 //! Selects device authorization during startup and handles gateway device login.
 use crate::app_server_session::AppServerSession;
@@ -32,38 +32,10 @@ pub(crate) async fn prefer_device_login() -> bool {
     {
         return true;
     }
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     let browser_available = webbrowser::Browser::is_available;
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    let browser_available = has_http_handler;
     !tokio::task::spawn_blocking(browser_available)
         .await
         .unwrap_or(false)
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn has_http_handler() -> bool {
-    use windows_sys::Win32::Foundation::S_FALSE;
-    use windows_sys::Win32::UI::Shell::ASSOCF_IS_PROTOCOL;
-    use windows_sys::Win32::UI::Shell::ASSOCSTR_COMMAND;
-    use windows_sys::Win32::UI::Shell::AssocQueryStringW;
-
-    let mut chars = 0;
-    // A null output buffer asks Windows for the size of the registered HTTP command.
-    let result = unsafe {
-        AssocQueryStringW(
-            ASSOCF_IS_PROTOCOL,
-            ASSOCSTR_COMMAND,
-            windows_sys::w!("http"),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            &mut chars,
-        )
-    };
-    result == S_FALSE && chars > 1
 }
 
 #[allow(clippy::print_stdout)]

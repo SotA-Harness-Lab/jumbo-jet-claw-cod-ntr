@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels
+// Modified by Tianyu (Sky) Lu in 2026: command execution items carry no in-process model or sandbox labels;
+// no local Windows sandbox
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -220,8 +221,6 @@ pub(crate) async fn execute_user_shell_command(
         timeout_ms.unwrap_or(USER_SHELL_TIMEOUT_MS).into(),
         ExecCapturePolicy::ShellTool,
         SandboxType::None,
-        Vec::new(),
-        turn_context.windows_sandbox_level,
         permission_profile,
         /*arg0*/ None,
     );

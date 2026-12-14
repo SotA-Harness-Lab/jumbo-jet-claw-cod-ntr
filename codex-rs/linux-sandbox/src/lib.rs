@@ -1,10 +1,13 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Bazel runfiles lookup of bubblewrap
+
 //! Linux sandbox helper entry point.
 //!
 //! On Linux, `codex-linux-sandbox` applies:
 //! - in-process restrictions (`no_new_privs` + seccomp), and
 //! - bubblewrap for filesystem isolation.
-#[cfg(target_os = "linux")]
-mod bazel_bwrap;
 #[cfg(target_os = "linux")]
 mod bundled_bwrap;
 #[cfg(target_os = "linux")]

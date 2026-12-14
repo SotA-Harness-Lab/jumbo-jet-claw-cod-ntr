@@ -1997,9 +1997,8 @@ fn estimate_function_output_bytes(
 /// The call id of a tool call.
 fn tool_call_id(item: &ResponseItem) -> Option<&str> {
     match item {
-        ResponseItem::FunctionCall { call_id, .. } | ResponseItem::CustomToolCall { call_id, .. } => {
-            Some(call_id)
-        }
+        ResponseItem::FunctionCall { call_id, .. }
+        | ResponseItem::CustomToolCall { call_id, .. } => Some(call_id),
         _ => None,
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no descriptive turn metadata
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; no descriptive turn metadata
 
 use std::path::Path;
 use std::time::Duration;
@@ -65,13 +65,11 @@ enum ImagegenTestMode {
     CodeModeOnly,
 }
 
-// macOS and Windows Bazel CI can spend tens of seconds starting app-server
+// macOS Bazel CI can spend tens of seconds starting app-server
 // subprocesses or processing test RPCs under load.
-// WINDOWS-REMNANT
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(target_os = "macos")]
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(60);
-// WINDOWS-REMNANT
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(target_os = "macos"))]
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[test_case(Some(true), "transparent", false; "transparent")]
@@ -1002,8 +1000,6 @@ async fn standalone_image_generation_is_exposed_in_code_mode_only() -> Result<()
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 #[test_case(Some(true), "transparent"; "transparent")]
 #[test_case(Some(false), "opaque"; "opaque")]
 #[test_case(None, "opaque"; "omitted_defaults_to_opaque")]
@@ -1105,8 +1101,6 @@ generatedImage(result);
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deferred_gif_edit_from_code_mode_preserves_animation_and_api_defaults() -> Result<()> {
     let call_id = "code-mode-gif-edit";

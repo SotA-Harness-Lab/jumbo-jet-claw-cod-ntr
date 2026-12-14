@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: tests no longer conditional on Windows; made the interface translatable
 
 //! Approval modal rendering and decision routing for high-risk operations.
 //!
@@ -2289,11 +2289,6 @@ mod tests {
                 move_path: Some(PathBuf::from("new.txt")),
             },
         );
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let (foreign_path, foreign_move_path) = ("/remote/old.txt", "/remote/new.txt");
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
         let (foreign_path, foreign_move_path) = (r"C:\workspace\old.txt", r"C:\workspace\new.txt");
         changes.insert(
             PathBuf::from(foreign_path),

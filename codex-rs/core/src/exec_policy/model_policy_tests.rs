@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::AllowPrefixRules;
 use super::ExecPolicyManager;
@@ -20,10 +20,8 @@ use pretty_assertions::assert_eq;
 use std::sync::Arc;
 
 fn policy_with_broad_allow_prefix() -> (Arc<Policy>, String) {
-    // WINDOWS-REMNANT
-    let program_name = if cfg!(windows) { "cargo.exe" } else { "cargo" };
     let program_path = std::env::temp_dir()
-        .join(program_name)
+        .join("cargo")
         .to_string_lossy()
         .into_owned();
     let escaped_program_path = program_path.replace('\\', "\\\\");

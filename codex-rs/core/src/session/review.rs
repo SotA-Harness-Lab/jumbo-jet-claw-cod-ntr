@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: no Git metadata in request metadata
+// Modified by Tianyu (Sky) Lu in 2026: no Git metadata in request metadata;
+// no local Windows sandbox
 
 use super::step_settings::ResolvedStepSettings;
 use super::*;
@@ -115,7 +116,7 @@ pub(super) async fn spawn_review_thread(
             crate::tools::sandboxing::configured_windows_sandbox_selection(
                 parent_turn_context
                     .config
-                    .effective_local_windows_sandbox_type(),
+                    .windows_sandbox_type_from_config(),
                 parent_turn_context.windows_sandbox_level,
                 &codex_utils_path_uri::PathUri::from_abs_path(&parent_turn_context.cwd),
             )

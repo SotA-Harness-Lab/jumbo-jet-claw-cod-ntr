@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; no Windows
+// target
 
 //! An unloaded worker retains its own permissions when a sibling wakes it.
 
@@ -35,15 +36,6 @@ enum WorkerPermissions {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sibling_wake_preserves_worker_permissions(selection: WorkerPermissions) -> Result<()> {
     let server = start_mock_server().await;
-    // Windows' restricted-token backend requires full-disk reads. Other targets
-    // additionally exercise retention of read allowlists and explicit denials.
-    let supports_read_restrictions =
-        core_test_support::test_target_os() != core_test_support::TestTargetOs::Windows;
-    let root_read = if supports_read_restrictions {
-        ""
-    } else {
-        "\":root\" = \"read\""
-    };
     let files = tempfile::tempdir()?;
     let instructions = files.path().join("instructions.md");
     std::fs::write(&instructions, "Keep responses brief.")?;
@@ -52,14 +44,13 @@ async fn sibling_wake_preserves_worker_permissions(selection: WorkerPermissions)
 default_permissions = "startup"
 model_instructions_file = {}
 [features]
-memories = {supports_read_restrictions}
+memories = true
 network_proxy = true
 [memories]
 generate_memories = false
-use_memories = {supports_read_restrictions}
+use_memories = true
 [permissions.startup.filesystem]
 ":workspace_roots" = "read"
-{root_read}
 [permissions.startup.network]
 enabled = true
 enable_socks5 = false
@@ -115,27 +106,22 @@ extends = "startup"
         .with_cloud_config_bundle(cloud_config)
         .with_config(configure);
     let initial = builder.build_with_auto_env(&server).await?;
-    // Start with the loader's profile, including a memory read grant where supported.
+    // Start with the loader's profile, including a memory read grant.
     let profile = initial.config.permissions.permission_profile().clone();
     let mut filesystem = profile.file_system_sandbox_policy();
-    assert_eq!(
-        filesystem.has_full_disk_read_access(),
-        !supports_read_restrictions
+    assert!(!filesystem.has_full_disk_read_access());
+    let memory_root = initial
+        .config
+        .codex_home
+        .join(initial.config.memories.version.directory_name());
+    assert!(
+        filesystem
+            .can_read_local_path_with_cwd(memory_root.as_path(), initial.config.cwd.as_path())
     );
-    if supports_read_restrictions {
-        let memory_root = initial
-            .config
-            .codex_home
-            .join(initial.config.memories.version.directory_name());
-        assert!(
-            filesystem
-                .can_read_local_path_with_cwd(memory_root.as_path(), initial.config.cwd.as_path())
-        );
-        filesystem.entries.push(FileSystemSandboxEntry::new(
-            initial.workspace_path_uri("secrets")?.into(),
-            FileSystemAccessMode::Deny,
-        ));
-    }
+    filesystem.entries.push(FileSystemSandboxEntry::new(
+        initial.workspace_path_uri("secrets")?.into(),
+        FileSystemAccessMode::Deny,
+    ));
     submit_thread_settings(
         &initial.codex,
         ThreadSettingsOverrides {
@@ -217,11 +203,10 @@ extends = "startup"
     let worker_snapshot = worker.config_snapshot().await;
     let worker_permissions = worker_snapshot.permission_profile;
     let worker_network = worker.config().await.permissions.network.clone();
-    assert_eq!(
+    assert!(
         worker_permissions
             .file_system_sandbox_policy()
-            .has_denied_read_restrictions(),
-        supports_read_restrictions
+            .has_denied_read_restrictions()
     );
     submit_thread_settings(
         sender,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Shared outbound proxy policy tests.
 
@@ -317,8 +317,7 @@ fn unavailable_system_route_preserves_wss_http_proxy_fallback() {
     );
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn async_resolution_uses_cached_route_before_global_permit() {
     let request_url = "https://cached-fast-path.test/request";
@@ -349,8 +348,7 @@ async fn async_resolution_uses_cached_route_before_global_permit() {
     assert_eq!(route, OutboundProxyRoute::Direct);
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "current_thread")]
 async fn async_resolution_yields_while_cache_is_locked() {
     let request_url = "https://contended-cache.test/request";
@@ -539,18 +537,6 @@ async fn route_aware_pool_logs_only_the_final_redirect_outcome() {
 }
 
 #[test]
-fn parses_pac_proxy_tokens() {
-    assert_eq!(
-        parse_proxy_list("PROXY proxy.internal:8080; DIRECT", "https"),
-        ParsedProxyListDecision::Proxy("http://proxy.internal:8080".to_string())
-    );
-    assert_eq!(
-        parse_proxy_list("HTTPS proxy.internal:8443", "https"),
-        ParsedProxyListDecision::Proxy("https://proxy.internal:8443".to_string())
-    );
-}
-
-#[test]
 fn unavailable_system_proxy_decision_is_cached() {
     let request_url = "https://unavailable-cache.test/oauth/token";
     let decision = SystemProxyDecision::Unavailable {
@@ -655,57 +641,6 @@ fn system_proxy_cache_is_bounded() {
     }
 
     assert_eq!(cache.len(), SYSTEM_PROXY_CACHE_MAX_ENTRIES);
-}
-
-#[test]
-fn parses_static_winhttp_proxy_entries_for_target_scheme() {
-    assert_eq!(
-        parse_proxy_list("http=web-proxy:8080;https=secure-proxy:8443", "https"),
-        ParsedProxyListDecision::Proxy("http://secure-proxy:8443".to_string())
-    );
-    assert_eq!(
-        parse_proxy_list("http=web-proxy:8080 https=secure-proxy:8443", "https"),
-        ParsedProxyListDecision::Proxy("http://secure-proxy:8443".to_string())
-    );
-    assert_eq!(
-        parse_proxy_list("http=web-proxy:8080", "https"),
-        ParsedProxyListDecision::Unavailable
-    );
-    assert_eq!(
-        parse_proxy_list("proxy.internal:8080", "https"),
-        ParsedProxyListDecision::Proxy("http://proxy.internal:8080".to_string())
-    );
-}
-
-#[test]
-fn reports_direct_and_unsupported_proxy_tokens() {
-    assert_eq!(
-        parse_proxy_list("DIRECT; PROXY proxy.internal:8080", "https"),
-        ParsedProxyListDecision::Direct
-    );
-    assert_eq!(
-        parse_proxy_list("DIRECT", "https"),
-        ParsedProxyListDecision::Direct
-    );
-    assert_eq!(
-        parse_proxy_list("SOCKS proxy.internal:1080", "https"),
-        ParsedProxyListDecision::UnsupportedScheme
-    );
-}
-
-#[test]
-fn no_proxy_matches_exact_suffix_wildcard_and_port() {
-    let origin = RequestOrigin {
-        scheme: "https".to_string(),
-        host: "auth.openai.com".to_string(),
-        port: 443,
-    };
-    assert!(no_proxy_matches_origin("auth.openai.com", &origin));
-    assert!(!no_proxy_matches_origin("openai.com", &origin));
-    assert!(no_proxy_matches_origin(".openai.com", &origin));
-    assert!(no_proxy_matches_origin("*.openai.com", &origin));
-    assert!(no_proxy_matches_origin("auth.openai.com:443", &origin));
-    assert!(!no_proxy_matches_origin("auth.openai.com:8443", &origin));
 }
 
 #[test]

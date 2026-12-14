@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 //! Handle clipboard feedback and image paste after the app checks worker availability.
 //! Pending feedback belongs to this widget, so switching conversations discards it.
@@ -114,18 +114,15 @@ impl ChatWidget {
         key: KeyEvent,
         context: ClipboardPasteContext,
     ) -> Option<KeyEventAction> {
-        // WINDOWS-REMNANT
-        let shift_insert = cfg!(windows) && key_hint::shift(KeyCode::Insert).is_press(key);
         let image_paste = key.kind == KeyEventKind::Press
-            && ((matches!(key.code, KeyCode::Char(c) if c.eq_ignore_ascii_case(&'v'))
-                && key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                && self
-                    .bottom_pane
-                    .keymap()
-                    .allows_image_paste(key, self.keymap_contexts()))
-                || shift_insert);
+            && matches!(key.code, KeyCode::Char(c) if c.eq_ignore_ascii_case(&'v'))
+            && key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && self
+                .bottom_pane
+                .keymap()
+                .allows_image_paste(key, self.keymap_contexts());
         if !image_paste {
             if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Release) {
                 self.suppress_image_paste_until = Instant::now();
@@ -138,13 +135,11 @@ impl ChatWidget {
         if suppressed {
             return Some(KeyEventAction::None);
         }
-        // WINDOWS-REMNANT
         let local_linux = cfg!(target_os = "linux")
             && !crate::terminal_capabilities::is_ssh_session()
             && !crate::terminal_capabilities::is_wsl_session();
-        let text_fallback = (shift_insert
-            || (key.modifiers == KeyModifiers::CONTROL && (cfg!(windows) || local_linux)))
-            .then_some(key.code);
+        let text_fallback =
+            (key.modifiers == KeyModifiers::CONTROL && local_linux).then_some(key.code);
         if text_fallback.is_some() && context == ClipboardPasteContext::Composer {
             self.bottom_pane.prepare_composer_clipboard_paste();
         }

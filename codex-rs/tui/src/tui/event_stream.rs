@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; input read while the interface is busy
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; input read while the interface is busy
 
 //! Event stream plumbing for the TUI.
 //!
@@ -267,13 +267,8 @@ impl<S: EventSource + Default> EventBroker<S> {
         state
     }
 
-    pub(super) fn pause_for_handoff(
-        &self,
-        #[cfg(windows)] handoff: super::TerminalHandoff,
-    ) -> std::io::Result<()> {
+    pub(super) fn pause_for_handoff(&self) -> std::io::Result<()> {
         let mut state = self.pause();
-        #[cfg(windows)]
-        super::windows_console::prepare_input_handoff(handoff)?;
         #[cfg(unix)]
         if let Some(palette) = &mut state.palette {
             palette.handoff(crate::terminal_probe::DEFAULT_TIMEOUT)?;
@@ -323,20 +318,6 @@ impl<S: EventSource + Default> EventBroker<S> {
     }
 }
 
-#[cfg(windows)]
-impl EventBroker {
-    /// Dropping the source would lose keys held by the TUI decoder or in lookahead.
-    pub(super) fn has_pending_windows_input(&self) -> bool {
-        let input = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        input.lookahead.is_ready()
-            || !input.pending_focus.is_empty()
-            || matches!(&input.source, EventBrokerState::Running(source) if source.events.has_buffered_input())
-    }
-}
-
 #[cfg(unix)]
 impl EventBroker {
     pub(crate) const SUSPEND_TIMEOUT_MESSAGE: &'static str =
@@ -378,47 +359,19 @@ impl EventBroker {
 
 /// Real crossterm-backed event source.
 pub struct CrosstermEventSource {
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
     events: crossterm::event::EventStream,
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    events: super::windows_key_sequence::WindowsKeySequence<crossterm::event::EventStream>,
 }
 
 impl Default for CrosstermEventSource {
     fn default() -> Self {
         let events = crossterm::event::EventStream::new();
-        Self {
-            // WINDOWS-REMNANT
-            #[cfg(not(windows))]
-            events,
-            // WINDOWS-REMNANT
-            #[cfg(windows)]
-            events: super::windows_key_sequence::WindowsKeySequence::new(events),
-        }
+        Self { events }
     }
 }
 
 impl EventSource for CrosstermEventSource {
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<EventResult>> {
-        // Other console clients can change the input mode. Keep the console
-        // aligned with the mode negotiated for this reader.
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let _ = super::windows_console::ensure_input_mode();
-
-        let result = Pin::new(&mut self.get_mut().events).poll_next(cx);
-
-        // EventStream starts its blocking reader before returning Pending, so reassert the mode
-        // after that transition as well.
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        if result.is_pending() {
-            let _ = super::windows_console::ensure_input_mode();
-        }
-
-        result
+        Pin::new(&mut self.get_mut().events).poll_next(cx)
     }
 }
 
@@ -592,13 +545,9 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
         }
     }
 
-    /// Await a frame without consuming input during a pending terminal handoff.
-    pub(crate) async fn next_event(&mut self, draw_only: bool) -> Option<TuiEvent> {
-        if draw_only {
-            std::future::poll_fn(|cx| self.poll_draw_event(cx)).await
-        } else {
-            tokio_stream::StreamExt::next(self).await
-        }
+    /// Await the next terminal or draw event.
+    pub(crate) async fn next_event(&mut self) -> Option<TuiEvent> {
+        tokio_stream::StreamExt::next(self).await
     }
 
     /// Poll the draw broadcast stream for the next draw event. Draw events are used to trigger a redraw of the TUI.

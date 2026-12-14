@@ -1,21 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
-pub mod daemon_recovery;
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
-mod daemon_shutdown;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub use daemon_shutdown::DAEMON_SHUTDOWN_FILE_ENV;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub use daemon_shutdown::daemon_shutdown_signal;
-/// Only managed app-server launches accept the local socket shutdown request.
-pub const DAEMON_SHUTDOWN_SOCKET_ENV: &str = "CODEX_DAEMON_SHUTDOWN_SOCKET";
 mod connection_auth;
+pub mod daemon_recovery;
 mod outgoing_message;
 mod transport;
 use codex_app_server_remote_client as websocket_compression;
@@ -31,7 +20,6 @@ pub use transport::AppServerTransport;
 pub use transport::AppServerTransportParseError;
 pub use transport::CHANNEL_CAPACITY;
 pub use transport::ConnectionOrigin;
-pub use transport::DaemonShutdownAccess;
 pub use transport::DaemonSocketFileGuard;
 pub use transport::REMOTE_CONTROL_DISABLED_ENV_VAR;
 pub use transport::RemoteControlDisabledByRequirements;

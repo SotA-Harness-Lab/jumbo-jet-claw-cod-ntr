@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Reads the TUI host's accessibility preference once at launch.
 //!
@@ -34,25 +34,6 @@ async fn detect() -> Option<MotionMode> {
     })
 }
 
-// WINDOWS-REMNANT
-#[cfg(windows)]
-async fn detect() -> Option<MotionMode> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::SPI_GETCLIENTAREAANIMATION;
-    use windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW;
-
-    let mut enabled: windows_sys::core::BOOL = 0;
-    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to this valid, aligned pointer.
-    let success = unsafe {
-        SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            /*uiparam*/ 0,
-            (&mut enabled as *mut windows_sys::core::BOOL).cast(),
-            /*fwinini*/ 0,
-        )
-    };
-    (success != 0).then(|| MotionMode::from_animations_enabled(enabled != 0))
-}
-
 #[cfg(target_os = "linux")]
 async fn detect() -> Option<MotionMode> {
     // A missing or unresponsive session bus must not hold up terminal startup.
@@ -83,8 +64,7 @@ async fn detect() -> Option<MotionMode> {
     .flatten()
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 async fn detect() -> Option<MotionMode> {
     None
 }

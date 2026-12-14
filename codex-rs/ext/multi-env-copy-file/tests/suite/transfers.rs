@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code;
+// no Wine test environment
 
 //! Exercises real local, remote, and foreign-OS copy paths through model tool calls.
 
@@ -18,7 +19,7 @@ use core_test_support::responses::ResponsesRequest;
 use pretty_assertions::assert_eq;
 use test_case::test_case;
 
-/// The selected executor may be local, Docker, or Wine; the second executor is host-native.
+/// The selected executor may be local or Docker; the second executor is host-native.
 /// One flow covers same-environment rejection and both directions across executor boundaries.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn copy_file_transfers_between_selected_and_native_executors() -> Result<()> {
@@ -212,7 +213,7 @@ async fn copy_file_transfers_between_selected_and_native_executors() -> Result<(
     Ok(())
 }
 
-/// Under wine-exec this crosses Linux/Windows with one local endpoint in both directions.
+/// Crosses the local and the remote executor, with one local endpoint in both directions.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn copy_file_transfers_between_local_and_foreign_executors() -> Result<()> {
     core_test_support::skip_if_no_remote_env!(Ok(()));
@@ -360,19 +361,8 @@ async fn copy_hooks_follow_source_and_target(swap_endpoints: bool) -> Result<()>
                 /*exclude_slash_tmp*/ true,
             ));
         let hook = |marker, output: &serde_json::Value| {
-            let output = output
-                .to_string()
-                // WINDOWS-REMNANT
-                .replace('\'', if cfg!(windows) { "''" } else { "'\\''" });
-            // WINDOWS-REMNANT
-            let command = if cfg!(windows) {
-                // The hook receives its event on the PowerShell pipeline.
-                format!(
-                    "Out-Null; Add-Content -Path {marker} -Value run -ErrorAction Stop; Write-Output '{output}'"
-                )
-            } else {
-                format!("echo run >> {marker}; printf '%s' '{output}'")
-            };
+            let output = output.to_string().replace('\'', "'\\''");
+            let command = format!("echo run >> {marker}; printf '%s' '{output}'");
             json!([{"matcher":"multi_env_copy_file","hooks":[{"type":"command","command": command}]}])
         };
         let pass = json!({});

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 #![allow(clippy::unwrap_used)]
 use super::model_request::BudgetCache;
@@ -2804,12 +2804,7 @@ async fn command_gateway_stops_after_a_second_unauthorized_websocket_upgrade() {
         .expect(2)
         .mount(&server)
         .await;
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        "command = 'cmd.exe', args = ['/D', '/C', 'echo', 'exported']"
-    } else {
-        "command = 'echo', args = ['exported']"
-    };
+    let command = "command = 'echo', args = ['exported']";
     let provider = toml::from_str(&format!(
         r#"
 name = "gateway"

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: fill in a Claude Code plugin's variables and give its
 // local servers its paths, and read Claude Code's `headers` and `timeout`
-// Claude Code's `headers`, `timeout`, `headersHelper` and `oauth.scopes`
+// Claude Code's `headers`, `timeout`, `headersHelper` and `oauth.scopes`; no Windows code
 
 use codex_config::McpServerAuth;
 use codex_config::McpServerConfig;
@@ -416,12 +416,8 @@ fn normalize_plugin_mcp_server_value(
         && let Some(JsonValue::String(url)) = object.get("url")
         && !object.contains_key("http_headers_helper")
     {
-        // WINDOWS-REMNANT
-        let command = if cfg!(windows) {
-            command
-        } else {
-            codex_claude_compat::headers_helper_script(&command, name, url, claude_plugin_root)
-        };
+        let command =
+            codex_claude_compat::headers_helper_script(&command, name, url, claude_plugin_root);
         object.insert(
             "http_headers_helper".to_string(),
             JsonValue::String(command),

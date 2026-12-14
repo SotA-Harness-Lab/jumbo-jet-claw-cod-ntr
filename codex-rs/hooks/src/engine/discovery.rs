@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; read Claude Code's configuration in place; run more of Claude Code's hooks; load Claude Code plugins;
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; read Claude Code's configuration in place; run more of Claude Code's hooks; load Claude Code plugins;
 // follow more of Claude Code's behaviour
 
 use std::collections::HashMap;
@@ -859,17 +859,7 @@ fn config_toml_source_path(layer: &ConfigLayerEntry) -> AbsolutePathBuf {
 }
 
 fn synthetic_layer_path(path: &str) -> AbsolutePathBuf {
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        AbsolutePathBuf::resolve_path_against_base(path, r"C:\")
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
-    {
-        AbsolutePathBuf::resolve_path_against_base(path, "/")
-    }
+    AbsolutePathBuf::resolve_path_against_base(path, "/")
 }
 
 fn escape_xml_text(value: &str) -> String {
@@ -1117,19 +1107,13 @@ fn append_matcher_groups(
             let normalized = match handler {
                 HookHandlerConfig::Command {
                     command,
-                    command_windows,
+                    command_windows: _,
                     timeout_sec,
                     r#async,
                     status_message,
                     on_failure,
                     additional_context_limit,
                 } => {
-                    // WINDOWS-REMNANT
-                    let command = if cfg!(windows) {
-                        command_windows.unwrap_or(command)
-                    } else {
-                        command
-                    };
                     if command.trim().is_empty() {
                         source.record_load_failure(
                             format!("skipping empty hook command in {}", source.path.display()),
@@ -2615,7 +2599,7 @@ mod tests {
     }
 
     #[test]
-    fn pre_tool_use_resolves_windows_command_override_during_discovery() {
+    fn pre_tool_use_ignores_windows_command_override_during_local_discovery() {
         let mut handlers = Vec::new();
         let mut warnings = Vec::new();
         let mut display_order = 0;
@@ -2648,13 +2632,7 @@ mod tests {
         assert_eq!(
             handlers[0].kind,
             ConfiguredHandlerKind::Command {
-                // WINDOWS-REMNANT
-                command: if cfg!(windows) {
-                    "echo windows"
-                } else {
-                    "echo unix"
-                }
-                .to_string(),
+                command: "echo unix".to_string(),
                 env: std::collections::HashMap::new(),
                 r#async: false,
                 posix_sh: false,

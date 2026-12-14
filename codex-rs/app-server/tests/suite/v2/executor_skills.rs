@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting; no Windows test skips
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -26,7 +26,6 @@ use codex_exec_server::CreateDirectoryOptions;
 use codex_utils_path_uri::PathUri;
 use core_test_support::responses;
 use core_test_support::skip_if_remote;
-use core_test_support::skip_if_target_windows;
 use futures::StreamExt;
 use futures::TryStreamExt;
 use pretty_assertions::assert_eq;
@@ -86,12 +85,6 @@ async fn exercise_executor_skill(scenario: ExecutorSkillScenario) -> Result<()> 
             | ExecutorSkillScenario::RestrictedDeniedReference
             | ExecutorSkillScenario::RestrictedVisible
     );
-    if restricted {
-        skip_if_target_windows!(
-            Ok(()),
-            "the unelevated Windows sandbox cannot enforce restricted filesystem reads"
-        );
-    }
     if scenario == ExecutorSkillScenario::RestrictedDeniedReference {
         skip_if_remote!(Ok(()), "the external symlink fixture is host-local");
     }

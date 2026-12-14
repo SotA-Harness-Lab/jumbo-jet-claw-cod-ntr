@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable
 
 //! Inventory files and links for the owning conversation without moving its history cursor.
 
@@ -348,11 +348,9 @@ impl App {
                 entries.extend(turn_entries.into_iter().rev());
             }
             let file_preview_unavailable =
-                if session.windows_sandbox_host != WindowsSandboxHost::Local {
+                if session.executor_host != crate::session_state::ExecutorHost::Local {
                     Some(tr!("Requires workspace on server host"))
                 } else if server.app_server_platform_family() == Some("windows")
-                    // WINDOWS-REMNANT
-                    || (cfg!(windows) && !server.uses_remote_workspace())
                     || cwd.as_ref().and_then(PathUri::infer_path_convention)
                         != Some(codex_utils_path_uri::PathConvention::Posix)
                 {

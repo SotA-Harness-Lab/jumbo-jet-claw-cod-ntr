@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set;
+// no Wine test environment; removed the Windows-only code
 
 #![cfg(test)]
 
@@ -59,19 +60,7 @@ impl ToolLifecycleContributor for ToolFinishes {
 #[test_case("rewrite_denied_add"; "rewritten_add_retains_environment_policy_cwd")]
 #[tokio::test]
 async fn intercepted_patch_hooks(mode: &'static str) -> Result<()> {
-    if mode == "rewrite_forbidden_original" {
-        skip_if_wine_exec!(
-            Ok(()),
-            "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-        );
-    }
     let uses_relative_glob = matches!(mode, "deny_relative_glob" | "rewrite_denied_add");
-    if uses_relative_glob {
-        core_test_support::skip_if_target_windows!(
-            Ok(()),
-            "the default Windows restricted-token test backend cannot enforce denied reads"
-        );
-    }
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     let call_id = "intercepted-patch";
@@ -162,7 +151,7 @@ elif event == "PostToolUse":
                     .expect("serialize rewritten patch"),
             );
             fs::write(&script_path, script).expect("write intercepted patch hook");
-            let python = if cfg!(windows) { "python" } else { "python3" };
+            let python = "python3";
             let hooks = json!([{
                 "type": "command", "command": format!("{python} \"{}\"", script_path.display()),
             }]);
@@ -520,7 +509,7 @@ print(json.dumps({{"hookSpecificOutput": output}}))
             );
             fs::write(&script_path, script).expect("write environment hook");
             fs::write(&log_path, "").expect("initialize environment hook log");
-            let python = if cfg!(windows) { "python" } else { "python3" };
+            let python = "python3";
             fs::write(
                 home.join("hooks.json"),
                 json!({"hooks": {"PreToolUse": [{

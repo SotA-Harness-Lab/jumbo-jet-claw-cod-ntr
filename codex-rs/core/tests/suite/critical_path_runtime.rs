@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; no Windows test skips
 
 //! Exercises per-turn timing through real tool dispatch and admission gates.
 //! Channels hold work open and establish overlap without scheduling sleeps.
@@ -314,7 +314,6 @@ async fn critical_path_follows_runtime_admission(
 
 #[tokio::test]
 async fn standalone_user_shell_omits_uncaptured_path() -> anyhow::Result<()> {
-    core_test_support::skip_if_target_windows!(Ok(()), "Unix shell workload");
     let server = responses::start_mock_server().await;
     let test = test_codex()
         .with_config(|config| {

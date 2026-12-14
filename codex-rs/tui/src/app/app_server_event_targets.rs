@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: showed language server diagnostics
+// Modified by Tianyu (Sky) Lu in 2026: showed language server diagnostics; removed the Windows sandbox setup methods
 
 //! Thread targeting helpers for app-server requests and notifications.
 
@@ -228,8 +228,6 @@ pub(super) fn server_notification_thread_target(
         | ServerNotification::ThreadSampleTextDelta(_)
         | ServerNotification::McpServerEventStream(_)
         | ServerNotification::FsChanged(_)
-        | ServerNotification::WindowsWorldWritableWarning(_)
-        | ServerNotification::WindowsSandboxSetupCompleted(_)
         | ServerNotification::AccountLoginCompleted(_) => None,
     };
 

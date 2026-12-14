@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 #![allow(clippy::unwrap_used)]
 
@@ -4450,8 +4450,6 @@ allow_local_binding = true
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "current_thread")]
 async fn network_approval_retry_keeps_deny_read_sandbox_for_escalated_command() -> Result<()> {
     skip_if_no_network!(Ok(()));

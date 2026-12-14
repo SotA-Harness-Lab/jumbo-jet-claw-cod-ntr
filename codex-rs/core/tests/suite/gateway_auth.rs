@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Exercises combined credentials and fail-closed gateway setup on the inference path.
 
@@ -36,12 +36,7 @@ use wiremock::matchers::path;
 
 fn gateway_export_settings(token_path: &std::path::Path) -> Result<String> {
     let path_arg = serde_json::to_string(token_path)?;
-    // WINDOWS-REMNANT
-    let command = if cfg!(windows) {
-        format!("command = 'cmd.exe'\nargs = ['/D', '/C', 'type', {path_arg}]")
-    } else {
-        format!("command = 'cat'\nargs = [{path_arg}]")
-    };
+    let command = format!("command = 'cat'\nargs = [{path_arg}]");
     Ok(format!(
         "delivery = {{ kind = 'cookie', name = 'gateway' }}\n[gateway_oauth.credential_export]\n{command}"
     ))

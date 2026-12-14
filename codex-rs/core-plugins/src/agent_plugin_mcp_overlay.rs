@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::load_mcp_servers_from_file;
 use super::load_mcp_servers_from_manifest_object;
@@ -96,10 +96,5 @@ pub(super) async fn apply_codex_env_overlay(
 }
 
 fn environment_names_match(left: &str, right: &str) -> bool {
-    // WINDOWS-REMNANT
-    if cfg!(windows) {
-        left.eq_ignore_ascii_case(right)
-    } else {
-        left == right
-    }
+    left == right
 }

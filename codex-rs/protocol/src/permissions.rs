@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -34,7 +39,6 @@ mod local_aliases;
 mod path_access;
 pub(crate) mod protected_targets;
 mod target;
-mod windows_glob;
 
 use local_aliases::LocalPolicyContext;
 use path_access::PathAccessMatcher;
@@ -45,8 +49,6 @@ pub use enforcement::FileSystemPolicyProjection;
 pub use enforcement::ResolvedFileSystemPermissions;
 use enforcement::RootResolution;
 pub use local_aliases::LocalFileSystemPolicyMatcher;
-pub use windows_glob::WindowsDenyReadGlobScan;
-pub use windows_glob::windows_deny_read_glob_scan;
 
 /// Selects local enforcement, a remote response, or a lossless transport template.
 #[derive(Clone, Copy)]

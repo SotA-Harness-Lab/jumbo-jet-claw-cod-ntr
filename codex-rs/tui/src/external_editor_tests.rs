@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::editor_directory;
 #[cfg(unix)]
@@ -261,24 +261,6 @@ fn editor_directory_uses_next_protected_candidate_after_creation_error() {
         .expect("use next protected candidate after directory creation fails");
 
     assert_eq!(directory, paths.codex_home.join("editor"));
-}
-
-#[test]
-// WINDOWS-REMNANT
-#[cfg(windows)]
-fn editor_directory_rejects_windows_temporary_directory_outside_tmpdir_policy_root() {
-    let paths = EditorPaths::new();
-    let policy = FileSystemSandboxPolicy::workspace_write(
-        &[],
-        /*exclude_tmpdir_env_var*/ false,
-        /*exclude_slash_tmp*/ true,
-    );
-
-    assert!(
-        editor_directory(&[&paths.codex_home], &policy, &paths.cwd).is_err(),
-        "effective Windows temporary directories must not contain editor buffers"
-    );
-    assert!(!paths.codex_home.join("editor").exists());
 }
 
 #[test]

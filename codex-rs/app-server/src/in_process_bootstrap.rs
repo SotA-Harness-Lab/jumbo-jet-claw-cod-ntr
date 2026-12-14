@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
+
 //! Loads embedded application policy and builds serving authentication from effective requirements.
 //! Workspace policy uses stored auth even when the caller uses an environment API key.
 //! Caller credential storage remains intact; initialization receives the effective URL and residency.
@@ -138,7 +143,6 @@ pub(super) async fn configure(
         .load_startup_config(Some(config.cwd.to_path_buf()))
         .await?
         .config;
-    config.validate_windows_mxc_requirement_from(&policy_config)?;
     let auth_config = codex_login::AuthConfig {
         chatgpt_base_url: Some(policy_config.chatgpt_base_url.clone()),
         forced_login_method: policy_config.forced_login_method,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! V2 RPC metadata refresh and sandbox isolation over a real connection.
 mod common;
@@ -18,8 +18,7 @@ use common::exec_server::ExecServerHarness;
 use common::exec_server::exec_server_with_env;
 use pretty_assertions::assert_eq;
 
-// WINDOWS-REMNANT
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn v2_rpc_refreshes_metadata_and_enforces_sandbox() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
@@ -139,12 +138,6 @@ async fn v2_rpc_refreshes_metadata_and_enforces_sandbox() -> anyhow::Result<()> 
             PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Restricted),
             cwd.clone(),
         );
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let sandbox = FileSystemSandboxContext {
-            windows_sandbox_selection: codex_exec_server::WindowsSandboxSelection::RestrictedToken,
-            ..sandbox
-        };
         let restricted = DiscoverV2CapabilitiesRequest {
             force_reload: false,
             cwd: cwd.clone(),
@@ -165,47 +158,6 @@ async fn v2_rpc_refreshes_metadata_and_enforces_sandbox() -> anyhow::Result<()> 
                 expected_root,
             );
             assert!(!serde_json::to_string(&response)?.contains("mail@market"));
-        }
-        // Windows restricted tokens reject split read access; a supported read-only policy succeeds.
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            let Err(error) = discover(&mut server, &restricted).await else {
-                anyhow::bail!("unsupported read restrictions must not reuse cached metadata");
-            };
-            assert!(
-                error.chain().any(|cause| cause
-                    .to_string()
-                    .contains("cannot enforce split filesystem read restrictions")),
-                "{error:#}"
-            );
-            let mut sandbox = FileSystemSandboxContext::from_permission_profile(
-                PermissionProfile::read_only(),
-                cwd.clone(),
-            );
-            sandbox.windows_sandbox_selection =
-                codex_exec_server::WindowsSandboxSelection::RestrictedToken;
-            let permitted = DiscoverV2CapabilitiesRequest {
-                force_reload: false,
-                cwd: cwd.clone(),
-                sandbox: Some(sandbox),
-            };
-            let response = discover(&mut server, &permitted).await?;
-            assert!(
-                response
-                    .plugins
-                    .iter()
-                    .any(|plugin| plugin.id == "mail@market")
-            );
-            assert_eq!(
-                response
-                    .skills
-                    .iter()
-                    .find(|skill| skill.name == "demo")
-                    .context("sandboxed demo skill")?
-                    .discovery_root,
-                expected_root,
-            );
         }
     }
 

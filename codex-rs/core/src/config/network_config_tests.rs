@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Network policy projection, proxy startup and managed credential settings.
 
@@ -1139,19 +1139,18 @@ auth = ["bearer"]"#,
 #[tokio::test]
 async fn credential_broker_ambiguity_guard_survives_permission_profile_selection()
 -> anyhow::Result<()> {
-    for (key, other_key, other_value, ambiguous, credential_masking) in [
-        ("GH_HOST", "gh_host", "second.example", true, false),
-        ("VENDOR_HOST", "vendor_host", "second.example", true, false),
+    for (key, other_key, other_value, credential_masking) in [
+        ("GH_HOST", "gh_host", "second.example", false),
+        ("VENDOR_HOST", "vendor_host", "second.example", false),
         (
             "VENDOR_PASSWORD",
             "vendor_password",
             "second.example",
-            true,
             false,
         ),
-        ("VENDOR_HOST", "vendor_host", "first.example", false, false),
-        ("FOO", "foo", "second.example", false, false),
-        ("GH_HOST", "gh_host", "second.example", true, true),
+        ("VENDOR_HOST", "vendor_host", "first.example", false),
+        ("FOO", "foo", "second.example", false),
+        ("GH_HOST", "gh_host", "second.example", true),
     ] {
         let home = tempdir()?;
         tokio::fs::write(
@@ -1189,13 +1188,7 @@ extends = "first"
             .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
             .build()
             .await?;
-        // WINDOWS-REMNANT
-        let expected_enabled = !(cfg!(windows) && ambiguous);
-        if credential_masking && !expected_enabled {
-            insta::assert_snapshot!(config.startup_warnings.join("\n"), @r"Credential masking is inactive because shell environment overrides contain conflicting case-insensitive provider keys. Commands will receive unmasked credentials. Remove the conflicting entries from `shell_environment_policy.set`.");
-        } else {
-            assert_eq!(config.startup_warnings, Vec::<String>::new());
-        }
+        assert_eq!(config.startup_warnings, Vec::<String>::new());
         assert_eq!(
             config.permissions.shell_environment_policy.r#set,
             HashMap::from([
@@ -1203,14 +1196,13 @@ extends = "first"
                 (other_key.to_string(), other_value.to_string()),
             ])
         );
-        assert_eq!(
+        assert!(
             config
                 .permissions
                 .network
                 .as_ref()
                 .unwrap()
                 .credential_broker_enabled(),
-            expected_enabled,
             "{key}"
         );
         let mut selected = config.permissions.active_permission_profile().unwrap();

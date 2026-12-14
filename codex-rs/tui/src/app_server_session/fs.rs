@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; list a directory's entries
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; list a directory's entries; no check for a Windows host
 
 //! Filesystem requests and sidebar previews. Only local snapshots read on the TUI host.
 
@@ -99,8 +99,8 @@ impl AppServerFileSystem {
         let environments = response.thread.environments.as_deref();
         environments
             .filter(|_| {
-                crate::windows_sandbox::host_from_environments(environments)
-                    == crate::app::WindowsSandboxHost::Local
+                crate::session_state::ExecutorHost::from_environments(environments)
+                    == crate::session_state::ExecutorHost::Local
             })
             .and_then(|envs| match envs {
                 [only] => only.cwd.to_inferred_path_uri(),
@@ -241,7 +241,6 @@ impl AppServerSession {
     pub(crate) fn supports_document_previews(&self) -> bool {
         self.thread_params_mode() != super::ThreadParamsMode::Cloud
             && self.app_server_platform_family() != Some("windows")
-            && (self.uses_remote_workspace() || !cfg!(windows))
     }
 
     pub(crate) fn preview_text(bytes: Vec<u8>) -> Result<String> {

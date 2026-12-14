@@ -1,17 +1,14 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 #![cfg(test)]
 
 //! Managed checkpoints require a fresh human decision even with automatic review, hooks, and saved rules.
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 use super::super::hooks::install_allow_permission_request_hook;
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 use super::super::hooks::read_permission_request_hook_inputs;
 use super::guardian_direct_review::assess_with_transcript_reviewer;
 use super::*;
@@ -22,23 +19,16 @@ use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::ReviewDecision;
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 use core_test_support::hooks::trust_discovered_hooks;
 use core_test_support::responses::ev_bash_call;
 use core_test_support::responses::mount_sse_once;
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 use pretty_assertions::assert_eq;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn managed_checkpoint_requires_fresh_human_decisions() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "command approval requires host-native paths");
     let server = start_mock_server().await;
     let builder = test_codex();
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     let builder = builder.with_pre_build_hook(|home| {
         install_allow_permission_request_hook(home).expect("allow permission request hook");
     });
@@ -56,8 +46,6 @@ justification = "A person must approve this command."
         )
         .with_config(|config| {
             configure_scenario_catalog(config);
-            // WINDOWS-REMNANT
-            #[cfg(not(target_os = "windows"))]
             trust_discovered_hooks(config);
             config
                 .features
@@ -114,8 +102,6 @@ justification = "A person must approve this command."
             _ => None,
         })
         .await;
-        // WINDOWS-REMNANT
-        #[cfg(not(target_os = "windows"))]
         assert_eq!(
             read_permission_request_hook_inputs(test.codex_home_path())?.len(),
             index + 1,

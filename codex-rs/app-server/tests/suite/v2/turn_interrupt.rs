@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; test through Claude Code's tool set
 
 #![cfg(unix)]
 
@@ -56,15 +56,6 @@ async fn turn_interrupt_aborts_running_turn() -> Result<()> {
     );
 
     // Use a portable sleep command to keep the turn running.
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    let shell_command = vec![
-        "powershell".to_string(),
-        "-Command".to_string(),
-        "Start-Sleep -Seconds 10".to_string(),
-    ];
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     let shell_command = vec!["sleep".to_string(), "10".to_string()];
 
     let tmp = TempDir::new()?;
@@ -260,15 +251,6 @@ async fn turn_interrupt_resolves_pending_command_approval_request() -> Result<()
         "uses a host-local command and cwd fixture unavailable to remote executors"
     );
 
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    let shell_command = vec![
-        "powershell".to_string(),
-        "-Command".to_string(),
-        "Start-Sleep -Seconds 10".to_string(),
-    ];
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     let shell_command = vec![
         "python3".to_string(),
         "-c".to_string(),

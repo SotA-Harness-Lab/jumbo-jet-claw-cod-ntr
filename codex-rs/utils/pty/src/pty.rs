@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; killed with this process
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; killed with this process
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -31,8 +31,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use portable_pty::CommandBuilder;
-// WINDOWS-REMNANT
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 use portable_pty::native_pty_system;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
@@ -65,20 +64,6 @@ impl<'a> ChildFds<'a> {
             Self::Inherited(fds) | Self::Attached(fds) => fds,
         }
     }
-}
-
-/// Returns true when ConPTY support is available (Windows only).
-// WINDOWS-REMNANT
-#[cfg(windows)]
-pub fn conpty_supported() -> bool {
-    crate::win::conpty_supported()
-}
-
-/// Returns true when ConPTY support is available (non-Windows always true).
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
-pub fn conpty_supported() -> bool {
-    true
 }
 
 #[cfg(not(unix))]
@@ -123,17 +108,7 @@ impl ChildTerminator for RawPidTerminator {
 
 #[cfg(not(unix))]
 fn platform_native_pty_system() -> Box<dyn portable_pty::PtySystem + Send> {
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    {
-        Box::new(crate::win::ConPtySystem::default())
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(not(windows))]
-    {
-        native_pty_system()
-    }
+    native_pty_system()
 }
 
 /// Spawn a process attached to a PTY, preserving selected inherited file
@@ -228,13 +203,7 @@ async fn spawn_process_portable(
         let writer_handle: JoinHandle<()> = tokio::spawn({
             let writer = Arc::clone(&writer);
             async move {
-                // WINDOWS-REMNANT
-                #[cfg(windows)]
-                let mut windows_input = crate::WindowsTtyInputNormalizer::default();
                 while let Some(bytes) = writer_rx.recv().await {
-                    // WINDOWS-REMNANT
-                    #[cfg(windows)]
-                    let bytes = windows_input.normalize(&bytes);
                     let mut guard = writer.lock().await;
                     use std::io::Write;
                     let _ = guard.write_all(&bytes);
@@ -258,9 +227,6 @@ async fn spawn_process_portable(
     });
 
     let handles = PtyHandles {
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        _slave: pair.slave,
         master: pair.master,
     };
 

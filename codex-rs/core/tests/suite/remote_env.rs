@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
+// no Wine test environment
 
 #[path = "remote_env_capability_roots_tests.rs"]
 mod capability_roots;
@@ -122,7 +123,6 @@ use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_no_remote_env;
-use core_test_support::skip_if_target_windows;
 use core_test_support::startup::expect_startup;
 use core_test_support::submit_thread_settings;
 use core_test_support::test_codex::TestCodex;
@@ -430,20 +430,14 @@ async fn remote_test_env_exposes_target_shell_and_exec_guidance_to_model() -> Re
     let has_windows_guidance = bash["description"]
         .as_str()
         .is_some_and(|description| description.contains("Windows safety rules:"));
-    assert_eq!(
-        has_windows_guidance,
-        matches!(test_target_os(), TestTargetOs::Windows)
-    );
+    assert!(!has_windows_guidance);
     let environment_context = request
         .message_input_texts("user")
         .into_iter()
         .find(|text| text.starts_with("<environment_context>"))
         .context("environment context should be model visible")?;
-    // TODO(anp): Assert Wine-exec exposes a `C:\\...` cwd after model-visible paths preserve
-    // target-native spelling instead of the Linux orchestrator's `/C:/...` representation.
     let expected_shell = match test_target_os() {
         TestTargetOs::Linux => "<shell>bash</shell>",
-        TestTargetOs::Windows => "<shell>powershell</shell>",
         TestTargetOs::MacOs => unreachable!("remote test targets do not run macOS"),
     };
     assert_eq!(
@@ -466,9 +460,6 @@ async fn approved_remote_shell_runs_in_remote_cwd() -> Result<()> {
     let command = match test_target_os() {
         TestTargetOs::Linux => {
             r#"case "$PWD" in /tmp/codex-core-test-cwd-*) ;; *) echo "unexpected cwd: $PWD" >&2; exit 1 ;; esac"#
-        }
-        TestTargetOs::Windows => {
-            r#"$cwd = (Get-Location).Path; if ($cwd -notlike 'C:\codex-core-test-cwd-*') { Write-Error "unexpected cwd: $cwd"; exit 1 }"#
         }
         TestTargetOs::MacOs => unreachable!("remote test targets do not run macOS"),
     };
@@ -557,11 +548,6 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
     const OWNER_CONFIG_CALL_ID: &str = "owner-config-permissions";
     const FILE_NAME: &str = "attachment-read-only-marker.txt";
 
-    skip_if_target_windows!(
-        Ok(()),
-        "Windows sandbox enforcement is covered by the platform-specific suite"
-    );
-
     let server = start_mock_server().await;
     let mut builder = test_codex().with_config(|config| {
         config
@@ -580,14 +566,9 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
         vec![owner_profile_workspace_root.clone().into()],
     );
 
-    let command = match test_target_os() {
-        TestTargetOs::Linux | TestTargetOs::MacOs => format!(
-            "if printf blocked > {FILE_NAME}; then echo WRITE_SUCCEEDED; else echo WRITE_DENIED; fi"
-        ),
-        TestTargetOs::Windows => format!(
-            "try {{ Set-Content -Path '{FILE_NAME}' -Value blocked -ErrorAction Stop; Write-Output WRITE_SUCCEEDED }} catch {{ Write-Output WRITE_DENIED }}"
-        ),
-    };
+    let command = format!(
+        "if printf blocked > {FILE_NAME}; then echo WRITE_SUCCEEDED; else echo WRITE_DENIED; fi"
+    );
     let response_mock = mount_sse_sequence(
         &server,
         vec![
@@ -3314,12 +3295,6 @@ async fn deferred_executor_guardian_uses_newly_ready_step_environment(
     const EXEC_CALL_ID: &str = "guardian-ready-environment-command";
     const DENIAL_RATIONALE: &str = "The remote environment policy denies this action.";
 
-    if tool == "mcp_elicitation" {
-        core_test_support::skip_if_wine_exec!(
-            Ok(()),
-            "the MCP fixture requires a host Python interpreter"
-        );
-    }
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server = start_mock_server().await;
     let completed_response =
@@ -3408,8 +3383,7 @@ async fn deferred_executor_guardian_uses_newly_ready_step_environment(
                     .expect("enable Guardian v2");
                 config.mcp_servers.set(serde_json::from_value(json!({
                     "cua_repl": {
-                        // WINDOWS-REMNANT
-                        "command": if cfg!(windows) { "python" } else { "python3" },
+                        "command": "python3",
                         "args": ["-u", "-c", super::guardian_mcp_elicitation::ELICITATION_SERVER,
                             "[{}]", "forward"],
                         "default_tools_approval_mode": "approve",
@@ -3993,8 +3967,6 @@ async fn bash_routing_output(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bash_routes_to_selected_remote_environment() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    // TODO(anp): Remove after remote path fixtures use target-native paths.
-    skip_if_target_windows!(Ok(()), "requires the Docker-backed POSIX executor");
     skip_if_no_remote_env!(Ok(()));
 
     let server = start_mock_server().await;
@@ -4073,10 +4045,6 @@ async fn bash_routes_to_selected_remote_environment() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_exec_materializes_target_roots_before_sandbox_selection() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_target_windows!(
-        Ok(()),
-        "sandboxed process launch is not supported by the exec-server Windows backend"
-    );
     skip_if_no_remote_env!(Ok(()));
 
     const SECRET: &str = "target-root-secret";
@@ -4231,8 +4199,6 @@ async fn remote_exec_materializes_target_roots_before_sandbox_selection() -> Res
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_request_permissions_grant_unblocks_later_remote_exec() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    // TODO(anp): Remove after remote path fixtures use target-native paths.
-    skip_if_target_windows!(Ok(()), "requires the Docker-backed POSIX executor");
     skip_if_no_remote_env!(Ok(()));
 
     let server = start_mock_server().await;
@@ -4442,8 +4408,6 @@ async fn remote_request_permissions_grant_unblocks_later_remote_exec() -> Result
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn write_routes_to_selected_remote_environment() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    // TODO(anp): Remove after remote path fixtures use target-native paths.
-    skip_if_target_windows!(Ok(()), "requires the Docker-backed POSIX executor");
     skip_if_no_remote_env!(Ok(()));
 
     let server = start_mock_server().await;
@@ -4542,8 +4506,6 @@ async fn write_routes_to_selected_remote_environment() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn file_change_approvals_are_remembered_per_environment() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    // TODO(anp): Remove after remote path fixtures use target-native paths.
-    skip_if_target_windows!(Ok(()), "requires the Docker-backed POSIX executor");
     skip_if_no_remote_env!(Ok(()));
 
     let server = start_mock_server().await;
@@ -4747,8 +4709,6 @@ async fn file_change_approvals_are_remembered_per_environment() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_intercepted_bash_routes_to_selected_remote_environment() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    // TODO(anp): Remove after remote path fixtures use target-native paths.
-    skip_if_target_windows!(Ok(()), "requires the Docker-backed POSIX executor");
     skip_if_no_remote_env!(Ok(()));
 
     let server = start_mock_server().await;
@@ -4846,8 +4806,6 @@ async fn apply_patch_intercepted_bash_routes_to_selected_remote_environment() ->
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_test_env_sandboxed_read_allows_readable_root() -> Result<()> {
-    // TODO(anp): Remove after remote sandbox fixtures use target-native paths.
-    skip_if_target_windows!(Ok(()), "requires the Docker-backed POSIX executor");
     skip_if_no_network!(Ok(()));
     skip_if_no_remote_env!(Ok(()));
 
@@ -4900,7 +4858,6 @@ async fn remote_test_env_sandboxed_read_allows_readable_root() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_test_env_sandboxed_read_rejects_symlink_parent_dotdot_escape() -> Result<()> {
-    skip_if_target_windows!(Ok(()), "tests POSIX symlink and parent traversal semantics");
     skip_if_no_network!(Ok(()));
     skip_if_no_remote_env!(Ok(()));
 
@@ -4937,7 +4894,6 @@ async fn remote_test_env_sandboxed_read_rejects_symlink_parent_dotdot_escape() -
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_test_env_remove_removes_symlink_not_target() -> Result<()> {
-    skip_if_target_windows!(Ok(()), "tests POSIX symlink removal semantics");
     skip_if_no_network!(Ok(()));
     skip_if_no_remote_env!(Ok(()));
 
@@ -5013,7 +4969,6 @@ async fn remote_test_env_remove_removes_symlink_not_target() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_test_env_copy_preserves_symlink_source() -> Result<()> {
-    skip_if_target_windows!(Ok(()), "tests POSIX symlink copy semantics");
     skip_if_no_network!(Ok(()));
     skip_if_no_remote_env!(Ok(()));
 

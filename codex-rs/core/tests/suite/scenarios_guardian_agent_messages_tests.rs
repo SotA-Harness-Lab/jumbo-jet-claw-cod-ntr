@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set
 
 //! OpenAI-only native agent review preserves encrypted history across reviews and resumes.
 
@@ -122,8 +122,7 @@ async fn native_agent_review_requires_openai_on_start_and_resume(
     Ok(())
 }
 
-// WINDOWS-REMNANT
-#[cfg_attr(not(target_os = "windows"), test_case(None; "agent_reply_and_pending_send_message"))]
+#[test_case(None; "agent_reply_and_pending_send_message")]
 #[test_case(Some("functions"); "native_default_namespace")]
 #[test_case(Some("team"); "native_custom_namespace")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -232,8 +231,6 @@ async fn encrypted_parent_reply_survives_incremental_guardian_reviews(
                 trust_discovered_hooks(config);
             }
         });
-    // WINDOWS-REMNANT
-    #[cfg(not(target_os = "windows"))]
     let test = if native_call_namespace.is_none() {
         test.with_pre_build_hook(|home| {
             super::super::hooks::write_updating_pre_tool_use_hook(

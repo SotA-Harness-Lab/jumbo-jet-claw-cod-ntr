@@ -1,17 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 //! Detached process launch and PID publication. Hold the reservation lock until
-//! the record is published, and on Windows until an updater acknowledges startup.
-//! Windows children use a separate working directory to preserve the state directory ACL.
+//! the record is published.
 //! Recover a deleted Unix cwd without changing workspace defaults for usable directories.
 
 use super::PidBackend;
-// WINDOWS-REMNANT
-#[cfg(windows)]
-use super::PidCommandKind;
 use super::PidFileState;
 use super::PidRecord;
 use super::read_process_start_time;
@@ -26,30 +22,11 @@ use tokio::process::Command;
 
 impl PidBackend {
     pub(super) async fn start_inner(&self, replacement: Option<PidRecord>) -> Result<Option<u32>> {
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        crate::backend::windows::ensure_not_elevated()?;
         if let Some(parent) = self.pid_file.parent() {
             codex_uds::prepare_private_socket_directory(parent)
                 .await
                 .with_context(|| format!("failed to create pid directory {}", parent.display()))?;
         }
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let workdir = {
-            let workdir = self
-                .pid_file
-                .parent()
-                .context("daemon pid path has no parent")?
-                .join("workdir");
-            fs::create_dir_all(&workdir).await.with_context(|| {
-                format!(
-                    "failed to create daemon working directory {}",
-                    workdir.display()
-                )
-            })?;
-            workdir
-        };
         let reservation_lock = self.acquire_reservation_lock().await?;
         loop {
             match fs::OpenOptions::new()
@@ -178,53 +155,7 @@ impl PidBackend {
             }
         }
 
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
-            use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-            use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
-            // A Windows process pins its working directory for its lifetime.
-            // Keep both managed children out of the launching project's directory.
-            // Sandbox setup may broaden the cwd ACL, so do not use the private state directory.
-            command.current_dir(&workdir);
-            // Never retry inside the parent's Job Object: that would report a
-            // successful launch that dies when the terminal/SSH session closes.
-            command.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB);
-            if matches!(self.command_kind, PidCommandKind::UpdateLoop { .. }) {
-                match fs::remove_file(self.pid_file.with_extension("ready")).await {
-                    Ok(()) => {}
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(err) => return Err(err).context("failed to clear updater readiness"),
-                }
-            }
-            match self.command_kind {
-                PidCommandKind::AppServer { .. } => {
-                    command.env(codex_app_server_transport::DAEMON_SHUTDOWN_SOCKET_ENV, "1");
-                }
-                PidCommandKind::UpdateLoop { .. } => {
-                    let shutdown_file = self.pid_file.with_extension("shutdown");
-                    match fs::remove_file(&shutdown_file).await {
-                        Ok(()) => {}
-                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(err) => {
-                            return Err(err).context("failed to clear updater shutdown request");
-                        }
-                    }
-                    command.env(
-                        codex_app_server_transport::DAEMON_SHUTDOWN_FILE_ENV,
-                        shutdown_file,
-                    );
-                }
-            }
-        }
-
         let started = std::time::Instant::now();
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        let child = super::super::windows::spawn_without_inheriting_stdio(&mut command);
-        // WINDOWS-REMNANT
-        #[cfg(not(windows))]
         let child = command.spawn().map_err(anyhow::Error::from);
         let child = crate::diagnostics::result("process_spawn", started, child);
         let mut child = match child {
@@ -234,14 +165,8 @@ impl PidBackend {
                     let _ = fs::remove_file(&self.pid_file).await;
                 }
                 return Err(err).with_context(|| {
-                    // WINDOWS-REMNANT
-                    let job_hint = if cfg!(windows) {
-                        " (the Windows host job must allow breakaway)"
-                    } else {
-                        ""
-                    };
                     StartFailure::Spawn(format!(
-                        "failed to spawn detached app-server process using {}{job_hint}",
+                        "failed to spawn detached app-server process using {}",
                         self.codex_bin.display()
                     ))
                 });
@@ -337,12 +262,6 @@ impl PidBackend {
                     format!("failed to publish pid file {}", self.pid_file.display()),
                 )
             });
-        }
-        // WINDOWS-REMNANT
-        #[cfg(windows)]
-        if matches!(self.command_kind, PidCommandKind::UpdateLoop { .. }) {
-            self.finish_updater_start(&record, replacement.as_ref())
-                .await?;
         }
         drop(reservation_lock);
         Ok(Some(pid))

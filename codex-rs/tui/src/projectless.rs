@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 //! Select desktop-like execution defaults for positively discovered local projectless folders.
 //! Saved trust, explicit choices, managed policy, and remote execution retain their own defaults.
@@ -19,11 +19,10 @@ use codex_protocol::protocol::GranularApprovalConfig;
 
 #[derive(Default)]
 pub(crate) struct AppliedDefaults {
-    pub(crate) prompt_windows_sandbox: bool,
     pub(crate) approval_policy: Option<AskForApproval>,
 }
 
-/// Returns the selected product approval policy and whether Windows sandbox setup is required.
+/// Returns the selected product approval policy.
 pub(crate) fn apply_defaults(
     config: &mut Config,
     overrides: &ConfigOverrides,
@@ -93,12 +92,6 @@ pub(crate) fn apply_defaults(
             .as_ref()
             .map_or(granular, |policy| policy.to_core());
         let _ = config.permissions.approval_policy.set(granular);
-    }
-    // WINDOWS-REMNANT
-    #[cfg(target_os = "windows")]
-    if config.effective_local_windows_sandbox_type() == codex_sandboxing::SandboxType::None {
-        applied.prompt_windows_sandbox = true;
-        return applied;
     }
     if config
         .permissions

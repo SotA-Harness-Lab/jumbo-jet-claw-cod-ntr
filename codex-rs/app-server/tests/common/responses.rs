@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; test through Claude Code's tool set
 
 use core_test_support::responses;
 use serde_json::json;
@@ -73,12 +73,7 @@ pub fn create_final_assistant_message_sse_response(message: &str) -> anyhow::Res
 }
 
 pub fn create_exec_command_sse_response(call_id: &str) -> anyhow::Result<String> {
-    // WINDOWS-REMNANT
-    let (cmd, args) = if cfg!(windows) {
-        ("cmd.exe", vec!["/d", "/c", "echo hi"])
-    } else {
-        ("/bin/sh", vec!["-c", "echo hi"])
-    };
+    let (cmd, args) = ("/bin/sh", vec!["-c", "echo hi"]);
     let command = std::iter::once(cmd.to_string())
         .chain(args.into_iter().map(str::to_string))
         .collect::<Vec<_>>();

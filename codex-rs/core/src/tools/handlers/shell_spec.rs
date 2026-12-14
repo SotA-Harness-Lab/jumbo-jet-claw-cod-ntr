@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; shared the
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; shared the
 // `environment_id` description and the Windows shell guidance with the Claude tools
 
 use super::ENVIRONMENT_ID_DESCRIPTION;
@@ -21,14 +21,8 @@ use std::collections::BTreeMap;
 pub(crate) const ENVIRONMENT_ID_PARAM_DESCRIPTION: &str = ENVIRONMENT_ID_DESCRIPTION;
 
 pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> ToolSpec {
-    // WINDOWS-REMNANT
-    let yield_time_ms_description = if cfg!(windows) {
-        codex_prompt_texts::text!(
-            "core/tools/handlers/shell_spec/yield_time_description_windows.md"
-        )
-    } else {
-        "Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms."
-    };
+    let yield_time_ms_description =
+        "Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms.";
     let mut properties = BTreeMap::from([
         (
             "cmd".to_string(),

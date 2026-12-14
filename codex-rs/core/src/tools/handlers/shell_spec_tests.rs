@@ -1,42 +1,25 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 
-fn windows_shell_guidance_description() -> String {
-    format!("\n\n{}", windows_shell_guidance())
-}
-
 #[test]
 fn exec_command_tool_matches_expected_spec() {
     let tool = create_exec_command_tool(ExecCommandHandlerOptions {
-        // WINDOWS-REMNANT
-        include_windows_shell_guidance: cfg!(windows),
         has_powershell: crate::shell::default_user_shell().shell_type
             == crate::shell::ShellType::PowerShell,
         ..Default::default()
     });
 
-    // WINDOWS-REMNANT
-    let description = if cfg!(windows) {
-        format!(
-            "Runs a command in a PTY, returning output or a session ID for ongoing interaction.{}",
-            windows_shell_guidance_description()
-        )
-    } else {
+    let description =
         "Runs a command in a PTY, returning output or a session ID for ongoing interaction."
-            .to_string()
-    };
-    // WINDOWS-REMNANT
-    let yield_time_ms_description = if cfg!(windows) {
-        "Maximum time to wait before returning a session ID for a still-running command. Commands that finish sooner return immediately. For ordinary commands, omit this parameter to use the 10000 ms default. Effective range on Windows is 10000-30000 ms."
-    } else {
-        "Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms."
-    };
+            .to_string();
+    let yield_time_ms_description =
+        "Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms.";
 
     let mut properties = BTreeMap::from([
         (

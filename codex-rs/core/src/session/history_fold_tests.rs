@@ -159,7 +159,11 @@ fn rollout() -> Vec<RolloutItem> {
             ..Default::default()
         },
     )));
-    items.extend(first_turn_items().into_iter().map(RolloutItem::ResponseItem));
+    items.extend(
+        first_turn_items()
+            .into_iter()
+            .map(RolloutItem::ResponseItem),
+    );
     items.push(turn_completed("t1"));
     items.extend(user_turn("t2", "go on", 7));
     items.push(RolloutItem::ResponseItem(header(1, 2, 5, Vec::new())));
@@ -195,12 +199,10 @@ fn a_fold_replaces_exactly_the_items_it_covers() {
     assert_eq!(history[1], header(1, 2, 5, Vec::new()));
     // No call is left without its output, nor an output without its call.
     assert!(
-        history
-            .iter()
-            .all(|item| !matches!(
-                item.item,
-                ResponseItem::FunctionCall { .. } | ResponseItem::FunctionCallOutput { .. }
-            )),
+        history.iter().all(|item| !matches!(
+            item.item,
+            ResponseItem::FunctionCall { .. } | ResponseItem::FunctionCallOutput { .. }
+        )),
         "{history:?}"
     );
 }
@@ -228,10 +230,7 @@ fn a_fork_cut_before_the_fold_sees_the_items_unfolded() {
         sequences(&rebuild(&items[..fold_line])),
         vec![1, 2, 3, 4, 5, 6, 7]
     );
-    assert_eq!(
-        sequences(&rebuild(&items[..=fold_line])),
-        vec![1, 2, 6, 7]
-    );
+    assert_eq!(sequences(&rebuild(&items[..=fold_line])), vec![1, 2, 6, 7]);
 }
 
 #[test]
@@ -277,7 +276,6 @@ fn the_fold_line_round_trips_and_an_older_reader_takes_it_for_a_message() {
     assert_eq!(json["payload"]["role"], "assistant");
 }
 
-
 fn reasoning(text: &str) -> ResponseItem {
     ResponseItem::Reasoning {
         id: None,
@@ -304,7 +302,11 @@ fn fold_by_call(call_id: &str) -> ResponseItemEnvelope {
 /// the fold, the call's output and the answer, as the rollout records them.
 fn folded_by_a_call(more_of_the_response: Option<ResponseItem>) -> Vec<RolloutItem> {
     let mut items = vec![turn_started("t1")];
-    items.extend(first_turn_items().into_iter().map(RolloutItem::ResponseItem));
+    items.extend(
+        first_turn_items()
+            .into_iter()
+            .map(RolloutItem::ResponseItem),
+    );
     items.push(turn_completed("t1"));
     items.extend(user_turn("t2", "fold it", 7));
     items.push(RolloutItem::ResponseItem(numbered(reasoning("why"), 8)));
@@ -336,5 +338,9 @@ fn a_fold_takes_its_call_out_with_the_reasoning_that_led_to_it() {
 #[test]
 fn reasoning_that_led_to_other_calls_too_stays() {
     let history = rebuild(&folded_by_a_call(Some(call("other"))));
-    assert_eq!(sequences(&history), vec![1, 2, 6, 7, 8, 10, 12], "{history:?}");
+    assert_eq!(
+        sequences(&history),
+        vec![1, 2, 6, 7, 8, 10, 12],
+        "{history:?}"
+    );
 }

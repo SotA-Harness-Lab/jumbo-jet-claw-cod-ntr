@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 #![allow(clippy::unwrap_used)]
 
-#[cfg(not(target_os = "windows"))]
 use core_test_support::responses;
 use core_test_support::test_codex_exec::test_codex_exec;
-#[cfg(not(target_os = "windows"))]
 use serde_json::Value;
 
 #[test]
@@ -46,7 +44,6 @@ fn exec_review_rejects_output_schema() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exec_includes_output_schema_in_request() -> anyhow::Result<()> {
     let test = test_codex_exec();

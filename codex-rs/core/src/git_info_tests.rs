@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; no worktree change probe
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; no worktree change probe
 
 use codex_exec_server::CopyOptions;
 use codex_exec_server::CreateDirectoryOptions;
@@ -674,25 +674,6 @@ async fn resolve_root_git_project_for_trust_ignores_metadata_errors() {
     assert_eq!(
         resolve_root_git_project_for_trust(&fs, &nested.abs()).await,
         Some(proj.abs())
-    );
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-#[tokio::test]
-async fn resolve_root_git_project_for_trust_supports_windows_namespace_paths() {
-    let tmp = TempDir::new().expect("tempdir");
-    let repo = tmp.path().join("repo");
-    std::fs::create_dir_all(repo.join(".git")).unwrap();
-    std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
-    std::fs::create_dir_all(repo.join("nested")).unwrap();
-
-    let namespace_repo = PathBuf::from(format!(r"\\?\{}", repo.display()));
-    let namespace_nested = namespace_repo.join("nested");
-
-    assert_eq!(
-        resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), &namespace_nested.abs()).await,
-        Some(namespace_repo.abs())
     );
 }
 

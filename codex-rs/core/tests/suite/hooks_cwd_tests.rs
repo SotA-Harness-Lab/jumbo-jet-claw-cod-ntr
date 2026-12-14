@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: test through Claude Code's tool set; no Windows branches
 
 #![cfg(test)]
 
@@ -242,9 +242,6 @@ async fn command_hooks_keep_execution_cwd(nested_cwd: bool, mode: &'static str) 
     use codex_protocol::protocol::TurnEnvironmentRequests;
 
     skip_if_no_network!(Ok(()));
-    if mode == "stdin" {
-        core_test_support::skip_if_target_windows!(Ok(()), "uses a POSIX read/tty fixture");
-    }
     let later_turn = matches!(mode, "delayed" | "stdin");
     let server = start_mock_server().await;
     let test = test_codex()
@@ -351,14 +348,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
     let command = if mode == "stdin" {
         "read -r line; cat cwd-marker.txt"
     } else if mode == "delayed" {
-        match test_target_os() {
-            TestTargetOs::Windows => {
-                "while (!(Test-Path release.txt)) { Start-Sleep -Milliseconds 50 }; Get-Content cwd-marker.txt"
-            }
-            TestTargetOs::Linux | TestTargetOs::MacOs => {
-                "while [ ! -f release.txt ]; do sleep 0.05; done; cat cwd-marker.txt"
-            }
-        }
+        "while [ ! -f release.txt ]; do sleep 0.05; done; cat cwd-marker.txt"
     } else {
         "cat cwd-marker.txt"
     };

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
 #![cfg(test)]
 
@@ -1207,7 +1207,6 @@ async fn empty_config_defaults_to_builtin_profile_for_trusted_project(
     )
     .await?;
 
-    let mxc_selected = prefer_mxc && codex_sandboxing::windows_mxc_available();
     let policy = config.permissions.file_system_sandbox_policy();
     assert_eq!(
         config
@@ -1215,29 +1214,16 @@ async fn empty_config_defaults_to_builtin_profile_for_trusted_project(
             .active_permission_profile()
             .as_ref()
             .map(|active| active.id.as_str()),
-        // WINDOWS-REMNANT
-        Some(if cfg!(target_os = "windows") && !mxc_selected {
-            BUILT_IN_PERMISSION_PROFILE_READ_ONLY
-        } else {
-            BUILT_IN_PERMISSION_PROFILE_WORKSPACE
-        })
+        Some(BUILT_IN_PERMISSION_PROFILE_WORKSPACE)
     );
-    // WINDOWS-REMNANT
-    if cfg!(target_os = "windows") && !mxc_selected {
-        assert!(
-            !policy.can_write_local_path_with_cwd(cwd.path(), cwd.path()),
-            "expected trusted project fallback to stay read-only without Windows sandbox support, policy: {policy:?}"
-        );
-    } else {
-        assert!(
-            policy.can_write_local_path_with_cwd(cwd.path(), cwd.path()),
-            "expected trusted project fallback to use :workspace, policy: {policy:?}"
-        );
-        assert!(
-            !policy.can_write_local_path_with_cwd(&cwd.path().join(".codex"), cwd.path()),
-            "expected :workspace metadata carveouts, policy: {policy:?}"
-        );
-    }
+    assert!(
+        policy.can_write_local_path_with_cwd(cwd.path(), cwd.path()),
+        "expected trusted project fallback to use :workspace, policy: {policy:?}"
+    );
+    assert!(
+        !policy.can_write_local_path_with_cwd(&cwd.path().join(".codex"), cwd.path()),
+        "expected :workspace metadata carveouts, policy: {policy:?}"
+    );
     Ok(())
 }
 
@@ -1262,18 +1248,8 @@ async fn untrusted_project_approval_and_permission_defaults() -> std::io::Result
     )
     .await?;
 
-    // WINDOWS-REMNANT
-    let (profile_id, profile) = if cfg!(target_os = "windows") {
-        (
-            BUILT_IN_PERMISSION_PROFILE_READ_ONLY,
-            PermissionProfile::read_only(),
-        )
-    } else {
-        (
-            BUILT_IN_PERMISSION_PROFILE_WORKSPACE,
-            PermissionProfile::workspace_write(),
-        )
-    };
+    let profile_id = BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
+    let profile = PermissionProfile::workspace_write();
     assert_eq!(
         config.permissions.approval_policy.value(),
         AskForApproval::UnlessTrusted
@@ -1286,11 +1262,7 @@ async fn untrusted_project_approval_and_permission_defaults() -> std::io::Result
 
     let policy = config.permissions.file_system_sandbox_policy();
     assert!(policy.can_read_local_path_with_cwd(cwd.path(), cwd.path()));
-    assert_eq!(
-        policy.can_write_local_path_with_cwd(cwd.path(), cwd.path()),
-        // WINDOWS-REMNANT
-        !cfg!(target_os = "windows")
-    );
+    assert!(policy.can_write_local_path_with_cwd(cwd.path(), cwd.path()));
     assert!(!policy.can_write_local_path_with_cwd(&cwd.path().join(".codex"), cwd.path()));
     Ok(())
 }
@@ -1834,20 +1806,15 @@ trust_level = "trusted"
         /*permission_profile_constraint*/ None,
     )
     .await;
-    // WINDOWS-REMNANT
-    if cfg!(target_os = "windows") {
-        assert_eq!(resolution, SandboxPolicy::new_read_only_policy());
-    } else {
-        assert_eq!(
-            resolution,
-            SandboxPolicy::WorkspaceWrite {
-                writable_roots: vec![writable_root.clone()],
-                network_access: false,
-                exclude_tmpdir_env_var: true,
-                exclude_slash_tmp: true,
-            }
-        );
-    }
+    assert_eq!(
+        resolution,
+        SandboxPolicy::WorkspaceWrite {
+            writable_roots: vec![writable_root.clone()],
+            network_access: false,
+            exclude_tmpdir_env_var: true,
+            exclude_slash_tmp: true,
+        }
+    );
 
     let sandbox_workspace_write = format!(
         r#"
@@ -1874,20 +1841,15 @@ exclude_slash_tmp = true
         /*permission_profile_constraint*/ None,
     )
     .await;
-    // WINDOWS-REMNANT
-    if cfg!(target_os = "windows") {
-        assert_eq!(resolution, SandboxPolicy::new_read_only_policy());
-    } else {
-        assert_eq!(
-            resolution,
-            SandboxPolicy::WorkspaceWrite {
-                writable_roots: vec![writable_root],
-                network_access: false,
-                exclude_tmpdir_env_var: true,
-                exclude_slash_tmp: true,
-            }
-        );
-    }
+    assert_eq!(
+        resolution,
+        SandboxPolicy::WorkspaceWrite {
+            writable_roots: vec![writable_root],
+            network_access: false,
+            exclude_tmpdir_env_var: true,
+            exclude_slash_tmp: true,
+        }
+    );
 }
 
 #[tokio::test]
@@ -1960,24 +1922,6 @@ exclude_slash_tmp = true
                 );
             }
             "workspace-write" => {
-                // WINDOWS-REMNANT
-                if cfg!(target_os = "windows") {
-                    assert_eq!(
-                        sandbox_policy,
-                        SandboxPolicy::new_read_only_policy(),
-                        "legacy workspace-write should keep the existing Windows downgrade when \
-                         the experimental Windows sandbox is disabled"
-                    );
-                    assert_eq!(
-                        file_system_policy,
-                        FileSystemSandboxPolicy::from_legacy_sandbox_policy_for_cwd(
-                            &sandbox_policy,
-                            cwd.path()
-                        ),
-                        "downgraded workspace-write should match the legacy read-only projection"
-                    );
-                    continue;
-                }
                 assert_eq!(
                     config.permissions.workspace_roots(),
                     &[cwd.abs(), extra_root.clone()]
@@ -2041,18 +1985,12 @@ async fn add_dir_override_extends_workspace_writable_roots() -> std::io::Result<
 
     let overrides = ConfigOverrides {
         cwd: Some(frontend),
-        // Preserve Windows coverage of the default read-only fallback.
-        // WINDOWS-REMNANT
-        sandbox_mode: cfg!(target_os = "windows").then_some(SandboxMode::WorkspaceWrite),
-        // WINDOWS-REMNANT
-        permission_profile: (!cfg!(target_os = "windows")).then_some(
-            PermissionProfile::workspace_write_with(
-                &[],
-                NetworkSandboxPolicy::Restricted,
-                /*exclude_tmpdir_env_var*/ true,
-                /*exclude_slash_tmp*/ true,
-            ),
-        ),
+        permission_profile: Some(PermissionProfile::workspace_write_with(
+            &[],
+            NetworkSandboxPolicy::Restricted,
+            /*exclude_tmpdir_env_var*/ true,
+            /*exclude_slash_tmp*/ true,
+        )),
         additional_writable_roots: vec![PathBuf::from("../backend"), backend.clone()],
         ..Default::default()
     };
@@ -2065,30 +2003,22 @@ async fn add_dir_override_extends_workspace_writable_roots() -> std::io::Result<
     .await?;
 
     let expected_backend = backend.abs();
-    // WINDOWS-REMNANT
-    if cfg!(target_os = "windows") {
-        assert_eq!(
-            config.permissions.permission_profile(),
-            &PermissionProfile::read_only()
-        );
-    } else {
-        assert!(
-            config
-                .permissions
-                .file_system_sandbox_policy()
-                .can_write_local_path_with_cwd(expected_backend.as_path(), config.cwd.as_path())
-        );
-        let writable_roots = config.permissions.user_visible_workspace_roots();
-        assert_eq!(
-            writable_roots
-                .iter()
-                .filter(|root| **root == expected_backend)
-                .count(),
-            1,
-            "expected single writable root entry for {}",
-            expected_backend.display()
-        );
-    }
+    assert!(
+        config
+            .permissions
+            .file_system_sandbox_policy()
+            .can_write_local_path_with_cwd(expected_backend.as_path(), config.cwd.as_path())
+    );
+    let writable_roots = config.permissions.user_visible_workspace_roots();
+    assert_eq!(
+        writable_roots
+            .iter()
+            .filter(|root| **root == expected_backend)
+            .count(),
+        1,
+        "expected single writable root entry for {}",
+        expected_backend.display()
+    );
 
     Ok(())
 }
@@ -2115,37 +2045,29 @@ async fn workspace_write_includes_configured_writable_root_once_without_memories
     )
     .await?;
 
-    // WINDOWS-REMNANT
-    if cfg!(target_os = "windows") {
-        assert_eq!(
-            config.permissions.permission_profile(),
-            &PermissionProfile::read_only()
-        );
-    } else {
-        assert!(
-            !memories_root.exists(),
-            "expected config load not to create memories root at {}",
-            memories_root.display()
-        );
-        let expected_memories_root = memories_root.abs();
-        assert!(
-            config
-                .permissions
-                .file_system_sandbox_policy()
-                .can_write_local_path_with_cwd(writable_root.as_path(), config.cwd.as_path())
-        );
-        let writable_roots = config.permissions.user_visible_workspace_roots();
-        assert!(!writable_roots.contains(&expected_memories_root));
-        assert_eq!(
-            writable_roots
-                .iter()
-                .filter(|root| **root == writable_root)
-                .count(),
-            1,
-            "expected single writable root entry for {}",
-            writable_root.display()
-        );
-    }
+    assert!(
+        !memories_root.exists(),
+        "expected config load not to create memories root at {}",
+        memories_root.display()
+    );
+    let expected_memories_root = memories_root.abs();
+    assert!(
+        config
+            .permissions
+            .file_system_sandbox_policy()
+            .can_write_local_path_with_cwd(writable_root.as_path(), config.cwd.as_path())
+    );
+    let writable_roots = config.permissions.user_visible_workspace_roots();
+    assert!(!writable_roots.contains(&expected_memories_root));
+    assert_eq!(
+        writable_roots
+            .iter()
+            .filter(|root| **root == writable_root)
+            .count(),
+        1,
+        "expected single writable root entry for {}",
+        writable_root.display()
+    );
 
     Ok(())
 }
@@ -2193,17 +2115,9 @@ async fn memory_tool_makes_memories_root_readable_without_creating_or_widening_w
         !file_system_policy.can_write_local_path_with_cwd(memories_root_abs.as_path(), cwd.path())
     );
 
-    // WINDOWS-REMNANT
-    if cfg!(target_os = "windows") {
-        assert_eq!(
-            config.permissions.permission_profile(),
-            &PermissionProfile::read_only()
-        );
-    } else {
-        assert!(file_system_policy.can_write_local_path_with_cwd(cwd.path(), cwd.path()));
-        let writable_roots = config.permissions.user_visible_workspace_roots();
-        assert!(!writable_roots.contains(&memories_root_abs));
-    }
+    assert!(file_system_policy.can_write_local_path_with_cwd(cwd.path(), cwd.path()));
+    let writable_roots = config.permissions.user_visible_workspace_roots();
+    assert!(!writable_roots.contains(&memories_root_abs));
 
     Ok(())
 }
@@ -2230,19 +2144,11 @@ trust_level = "untrusted"
     )
     .await;
 
-    // Verify that untrusted projects get WorkspaceWrite (or ReadOnly on Windows due to downgrade)
-    // WINDOWS-REMNANT
-    if cfg!(target_os = "windows") {
-        assert!(
-            matches!(resolution, SandboxPolicy::ReadOnly { .. }),
-            "Expected ReadOnly on Windows, got {resolution:?}"
-        );
-    } else {
-        assert!(
-            matches!(resolution, SandboxPolicy::WorkspaceWrite { .. }),
-            "Expected WorkspaceWrite for untrusted project, got {resolution:?}"
-        );
-    }
+    // Verify that untrusted projects get WorkspaceWrite
+    assert!(
+        matches!(resolution, SandboxPolicy::WorkspaceWrite { .. }),
+        "Expected WorkspaceWrite for untrusted project, got {resolution:?}"
+    );
 
     Ok(())
 }
@@ -2292,7 +2198,7 @@ async fn derive_sandbox_policy_falls_back_to_read_only_for_implicit_defaults() -
 }
 
 #[tokio::test]
-async fn derive_sandbox_policy_preserves_windows_downgrade_for_unsupported_fallback()
+async fn derive_sandbox_policy_keeps_constrained_workspace_write_for_trusted_project()
 -> anyhow::Result<()> {
     let project_dir = TempDir::new()?;
     let project_path = project_dir.path().to_path_buf();
@@ -2339,38 +2245,24 @@ async fn derive_sandbox_policy_preserves_windows_downgrade_for_unsupported_fallb
     )
     .await;
 
-    // WINDOWS-REMNANT
-    if cfg!(target_os = "windows") {
-        assert_eq!(resolution, SandboxPolicy::new_read_only_policy());
-    } else {
-        assert_eq!(resolution, SandboxPolicy::new_workspace_write_policy());
-    }
+    assert_eq!(resolution, SandboxPolicy::new_workspace_write_policy());
     Ok(())
 }
 
 #[test_case::test_case(false; "optional")]
 #[test_case::test_case(true; "required")]
 #[tokio::test]
-async fn local_mxc_preference_preserves_configured_backend(
-    require_mxc: bool,
-) -> anyhow::Result<()> {
+async fn mxc_preference_preserves_configured_backend(require_mxc: bool) -> anyhow::Result<()> {
     use codex_sandboxing::SandboxType::WindowsMxc;
     use codex_sandboxing::SandboxType::WindowsRestrictedToken as RestrictedToken;
 
     let codex_home = TempDir::new()?;
-    let permission_selection = EffectivePermissionSelection {
-        profiles: None,
-        selected_profile_id: None,
-        persisted_profile_id_was_provided: false,
-        requirements_force_profile_selection: false,
-    };
-    for (prefer, resolved_preference, binding, allow_mxc, mode, expected) in [
-        (true, true, true, true, "unelevated", WindowsMxc),
-        (true, false, true, true, "unelevated", RestrictedToken),
-        (true, false, true, false, "unelevated", RestrictedToken),
-        (true, false, false, true, "unelevated", RestrictedToken),
-        (false, false, true, true, "unelevated", RestrictedToken),
-        (false, false, false, true, "mxc", WindowsMxc),
+    for (prefer, binding, allow_mxc, mode, expected) in [
+        (true, true, true, "unelevated", RestrictedToken),
+        (true, true, false, "unelevated", RestrictedToken),
+        (true, false, true, "unelevated", RestrictedToken),
+        (false, true, true, "unelevated", RestrictedToken),
+        (false, false, true, "mxc", WindowsMxc),
     ] {
         let cfg: ConfigToml = toml::from_str(&format!(
             "[windows]\nsandbox = {mode:?}\n[features]\nprefer_mxc = {prefer}\n\
@@ -2390,7 +2282,7 @@ async fn local_mxc_preference_preserves_configured_backend(
             )
             .build()
             .await?;
-        let mut config = Config::rebuild_with_session_layers(
+        let config = Config::rebuild_with_session_layers(
             &loaded.config_layer_stack,
             loaded.cwd.to_path_buf(),
             &loaded.config_layer_stack,
@@ -2399,85 +2291,19 @@ async fn local_mxc_preference_preserves_configured_backend(
         .await?;
         let mut caller_config = config.clone();
         caller_config.config_layer_stack = ConfigLayerStack::default();
-        caller_config.prefer_mxc = false;
         caller_config.permissions.windows_sandbox_type = RestrictedToken;
-        assert_eq!(
-            caller_config
-                .validate_windows_mxc_requirement_from(&config)
-                .is_err(),
-            // WINDOWS-REMNANT
-            cfg!(windows) && require_mxc,
-        );
-        let result = config.validate_windows_mxc_requirement();
         caller_config.config_layer_stack = config.config_layer_stack.clone();
+        config.resolve_runtime_refresh(&caller_config, RuntimeConfigRefresh::Mcp)?;
         assert_eq!(
-            config
-                .resolve_runtime_refresh(&caller_config, RuntimeConfigRefresh::Mcp)
-                .is_err(),
-            result.is_err(),
-        );
-        // WINDOWS-REMNANT
-        if cfg!(windows)
-            && require_mxc
-            && mode != "mxc"
-            && !(prefer && binding && allow_mxc && codex_sandboxing::windows_mxc_available())
-        {
-            let error = result.expect_err("MXC must already be selected");
-            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
-            assert!(error.to_string().contains("windows.require_mxc = true"));
-            continue;
-        }
-        result?;
-        assert_eq!(
-            config_allows_mxc(
-                &config
-                    .config_layer_stack
-                    .requirements()
-                    .windows_sandbox_mode,
-                &permission_selection,
-                /*profiles_are_active*/ false,
-                /*permission_profile*/ None,
-                /*network_requirements*/ None,
-                &cfg,
-                /*enable_network_proxy*/ true,
-            )?,
-            binding && allow_mxc,
-        );
-        assert_eq!(
-            config.prefer_mxc,
-            prefer && binding && allow_mxc && codex_sandboxing::windows_mxc_available(),
-        );
-        // Exercise both resolved decisions independently of the host's native support.
-        config.prefer_mxc = resolved_preference;
-        assert_eq!(
-            (
-                config.windows_sandbox_type_from_config(),
-                config.effective_local_windows_sandbox_type()
-            ),
-            (
-                if mode == "mxc" {
-                    WindowsMxc
-                } else {
-                    RestrictedToken
-                },
-                expected
-            ),
-            "prefer={prefer}, resolved={resolved_preference}, binding={binding}, mode={mode}"
+            config.windows_sandbox_type_from_config(),
+            expected,
+            "prefer={prefer}, binding={binding}, mode={mode}"
         );
     }
     for sandbox in ["unelevated", "mxc"] {
         let cfg: ConfigToml = toml::from_str(&format!(
             "[windows]\nsandbox = {sandbox:?}\nallow_mxc = false\n[features]\nprefer_mxc = true\n"
         ))?;
-        assert!(!config_allows_mxc(
-            &ConfigRequirements::default().windows_sandbox_mode,
-            &permission_selection,
-            /*profiles_are_active*/ false,
-            /*permission_profile*/ None,
-            /*network_requirements*/ None,
-            &cfg,
-            /*enable_network_proxy*/ false,
-        )?);
         let result = load_base_config(codex_home.abs(), cfg).await;
         if sandbox == "mxc" {
             assert_eq!(
@@ -2487,7 +2313,7 @@ async fn local_mxc_preference_preserves_configured_backend(
                 "windows.sandbox = \"mxc\" is not allowed when windows.allow_mxc = false",
             );
         } else {
-            assert!(!result?.prefer_mxc);
+            result?;
         }
     }
     Ok(())

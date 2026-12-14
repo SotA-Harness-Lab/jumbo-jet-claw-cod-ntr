@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; made the interface translatable; cleared on a forced exit
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable; cleared on a forced exit
 
 //! Emits Codex lifecycle state through terminal status protocols.
 //!
@@ -332,20 +332,6 @@ impl Command for SetTerminalProgramStatus<'_> {
         }
         write!(f, "\x1b\\")
     }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> io::Result<()> {
-        Err(io::Error::other(
-            "tried to set terminal program status using WinAPI; use ANSI instead",
-        ))
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        true
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -364,20 +350,6 @@ impl Command for ClearTerminalProgramStatus {
             write!(f, ":id={id}")?;
         }
         write!(f, "\x1b\\")
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> io::Result<()> {
-        Err(io::Error::other(
-            "tried to clear terminal program status using WinAPI; use ANSI instead",
-        ))
-    }
-
-    // WINDOWS-REMNANT
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        true
     }
 }
 

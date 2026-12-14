@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
 
 use super::*;
 #[cfg(unix)]
@@ -93,8 +93,6 @@ impl Drop for BlockingStdinPipe {
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(target_os = "windows"))]
 fn assert_posix_snapshot_sections(snapshot: &str) {
     assert!(snapshot.contains("# Snapshot file"));
     assert!(snapshot.contains("aliases "));
@@ -106,8 +104,6 @@ fn assert_posix_snapshot_sections(snapshot: &str) {
     assert!(snapshot.contains("setopts "));
 }
 
-// WINDOWS-REMNANT
-#[cfg(not(windows))]
 #[test]
 fn preserved_provider_context_respects_unix_environment_casing() {
     let mut env = HashMap::from([
@@ -126,33 +122,6 @@ fn preserved_provider_context_respects_unix_environment_casing() {
         env,
         HashMap::from([("gh_host".to_string(), "custom.example.com".to_string())])
     );
-}
-
-// WINDOWS-REMNANT
-#[cfg(windows)]
-#[test]
-fn inherited_provider_context_matches_windows_environment_casing() {
-    let mut env = HashMap::new();
-    let inherited = HashMap::from([("gh_host".to_string(), "github.example.com".to_string())]);
-
-    replace_provider_context_with_trusted(
-        &mut env,
-        &inherited,
-        std::iter::once("GH_HOST".to_string()),
-        &[],
-    );
-
-    assert_eq!(
-        env,
-        HashMap::from([("GH_HOST".to_string(), "github.example.com".to_string())])
-    );
-
-    insert_env_value(&mut env, "gh_host", "github.alternate.example");
-    assert_eq!(
-        env_value(&env, "GH_HOST").map(String::as_str),
-        Some("github.alternate.example")
-    );
-    assert_eq!(env.len(), 1);
 }
 
 async fn get_snapshot(shell_type: ShellType) -> Result<String> {
@@ -519,7 +488,6 @@ async fn inactive_profiles_keep_snapshots_but_active_brokers_require_sandbox() -
         sandbox_override: SandboxOverride::NoOverride,
         local_selection: SandboxSelection::Platform {
             preference: SandboxablePreference::Auto,
-            windows_sandbox: SandboxType::None,
         },
         sandbox_requested: false,
         permissions: &permissions,
@@ -1946,18 +1914,6 @@ async fn linux_bash_snapshot_includes_sections() -> Result<()> {
 async fn linux_sh_snapshot_includes_sections() -> Result<()> {
     let snapshot = get_snapshot(ShellType::Sh).await?;
     assert_posix_snapshot_sections(&snapshot);
-    Ok(())
-}
-
-// WINDOWS-REMNANT
-#[cfg(target_os = "windows")]
-#[ignore]
-#[tokio::test]
-async fn windows_powershell_snapshot_includes_sections() -> Result<()> {
-    let snapshot = get_snapshot(ShellType::PowerShell).await?;
-    assert!(snapshot.contains("# Snapshot file"));
-    assert!(snapshot.contains("aliases "));
-    assert!(snapshot.contains("exports "));
     Ok(())
 }
 

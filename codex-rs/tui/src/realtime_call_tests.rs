@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+
 #![cfg(test)]
 
 //! Verify local voice calls use the selected auth mode and retain their credential lifecycle.
@@ -260,11 +265,7 @@ async fn local_calls_require_chatgpt_even_with_provider_credentials() -> Result<
 
         config.model_provider = original_provider.clone();
         config.model_provider.requires_openai_auth = false;
-        let (command, args) = if cfg!(windows) {
-            ("cmd.exe", vec!["/C".to_string(), format!("echo {KEY_B}")])
-        } else {
-            ("sh", vec!["-c".to_string(), format!("printf %s {KEY_B}")])
-        };
+        let (command, args) = ("sh", vec!["-c".to_string(), format!("printf %s {KEY_B}")]);
         config.model_provider.auth = Some(ModelProviderAuthInfo {
             command: command.to_string(),
             args: args.into_iter().map(Into::into).collect(),
