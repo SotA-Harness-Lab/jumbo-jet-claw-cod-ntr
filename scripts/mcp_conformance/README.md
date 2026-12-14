@@ -1,103 +1,90 @@
 # MCP client conformance
 
-This directory tests the actual Codex executable against the official Model
-Context Protocol client conformance suite. It exercises the shipping legacy,
-intermediate `2025-11-25`, and modern `2026-07-28` protocols, localhost HTTP,
-stdio, OAuth, and additional transport and security regression fixtures.
+Tests the built `jjcn` executable against the official Model Context Protocol
+client conformance suite, pinned to
+`modelcontextprotocol/conformance@49103de6ed70804e940637bf3e9e29e4a3f54e64`. It
+covers the protocols `2025-06-18`, `2025-11-25` and `2026-07-28`, over localhost
+HTTP and stdio, with OAuth.
 
-The official upstream suite is pinned to
-`modelcontextprotocol/conformance@49103de6ed70804e940637bf3e9e29e4a3f54e64`.
-Use the Node.js version in the repository's `.nvmrc` and Python 3.10 or later.
+Needs the Node.js version in `.nvmrc` and Python 3.10 or later.
 
 ## Run the conformance gate
 
-First install the frozen workspace dependencies and build Codex:
+From the repository's root:
 
 ```bash
 pnpm install --frozen-lockfile
 cargo build --locked --manifest-path codex-rs/Cargo.toml -p codex-cli --bin jjcn
-```
-
-From a published Codex checkout, run:
-
-```bash
 python3 scripts/mcp_conformance/run_codex_compliance.py \
   codex-rs/target/debug/jjcn \
   --conformance-cli node_modules/@modelcontextprotocol/conformance/dist/index.js \
   --baseline-report scripts/mcp_conformance/regression-baseline-v1.json \
-  --report /tmp/codex-mcp-conformance.json
+  --report <REPORT_FILE>
 ```
 
-The positional executable can also point to an already built Codex binary.
-`--conformance-cli` selects the exact, lockfile-installed upstream JavaScript
-runner instead of downloading a moving version during a test.
+Without `--conformance-cli`, the runner fetches the pinned suite with `npx`.
 
-## What the baseline means
+| Option | Meaning |
+| --- | --- |
+| `--mode all\|2025-06-18\|2025-11-25\|2026-07-28` | Protocol to test (default `all`). |
+| `--transport all\|stdio\|http` | Transport to test (default `all`). |
+| `--official-scenario <NAME>` | Run only this scenario of the suite; repeat for several. |
+| `--no-auth` | Leave out the OAuth scenarios. |
+| `--require-automatic-auth` | Require recovery from OAuth scope escalation and authorization-server migration without a new login. |
+| `--timeout <SECONDS>` | Limit for each command and request (default 45). |
+| `--report <FILE>` | Write the complete JSON report. |
+| `--json` | Print the report as JSON. |
+| `--baseline-report <FILE>` | Compare with this baseline. |
+| `--write-baseline <FILE>` | Write a baseline from this run. |
+| `--extract-baseline <FILE>` | Write a baseline from `--baseline-report` and exit without running. |
 
-`regression-baseline-v1.json` is a compact, reviewed snapshot of the upstream
-revision, required protocol versions, HTTP and stdio transports, enabled modern
-feature, OAuth coverage, and individual passing and failing check identities.
+## The baseline
 
-The gate exits successfully only when:
+`regression-baseline-v1.json` records the suite's revision, the required
+protocols and transports, the OAuth coverage, and each check as passing or
+failing. With `--baseline-report`, the gate succeeds only when:
 
-- The upstream suite and modern feature match the committed baseline.
-- The shipping legacy, intermediate, and modern protocols are actually tested.
-- The required HTTP, stdio, and authentication scenarios are actually run.
-- Every previously passing check still passes.
-- No additional check fails.
+- the suite's revision and the enabled modern feature match the baseline;
+- all three protocols, both transports and the authentication scenarios ran;
+- every check that passes in the baseline still passes;
+- no other check fails.
 
-Existing known failures remain visible in the complete JSON report. In
-particular, `success` describes complete upstream conformance and
-`regressionGate.success` describes the no-new-regressions merge gate; the gate
-does not relabel an existing failure as a pass.
+In the report, `success` means the whole suite passed, and
+`regressionGate.success` means nothing got worse than the baseline. Failures
+the baseline already has stay listed as failures.
 
-Create a compact baseline from a reviewed complete report without contacting
-the upstream suite again:
+To make a baseline from a complete report without running the suite:
 
 ```bash
 python3 scripts/mcp_conformance/run_codex_compliance.py \
-  /absolute/path/to/codex \
-  --baseline-report /absolute/path/to/full-conformance-report.json \
-  --extract-baseline /tmp/mcp-conformance-regression-baseline-v1.json
+  <JJCN_BINARY> \
+  --baseline-report <FULL_REPORT_FILE> \
+  --extract-baseline <BASELINE_FILE>
 ```
 
-Alternatively, add `--write-baseline /tmp/mcp-conformance-regression-baseline-v1.json`
-to a complete conformance run. Review every baseline change; do not regenerate
-it to conceal a regression.
+Review every change to a baseline: a regenerated one hides a regression.
 
-## Run the production reviewer regression gate
+## Run the reviewer regression gate
 
-The separate reviewer gate tests the real Codex app-server across all three
-shipping, legacy, and modern protocol modes. It covers stdio and localhost
-HTTP, exact-integer tool and elicitation schemas, bounded multi-round requests,
-malformed discovery response IDs, repeated pagination cursors, SSE framing and
-keepalives, and catalog boundaries. In a published Codex checkout, run:
+A second gate runs the app-server through all three protocols, over stdio and
+localhost HTTP. It covers exact-integer tool and elicitation schemas, bounded
+multi-round requests, malformed discovery response IDs, repeated pagination
+cursors, SSE framing and keepalives, and catalog boundaries.
 
 ```bash
 python3 scripts/mcp_conformance/review_regressions.py \
-  /absolute/path/to/codex \
-  --mode all \
+  <JJCN_BINARY> \
   --baseline-report scripts/mcp_conformance/review-regression-baseline-v1.json \
-  --report /tmp/codex-mcp-review-regressions.json
+  --report <REPORT_FILE>
 ```
 
-A complete, main-derived baseline records all 186 real check identities and all
-21 required cases. Existing failures remain explicitly visible in the complete
-report; `regressionGate.success: true` means there are no newly failing or
-missing checks. Improvements are recorded under `fixedChecks`. The gate never
-classifies an existing failure as a passing check.
+Its baseline holds 186 checks in 21 cases, 156 passing and 30 failing.
+`regressionGate.success: true` means no check newly fails or is missing; checks
+that started passing are listed under `fixedChecks`.
 
-Extract a compact deterministic reviewer baseline from a reviewed complete
-production report without rerunning the client:
-
-```bash
-python3 scripts/mcp_conformance/review_regressions.py \
-  /absolute/path/to/codex \
-  --baseline-report /absolute/path/to/full-review-regressions.json \
-  --extract-baseline /tmp/review-regression-baseline-v1.json
-```
-
-Review every baseline update. Do not regenerate a baseline to hide a regression.
+It takes `--mode`, `--timeout` (default 8), `--report`, `--json`,
+`--baseline-report`, `--write-baseline` and `--extract-baseline` as above, and
+`--keep-artifacts` and `--artifact-parent <DIR>` for the files a run leaves.
 
 ## Run the fixture self-tests
 
@@ -106,16 +93,10 @@ env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
   python3 -m pytest -q scripts/mcp_conformance
 ```
 
-## Run the required SDK integration
-
-The existing required SDK workflow runs the complete Python fixture self-tests.
-Its TypeScript job builds the actual Codex executable, sets `CODEX_EXEC_PATH`,
-installs the pinned upstream conformance runner, and runs both the official
-authenticated suite and the separate production reviewer regression matrix.
-Neither gate can be skipped. To reproduce the focused integration locally:
+## Run both gates from the TypeScript SDK's tests
 
 ```bash
-CODEX_EXEC_PATH=/absolute/path/to/codex \
+CODEX_EXEC_PATH=<JJCN_BINARY> \
   pnpm --filter @openai/codex-sdk test -- \
   --runInBand tests/mcpConformance.test.ts
 ```

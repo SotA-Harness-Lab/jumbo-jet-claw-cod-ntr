@@ -1,7 +1,9 @@
 # codex-protocol
 
-This crate defines the "types" for the protocol used by Codex CLI, which includes both "internal types" for communication between `codex-core` and `codex-tui`, as well as "external types" used with `jjcn app-server`.
+The types shared between `codex-core` and its clients. `src/protocol.rs` holds the submissions and
+events (`Op`, `EventMsg`) that `codex-tui` and `codex-exec` exchange with the core. On the items,
+permissions and model types `codex-app-server-protocol` builds the `jjcn app-server` API. See
+[docs/protocol_v1.md](../docs/protocol_v1.md).
 
-This crate should have minimal dependencies.
-
-Ideally, we should avoid "material business logic" in this crate, as we can always introduce `Ext`-style traits to add functionality to types in other crates.
+Keep dependencies few and logic out of this crate: behaviour for these types goes into an
+`Ext`-style trait in the crate that needs it.

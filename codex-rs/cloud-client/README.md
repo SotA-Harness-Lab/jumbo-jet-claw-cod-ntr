@@ -1,109 +1,94 @@
 # Codex cloud client
 
-Reusable Rust client for native ThreadService gRPC over HTTP/2, with no TUI,
-conventional app-server or private monorepo dependency. This slice supports
-`Resume` and live `Attach`. It does not use the HTTP `/grpc` JSON gateway.
+`codex-cloud-client` is a Rust client for the cloud ThreadService, over native gRPC on HTTP/2: it
+reads, resumes, attaches to and submits input to cloud threads. It needs no protobuf compiler to
+build, and it does not use the HTTP `/grpc` JSON gateway.
 
-The caller supplies a trusted native gRPC origin (scheme/host/port, no path),
-ChatGPT bearer token, selected account ID and configured `HttpClientFactory`.
-HTTPS is required except for direct loopback HTTP with an unrestricted, unmanaged
-factory. This exception bypasses proxies to keep plaintext credentials local.
-For HTTPS, the shared HTTP client supplies proxy,
-custom CA and network policy handling; redirects are rejected. Tonic supplies
-gRPC framing, protobuf encoding, message bounds (64 MiB) and status/trailer handling.
-Bind factory policy before loading credentials; rebuild on login/account changes.
+## Try it
 
-`ResumeRequest.wait = false` acknowledges admission, not readiness. Requests are
-never retried by this crate: a timeout or disconnect can leave work admitted.
-`Attach` has no history snapshot or replay guarantee. Dropping it detaches without
-stopping the thread or answering approvals. Streams end after their first error.
-Resume and Attach setup have a 150-second local deadline; live streams have no idle
-deadline. Setup does not send a gRPC deadline that would expire a healthy stream.
-
-`Event::Transcript` decodes selected text, command output, patch, and turn updates.
-It validates the thread ID and exposes the decoded fields. Turn updates include
-start time, completion time, and duration when the server provides them.
-Other notifications and server requests remain opaque protobuf payloads, preserving
-unknown fields. These are not ProtoJSON or app-server JSON-RPC. Native status
-code, message and binary details are available explicitly; credentials, event
-and error diagnostics are redacted. Item lifecycle updates report supported
-message, command, and file-change summaries. Agent message summaries retain
-structured questions even when their text is empty. Unsupported item kinds stay opaque.
-Approval replies and reconnect are subsequent slices.
-The minimal envelopes in `wire.rs` and `ResumeRequest` mirror ThreadService field
-numbers; no monorepo checkout or protobuf compiler is required to build this crate.
-
-Provide `CODEX_CLOUD_ACCESS_TOKEN` and `CODEX_CLOUD_ACCOUNT_ID` through your environment, then run
-this standalone consumer from `codex-rs`:
+From `codex-rs`, with a ChatGPT bearer token in `CODEX_CLOUD_ACCESS_TOKEN` and the account ID in
+`CODEX_CLOUD_ACCOUNT_ID`, attach to an existing thread and print the kinds of its events:
 
 ```sh
-cargo run -p codex-cloud-client --example attach -- "$CODEX_CLOUD_GRPC_ENDPOINT" "$CODEX_CLOUD_THREAD_ID"
+cargo run -p codex-cloud-client --example attach -- "<GRPC_ORIGIN>" "<THREAD_ID>"
 ```
 
-Use an existing authorized thread and native gRPC origin. No production URL is
-assumed. Public native ingress is a rollout assumption, not proved by fixture
-tests. This change does not publish a package to a registry.
-
-History reads use native `ListTurns` (stored turn metadata) and `ListItems` (one
-turn or the whole thread). Calls return one page with forward/backward opaque
-cursors, preserve server order and retain raw responses and rows. Reuse a cursor
-with the same account, thread and filters. Keep the sort order for `next_cursor`
-and reverse it for `backwards_cursor`. Calls never paginate or retry automatically.
-Items with an unknown variant or command source remain in the page with no typed summary.
-
-History pages and Attach have no shared revision or replay cursor. A page is not
-an atomic history/live boundary, and timestamps are not event offsets. Do not
-append buffered deltas to a fetched snapshot: it may already include that text.
-Full item snapshots can replace matching account/host/thread/turn/item identities;
-they must not create duplicate transcript rows. Disconnects, untyped recovery
-notifications and uncertain overlap require authoritative history reload. This
-crate exposes the read primitives; a coordinated resync/display state machine is
-still required before claiming lossless resume or live/history reconciliation.
-
-`add_user_message` submits ordered text and image parts using the thread's existing
-configuration. Use `UserMessageInput::Text` or `UserMessageInput::Image` with an
-`ImageReference::Url` (inline data URLs only) or `ImageReference::FileId` and optional
-`ImageDetail`. Image-only input is supported; local paths must be converted by the
-caller before submission. URL prefixes are case-insensitive and must contain
-nonempty data; HTTP image URLs are rejected locally because the backend would
-omit them. File IDs must be nonblank. Requests containing images have a 3.75 MiB
-encoded-envelope cap, reserving 256 KiB below CCA's 4 MiB forwarding limit. Plain
-text retains the 64 MiB encoded-message limit. Text parts carry optional UTF-8
-byte spans through `UserMessageTextElement`; empty span lists preserve the plain
-text wire encoding. User-message summaries retain ordered content and client IDs
-for both text and image echoes.
-
-Choose `StartIfIdle`, `Steer`, or `Queue` explicitly; admission distinguishes
-started, steered, duplicate and queued results. Persist a unique client message ID
-with each logical input and keep it unchanged when reconciling an uncertain
-submission. Success means admission, not completion. `interrupt_turn` addresses
-one thread/turn and does not stop the thread or delete queued input. Duplicate
-admission exposes only the original turn ID when supplied. Its wire turn status
-is synthesized by the backend and does not describe current lifecycle state;
-reload history or observe Attach instead of treating the receipt as an active turn.
-
-`MutationError::InvalidRequest` means local validation rejected the request before
-sending. `OutcomeUnknown` retains the source error: even a server error can follow
-admission, so status codes alone do not prove rejection. Malformed success replies
-and mismatched response IDs are also uncertain. No automatic retry is performed;
-dropping a pending call does not undo remote work. Reconcile with server state
-before deciding whether another attempt is safe. Other input kinds, configuration
-overrides and automated outcome reconciliation are not implemented.
-
-The attach example accepts two optional additional arguments to explicitly send
-one message after attaching: a persisted client message ID and the text. It uses
-`StartIfIdle`, drains events during admission, and prints only redacted event kinds:
+To also send one message after attaching (with `StartIfIdle`), add a client message ID and the
+text:
 
 ```sh
-cargo run -p codex-cloud-client --example attach -- "$CODEX_CLOUD_GRPC_ENDPOINT" "$CODEX_CLOUD_THREAD_ID" "$CODEX_CLOUD_MESSAGE_ID" 'Explain this project'
+cargo run -p codex-cloud-client --example attach -- "<GRPC_ORIGIN>" "<THREAD_ID>" "<MESSAGE_ID>" '<TEXT>'
 ```
 
-`prewarm_default_thread` prepares an ordinary coding thread in the default managed
-cloud environment, with optional model/provider selection. It returns the native
-thread identity and resolved settings without a separate activation RPC. The
-service makes the thread discoverable when it admits the first user message.
-The service owns executor selection and paths; the caller supplies no local cwd,
-workspace roots, custom configuration, or Aeon mode. This API does not request an
-ephemeral thread. Prewarm is sent once; a timeout, disconnect or malformed response
-can leave a prepared thread whose identity the caller did not receive. No retry
-or cleanup is automatic.
+`<GRPC_ORIGIN>` is scheme, host and port, with no path. No production URL is built in.
+
+## Connecting
+
+`Client::new(factory, endpoint, credentials)` takes an `HttpClientFactory`, the gRPC origin and
+`Credentials::new(token, account_id)`.
+
+- The origin must be HTTPS. Plain HTTP is accepted only for a loopback address, and then bypasses
+  proxies.
+- The factory supplies proxy, custom CA and network policy. Redirects are refused.
+- Build a new client after a login or account change.
+- A message is at most 64 MiB.
+- Setting up a call has a 150-second deadline. A live stream has no idle deadline.
+
+## Methods
+
+No method retries. After a timeout or disconnect a mutation may have been admitted: read the
+server's state before trying again.
+
+| Method                                              | What it does                                                         |
+| --------------------------------------------------- | -------------------------------------------------------------------- |
+| `list_threads`                                      | One page of threads.                                                 |
+| `read_thread`, `read_thread_name`                   | A thread's snapshot, or its name.                                    |
+| `set_thread_name`, `archive_thread`, `unarchive_thread` | Rename, archive or unarchive a thread.                           |
+| `activate`                                          | Load a thread and return its resolved settings, without its turns.   |
+| `resume`                                            | Resume a thread. With `wait = false`, success means admission only.  |
+| `attach`                                            | Stream a thread's live events.                                       |
+| `list_turns`, `list_items`                          | One page of stored turns, or of the items of a turn or thread.       |
+| `add_user_message`                                  | Submit text and images.                                              |
+| `interrupt_turn`                                    | Interrupt one turn. The thread and its queued input stay.            |
+| `prewarm_default_thread`, `prewarm_thread`          | Prepare a new thread in the default or a chosen managed environment. |
+| `list_saved_environments`, `list_models`            | The account's saved environments, and the model catalog.             |
+| `attach_realtime`                                   | A realtime JSON-RPC connection, not subscribed to a thread.          |
+
+### Attach
+
+`attach` gives live events only: no history, no replay, no reconnect. The stream ends at its
+first error. Dropping it detaches without stopping the thread or answering approvals.
+
+`Event::Transcript` carries decoded text, command output, patch, item and turn updates.
+`Event::Notification` and `Event::ServerRequest` are the raw protobuf payloads. `Debug` output of
+events, errors and credentials is redacted.
+
+### History
+
+`list_turns` and `list_items` return one page in server order, with `next_cursor` and
+`backwards_cursor`. Reuse a cursor only with the same account, thread and filters: keep the sort
+order for `next_cursor` and reverse it for `backwards_cursor`.
+
+History and `attach` share no revision or cursor, and a fetched page may already hold text that
+buffered deltas carry. After a disconnect, reload history instead of appending deltas to it.
+
+### Submitting input
+
+`add_user_message` takes ordered `UserMessageInput::Text` and `UserMessageInput::Image` parts and a
+`SubmissionMode`: `StartIfIdle`, `Steer` or `Queue`.
+
+- An image is an `ImageReference::FileId`, or an `ImageReference::Url` with an inline `data:`
+  URL. HTTP image URLs are rejected.
+- A request with images is at most 3.75 MiB encoded.
+- Store a unique `client_user_message_id` with each input, and resend with the same ID: the
+  service reports a duplicate.
+- Success means admission (started, steered, queued or duplicate), not completion.
+
+`MutationError::InvalidRequest` means nothing was sent. `MutationError::OutcomeUnknown` means the
+request may have been admitted, whatever the status code.
+
+### Prewarm
+
+`prewarm_default_thread(model, model_provider)` returns the new thread's identity and resolved
+settings. The service chooses the executor and paths, and lists the thread once it admits the
+first user message. A timeout can leave a prepared thread whose identity was never received.

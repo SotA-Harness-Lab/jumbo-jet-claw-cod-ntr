@@ -1,13 +1,11 @@
 # Using jjcn from an editor: the Agent Client Protocol
 
-`jjcn acp` runs jjcn as an agent of the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), the
-protocol editors and terminals use to drive a coding agent. An ACP client such as Zed or ZapNG starts
-`jjcn acp` as a child process, and from then on shows jjcn's replies, tool calls, diffs and approval requests
-in its own interface. No adapter program sits in between.
+`jjcn acp` runs jjcn as an agent of the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). An
+ACP client such as Zed or ZapNG starts it as a child process and shows jjcn's replies, tool calls, diffs and
+approval requests in its own interface.
 
-A session started this way is an ordinary jjcn session. It reads the same settings, `CLAUDE.md` files, rules,
-hooks, skills, subagents and MCP servers as the terminal interface, is stored in the same place, and can be
-continued later with `jjcn resume`.
+The session is an ordinary jjcn session: it reads the same configuration as the terminal interface and can be
+continued with `jjcn resume <SESSION_ID>`.
 
 ## Starting it
 
@@ -15,30 +13,27 @@ continued later with `jjcn resume`.
 jjcn acp
 ```
 
-The process speaks ACP version 1 as JSON-RPC 2.0 on its standard input and output, one JSON message per line.
-It writes nothing else to standard output; log lines go to standard error (errors only, or what `RUST_LOG`
-asks for). It runs until the client closes its standard input, at which point it stops any running turn and
-exits.
-
-You do not normally run this command yourself: the client does. Run it by hand only to check that it starts.
-It then waits silently for input; press Ctrl-D to end it.
+The client runs this command. The process speaks ACP version 1 as JSON-RPC 2.0 on its standard input and
+output, one JSON message per line, until the client closes its standard input. Log lines go to standard error:
+errors only, or what `RUST_LOG` asks for.
 
 | Option | What it does |
 | --- | --- |
-| `--strict-config` | Fail at startup on a setting the configuration does not know, instead of ignoring it. |
+| `--strict-config` | Fail at startup on a setting the configuration does not know. |
+| `-c`, `--config <KEY>=<VALUE>` | Set one `config.toml` key for this process. May be repeated. |
 
 ## Signing in
 
-`jjcn acp` uses the sign-in jjcn already has. Sign in once in a terminal before connecting a client:
+Sign in once in a terminal before connecting a client:
 
 ```shell
 jjcn login
 ```
 
-When jjcn uses OpenAI's own endpoint and nobody is signed in, creating or opening a session and sending a
-prompt fail with the ACP error `auth_required` (code `-32000`), whose message says to run `jjcn login`. The
-agent advertises no sign-in method of its own, so a client cannot sign in for you. A model provider configured
-with its own endpoint or key is used as configured, without this check.
+The environment variable `CODEX_API_KEY`, set for the process, is used in place of a saved sign-in.
+
+A client cannot sign in for you. With OpenAI's own endpoint and no sign-in, creating or opening a session and
+sending a prompt fail with the ACP error `auth_required` (code `-32000`).
 
 ## Connecting a client
 
@@ -59,14 +54,12 @@ Add jjcn as a custom agent server in Zed's `settings.json`:
 }
 ```
 
-`<PATH_TO_JJCN>` is the full path of the `jjcn` program (`which jjcn` prints it), or just `jjcn` when Zed's
-environment has it on `PATH`. The name `jjcn` on the third line is the label Zed shows; choose any. Then open
-the agent panel and start a new thread with that agent.
+`<PATH_TO_JJCN>` is the full path of the `jjcn` program (`which jjcn` prints it). The key `jjcn` is the label
+Zed shows in its agent panel.
 
 ### ZapNG
 
-ZapNG starts the agents it knows by name. To make it start jjcn where it would start its Codex agent, use
-either of these:
+ZapNG starts the agents it knows by name. To make it start jjcn as its Codex agent, use either of these:
 
 - A harness manifest. Put a file `warp-harness.json` in the directory `WARP_HARNESS_SIDECAR` names, and the
   `jjcn` program at `usr/local/bin/jjcn` under that directory:
@@ -86,12 +79,11 @@ either of these:
   exec <PATH_TO_JJCN> acp "$@"
   ```
 
-Either way ZapNG treats the agent as its Codex agent: it sets `CODEX_HOME` and `INITIAL_AGENT_MODE` for the
-process, both of which jjcn honours.
+ZapNG sets `CODEX_HOME` and `INITIAL_AGENT_MODE` for the process, and jjcn follows both.
 
 ### Any other client
 
-Configure the client to run `jjcn acp` as a stdio agent. Nothing else is needed.
+Configure the client to run `jjcn acp` as a stdio agent.
 
 ## What a client can do
 
@@ -114,10 +106,9 @@ Configure the client to run `jjcn acp` as a stdio agent. Nothing else is needed.
 
 The session id is the id of the jjcn session, the one `jjcn resume <SESSION_ID>` takes.
 
-A prompt that arrives while a turn is running waits and runs after it. `_session/steering` is the way to
-reach the running turn instead: it answers `{"outcome": "injected"}` when the message joined the turn, and
-`{"outcome": "promptRequired"}` when no turn could take it, in which case the client sends the message as a
-prompt.
+A prompt that arrives while a turn is running waits and runs after it. `_session/steering` answers
+`{"outcome": "injected"}` when the message joined the running turn, and `{"outcome": "promptRequired"}` when
+no turn could take it; the client then sends the message as a prompt.
 
 ### Prompt content
 
@@ -151,10 +142,10 @@ Tool calls carry the tool's name and input as the model wrote them. Their kind f
 | `Grep`, `Glob`, `WebSearch` | `search` | the pattern or query |
 | `WebFetch` | `fetch` | the address |
 | MCP tools | `other` | `<SERVER>: <TOOL>`; the name is `mcp__<SERVER>__<TOOL>` and `rawInput` is `{server, tool, arguments}` |
-| everything else | `other` | the tool's name, or its description for a subagent |
+| everything else | `other` | the tool's name; a subagent's description, a skill's name |
 
 A shell command's output arrives as text content when the command ends. A client that declares
-`terminal_output` in the `_meta` of its capabilities gets it live instead, in the `_meta` of
+`terminal_output` in the `_meta` of its capabilities gets it live instead. It comes in the `_meta` of
 `tool_call_update` (`terminal_info`, `terminal_output`, `terminal_exit`), with a `terminal` content block
 naming the display.
 
@@ -163,8 +154,8 @@ call that started it; its own tool calls are not shown, but its approval request
 
 ### Approvals
 
-When a command, a file change, wider permissions or an MCP tool needs approval, jjcn sends
-`session/request_permission` with the tool call and these options, as far as the request offers them:
+When a tool call needs approval, jjcn sends `session/request_permission` with the tool call and those of
+these options the request offers:
 
 | Option id | Kind | Meaning |
 | --- | --- | --- |
@@ -179,15 +170,13 @@ The outcome `cancelled` stops the turn. Any answer that is not one of the offere
 
 ### Questions from the agent
 
-When the agent asks you something (`AskUserQuestion`), the question appears as agent text with its options
-numbered, and the prompt ends. Your next message is the answer: an option's number or label selects that
-option, anything else is passed on as written. With several questions, answer one per line, in order. The
-turn then continues under that message.
+A question from the agent (`AskUserQuestion`) appears as agent text with its options numbered, and the
+prompt ends. Your next message is the answer: an option's number or label, or any other text. Answer several
+questions one per line, in order.
 
 ### Permission modes
 
-Modes are offered both as ACP `modes` and as the configuration option `mode`; either can be used and both
-show the same selection.
+Modes are offered both as ACP `modes` and as the configuration option `mode`.
 
 | Mode id | What the agent may do |
 | --- | --- |
@@ -221,10 +210,8 @@ digits, `_` and `-`.
 - ACP versions other than 1.
 - Signing in or out through the client (`authenticate`, `logout`): use `jjcn login` and `jjcn logout`.
 - The client's file system and terminal methods (`fs/*`, `terminal/*`): jjcn reads, writes and runs commands
-  itself, under its own sandbox and approvals. Text in an editor buffer that is not saved is therefore not
-  seen by the agent.
+  itself, so it does not see unsaved text in an editor buffer.
 - Slash commands (`available_commands_update`).
-- Forms and links an MCP server asks the user to fill in or open (MCP elicitation): they are declined. Tool
-  approvals of MCP servers are supported, as above.
+- Forms and links an MCP server asks the user to fill in or open (MCP elicitation): they are declined.
 - Audio in prompts.
 - Deleting or forking sessions through the client.

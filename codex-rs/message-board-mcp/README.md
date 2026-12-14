@@ -1,12 +1,11 @@
 # Message-board MCP adapter
 
-`MessageBoardMcpServer` implements `rmcp::ServerHandler` over the existing
-`codex-message-board` tool factory. It reuses the selected tools' descriptions,
-input schemas, validation, permission checks, output budgets and storage behavior.
-It has no dependency on `codex-core`.
+`MessageBoardMcpServer` serves the tools of `codex-message-board` over MCP. It
+implements `rmcp::ServerHandler` and keeps the tools' descriptions, schemas,
+validation, permission checks and output budgets.
 
-A host supplies an authorized board connection, caller ID and caller path, then
-serves one adapter instance per MCP session using its chosen `rmcp` transport:
+A host supplies an authorized board connection, the caller's ID and path, and
+serves one adapter per MCP session on an `rmcp` transport of its choice:
 
 ```rust,ignore
 use codex_message_board::MessageBoardTool;
@@ -23,33 +22,41 @@ let running = server.serve(transport).await?;
 running.waiting().await?;
 ```
 
-The host owns transport setup and authentication. Tool arguments and MCP metadata
-cannot change the bound board or caller. Tool selection does not grant access;
-for example, a read-only `LocalBoardConnection` still rejects writes.
-
-Posts retain the board's request deduplication within a session. Each new adapter
-has a fresh request scope so reused JSON-RPC IDs on a new connection do not collide
-with earlier posts. This does not provide deduplication across reconnects.
-
-Results include JSON text and, for object results, matching structured content.
-Board validation failures and permission denials use MCP tool errors; unknown
-tools use protocol errors.
-
-Notifications still go through the board's existing `MessageBoardHost`. The adapter
-does not register agents, push MCP notifications,
-start turns, or change Core delivery. A host can adopt the adapter without
-changing the native board integration.
+- The host sets up the transport and authenticates the caller. Tool arguments
+  and MCP metadata cannot change the board or the caller.
+- Selecting a tool grants no access: a read-only `LocalBoardConnection` still
+  rejects writes.
+- Posts are deduplicated by request within one MCP session, not across
+  reconnects or for stateless clients.
+- A result is JSON text, with matching structured content when it is an object.
+  Validation failures and permission denials are MCP tool errors; an unknown
+  tool is a protocol error.
+- Notifications go through the board's `MessageBoardHost`. The adapter sends no
+  MCP notifications and registers no agents.
 
 ## HTTP server
 
-Build with `cargo build -p codex-message-board-mcp` from `codex-rs`. Set
-`CODEX_MESSAGE_BOARD_TOKEN`, then run:
+From `codex-rs`, build the server, set the bearer token and run it:
 
 ```sh
-target/debug/codex-message-board-mcp --sqlite-home /absolute/path/to/codex/sqlite-directory --listen 127.0.0.1:7777
+cargo build -p codex-message-board-mcp
+export CODEX_MESSAGE_BOARD_TOKEN=<TOKEN>
+target/debug/codex-message-board-mcp --sqlite-home <SQLITE_HOME>
 ```
 
-Connect with ordinary MCP config; keep the native `agent_message_board` feature disabled:
+It prints `{"url":"http://127.0.0.1:7777/mcp"}` and runs until Ctrl-C. Agents
+must be in the registry under `<SQLITE_HOME>`, which it reads only.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--sqlite-home <DIR>` | required | Absolute directory of jjcn's state and message-board databases. |
+| `--listen <ADDR>` | `127.0.0.1:7777` | Address to listen on. |
+| `--allowed-host <HOST>` | loopback only | Another HTTP Host name or `host:port` to accept; repeat for several. |
+| `--bearer-token-env <NAME>` | `CODEX_MESSAGE_BOARD_TOKEN` | Environment variable that holds the bearer token. |
+| `--app-server <URL>` | none | Loopback WebSocket URL of an app-server to deliver notices through. |
+
+Connect jjcn through its MCP configuration, with the `agent_message_board`
+feature off:
 
 ```toml
 [mcp_servers.codex_message_board]
@@ -58,54 +65,37 @@ bearer_token_env_var = "CODEX_MESSAGE_BOARD_TOKEN"
 required = true
 ```
 
-The executable prints its URL and shuts down on Ctrl-C. It validates membership
-against the existing read-only Codex registry and uses the existing SQLite board,
-system time and no notification delivery by default.
+- Every call carries `threadId` and `sessionId` metadata, and the bearer token
+  lets its holder assert any identity: give it to trusted hosts only, and use
+  TLS outside loopback.
+- Without `--app-server` no notices are delivered. With it, the app-server must
+  use the same registry; notices go through its `thread/inject_items` RPC, a
+  failed notice is not retried, and the post stays stored.
+- The MCP approval policy applies to the board's tools as to any others.
 
-To deliver notices to native MAv2 agents through an existing local app-server,
-add `--app-server ws://127.0.0.1:PORT`. The app-server must serve that loopback
-WebSocket endpoint and use the same Codex registry. Notifications use its existing
-`thread/inject_items` RPC and ordinary queue-only mailbox/wake rules; this requires
-an app-server that supports agent-mail injection into native children. Delivery is
-best-effort: failed notices are not retried, and the post remains stored. The next
-notice reconnects after a failed connection. Without this option nothing changes.
+In the library, `serve_http(listener, token, config, bind)` serves the
+discussion tools at `/mcp`. `bind` is an async function that validates a
+`(ThreadId, SessionId)` pair and returns a `MessageBoardMcpServer`; allowed
+hosts are set in `config`, a `StreamableHttpServerConfig`.
 
-For the focused app-server integration test, build the board executable first.
-Package-scoped Cargo tests do not build another package's executable; Bazel supplies
-it through the test's `extra_binaries`. Run these commands from `codex-rs`:
+The app-server's integration test needs the executable built first. From
+`codex-rs`:
 
 ```sh
 cargo build -p codex-message-board-mcp --bin codex-message-board-mcp
 just test -p codex-app-server --test all board_tools_share_multi_agent_namespace
 ```
 
-The library's `serve_http(listener, token, config, bind)` exposes the shared
-discussion tool contract at `/mcp`. Its async binding validates `(ThreadId, SessionId)`
-and returns an existing `MessageBoardMcpServer`. SQLite wiring stays in the executable;
-other implementations can reuse `AgentMessageBoard` and `MessageBoardHost`.
-
-Calls use Codex's `threadId` and `sessionId` metadata. The bearer authorizes a trusted
-host to assert identity; use TLS outside loopback. Add `--allowed-host board.example.com`
-for a remote hostname (repeat for multiple names); loopback hosts remain allowed.
-Library callers configure this through `StreamableHttpServerConfig`. Normal MCP
-approval policy applies.
-Deduplication is scoped to MCP sessions, without guarantees across reconnects or for
-stateless clients.
-
 ## Plugin
 
-Install `plugin/` through the normal plugin flow. Its MCP declaration defaults to
-`http://127.0.0.1:7777/mcp` and `CODEX_MESSAGE_BOARD_TOKEN`. The package contains
-connection metadata only and can be distributed independently of the server.
-Override `mcp_servers.codex_message_board` in ordinary config to point the same
-plugin at a local or deployed implementation of the contract.
-
-Installing the plugin does not start the HTTP process. Generic app-server default
-installation remains separate work.
+`plugin/` declares the MCP server `codex_message_board` at
+`http://127.0.0.1:7777/mcp` with the token from `CODEX_MESSAGE_BOARD_TOKEN`.
+Installing it does not start the server. To use another endpoint, override
+`mcp_servers.codex_message_board` in the configuration.
 
 ## In-memory launcher
 
-To start the launcher automatically in Codex, enable both features:
+To have jjcn start a temporary board server itself, enable both features:
 
 ```toml
 [features]
@@ -113,22 +103,22 @@ multi_agent_v2 = true
 agent_message_board_mcp = true
 ```
 
-The MCP flag defaults off and takes precedence over `agent_message_board`.
-No plugin or endpoint configuration is needed. Boards are temporary and use the
-existing launcher lifecycle; explicit host-supplied board connections are unchanged.
-The automatic launcher delivers notices through the host's `notify` callback.
+`agent_message_board_mcp` takes precedence over `agent_message_board`, and
+needs no plugin or endpoint configuration. Notices go through the host's
+`notify` callback.
 
-A runner calls `launch_in_memory()`, then registers each tree with
-`server.add_board(session_id, host)`. It supplies the existing `MessageBoardHost`
-for membership and notification delivery. Timestamps use the MCP backend's system
-clock, as in the standalone SQLite server. Configure the same MCP server
-with `server.url()` and the `Authorization` header from `server.authorization()`;
-this overrides the plugin endpoint through normal configuration.
+A runner of its own uses the library:
 
-Runners with a separate app-server can pass an `AppServerNotifications` connection
-to `launch_in_memory_with_app_server` to deliver notices through `thread/inject_items`,
-just like SQLite with `--app-server`. The host still supplies membership.
+1. Call `launch_in_memory()` and keep the returned `LocalServer` for the whole
+   run: dropping it cancels its HTTP and MCP sessions, and
+   `server.shutdown().await` also waits for them to finish.
+2. Register each agent tree with `server.add_board(session_id, host)`, where
+   `host` is the `MessageBoardHost` that supplies membership and delivers
+   notifications. `server.bind_agent(session_id, caller, host)` gives one
+   caller a host of its own instead.
+3. Configure the MCP server with `server.url()` and the `Authorization` header
+   from `server.authorization()`.
 
-The launcher reuses `serve_http` and `InMemoryAgentMessageBoard` without a SQLite
-registry or new Core hooks. Keep its handle alive for the run. Dropping it cancels
-HTTP and MCP sessions; `server.shutdown().await` also waits for completion.
+`launch_in_memory_with_app_server` takes an `AppServerNotifications` connection
+and delivers notices through `thread/inject_items`, as `--app-server` does. The
+host still supplies membership.

@@ -3,15 +3,14 @@
 - **Headers:** Use `bold`. For markdown with various header levels, leave in the `#` signs.
 - **Primary text:** Default.
 - **Secondary text:** Use `style::secondary_text_style()` for shared footer descriptions and
-  status lines. It resolves a readable muted foreground when the terminal palette is known
-  and clears inherited dim/bold modifiers. Other secondary surfaces may still use `dim`.
-
-- **Keyboard hints:** Use `key_hint` span helpers for compact, uniformly bold shortcut labels
-  and readable secondary descriptions. Include `+`, `/`, and chord separators in the label's
-  emphasis. The `?` shortcut reference uses readable accent-colored keys
-  without bold. Separate composer footer actions with `·`.
-  For example, build `esc close` from the Escape binding's display label and the action
-  `close`. Don't type `Esc` or choose a separate key color in a view or mockup.
+  status lines. It picks a readable muted foreground when the terminal palette is known and
+  clears inherited dim and bold. Other secondary surfaces may still use `dim`.
+- **Keyboard hints:** Use the `key_hint` span helpers: the whole label is bold, with its `+`,
+  `/` and chord separators, and the description is secondary text.
+  - Build a hint from the binding's display label and the action, such as `esc close` from the
+    Escape binding and `close`. Don't type `Esc` or choose a key color in a view or mockup.
+  - The `?` shortcut reference shows keys in the accent color, without bold.
+  - Separate composer footer actions with `·`.
 
 # Foreground colors
 
@@ -27,15 +26,18 @@
 # Avoid
 
 - Avoid unchecked custom foreground colors. Use `style::readable_color_on(color, background)`
-  for theme-derived text, passing the background actually painted behind it. `None` means
-  the terminal background; color reduction is included in the contrast check. When the
-  background is unknown, supported theme colors are preserved rather than guessed.
-  Generic code renderers preserve configured syntax foregrounds; diff rendering resolves
-  them against its add/delete fills.
-- Avoid ANSI `black` & `white` as foreground colors because the default terminal theme color will do a better job. (Use `reset` if you need to in order to get those.) The exception is if you need contrast rendering over a manually colored background.
-- Avoid ANSI `blue` and `yellow` because for now the style guide doesn't use them. Prefer a foreground color mentioned above.
+  for theme-derived text.
+  - Pass the background actually painted behind the text; `None` means the terminal background.
+  - The contrast check includes color reduction. When the background is unknown, supported
+    theme colors are kept, not guessed.
+  - Generic code renderers keep configured syntax foregrounds; diff rendering resolves them
+    against its add and delete fills.
+- Avoid ANSI `black` and `white` as foreground colors: the terminal's default color does better
+  (use `reset` to get it). The exception is text over a manually colored background.
+- Avoid ANSI `blue` and `yellow`, which this guide doesn't use. Prefer a foreground color mentioned above.
 
-(There are some rules to try to catch this in `clippy.toml`.)
+(`clippy.toml` has rules that catch some of this: `Color::Rgb`, `Color::Indexed`, and
+`Stylize::white`, `black` and `yellow`.)
 
 # Menu descriptions
 

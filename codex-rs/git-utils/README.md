@@ -1,12 +1,15 @@
 # codex-git-utils
 
-Helpers for interacting with git, including patch application. The crate also
-exposes a lightweight baseline API for internal directories that use git only
-as a resettable diff mechanism: `ensure_git_baseline_repository` preserves a
-usable `root/.git` baseline or creates one when it is missing or unusable,
-`reset_git_repository` replaces `root/.git` with a fresh one-commit baseline,
-and `diff_since_latest_init` returns structured file changes plus a unified
-diff from that baseline to the current directory contents.
+Helpers for working with git: applying patches, reading repository information
+(branches, remotes, commits, worktrees), and resolving the root used for trust.
+
+For a directory that uses git only as a resettable diff mechanism:
+
+| Function | What it does |
+| --- | --- |
+| `ensure_git_baseline_repository(root)` | Keeps a usable `root/.git` baseline, or creates one when it is missing or unusable. |
+| `reset_git_repository(root)` | Replaces `root/.git` with a fresh one-commit baseline. |
+| `diff_since_latest_init(root)` | Returns the changed files and a unified diff from the baseline to the directory as it is. |
 
 ```rust,no_run
 use std::path::Path;

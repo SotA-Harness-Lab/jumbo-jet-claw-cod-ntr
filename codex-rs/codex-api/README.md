@@ -1,30 +1,20 @@
 # codex-api
 
-Typed clients for Codex/OpenAI APIs built on top of the generic transport in `codex-client`.
+Typed clients for the model provider's APIs, built on the transport and retry policy of `codex-client`.
 
-- Hosts the request/response models and request builders for Responses and related Codex APIs.
-- Owns provider configuration (base URLs, headers, query params), auth header injection, retry tuning, and stream idle settings.
-- Parses SSE streams into `ResponseEvent`/`ResponseStream`, including rate-limit snapshots and API-specific error mapping.
-- Serves as the wire-level layer consumed by `codex-core`; higher layers handle auth refresh and business logic.
+Each client is created with `new(transport, provider, auth)`: an `HttpTransport`, a `Provider` (base URL, headers, query parameters, retry settings, stream idle timeout) and a `SharedAuthProvider` that supplies the auth headers. Refreshing credentials is the caller's job.
 
-## Core interface
+| Client | Calls |
+| --- | --- |
+| `ResponsesClient` | `stream_request(ResponsesApiRequest, ResponsesOptions)` posts to `/responses` and returns a `ResponseStream` of `ResponseEvent`. |
+| `ResponsesWebsocketClient` | The same requests over a WebSocket connection. |
+| `MemoriesClient` | `summarize_input(&MemorySummarizeInput, extra_headers)` posts to `memories/trace_summarize` and returns `Vec<MemorySummarizeOutput>`. |
+| `ModelsClient` | `list_models` |
+| `ImagesClient` | `generate`, `edit` |
+| `SearchClient` | `search` |
+| `RealtimeCallClient`, `RealtimeWebsocketClient` | Realtime calls and their event stream. |
 
-The public interface of this crate is intentionally small and uniform:
-
-- **Responses endpoint**
-
-  - Input:
-    - `ResponsesApiRequest` for the request body (`model`, `input`, `tools`, `parallel_tool_calls`, reasoning/text controls).
-    - `ResponsesOptions` for transport/header concerns (`conversation_id`, `session_source`, `extra_headers`, `compression`, `turn_state`).
-  - Output: a `ResponseStream` of `ResponseEvent` (both re-exported from `common`).
-
-- **Memory summarize endpoint**
-  - Input: `MemorySummarizeInput` (re-exported as `codex_api::MemorySummarizeInput`):
-    - `model: String`.
-    - `raw_memories: Vec<RawMemory>` (serialized as `traces` for wire compatibility).
-      - `RawMemory` includes `id`, `metadata.source_path`, and normalized `items`.
-    - `reasoning: Option<Reasoning>`.
-  - Output: `Vec<MemorySummarizeOutput>`.
-  - `MemoriesClient::summarize_input(&MemorySummarizeInput, extra_headers)` wraps JSON encoding and retry/telemetry wiring.
-
-All HTTP details (URLs, headers, retry/backoff policies, SSE framing) are encapsulated in `codex-api` and `codex-client`. Callers construct prompts/inputs using protocol types and work with typed streams of `ResponseEvent` or other endpoint-specific response values.
+- `ResponsesApiRequest` is the request body: `model`, `input`, `tools`, `parallel_tool_calls`, `reasoning`, `text` and the other fields of the Responses API.
+- `ResponsesOptions` holds what goes beside the body: `session_id`, `thread_id`, `session_source`, `extra_headers`, `compression`, `tool_results`, `turn_state`.
+- `MemorySummarizeInput` has `model`, `raw_memories` (serialized as `traces`; each `RawMemory` has `id`, `metadata.source_path` and `items`) and an optional `reasoning`.
+- The SSE parser also emits the rate-limit snapshots found in the response headers, and `map_api_error` maps an `ApiError` to the protocol's error type.

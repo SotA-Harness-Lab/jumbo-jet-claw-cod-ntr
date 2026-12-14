@@ -1,5 +1,16 @@
-# codex_file_search
+# codex-file-search
 
-Fast fuzzy file search tool for Codex.
+Fuzzy search for file names under a directory. It walks the directory with <https://crates.io/crates/ignore> (as `ripgrep` does, honoring `.gitignore`) and matches `<PATTERN>` with <https://crates.io/crates/nucleo>.
 
-Uses <https://crates.io/crates/ignore> under the hood (which is what `ripgrep` uses) to traverse a directory (while honoring `.gitignore`, etc.) to produce the list of files to search and then uses <https://crates.io/crates/nucleo-matcher> to fuzzy-match the user supplied `PATTERN` against the corpus.
+```sh
+cargo run -p codex-file-search -- <PATTERN>
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-C`, `--cwd <DIR>` | Directory to search (default: the current one). |
+| `-l`, `--limit <N>` | Maximum number of results (default 64). |
+| `-e`, `--exclude <PATTERN>` | Exclude pattern; repeat for several. |
+| `--threads <N>` | Worker threads (default 2). |
+| `--json` | Print each result as a JSON object on its own line. |
+| `--compute-indices` | Include the matched character indices: in the JSON, or as bold characters on a terminal. |

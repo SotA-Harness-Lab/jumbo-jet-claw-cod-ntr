@@ -1,10 +1,9 @@
 # Config JSON Schema
 
-We generate a JSON Schema for `~/.codex/config.toml` from the `ConfigToml` type
-and commit it at `codex-rs/core/config.schema.json` for editor integration.
+`codex-rs/core/config.schema.json` is the JSON Schema of `config.toml`, generated from the
+`ConfigToml` type and committed for editor integration.
 
-When you change any fields included in `ConfigToml` (or nested config types),
-regenerate the schema:
+After changing a field of `ConfigToml` or of a type nested in it, regenerate the schema:
 
 ```
 just write-config-schema

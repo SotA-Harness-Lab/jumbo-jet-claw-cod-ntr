@@ -1,66 +1,42 @@
 # codex-app-server-client
 
-Shared in-process app-server client used by conversational CLI surfaces:
+The client side of the app server for jjcn's own programs (`codex-tui`,
+`codex-exec`, `codex-acp`, `codex-cli`): one enum, `AppServerClient`, over
+three ways of reaching a server.
 
-- `codex-exec`
-- `codex-tui`
+| Variant | Server |
+| --- | --- |
+| `InProcess(InProcessAppServerClient)` | A `codex-app-server` runtime started inside the calling process. |
+| `Remote(RemoteAppServerClient)` | A running server, over a WebSocket or a Unix socket (`RemoteAppServerEndpoint`). |
+| `Cloud(CloudClient)` | A cloud thread. |
 
-## Purpose
+## In-process client
 
-This crate centralizes startup and lifecycle management for an in-process
-`codex-app-server` runtime, so CLI clients do not need to duplicate:
+```rust
+let mut client = InProcessAppServerClient::start(args).await?; // InProcessClientStartArgs
+let response: ThreadStartResponse = client.request_typed(request).await?;
+while let Some(event) = client.next_event().await { /* ... */ }
+client.shutdown().await?;
+```
 
-- app-server bootstrap and initialize handshake
-- in-memory request/event transport wiring
-- lifecycle orchestration around caller-provided startup identity
-- graceful shutdown behavior
+- `start` returns after the `initialize` handshake.
+- Threads record the arguments' `session_source`.
+- `request` returns the JSON-RPC result; `request_typed` decodes it.
+- `next_event` yields `InProcessServerEvent`: `ServerRequest`,
+  `ServerNotification`, or `Lagged { skipped }` when events were dropped.
+- Answer a server request with `resolve_server_request` or
+  `reject_server_request`.
+- `request_handle` returns a handle that sends requests from other tasks.
 
-## Startup identity
+## Limits
 
-Callers pass both the app-server `SessionSource` and the initialize
-`client_info.name` explicitly when starting the facade.
+- The command queue and the runtime's channels hold `channel_capacity`
+  messages (`DEFAULT_IN_PROCESS_CHANNEL_CAPACITY`, 128).
+- The queue behind `next_event` is unbounded and keeps notifications in order.
+- `shutdown` waits up to 25 seconds for the runtime and 25 more for the worker
+  task, then aborts the task.
 
-That keeps thread metadata (for example in `thread/list` and `thread/read`)
-aligned with the originating runtime without baking TUI/exec-specific policy
-into the shared client layer.
+## Remote client
 
-## Transport model
-
-The in-process path uses typed channels:
-
-- client -> server: `ClientRequest` / `ClientNotification`
-- server -> client: `InProcessServerEvent`
-  - `ServerRequest`
-  - `ServerNotification`
-  - `LegacyNotification`
-
-JSON serialization is still used at external transport boundaries
-(stdio/websocket), but the in-process hot path is typed.
-
-Typed requests still receive app-server responses through the JSON-RPC
-result envelope internally. That is intentional: the in-process path is
-meant to preserve app-server semantics while removing the process
-boundary, not to introduce a second response contract.
-
-## Bootstrap behavior
-
-The client facade starts an already-initialized in-process runtime, but
-thread bootstrap still follows normal app-server flow:
-
-- caller sends `thread/start` or `thread/resume`
-- app-server returns the immediate typed response
-- richer session metadata may arrive later as a `SessionConfigured`
-  legacy event
-
-Surfaces such as TUI and exec may therefore need a short bootstrap
-phase where they reconcile startup response data with later events.
-
-## Backpressure and shutdown
-
-- Command queues and the embedded runtime remain bounded, using
-  `DEFAULT_IN_PROCESS_CHANNEL_CAPACITY` by default.
-- The facade's local consumer event queue is unbounded and preserves notification
-  order. This keeps the worker draining the bounded runtime while a caller waits
-  for a request, preventing unread notifications from blocking its response.
-- `shutdown()` performs a bounded graceful shutdown and then aborts if timeout
-  is exceeded.
+`RemoteAppServerClient::connect(args)` takes `RemoteAppServerConnectArgs`,
+which name the endpoint.

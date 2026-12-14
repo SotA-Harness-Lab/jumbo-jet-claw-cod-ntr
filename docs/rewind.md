@@ -1,29 +1,26 @@
 # Rewinding: going back to an earlier prompt
 
-Going back to an earlier prompt (Esc, then Esc to pick one, Enter) used to change the
-conversation only: the files stayed as the turns taken away had left them. Now the files can
-go back too.
+Press Esc twice with an empty input box, pick a prompt, and press Enter. When the turns taken
+away changed files, a list names the files and asks whether to put back the code, the
+conversation, or both.
 
-- Whenever an edit is applied (`Write` and `Edit`, and `apply_patch` typed in the shell),
-  what it replaced is kept: for each file, its text before the turn's first edit of it, or
-  that the file did not exist. One checkpoint a turn, in
-  `$CODEX_HOME/file-history/<thread>/<turn>.json`, readable by the user alone.
-- On a rewind, if the turns taken away changed files that still differ from what they held,
-  a list asks what to put back: **Restore code and conversation**, **Restore conversation**
-  (what a rewind always did), **Restore code** or **Never mind**. It names the files.
-  Without such files the rewind goes on as before, unasked.
-- Putting back writes each file as it was before the earliest of those turns, and removes
-  files they created.
+Restoring code writes each file as it was before the earliest of those turns and removes the
+files they created.
 
-What it does not cover, and the list says so: changes made by shell commands or by hand. Also
-not covered: files that are not text or are larger than 10 MiB, and edits in a remote
-environment (the checkpoints are on this machine); a turn with such an edit is marked, and the
-list says the files may not end up exactly as they were. Checkpoints are not removed when a
-session ends.
+Only edits made with `Write`, `Edit` and `apply_patch` are put back. Not covered:
 
-To turn the checkpoints off:
+- changes made by shell commands or by hand;
+- files that are not text or are larger than 10 MiB;
+- edits in a remote environment.
+
+When a turn holds an edit of the last two kinds, the list says the files may not end up exactly
+as they were.
+
+The checkpoints are in `$CODEX_HOME/file-history/<thread>/<turn>.json`, readable by the user
+alone, and are not removed when a session ends. To turn them off:
 
 ```toml
+# ~/.codex/ccn-config.toml
 [harness]
 file_checkpoints = false
 ```

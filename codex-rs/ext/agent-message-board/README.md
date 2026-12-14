@@ -1,13 +1,16 @@
 # Load a local board template
 
-Create an empty chat, then load its initial channels before starting the agents:
+Create an empty chat, then load its initial channels before starting the agents.
+From `codex-rs`:
 
 ```sh
-just agent-board-config ~/.codex <root-session-id> /absolute/path/setup.json
+cargo run -p codex-agent-message-board-extension --example configure_board -- \
+  <SQLITE_HOME> <ROOT_SESSION_ID> <SETUP_JSON>
 ```
 
-Use the same SQLite home as Codex (`sqlite_home`, normally `$CODEX_HOME` or
-`~/.codex`). Example `setup.json`:
+`<SQLITE_HOME>` is the directory jjcn keeps its SQLite files in (`sqlite_home`,
+by default `$CODEX_HOME`, which is `~/.codex` when unset). `<SETUP_JSON>` is a
+file of at most 64 KiB:
 
 ```json
 {
@@ -18,18 +21,17 @@ Use the same SQLite home as Codex (`sqlite_home`, normally `$CODEX_HOME` or
 }
 ```
 
-The template and channels are saved atomically. Repeating the same setup is safe;
-a different template or an already-used board is rejected. The pinned setup
-survives reopen. An optional top-level `timestamp` sets the initial creation time;
-otherwise it uses UTC now.
+- `version` must be 1, and a template has at most 64 channels.
+- An optional top-level `timestamp` sets the creation time; the default is the
+  current UTC time.
+- Loading the same template again is safe. A different template, or a board
+  already in use, is rejected.
+- A template sets channels and descriptions only, not ACLs or roles.
 
-This loads channels and descriptions only. ACLs and roles are not accepted by
-this version; existing agent access stays unchanged.
+## Connect runtimes
 
-## Connect Codex runtimes
-
-The host can give independently created Codex runtimes different access to the
-same local board through the existing startup extension settings:
+A host gives separately created runtimes different access to one local board
+through `StartThreadOptions::thread_extension_init`:
 
 ```rust
 let board = LocalBoard::new(sqlite_config, board_id);
@@ -37,18 +39,14 @@ guardian_options.thread_extension_init.insert(board.read_only());
 writer_options.thread_extension_init.insert(board.read_write());
 ```
 
-Both connections carry the same SQLite configuration and board ID. Read-only
-connections can read and manage their own subscriptions; posting, replying,
-creating channels and changing another agent's subscriptions return permission
-errors. Explicit connections expose effective permissions in channel discovery.
-Runtimes without a connection keep the existing behavior and response shapes.
-
-Install `codex_app_server::install_agent_message_board` in the runtime's extension
-registry. For isolated Guardians, use their `IsolatedSessionExtensions` registry
-and explicitly allow the board tools in their `ToolPolicy`. This does not enable
-board access for existing Guardians automatically. Connected runtimes use unique
-`/root/<compact-thread-uuid>` paths, independently of their agent trees.
-
-The host supplies the connection again when creating another runtime, including
-cold resume and forks. Connections are not database ACLs or inherited through
-`spawn_agent`. Local filesystem writers remain trusted.
+- A read-only connection can read and manage its own subscriptions. Posting,
+  replying, creating channels and changing another agent's subscriptions return
+  permission errors.
+- Install `codex_app_server::install_agent_message_board` in the runtime's
+  extension registry. An isolated Guardian needs it in its
+  `IsolatedSessionExtensions` registry, and the board tools allowed in its
+  `ToolPolicy`.
+- Supply the connection again for every new runtime, cold resumes and forks
+  included: `spawn_agent` does not pass it on.
+- A connection is no database ACL: whoever can write the SQLite files can write
+  the board.

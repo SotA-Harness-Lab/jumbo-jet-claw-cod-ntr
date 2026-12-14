@@ -2,26 +2,20 @@
 
 Small, dependency-free utilities for parsing streamed text incrementally.
 
-**Disclaimer**: This code is pretty complex and Codex did not manage to write it so before updating the code, make
-sure to deeply understand it and don't blindly trust Codex on it. Feel free to update the documentation as you
-modify the code
-
 ## What it provides
 
 - `StreamTextParser`: trait for incremental parsers that consume string chunks
 - `InlineHiddenTagParser<T>`: generic parser that hides inline tags and extracts their contents
-- `CitationStreamParser`: convenience wrapper for `<oai-mem-citation>...</oai-mem-citation>`
+- `CitationStreamParser`: wrapper for `<oai-mem-citation>...</oai-mem-citation>`
 - `strip_citations(...)`: one-shot helper for non-streamed strings
+- `ProposedPlanParser`: parser for `<proposed_plan>` blocks
+- `strip_proposed_plan_blocks(...)`, `extract_proposed_plan_text(...)`: one-shot helpers for non-streamed strings
+- `AssistantTextStreamParser`: citations and, in plan mode, proposed plans in one parser
 - `Utf8StreamParser<P>`: adapter for raw `&[u8]` streams that may split UTF-8 code points
 
-## Why this exists
-
-Some model outputs arrive as a stream and may contain hidden markup (for example
-`<oai-mem-citation>...</oai-mem-citation>`) split across chunk boundaries. Parsing each chunk
-independently is incorrect because tags can be split (`<oai-mem-` + `citation>`).
-
-This crate keeps parser state across chunks, returns visible text safe to render
-immediately, and extracts hidden payloads separately.
+A tag may be split across chunks (`<oai-mem-` + `citation>`). The parsers keep
+state across chunks, return the visible text that is safe to render at once, and
+return the hidden contents separately.
 
 ## Example: citation streaming
 
@@ -94,4 +88,4 @@ assert_eq!(out.extracted[0].content, "x");
 
 - Tags are matched literally and case-sensitively
 - No nested tag support
-- A stream can return empty objects.
+- A chunk can come back with no visible text and nothing extracted.

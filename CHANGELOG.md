@@ -1,4 +1,8 @@
-The changelog can be found on the [releases page](https://github.com/openai/codex/releases).
+The releases of this repository are listed on its [releases page](https://github.com/SotA-Harness-Lab/jumbo-jet-claw-cod-ntr/releases), or with:
+
+```sh
+gh release list --repo SotA-Harness-Lab/jumbo-jet-claw-cod-ntr
+```
 
 ## Unreleased
 

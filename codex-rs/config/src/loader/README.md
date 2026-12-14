@@ -1,57 +1,51 @@
 # `codex-config` loader
 
-This module is the canonical place to **load and describe Codex configuration layers** (user config, CLI/session overrides, cloud-managed config, managed config, and MDM-managed preferences) and to produce:
+This module loads the layers of `config.toml` (system, cloud-managed, user, project, command-line
+overrides and managed config) into a `ConfigLayerStack`, which gives:
 
-- An **effective merged** TOML config.
-- **Per-key origins** metadata (which layer “wins” for a given key).
-- **Per-layer versions** (stable fingerprints) used for optimistic concurrency / conflict detection.
+- the merged effective TOML config;
+- for each key, the layer it came from;
+- for each layer, a version fingerprint, by which conflicting writes are detected.
 
 ## Public surface
 
-Exported from `codex_config::loader`:
-
-- `load_config_layers_state(fs, codex_home, cwd_opt, cli_overrides, options, thread_config_loader) -> ConfigLayerStack`
-- `ConfigLayerStack`
+- `codex_config::loader::load_config_layers_state(fs, codex_home, cwd, cli_overrides, options, thread_config_loader) -> io::Result<ConfigLayerStack>`
+- `codex_config::ConfigLayerStack`
   - `effective_config() -> toml::Value`
   - `origins() -> HashMap<String, ConfigLayerMetadata>`
   - `layers_high_to_low() -> impl Iterator<Item = &ConfigLayerEntry>`
-  - `with_user_config(user_config) -> ConfigLayerStack`
-- `ConfigLayerEntry` (one layer’s `{name, config, version, disabled_reason}`; `name` carries source metadata)
-- `ConfigLoadOptions` (user-facing load behavior such as strict config validation)
-- `LoaderOverrides` (test/override hooks for managed config sources)
-- `merge_toml_values(base, overlay)` (public helper used elsewhere)
+  - `with_user_config(config_toml, user_config) -> io::Result<ConfigLayerStack>`
+- `codex_config::ConfigLayerEntry`: one layer's `name` (its `ConfigLayerSource`), `config`,
+  `version` and `disabled_reason`
+- `codex_config::ConfigLoadOptions`: `loader_overrides`, `strict_config`, `cloud_config_bundle`
+- `codex_config::LoaderOverrides`: replaces the managed config sources, for tests
+- `codex_config::merge_toml_values(base, overlay)`
 
-## Layering model
+## Layers
 
-Precedence is **top overrides bottom**:
+From highest precedence to lowest, by `ConfigLayerSource`:
 
-1. `LegacyManagedConfigTomlFromMdm` (MDM-delivered `managed_config.toml`, while it is being phased out)
-2. `LegacyManagedConfigTomlFromFile` (`managed_config.toml`, while it is being phased out)
-3. `SessionFlags` (CLI overrides, applied as dotted-path TOML writes)
-4. `Project` config (`.codex/config.toml`)
-5. `User` profile config, when present
-6. `User` config (`config.toml`)
-7. `EnterpriseManaged` cloud-managed config bundle layers
-8. `System` config (`/etc/codex/config.toml` or the Windows system config path)
+| Layer                             | Source                                                             |
+| --------------------------------- | ------------------------------------------------------------------ |
+| `LegacyManagedConfigTomlFromMdm`  | `managed_config.toml` delivered by MDM                             |
+| `LegacyManagedConfigTomlFromFile` | `managed_config.toml` (`/etc/codex/managed_config.toml` on Unix)   |
+| `SessionFlags`                    | Command-line overrides, applied as dotted-path TOML writes         |
+| `Project`                         | `.codex/config.toml`, from the project root down to `cwd`          |
+| `User` with a profile             | The selected profile's config                                      |
+| `User`                            | `$CODEX_HOME/config.toml`                                          |
+| `EnterpriseManaged`               | Layers of the cloud config bundle                                  |
+| `System`                          | `/etc/codex/config.toml`                                           |
 
-`ConfigLayerStack` stores layers in the opposite order internally: lowest
-precedence first, highest precedence last, so later layers override earlier
-layers when folded. Thread config entries supplied by `thread_config_loader` are
-inserted according to their translated `ConfigLayerSource` precedence.
+Layers supplied by `thread_config_loader` are inserted at the precedence of their
+`ConfigLayerSource`.
 
-Project-root discovery and project trust use the applicable non-project layers,
-including legacy managed-file and MDM config at their normal precedence. The
-managed layers remain above project and session layers in the final stack.
-Executor-local reads use their own system, base-user, and legacy managed sources;
-they do not include cloud config, selected profiles, or session flags.
+A project layer of an untrusted project is loaded with a `disabled_reason`. Such a layer is
+returned by `layers_high_to_low()` and left out of `effective_config()` and `origins()`.
 
-Layers with a `disabled_reason` are still surfaced for UI, but are ignored when
-computing the effective config and origins metadata. This is what
-`ConfigLayerStack::effective_config()` implements.
+Project-root discovery and project trust read the layers that are not project layers, the two
+managed ones included.
 
-## Typical usage
-
-Most callers want the effective config plus metadata:
+## Usage
 
 ```rust
 use codex_config::LoaderOverrides;
@@ -76,15 +70,3 @@ let effective = layers.effective_config();
 let origins = layers.origins();
 let layers_for_ui = layers.layers_high_to_low().collect::<Vec<_>>();
 ```
-
-## Internal layout
-
-Implementation is split by concern:
-
-- `state.rs`: public types (`ConfigLayerEntry`, `ConfigLayerStack`) + merge/origins convenience methods.
-- `layer_io.rs`: reading `config.toml`, managed config, and managed preferences inputs.
-- `project_discovery.rs`: shared managed-config composition for project-root and trust discovery.
-- `overrides.rs`: CLI dotted-path overrides → TOML “session flags” layer.
-- `merge.rs`: recursive TOML merge.
-- `fingerprint.rs`: stable per-layer hashing and per-key origins traversal.
-- `macos.rs`: managed preferences integration (macOS only).

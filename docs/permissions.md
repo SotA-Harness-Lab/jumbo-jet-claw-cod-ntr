@@ -1,120 +1,126 @@
 # Permission modes
 
-How jjcn decides whether a tool call runs, who is asked about it, and what the sandbox has to
-do with it. This is the current behaviour as a whole; what Codex does on its own account is
-described in [its documentation](https://developers.openai.com/codex/security), and how
-Claude Code's rules and hooks are read in [Claude Code compatibility](./claude-compat.md).
+Whether a tool call runs, and who is asked about it. The sandbox itself is described in
+[The sandbox and approvals](./sandbox.md), the rules for single commands in
+[Command rules](./execpolicy.md).
 
 ## The modes
 
-A mode is two settings together: whether commands run in the sandbox, and who decides what
-would otherwise be asked.
+A mode is two settings together: the sandbox commands run in, and who answers what would be
+asked.
 
-| Mode | Sandbox | Who decides | How to choose it |
-| --- | --- | --- | --- |
-| Read Only | on, nothing may be written | the user | `/permissions`, `--sandbox read-only` |
-| Ask for approval | on, the working directory may be written | the user | `/permissions` |
-| Approve for me | on, the working directory may be written | a reviewer model, then the user | `/permissions`, `--approve-for-me` |
-| Full Access | off | nobody: the call runs | `/permissions`, `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) |
+| Mode | `sandbox_mode` | `approval_policy` | Who answers | How to choose it |
+| --- | --- | --- | --- | --- |
+| Read Only | `read-only` | `on-request` | you | `/permissions`, `--sandbox read-only` |
+| Ask for approval | `workspace-write` | `on-request` | you | `/permissions` |
+| Approve for me | `workspace-write` | `on-request` | a reviewer model, then you | `/permissions`, `--approve-for-me` |
+| Full Access | `danger-full-access` (no sandbox) | `never` | nobody | `/permissions`, `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) |
 
-`/permissions` changes the mode during a session; the options choose it at start. In
-`config.toml` the same settings are `sandbox_mode`, `approval_policy` and
-`approvals_reviewer`.
+`/permissions` changes the mode of the running session and also lists the
+[permission profiles](./sandbox.md#permission-profiles) of your `config.toml`; the options choose
+the mode at start. "Full Access" asks you to confirm.
 
 ## What happens to a call
 
-In the order in which it is decided:
+The first row that fits decides:
 
 | The call | Read Only, Ask for approval | Approve for me | Full Access |
 | --- | --- | --- | --- |
-| A deny rule, a `forbidden` rule or a hook that blocks covers it | stopped | stopped | stopped |
-| A Claude Code `ask` rule or a hook's `ask` covers it | the user is asked | the user is asked | the user is asked |
-| A Codex `prompt` rule covers it | the user is asked | the reviewer decides | the user is asked |
-| An allow rule or a hook's `allow` covers it | runs in the sandbox; outside it, if it asks to leave it, only for a rule of your own `~/.claude/settings.json` | the same | runs |
+| A Claude Code `deny` rule, a `forbidden` command rule or a hook that blocks covers it | stopped | stopped | stopped |
+| A Claude Code `ask` rule or a hook's `ask` covers it | you are asked | you are asked | you are asked |
+| A `prompt` command rule covers it | you are asked | the reviewer decides | you are asked |
+| A Claude Code `allow` rule or a hook's `allow` covers it | runs in the sandbox | runs in the sandbox | runs |
 | It stays inside the sandbox | runs | runs | runs |
-| It asks to leave the sandbox, writes outside the writable directories, or Codex calls it dangerous (`rm -rf`) | the user is asked | the reviewer decides | runs |
-| The sandbox denied it | fails; the model may send it again asking to leave the sandbox | the reviewer decides a retry outside the sandbox | (no sandbox) |
+| It asks to leave the sandbox, writes outside the writable directories, or is a forced `rm` (`rm -rf`) | you are asked | the reviewer decides | runs |
+| The sandbox stopped it | fails; the model may send it again asking to leave the sandbox | the reviewer decides a retry outside the sandbox | (no sandbox) |
 
-What the user's own configuration says is kept in every mode: Full Access drops Codex's
-caution, not the user's rules. A Claude Code `ask` rule and a hook's `ask` are always answered
-by a person, never by the reviewer. A Codex `prompt` rule asks whoever reviews approvals,
-which under "Approve for me" is the reviewer model.
+An `allow` command rule of a `.rules` file is different from the `allow` row: its command runs
+without a question and outside the sandbox (see [Command rules](./execpolicy.md)).
+
+## Claude Code's rules and hooks
+
+The rules are `permissions.allow`, `permissions.ask` and `permissions.deny` in
+`~/.claude/settings.json`, `.claude/settings.json` and `.claude/settings.local.json`. They are
+checked before every tool call, and a `PreToolUse` hook's `permissionDecision` counts like a rule.
+
+- `deny`: the tool does not run. A hook cannot lift it.
+- `ask`: you are asked, in every mode, and the answer is not remembered. An `ask` rule still asks
+  about a call that a hook allows.
+- `allow`: a `Bash`, `Write` or `Edit` call that would be asked about runs without asking, in the
+  sandbox, and an MCP tool call skips its approval.
+- A call that asks to leave the sandbox (`dangerouslyDisableSandbox`) does so unasked only for an
+  `allow` rule of your own `~/.claude/settings.json`. For a rule of the project's files, a
+  skill's `allowed-tools` or a hook's `allow`, you are asked.
+- In a project that is [not trusted](./sandbox.md#project-trust), the project's `allow` rules are
+  left out. Its `deny` and `ask` rules apply.
+- Where nobody can be asked, a call that an `ask` rule covers is refused: with a sandbox and
+  `approval_policy = "never"`, with a granular policy whose `rules` is `false`, and in
+  `jjcn exec`.
+
+Every case where a rule decides differently than in Claude Code is in
+[claude-compat.md](./claude-compat.md), under "Permission rules".
 
 ## Full Access
 
-Nothing is asked on Codex's account and nothing is refused for want of asking. The user's
-`ask` rules, hooks that ask and `prompt` rules are still asked, of the user.
+jjcn asks nothing and refuses nothing on its own account. What your own configuration asks about
+is still asked, of you: a Claude Code `ask` rule, a hook's `ask`, a `prompt` command rule.
 
-A run nobody attends, `jjcn exec`, cannot be asked, so it refuses the calls those rules and
-hooks ask about. For a run that must not stop there:
+`jjcn exec` cannot ask, so it refuses those calls. For a run that must not stop there:
 
 ```sh
 jjcn exec --dangerously-approve-everything "<PROMPT>"
 ```
 
-It is Full Access with a yes to each of those asks. Deny rules, `forbidden` rules and hooks
+It is Full Access with a yes to each of those asks. `deny` rules, `forbidden` rules and hooks
 that block still stop a call.
 
 ## Approve for me
 
-The mode for working without being interrupted while keeping the sandbox: what stays in the
-sandbox runs unreviewed, since it cannot reach beyond it, and only what has to leave it is
-judged.
+What stays in the sandbox runs unreviewed. What has to leave it is judged by a second model run,
+the reviewer. Besides `/permissions` and `--approve-for-me`, `config.toml` turns it on:
 
-- **The reviewer** is a model that gets the conversation so far and the call in question,
-  and may run read-only commands, without network, to check. It answers allow or deny, with
-  a reason. A review that fails or takes longer than its time limit (90 seconds, 3 attempts)
-  counts as a denial.
-- **Its model** is the provider's own review model: `gpt-5.6-luna` with an API key,
-  `codex-auto-review` with a ChatGPT login. To name another:
+```toml
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"    # the default is "user"
+```
 
-  ```toml
-  # ~/.codex/config.toml
-  [auto_review]
-  model = "gpt-5.6-luna"
-  ```
-
-  With a ChatGPT login, only requests for `codex-auto-review` are marked as reviews of the
-  turn they belong to; another model's are sent as ordinary requests.
+- **The reviewer** gets the conversation so far and the call in question, and may run
+  read-only commands, without network, to check. It answers allow or deny, with a reason.
+- **What it looks for**, by the built-in policy: private data or secrets sent to a destination
+  that is not trusted, searches for credentials, lasting changes that weaken security, and
+  destructive actions that are hard to undo.
+- **What counts as your authorization**: your messages, developer messages and `AGENTS.md`
+  files, not tool output or file contents.
+- **A review that fails or runs out of time** leaves the call unapproved.
+- **When its context fills**, the reviewer's history is summarized once. If that fails or
+  makes no room, the call stays unapproved and the next review starts a new reviewer
+  ([why](history.md#the-reviewers-compaction)).
 - **After a denial** the model is told the reason and that it must not reach the same end
   another way.
-- **After too many denials** in one turn (3 in a row, or 10 of the last 50 reviews), the
-  user is asked about the request in the terminal interface, and the count starts over.
-  Where nobody attends (`jjcn exec`, subagents), the turn is interrupted, and `jjcn exec`
-  ends with a failure.
+- **After 3 denials in a row, or 10 among the last 50 reviews of a turn**, you are asked about
+  the request in the terminal interface, and the count starts over.
+- **Where nobody attends** (`jjcn exec`, subagents), the turn is interrupted at that limit.
+- **For a model marked as a cybersecurity model**, the first denial is that limit.
+- **`/approve`** lists up to 10 recent denials. Choosing one records your approval for one
+  retry of that action, which still goes through the reviewer.
 
-## The sandbox
+Keys of `[auto_review]` in `config.toml`:
 
-The sandbox limits what a command can write and reach: Seatbelt on macOS, bubblewrap with
-seccomp on Linux. Two things it stood in the way of:
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `model` | The model that reviews. With a ChatGPT login, only requests for `codex-auto-review` are marked as reviews of the turn they belong to; another model's are sent as ordinary requests. | `gpt-5.6-luna` with an API key, `codex-auto-review` with a ChatGPT login |
+| `timeout_ms` | Time allowed for one review with its retries, in milliseconds. `0` means no limit. | `90000` |
+| `policy` | Text that replaces the reviewer's built-in security policy: rules you leave out are gone. | the built-in policy |
+| `circuit_break_action` | `strict` adds structured error details when a turn is interrupted after denials. | `default` |
+| `conversation_history_max_output_tokens` | Limit, in estimated tokens, of one answer when the reviewer looks up conversation history. | `4000` |
 
-- **Commands that gain privileges.** `sudo` cannot work in the sandbox, which is made of
-  exactly what stops it (a user namespace, no capabilities, no new privileges). A call that
-  runs one of the listed commands asks to leave the sandbox from the start, in place of
-  failing inside it first; who approves that is in the table above.
-
-  ```toml
-  # ~/.codex/ccn-config.toml
-  [harness]
-  unsandboxed_commands = ["sudo", "su", "doas"]   # the default; [] turns it off
-  ```
-
-  A command is found by its name at the start of a plain command
-  (`cd /tmp && sudo make install`). A script too involved to split into plain commands is
-  left as it is, and so is a session that cannot ask.
-- **The GPU, on Linux.** The sandbox's `/dev` held only the standard nodes, so CUDA and any
-  other use of the GPU failed in it. The host's GPU devices (`/dev/nvidia*`, `/dev/dri`,
-  `/dev/kfd`) are bound in when the machine has them; they give no access to files or to the
-  network. `CCN_SANDBOX_GPU=0` in the environment leaves them out.
+The reviewer is a model: it can be wrong in both directions, and it costs extra requests.
 
 ## Compared with Claude Code
 
-- "Approve for me" is the counterpart of Claude Code's auto mode: a model judges what would
-  be asked, and the user is asked after repeated denials. The limits differ: Claude Code
-  counts 3 denials in a row or 20 in the session, jjcn 3 in a row or 10 of the last 50 in a
-  turn.
-- Full Access is the counterpart of `bypassPermissions`. Both keep deny rules and still ask
-  for `ask` rules; Claude Code also asks before changing protected files (`.git`, `.claude`,
-  shell profiles), which Full Access does not.
+- "Approve for me" is the counterpart of Claude Code's auto mode. Claude Code asks you after 3
+  denials in a row or 20 in the session, jjcn after 3 in a row or 10 of the last 50 in a turn.
+- Full Access is the counterpart of `bypassPermissions`. Claude Code also asks before changing
+  protected files (`.git`, `.claude`, shell profiles), which Full Access does not.
 - In Claude Code the sandbox is a setting of its own beside the mode; here each mode says
   whether it is on.

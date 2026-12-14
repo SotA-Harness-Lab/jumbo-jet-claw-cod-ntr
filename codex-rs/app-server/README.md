@@ -1,12 +1,408 @@
-# Managed human command checkpoints
+# codex-app-server
 
-Managed `requirements.toml` prefix rules with `decision = "prompt-user"` are stable
-in the interactive Codex CLI. A matching command requires a fresh human decision
-before it can run, including when automatic review is enabled. Session and persistent
+The app server runs jjcn's threads and turns for a client program (the TUI,
+`jjcn exec`, an SDK, an editor) and speaks JSON-RPC with it. This page is the
+protocol's reference: every method, then the behaviour a client has to know,
+topic by topic.
+
+## Running
+
+```sh
+jjcn app-server
+```
+
+It reads requests from stdin and writes responses and notifications to stdout,
+one JSON object per line.
+
+| Option | Effect |
+| --- | --- |
+| `--listen <URL>` | Transport: `stdio://` (default), `unix://` (the control socket, `$CODEX_HOME/jjcn-app-server-control/app-server-control.sock`), `unix://<PATH>`, `ws://<IP>:<PORT>`, or `off`. |
+| `--stdio` | Same as `--listen stdio://`. |
+| `--ws-auth <MODE>` | Authentication for WebSocket connections: `capability-token` or `signed-bearer-token`. |
+| `--ws-token-file <PATH>`, `--ws-token-sha256 <HEX>` | The capability token, as a file or as the SHA-256 digest of the token. |
+| `--ws-shared-secret-file <PATH>`, `--ws-issuer <ISSUER>`, `--ws-audience <AUDIENCE>`, `--ws-max-clock-skew-seconds <SECONDS>` | Validation of signed JWT bearer tokens. |
+| `--attended` | A person works in this server's sessions, so background commands have no time limit. |
+| `--strict-config` | Fail when `config.toml` has fields this version does not know. |
+| `--cloud-skills-snapshot <PATH>` | Load cloud skills from a JSON snapshot instead of a live skill service. |
+| `--print-startup-config`, `--startup-oauth` | [Configuration server sign-in during startup](#configuration-server-sign-in-during-startup). |
+
+`jjcn app-server proxy [--sock <SOCKET_PATH>]` copies stdio to a running
+server's control socket. `jjcn app-server daemon` manages a background server
+(`../app-server-daemon/README.md`).
+
+## Messages
+
+Messages are JSON-RPC 2.0 without the `"jsonrpc": "2.0"` field: a request has
+`id`, `method` and `params`, a response `id` and `result` or `error`, a
+notification `method` and `params`.
+
+A connection starts with one `initialize` request, then the client's
+`initialized` notification. Any other request before it fails with
+`Not initialized`, and a second `initialize` with `Already initialized`.
+
+```json
+{ "id": 0, "method": "initialize", "params": {
+    "clientInfo": { "name": "<CLIENT_NAME>", "title": null, "version": "<CLIENT_VERSION>" },
+    "capabilities": { "experimentalApi": true }
+} }
+{ "id": 0, "result": { "userAgent": "...", "codexHome": "...", "platformFamily": "unix", "platformOs": "linux" } }
+{ "method": "initialized" }
+```
+
+| Capability | Effect |
+| --- | --- |
+| `experimentalApi` | Allows the methods and fields marked experimental. Without it they fail with `<method> requires experimentalApi capability`. |
+| `optOutNotificationMethods` | Exact notification method names this connection does not want. |
+| `requiredHumanApproval` | The client can show `humanCommand` approvals ([Managed human command checkpoints](#managed-human-command-checkpoints)). |
+| `explicitGatewayOauth` | Gateway sign-in starts only on request ([Gateway OAuth sign-in](#gateway-oauth-sign-in)). |
+| `requestAttestation` | The client answers `attestation/generate` requests. |
+| `extensions` | MCP extension settings the client declares. |
+
+Errors use JSON-RPC codes: `-32600` invalid request, `-32602` invalid params,
+`-32603` internal error, `-32001` server overloaded.
+
+## Types
+
+The types named in the tables below are defined in
+`../app-server-protocol/src/protocol/` (`v2/`, and `v1.rs` for `initialize`
+and the deprecated methods). To get them as files:
+
+```sh
+jjcn app-server generate-ts --out <DIR> [--prettier <PRETTIER_BIN>] [--experimental]
+jjcn app-server generate-json-schema --out <DIR> [--experimental]
+```
+
+## Methods
+
+The three tables are printed from the protocol's definitions:
+`python3 app-server-protocol/scripts/readme_method_tables.py <requests|server-requests|notifications>`.
+
+### Client requests
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `account/bedrock/checkGovCloudRequirements` (experimental) | `BedrockCheckGovCloudRequirementsParams` | `BedrockCheckGovCloudRequirementsResponse` |
+| `account/bedrock/discover` (experimental) | `BedrockDiscoverParams` | `BedrockDiscoverResponse` |
+| `account/bedrock/setup` (experimental) | `BedrockSetupParams` | `BedrockSetupResponse` |
+| `account/gatewayOAuth/cancel` | none | `GatewayOAuthCancelResponse` |
+| `account/gatewayOAuth/login` | `NullableGatewayOAuthLoginParams` | `GatewayOAuthLoginResponse` |
+| `account/gatewayOAuth/read` | `NullableGatewayOAuthReadParams` | `GatewayOAuthReadResponse` |
+| `account/gcp/setup` (experimental) | `GcpSetupParams` | `GcpSetupResponse` |
+| `account/login/cancel` | `CancelLoginAccountParams` | `CancelLoginAccountResponse` |
+| `account/login/start` | `LoginAccountParams` | `LoginAccountResponse` |
+| `account/login/submitCallback` | `SubmitLoginCallbackParams` | `SubmitLoginCallbackResponse` |
+| `account/logout` | none | `LogoutAccountResponse` |
+| `account/rateLimitResetCredit/consume` | `ConsumeAccountRateLimitResetCreditParams` | `ConsumeAccountRateLimitResetCreditResponse` |
+| `account/rateLimits/read` | `NullableGetAccountRateLimitsParams` | `GetAccountRateLimitsResponse` |
+| `account/read` | `GetAccountParams` | `GetAccountResponse` |
+| `account/securitySetup/read` | none | `GetAccountSecuritySetupResponse` |
+| `account/sendAddCreditsNudgeEmail` | `SendAddCreditsNudgeEmailParams` | `SendAddCreditsNudgeEmailResponse` |
+| `account/usage/read` | `NullableGetAccountTokenUsageParams` | `GetAccountTokenUsageResponse` |
+| `account/voiceSettings/read` (experimental) | `NullableAccountVoiceSettingsReadParams` | `AccountVoiceSettingsReadResponse` |
+| `account/voiceSettings/write` (experimental) | `AccountVoiceSettingsWriteParams` | `AccountVoiceSettingsWriteResponse` |
+| `account/workspaceMessages/read` | none | `GetWorkspaceMessagesResponse` |
+| `accountSession/list` (experimental) | `AccountSessionsListParams` | `AccountSessionsResponse` |
+| `accountSession/switch` (experimental) | `AccountSessionsSwitchParams` | `AccountSessionsSwitchResponse` |
+| `app/installed` | `AppsInstalledParams` | `AppsInstalledResponse` |
+| `app/list` | `AppsListParams` | `AppsListResponse` |
+| `app/read` | `AppsReadParams` | `AppsReadResponse` |
+| `collaborationMode/list` (experimental) | `CollaborationModeListParams` | `CollaborationModeListResponse` |
+| `command/exec` | `CommandExecParams` | `CommandExecResponse` |
+| `command/exec/resize` | `CommandExecResizeParams` | `CommandExecResizeResponse` |
+| `command/exec/terminate` | `CommandExecTerminateParams` | `CommandExecTerminateResponse` |
+| `command/exec/write` | `CommandExecWriteParams` | `CommandExecWriteResponse` |
+| `config/batchWrite` | `ConfigBatchWriteParams` | `ConfigWriteResponse` |
+| `config/mcpServer/reload` | none | `McpServerRefreshResponse` |
+| `config/read` | `ConfigReadParams` | `ConfigReadResponse` |
+| `config/value/write` | `ConfigValueWriteParams` | `ConfigWriteResponse` |
+| `configRequirements/read` | none | `ConfigRequirementsReadResponse` |
+| `environment/add` (experimental) | `EnvironmentAddParams` | `EnvironmentAddResponse` |
+| `environment/info` (experimental) | `EnvironmentInfoParams` | `EnvironmentInfoResponse` |
+| `environment/status` (experimental) | `EnvironmentStatusParams` | `EnvironmentStatusResponse` |
+| `experimentalFeature/enablement/set` | `ExperimentalFeatureEnablementSetParams` | `ExperimentalFeatureEnablementSetResponse` |
+| `experimentalFeature/list` | `ExperimentalFeatureListParams` | `ExperimentalFeatureListResponse` |
+| `externalAgentConfig/detect` | `ExternalAgentConfigDetectParams` | `ExternalAgentConfigDetectResponse` |
+| `externalAgentConfig/import` | `ExternalAgentConfigImportParams` | `ExternalAgentConfigImportResponse` |
+| `externalAgentConfig/import/readHistories` | none | `ExternalAgentConfigImportHistoriesReadResponse` |
+| `externalAgentConfig/import/recordHistory` | `ExternalAgentConfigImportHistoryRecordParams` | `ExternalAgentConfigImportHistoryRecordResponse` |
+| `fs/copy` | `FsCopyParams` | `FsCopyResponse` |
+| `fs/createDirectory` | `FsCreateDirectoryParams` | `FsCreateDirectoryResponse` |
+| `fs/createUniqueDirectory` (experimental) | `FsCreateUniqueDirectoryParams` | `FsCreateUniqueDirectoryResponse` |
+| `fs/getMetadata` | `FsGetMetadataParams` | `FsGetMetadataResponse` |
+| `fs/readDirectory` | `FsReadDirectoryParams` | `FsReadDirectoryResponse` |
+| `fs/readFile` | `FsReadFileParams` | `FsReadFileResponse` |
+| `fs/remove` | `FsRemoveParams` | `FsRemoveResponse` |
+| `fs/unwatch` | `FsUnwatchParams` | `FsUnwatchResponse` |
+| `fs/watch` | `FsWatchParams` | `FsWatchResponse` |
+| `fs/writeFile` | `FsWriteFileParams` | `FsWriteFileResponse` |
+| `fuzzyFileSearch` | `FuzzyFileSearchParams` | `FuzzyFileSearchResponse` |
+| `fuzzyFileSearch/sessionStart` (experimental) | `FuzzyFileSearchSessionStartParams` | `FuzzyFileSearchSessionStartResponse` |
+| `fuzzyFileSearch/sessionStop` (experimental) | `FuzzyFileSearchSessionStopParams` | `FuzzyFileSearchSessionStopResponse` |
+| `fuzzyFileSearch/sessionUpdate` (experimental) | `FuzzyFileSearchSessionUpdateParams` | `FuzzyFileSearchSessionUpdateResponse` |
+| `getAuthStatus` | `GetAuthStatusParams` | `GetAuthStatusResponse` |
+| `getConversationSummary` | `GetConversationSummaryParams` | `GetConversationSummaryResponse` |
+| `gitDiffToRemote` | `GitDiffToRemoteParams` | `GitDiffToRemoteResponse` |
+| `hooks/list` | `HooksListParams` | `HooksListResponse` |
+| `initialize` | `InitializeParams` | `InitializeResponse` |
+| `marketplace/add` | `MarketplaceAddParams` | `MarketplaceAddResponse` |
+| `marketplace/remove` | `MarketplaceRemoveParams` | `MarketplaceRemoveResponse` |
+| `marketplace/upgrade` | `MarketplaceUpgradeParams` | `MarketplaceUpgradeResponse` |
+| `mcpServer/event/stream/start` (experimental) | `McpServerEventStreamStartParams` | `McpServerEventStreamStartResponse` |
+| `mcpServer/event/stream/stop` (experimental) | `McpServerEventStreamStopParams` | `McpServerEventStreamStopResponse` |
+| `mcpServer/oauth/login` | `McpServerOauthLoginParams` | `McpServerOauthLoginResponse` |
+| `mcpServer/resource/read` | `McpResourceReadParams` | `McpResourceReadResponse` |
+| `mcpServer/tool/call` | `McpServerToolCallParams` | `McpServerToolCallResponse` |
+| `mcpServerStatus/list` | `ListMcpServerStatusParams` | `ListMcpServerStatusResponse` |
+| `memory/reset` (experimental) | none | `MemoryResetResponse` |
+| `memory/status` (experimental) | `MemoryStatusParams` | `MemoryStatusResponse` |
+| `model/list` | `ModelListParams` | `ModelListResponse` |
+| `modelProvider/capabilities/read` | `ModelProviderCapabilitiesReadParams` | `ModelProviderCapabilitiesReadResponse` |
+| `modelProvider/config/write` | `ModelProviderConfigWriteParams` | `ModelProviderConfigWriteResponse` |
+| `modelProvider/default/set` | `ModelProviderDefaultSetParams` | `ConfigWriteResponse` |
+| `modelProvider/list` | `ModelProviderListParams` | `ModelProviderListResponse` |
+| `permissionProfile/list` | `PermissionProfileListParams` | `PermissionProfileListResponse` |
+| `plugin/install` | `PluginInstallParams` | `PluginInstallResponse` |
+| `plugin/installed` | `PluginInstalledParams` | `PluginInstalledResponse` |
+| `plugin/list` | `PluginListParams` | `PluginListResponse` |
+| `plugin/read` | `PluginReadParams` | `PluginReadResponse` |
+| `plugin/reconcile` | `PluginReconcileParams` | `PluginReconcileResponse` |
+| `plugin/search` (experimental) | `PluginSearchParams` | `PluginSearchResponse` |
+| `plugin/share/checkout` | `PluginShareCheckoutParams` | `PluginShareCheckoutResponse` |
+| `plugin/share/delete` | `PluginShareDeleteParams` | `PluginShareDeleteResponse` |
+| `plugin/share/list` | `PluginShareListParams` | `PluginShareListResponse` |
+| `plugin/share/save` | `PluginShareSaveParams` | `PluginShareSaveResponse` |
+| `plugin/share/updateTargets` | `PluginShareUpdateTargetsParams` | `PluginShareUpdateTargetsResponse` |
+| `plugin/skill/read` | `PluginSkillReadParams` | `PluginSkillReadResponse` |
+| `plugin/uninstall` | `PluginUninstallParams` | `PluginUninstallResponse` |
+| `process/kill` (experimental) | `ProcessKillParams` | `ProcessKillResponse` |
+| `process/resizePty` (experimental) | `ProcessResizePtyParams` | `ProcessResizePtyResponse` |
+| `process/spawn` (experimental) | `ProcessSpawnParams` | `ProcessSpawnResponse` |
+| `process/writeStdin` (experimental) | `ProcessWriteStdinParams` | `ProcessWriteStdinResponse` |
+| `project/create` (experimental) | `ProjectCreateParams` | `ProjectCreateResponse` |
+| `project/delete` (experimental) | `ProjectDeleteParams` | `ProjectDeleteResponse` |
+| `project/import` (experimental) | `ProjectImportParams` | `ProjectImportResponse` |
+| `project/list` (experimental) | `ProjectListParams` | `ProjectListResponse` |
+| `project/move` (experimental) | `ProjectMoveParams` | `ProjectMoveResponse` |
+| `project/read` (experimental) | `ProjectReadParams` | `ProjectReadResponse` |
+| `project/update` (experimental) | `ProjectUpdateParams` | `ProjectUpdateResponse` |
+| `remoteControl/client/list` (experimental) | `RemoteControlClientsListParams` | `RemoteControlClientsListResponse` |
+| `remoteControl/client/revoke` (experimental) | `RemoteControlClientsRevokeParams` | `RemoteControlClientsRevokeResponse` |
+| `remoteControl/disable` (experimental) | `NullableRemoteControlDisableParams` | `RemoteControlDisableResponse` |
+| `remoteControl/enable` (experimental) | `NullableRemoteControlEnableParams` | `RemoteControlEnableResponse` |
+| `remoteControl/pairing/start` (experimental) | `RemoteControlPairingStartParams` | `RemoteControlPairingStartResponse` |
+| `remoteControl/pairing/status` (experimental) | `RemoteControlPairingStatusParams` | `RemoteControlPairingStatusResponse` |
+| `remoteControl/status/read` (experimental) | none | `RemoteControlStatusReadResponse` |
+| `review/start` | `ReviewStartParams` | `ReviewStartResponse` |
+| `rollout/compress` (experimental) | none | `RolloutCompressResponse` |
+| `server/diagnostics` (experimental) | `ServerDiagnosticsParams` | `ServerDiagnosticsResponse` |
+| `skills/config/write` | `SkillsConfigWriteParams` | `SkillsConfigWriteResponse` |
+| `skills/extraRoots/set` | `SkillsExtraRootsSetParams` | `SkillsExtraRootsSetResponse` |
+| `skills/list` | `SkillsListParams` | `SkillsListResponse` |
+| `thread/approveGuardianDeniedAction` | `ThreadApproveGuardianDeniedActionParams` | `ThreadApproveGuardianDeniedActionResponse` |
+| `thread/archive` | `ThreadArchiveParams` | `ThreadArchiveResponse` |
+| `thread/attachment/add` | `ThreadAttachmentAddParams` | `ThreadAttachmentAddResponse` |
+| `thread/attachment/list` | `ThreadAttachmentListParams` | `ThreadAttachmentListResponse` |
+| `thread/attachment/remove` | `ThreadAttachmentRemoveParams` | `ThreadAttachmentRemoveResponse` |
+| `thread/attachmentOwner/list` | `ThreadAttachmentOwnerListParams` | `ThreadAttachmentOwnerListResponse` |
+| `thread/backgroundTerminals/clean` (experimental) | `ThreadBackgroundTerminalsCleanParams` | `ThreadBackgroundTerminalsCleanResponse` |
+| `thread/backgroundTerminals/list` (experimental) | `ThreadBackgroundTerminalsListParams` | `ThreadBackgroundTerminalsListResponse` |
+| `thread/backgroundTerminals/terminate` (experimental) | `ThreadBackgroundTerminalsTerminateParams` | `ThreadBackgroundTerminalsTerminateResponse` |
+| `thread/compact/start` | `ThreadCompactStartParams` | `ThreadCompactStartResponse` |
+| `thread/decrement_elicitation` (experimental) | `ThreadDecrementElicitationParams` | `ThreadDecrementElicitationResponse` |
+| `thread/delete` | `ThreadDeleteParams` | `ThreadDeleteResponse` |
+| `thread/environment/attach` (experimental) | `ThreadEnvironmentAttachParams` | `ThreadEnvironmentAttachResponse` |
+| `thread/fork` | `ThreadForkParams` | `ThreadForkResponse` |
+| `thread/goal/clear` | `ThreadGoalClearParams` | `ThreadGoalClearResponse` |
+| `thread/goal/get` | `ThreadGoalGetParams` | `ThreadGoalGetResponse` |
+| `thread/goal/set` | `ThreadGoalSetParams` | `ThreadGoalSetResponse` |
+| `thread/guardianReview` (experimental) | `ThreadGuardianReviewParams` | `ThreadGuardianReviewResponse` |
+| `thread/increment_elicitation` (experimental) | `ThreadIncrementElicitationParams` | `ThreadIncrementElicitationResponse` |
+| `thread/inject_items` | `ThreadInjectItemsParams` | `ThreadInjectItemsResponse` |
+| `thread/items/list` | `ThreadItemsListParams` | `ThreadItemsListResponse` |
+| `thread/items/read` (experimental) | `ThreadItemsReadParams` | `ThreadItemsReadResponse` |
+| `thread/list` | `ThreadListParams` | `ThreadListResponse` |
+| `thread/loaded/list` | `ThreadLoadedListParams` | `ThreadLoadedListResponse` |
+| `thread/memory/read` (experimental) | `ThreadMemoryReadParams` | `ThreadMemoryReadResponse` |
+| `thread/memoryMode/set` (experimental) | `ThreadMemoryModeSetParams` | `ThreadMemoryModeSetResponse` |
+| `thread/metadata/list` (experimental) | `ThreadMetadataListParams` | `ThreadMetadataListResponse` |
+| `thread/metadata/update` | `ThreadMetadataUpdateParams` | `ThreadMetadataUpdateResponse` |
+| `thread/name/set` | `ThreadSetNameParams` | `ThreadSetNameResponse` |
+| `thread/prediction/request` (experimental) | `ThreadPredictionRequestParams` | `ThreadPredictionRequestResponse` |
+| `thread/prepareApprovedPlan` (experimental) | `ThreadPrepareApprovedPlanParams` | `ThreadPrepareApprovedPlanResponse` |
+| `thread/queue/add` (experimental) | `ThreadQueueAddParams` | `ThreadQueueAddResponse` |
+| `thread/queue/delete` (experimental) | `ThreadQueueDeleteParams` | `ThreadQueueDeleteResponse` |
+| `thread/queue/list` (experimental) | `ThreadQueueListParams` | `ThreadQueueListResponse` |
+| `thread/queue/reorder` (experimental) | `ThreadQueueReorderParams` | `ThreadQueueReorderResponse` |
+| `thread/queue/start` (experimental) | `ThreadQueueStartParams` | `ThreadQueueStartResponse` |
+| `thread/queue/update` (experimental) | `ThreadQueueUpdateParams` | `ThreadQueueUpdateResponse` |
+| `thread/read` | `ThreadReadParams` | `ThreadReadResponse` |
+| `thread/readState/update` (experimental) | `ThreadReadStateUpdateParams` | `ThreadReadStateUpdateResponse` |
+| `thread/realtime/appendAudio` (experimental) | `ThreadRealtimeAppendAudioParams` | `ThreadRealtimeAppendAudioResponse` |
+| `thread/realtime/appendSpeech` (experimental) | `ThreadRealtimeAppendSpeechParams` | `ThreadRealtimeAppendSpeechResponse` |
+| `thread/realtime/appendText` (experimental) | `ThreadRealtimeAppendTextParams` | `ThreadRealtimeAppendTextResponse` |
+| `thread/realtime/list` (experimental) | `ThreadRealtimeListParams` | `ThreadRealtimeListResponse` |
+| `thread/realtime/listVoices` (experimental) | `ThreadRealtimeListVoicesParams` | `ThreadRealtimeListVoicesResponse` |
+| `thread/realtime/start` (experimental) | `ThreadRealtimeStartParams` | `ThreadRealtimeStartResponse` |
+| `thread/realtime/stop` (experimental) | `ThreadRealtimeStopParams` | `ThreadRealtimeStopResponse` |
+| `thread/resume` | `ThreadResumeParams` | `ThreadResumeResponse` |
+| `thread/revert` | `ThreadRevertParams` | `ThreadRevertResponse` |
+| `thread/sample` (experimental) | `ThreadSampleParams` | `ThreadSampleResponse` |
+| `thread/sample/cancel` (experimental) | `ThreadSampleCancelParams` | `ThreadSampleCancelResponse` |
+| `thread/search` (experimental) | `ThreadSearchParams` | `ThreadSearchResponse` |
+| `thread/search/cancel` (experimental) | `ThreadSearchCancelParams` | `ThreadSearchCancelResponse` |
+| `thread/search/stream` (experimental) | `ThreadSearchParams` | `ThreadSearchResponse` |
+| `thread/search/stream/cancel` (experimental) | `ThreadSearchCancelParams` | `ThreadSearchCancelResponse` |
+| `thread/searchOccurrences` (experimental) | `ThreadSearchOccurrencesParams` | `ThreadSearchOccurrencesResponse` |
+| `thread/section/move` | `ThreadSectionMoveParams` | `ThreadSectionMoveResponse` |
+| `thread/settings/update` (experimental) | `ThreadSettingsUpdateParams` | `ThreadSettingsUpdateResponse` |
+| `thread/shellCommand` | `ThreadShellCommandParams` | `ThreadShellCommandResponse` |
+| `thread/start` | `ThreadStartParams` | `ThreadStartResponse` |
+| `thread/timeline/list` (experimental) | `ThreadTimelineListParams` | `ThreadTimelineListResponse` |
+| `thread/turns/list` | `ThreadTurnsListParams` | `ThreadTurnsListResponse` |
+| `thread/unarchive` | `ThreadUnarchiveParams` | `ThreadUnarchiveResponse` |
+| `thread/unsubscribe` | `ThreadUnsubscribeParams` | `ThreadUnsubscribeResponse` |
+| `threadSection/create` | `ThreadSectionCreateParams` | `ThreadSectionCreateResponse` |
+| `threadSection/delete` | `ThreadSectionDeleteParams` | `ThreadSectionDeleteResponse` |
+| `threadSection/list` | `ThreadSectionListParams` | `ThreadSectionListResponse` |
+| `threadSection/update` | `ThreadSectionUpdateParams` | `ThreadSectionUpdateResponse` |
+| `turn/interrupt` | `TurnInterruptParams` | `TurnInterruptResponse` |
+| `turn/settings/update` (experimental) | `TurnSettingsUpdateParams` | `TurnSettingsUpdateResponse` |
+| `turn/start` | `TurnStartParams` | `TurnStartResponse` |
+| `turn/steer` | `TurnSteerParams` | `TurnSteerResponse` |
+| `userVerification/cancel` (experimental) | `UserVerificationCancelParams` | `UserVerificationCancelResponse` |
+| `userVerification/delete` (experimental) | `UserVerificationDeleteParams` | `UserVerificationDeleteResponse` |
+| `userVerification/enroll` (experimental) | `UserVerificationEnrollParams` | `UserVerificationEnrollResponse` |
+| `userVerification/status` (experimental) | `UserVerificationStatusParams` | `UserVerificationStatusResponse` |
+| `userVerification/verify` (experimental) | `UserVerificationVerifyParams` | `UserVerificationVerifyResponse` |
+
+`getConversationSummary`, `gitDiffToRemote` and `getAuthStatus` are deprecated;
+use `account/read` in place of `getAuthStatus`.
+
+### Server requests
+
+The server sends these to the client, which answers with the result.
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `item/commandExecution/requestApproval` | `CommandExecutionRequestApprovalParams` | `CommandExecutionRequestApprovalResponse` |
+| `item/fileChange/requestApproval` | `FileChangeRequestApprovalParams` | `FileChangeRequestApprovalResponse` |
+| `item/tool/requestUserInput` | `ToolRequestUserInputParams` | `ToolRequestUserInputResponse` |
+| `mcpServer/elicitation/request` | `McpServerElicitationRequestParams` | `McpServerElicitationRequestResponse` |
+| `item/permissions/requestApproval` | `PermissionsRequestApprovalParams` | `PermissionsRequestApprovalResponse` |
+| `item/tool/call` | `DynamicToolCallParams` | `DynamicToolCallResult` |
+| `account/chatgptAuthTokens/refresh` | `ChatgptAuthTokensRefreshParams` | `ChatgptAuthTokensRefreshResponse` |
+| `attestation/generate` | `AttestationGenerateParams` | `AttestationGenerateResponse` |
+| `applyPatchApproval` | `ApplyPatchApprovalParams` | `ApplyPatchApprovalResponse` |
+| `execCommandApproval` | `ExecCommandApprovalParams` | `ExecCommandApprovalResponse` |
+
+`applyPatchApproval` and `execCommandApproval` are deprecated.
+
+### Server notifications
+
+| Method | Params |
+| --- | --- |
+| `account/gatewayOAuth/changed` | `GatewayOAuthChangedNotification` |
+| `account/login/completed` | `AccountLoginCompletedNotification` |
+| `account/rateLimits/updated` | `AccountRateLimitsUpdatedNotification` |
+| `account/updated` | `AccountUpdatedNotification` |
+| `app/list/updated` | `AppListUpdatedNotification` |
+| `autoApprovalReview/strictReviewRequired` (experimental) | `StrictReviewRequiredNotification` |
+| `command/exec/outputDelta` | `CommandExecOutputDeltaNotification` |
+| `configWarning` | `ConfigWarningNotification` |
+| `deprecationNotice` | `DeprecationNoticeNotification` |
+| `error` | `ErrorNotification` |
+| `externalAgentConfig/import/completed` | `ExternalAgentConfigImportCompletedNotification` |
+| `externalAgentConfig/import/progress` | `ExternalAgentConfigImportProgressNotification` |
+| `fs/changed` | `FsChangedNotification` |
+| `fuzzyFileSearch/sessionCompleted` | `FuzzyFileSearchSessionCompletedNotification` |
+| `fuzzyFileSearch/sessionUpdated` | `FuzzyFileSearchSessionUpdatedNotification` |
+| `guardianWarning` | `GuardianWarningNotification` |
+| `hook/completed` | `HookCompletedNotification` |
+| `hook/started` | `HookStartedNotification` |
+| `item/agentMessage/delta` | `AgentMessageDeltaNotification` |
+| `item/autoApprovalReview/completed` | `ItemGuardianApprovalReviewCompletedNotification` |
+| `item/autoApprovalReview/started` | `ItemGuardianApprovalReviewStartedNotification` |
+| `item/commandExecution/outputDelta` | `CommandExecutionOutputDeltaNotification` |
+| `item/commandExecution/terminalInteraction` | `TerminalInteractionNotification` |
+| `item/completed` | `ItemCompletedNotification` |
+| `item/fileChange/outputDelta` | `FileChangeOutputDeltaNotification` |
+| `item/fileChange/patchUpdated` | `FileChangePatchUpdatedNotification` |
+| `item/mcpToolCall/progress` | `McpToolCallProgressNotification` |
+| `item/plan/delta` | `PlanDeltaNotification` |
+| `item/reasoning/summaryPartAdded` | `ReasoningSummaryPartAddedNotification` |
+| `item/reasoning/summaryTextDelta` | `ReasoningSummaryTextDeltaNotification` |
+| `item/reasoning/textDelta` | `ReasoningTextDeltaNotification` |
+| `item/started` | `ItemStartedNotification` |
+| `lsp/diagnostics` | `LspDiagnosticsNotification` |
+| `mcpServer/event/stream/notification` (experimental) | `McpServerEventStreamNotification` |
+| `mcpServer/oauthLogin/completed` | `McpServerOauthLoginCompletedNotification` |
+| `mcpServer/startupStatus/updated` | `McpServerStatusUpdatedNotification` |
+| `model/rerouted` | `ModelReroutedNotification` |
+| `model/safetyBuffering/updated` | `ModelSafetyBufferingUpdatedNotification` |
+| `model/verification` | `ModelVerificationNotification` |
+| `modelProvider/authRecoveryCompleted` | `AuthRecoveryNotification` |
+| `modelProvider/authRecoveryStarted` | `AuthRecoveryNotification` |
+| `process/exited` (experimental) | `ProcessExitedNotification` |
+| `process/outputDelta` (experimental) | `ProcessOutputDeltaNotification` |
+| `project/changed` (experimental) | `ProjectChangedNotification` |
+| `rawResponse/completed` | `RawResponseCompletedNotification` |
+| `rawResponseItem/completed` | `RawResponseItemCompletedNotification` |
+| `remoteControl/status/changed` | `RemoteControlStatusChangedNotification` |
+| `serverRequest/resolved` | `ServerRequestResolvedNotification` |
+| `skills/changed` | `SkillsChangedNotification` |
+| `thread/archived` | `ThreadArchivedNotification` |
+| `thread/attachment/updated` | `ThreadAttachmentUpdatedNotification` |
+| `thread/closed` | `ThreadClosedNotification` |
+| `thread/compacted` | `ContextCompactedNotification` |
+| `thread/deleted` | `ThreadDeletedNotification` |
+| `thread/environment/connected` (experimental) | `EnvironmentConnectionNotification` |
+| `thread/environment/disconnected` (experimental) | `EnvironmentConnectionNotification` |
+| `thread/goal/cleared` | `ThreadGoalClearedNotification` |
+| `thread/goal/updated` | `ThreadGoalUpdatedNotification` |
+| `thread/name/updated` | `ThreadNameUpdatedNotification` |
+| `thread/prediction/updated` (experimental) | `ThreadPredictionUpdatedNotification` |
+| `thread/project/updated` (experimental) | `ThreadProjectUpdatedNotification` |
+| `thread/queue/changed` (experimental) | `ThreadQueueChangedNotification` |
+| `thread/readState/changed` (experimental) | `ThreadReadStateChangedNotification` |
+| `thread/realtime/closed` (experimental) | `ThreadRealtimeClosedNotification` |
+| `thread/realtime/error` (experimental) | `ThreadRealtimeErrorNotification` |
+| `thread/realtime/item/completed` (experimental) | `ThreadRealtimeItemCompletedNotification` |
+| `thread/realtime/item/started` (experimental) | `ThreadRealtimeItemStartedNotification` |
+| `thread/realtime/item/transcript/delta` (experimental) | `ThreadRealtimeItemTranscriptDeltaNotification` |
+| `thread/realtime/itemAdded` (experimental) | `ThreadRealtimeItemAddedNotification` |
+| `thread/realtime/outputAudio/delta` (experimental) | `ThreadRealtimeOutputAudioDeltaNotification` |
+| `thread/realtime/sdp` (experimental) | `ThreadRealtimeSdpNotification` |
+| `thread/realtime/started` (experimental) | `ThreadRealtimeStartedNotification` |
+| `thread/realtime/transcript/delta` (experimental) | `ThreadRealtimeTranscriptDeltaNotification` |
+| `thread/realtime/transcript/done` (experimental) | `ThreadRealtimeTranscriptDoneNotification` |
+| `thread/reverted` | `ThreadRevertedNotification` |
+| `thread/sample/textDelta` (experimental) | `ThreadSampleTextDeltaNotification` |
+| `thread/search/partial` (experimental) | `ThreadSearchPartialNotification` |
+| `thread/section/changed` | `ThreadSectionChangedNotification` |
+| `thread/settings/updated` (experimental) | `ThreadSettingsUpdatedNotification` |
+| `thread/started` | `ThreadStartedNotification` |
+| `thread/status/changed` | `ThreadStatusChangedNotification` |
+| `thread/tokenUsage/updated` | `ThreadTokenUsageUpdatedNotification` |
+| `thread/unarchived` | `ThreadUnarchivedNotification` |
+| `turn/completed` | `TurnCompletedNotification` |
+| `turn/diff/updated` | `TurnDiffUpdatedNotification` |
+| `turn/moderationMetadata` (experimental) | `TurnModerationMetadataNotification` |
+| `turn/plan/updated` | `TurnPlanUpdatedNotification` |
+| `turn/started` | `TurnStartedNotification` |
+| `warning` | `WarningNotification` |
+
+`item/fileChange/outputDelta` and `thread/compacted` are deprecated.
+`rawResponseItem/completed` and `rawResponse/completed` are internal.
+
+## Managed human command checkpoints
+
+A managed `requirements.toml` prefix rule with `decision = "prompt-user"` makes
+a matching command wait for a fresh human decision before it can run, including
+when automatic review is enabled. Session and persistent
 approvals cannot satisfy the checkpoint. Rules follow the usual command prefix matching
 semantics, including exact-path precedence and executable mappings.
 
-## App-server integration (experimental)
+### App-server integration (experimental)
 
 App-server clients supporting this workflow must initialize with `experimentalApi: true`
 and `requiredHumanApproval: true`.
@@ -19,7 +415,7 @@ With no capable connection when approval is requested, the command is rejected.
 Once an approved command starts, normal command execution events report its
 execution item.
 
-# Unique directory creation (experimental)
+## Unique directory creation (experimental)
 
 `fs/createUniqueDirectory` creates missing ancestors, claims a fresh directory
 at a preferred absolute `path`, and optionally creates immediate children.
@@ -54,7 +450,7 @@ path lookup, so an external rename can replace a real directory between
 operations. After a lost response, retrying can create a second directory.
 Clients may fall back when the host explicitly rejects the method as unknown.
 
-# Thread memory summary (experimental)
+## Thread memory summary (experimental)
 
 `thread/memory/read` takes `{threadId}` for a loaded thread and returns
 `{summary}`. Start or resume the thread first. The summary uses that thread's
@@ -62,7 +458,7 @@ resolved memory version, including thread-specific configuration overrides.
 It is `null` when memory use is disabled or the selected summary is missing,
 unreadable, or blank. It never falls back to the other memory version.
 
-# Thread metadata pages (experimental)
+## Thread metadata pages (experimental)
 
 Clients using `experimentalApi: true` can request `thread/turns/list` with
 `itemsView: "summary"` to get compact facts for completed turns in local
@@ -85,7 +481,7 @@ Each entry contains `turnId`, a nullable `sourceItemId`, `firstSeenOrdinal`
 and a typed `record`. One item can produce several entries across pages.
 Use `thread/items/read` with the source item ID for details.
 
-## Listing records and continuing a summary
+### Listing records and continuing a summary
 
 Call `thread/metadata/list` with `threadId` to page through turns from newest
 to oldest, in source order within each turn. Pass `turnId` to scope the list.
@@ -103,19 +499,18 @@ Each embedded page contains up to 16 records. A standalone list page scans
 up to 16 turns and returns up to `limit` records (default and maximum 128).
 A single record can be large, so the response size in bytes varies.
 
-# Local history by account
+## Local history by account
 
 Pass `currentAccountOnly: true` on `thread/list` or `thread/search` to scope local
 discovery to the current ChatGPT login. Newly created threads record that discovery
 is account-scoped, and each recorded creator user or account ID must match.
-Threads created before this change and threads without creator IDs stay visible
-across account switches. Resume and revert preserve that distinction; forks are new threads.
+Threads without creator IDs stay visible across account switches. Resume and revert preserve that distinction; forks are new threads.
 Scoped requests skip candidates whose rollout header cannot be read. API-key
 logins see all local history. Direct access by thread ID remains available.
 
-# Streaming thread search (experimental)
+## Streaming thread search (experimental)
 
-`thread/search` continues to return a single paginated response. Clients that initialize
+`thread/search` returns a single paginated response. Clients that initialize
 with `experimentalApi: true` can instead call `thread/search/stream` with the same params
 (a maximum of 65,536 UTF-8 bytes for the trimmed search term).
 It emits best-effort `thread/search/partial` notifications containing the original
@@ -127,10 +522,10 @@ Send `thread/search/stream/cancel` with `{requestId}` on the same connection to 
 the original streaming request. A client can use a UUID string as the search request ID. The cancel RPC has its own ID and returns `{}`; the
 search completes independently with an error if cancellation wins, or may succeed if
 completion races cancellation. Unknown or finished IDs are no-ops. `thread/search/cancel`
-targets only the existing nonstreaming method. A JavaScript client can connect an
+targets only the nonstreaming method. A JavaScript client can connect an
 `AbortSignal` listener to the corresponding cancel RPC.
 
-# Thread list ID filters
+## Thread list ID filters
 
 `thread/list` accepts `includedThreadIds` to list specific saved threads and
 `excludedThreadIds` to omit them. Each accepts up to 100 thread ID strings.
@@ -145,35 +540,33 @@ Exclusions win when an ID appears in both arrays. Send the same filters with
 each cursor. The regular list sort determines the order of matches.
 The local store uses indexed metadata when an inclusion array is present, even
 when `useStateDbOnly` is false. IDs absent from its index produce no match.
-Older App Servers ignore `includedThreadIds`. Clients that reconcile saved IDs
-must establish server support before treating missing matches as removals.
 
 DB-only requests (`useStateDbOnly: true`) return JSON-RPC error `-32603`
 when the local state DB cannot serve the query, even for an empty cwd filter.
 Listing also returns `-32603` if the store repeats a cursor while filling a page.
 These errors are not evidence that history is exhausted; callers can retry.
 A successful response with `nextCursor: null` still indicates exhaustion.
-Default scan-and-repair requests retain their filesystem fallback.
+Default scan-and-repair requests fall back to the filesystem.
 
-# Thread section moves
+## Thread section moves
 
 After a successful `thread/section/move`, the app-server broadcasts
 `thread/section/changed` to its connected clients. The notification carries
 `threadId` and the destination `sectionId`, which is null for a removal.
 Moves within a section also emit this event so clients can refresh its order.
 
-# Shutdown admission errors
+## Shutdown admission errors
 
 When graceful shutdown rejects new work, app-server returns JSON-RPC error
 `-32600` with `data: {"reason":"serverShuttingDown"}`. Clients can use the
 reason to distinguish shutdown from other invalid requests.
 
-# Thread read state (experimental)
+## Thread read state (experimental)
 
 Local durable ordinary user threads expose a `readState` on the
 `thread/read` response. `thread/list` returns `readStates`, a map from eligible
-thread IDs on the returned page to their receipts. Null (or absent on older servers)
-means durable read state is unavailable; a missing map entry means that row is
+thread IDs on the returned page to their receipts. Null means durable read state
+is unavailable; a missing map entry means that row is
 ineligible. Ephemeral, not-yet-persisted, service and product-owned threads are
 ineligible. Shared `Thread` objects, including search and lifecycle responses,
 carry no receipts. After start, resume or fork, use `thread/read` to obtain the
@@ -211,7 +604,7 @@ Revisions are equality tokens, not clocks: never compare or merge them across
 threads or hosts. When concurrent responses disagree, refresh with `thread/read`.
 Refresh the list after reconnecting to recover changes missed while disconnected.
 
-# Guardian circuit-breaker errors
+## Guardian circuit-breaker errors
 
 Set `auto_review.circuit_break_action = "strict"` to include `TooManyDenials` in
 `TurnAborted.error` when Guardian reaches its denial limit. App-server exposes it
@@ -220,7 +613,7 @@ as `turn.error.codexErrorInfo = "tooManyDenials"` in notifications and history.
 The default, `"default"`, leaves this error unset. Both modes preserve the warning,
 denial limit, and interrupted status; neither emits a separate `Error` event.
 
-# Model catalog provider requirements
+## Model catalog provider requirements
 
 `modelProvider/default/set` selects a configured provider for new threads and unscoped model lists.
 Send `{"providerId": "my_gateway"}`. The response uses the same `ConfigWriteResponse` as other config writes.
@@ -232,12 +625,12 @@ models for a chat that retained its provider after a default change. An unknown 
 `-32600` with `data.type = "modelProviderNotConfigured"` and the requested `modelProvider`.
 
 `model/list` checks its selected provider, and periodic model catalog refreshes check the
-current default provider, against current managed provider requirements. If that provider no longer
-complies, `model/list` returns JSON-RPC error `-32600` asking the client to restart Codex,
+current default provider, against current managed provider requirements. If that provider does not
+comply, `model/list` returns JSON-RPC error `-32600` asking the client to restart jjcn,
 and background refreshes skip the old endpoint. Requirement load failures also block these
 operations. Checks apply even when the catalog is cached.
 
-# MCP App UI
+## MCP App UI
 
 `mcpToolCall.mcpAppUi` records the invoked descriptor's `resourceUri`
 and explicit `preferredModelDisplayMode` (`inline` or `fullscreen`). Missing or
@@ -247,8 +640,7 @@ UI information is preserved in tool-call events and saved history so clients can
 render without waiting for the full MCP catalog.
 
 The field is null for older history and tools that declare widgets only in
-result metadata; clients retain catalog discovery for those calls. Existing
-resource URI fields remain available for older clients.
+result metadata; use catalog discovery for those calls.
 
 Clients can pass an optional `_meta` object on `mcpServer/resource/read`.
 The app server forwards its entries to MCP `resources/read`, including reads
@@ -258,7 +650,7 @@ additionally reserve `connector_id`, `link_id`, and the nested
 `_codex_apps.resource_uri` field for hosted app routing. A request that includes
 a reserved field in `_meta` is rejected before the MCP read is sent.
 
-# Initial Daybreak choice (experimental)
+## Initial Daybreak choice (experimental)
 
 Persistent threads accept `daybreakEnabled` on `thread/start` with the
 `experimentalApi` opt-in. The response and `thread/started` notification both
@@ -278,19 +670,19 @@ live thread, including in the start response and `thread/started` notification.
 Stored metadata alone yields null. Reusing the same live session preserves its
 enrollment. Starting a new session from storage yields false.
 
-# Application network policy
+## Application network policy
 
-App-server loads application network policy at startup and existing explicit
-config/account reloads. Local requirements-file edits take effect on
+App-server loads application network policy at startup and on explicit
+config or account reloads. Local requirements-file edits take effect on
 the next explicit reload or restart. Installing a new policy cancels requests
-that it no longer permits; a failed policy load blocks network traffic.
+that it does not permit; a failed policy load blocks network traffic.
 
 Embedded app-server installs the same policy-aware requirements loader for clients
 it constructs. The embedding TUI and exec runtime install the same policy before
 creating their telemetry providers, background HTTP clients, and executor
 connections. TUI worktree cloud loaders retain that shared policy on reload.
 
-# User verification cancellation (experimental)
+## User verification cancellation (experimental)
 
 Local UI clients can cancel a native user-verification RPC by sending
 `userVerification/cancel` with `{requestId}` and the `experimentalApi` opt-in.
@@ -310,7 +702,7 @@ outbound queue capacity, but cannot retract a response already enqueued.
 
 `biometricType` reports the native method used for that successful signature when known.
 It is `"fingerprint"` for a successful Touch ID protected signing operation and `null`
-when unknown. Older servers omit it. It is context, not an additional signed proof field.
+when unknown. It is context, not an additional signed proof field.
 
 Canceling or resolving an elicitation does not itself stop a separate
 `userVerification/verify` RPC. Clients must cancel that RPC separately and discard
@@ -318,40 +710,39 @@ late proofs after the approval is canceled or resolved. Only one native worker
 runs per app-server; if an OS call remains active after cancellation or timeout,
 subsequent local operations return `failed/providerError` until that worker exits.
 
-# Hosted Codex Apps MCP protocol
+## Hosted Codex Apps MCP protocol
 
-The host-owned HTTP `codex_apps` server uses Legacy by default in app-server and
-standalone Codex. To discover the 2026-07-28 protocol, set
+The host-owned HTTP `codex_apps` server uses Legacy by default. To discover the 2026-07-28 protocol, set
 `codex_apps_mcp_2026_07_28 = true` under `[features]`, or send a true runtime
 override via `experimentalFeature/enablement/set`. Discovery falls back to Legacy
 when the server does not support it. Explicit config takes precedence.
 The dedicated setting does not apply to third-party HTTP or local `codex_app`
-stdio servers. The existing `mcp_2026_07_28` flag still governs eligible other
+stdio servers. The `mcp_2026_07_28` flag governs eligible other
 servers, regardless of whether their names or URLs resemble hosted Apps.
 App-server does not persist this selection.
 
-## Hosted resource reads
+### Hosted resource reads
 
 `mcpServer/resource/read` accepts `target: {connectorId, linkId}` for direct hosted app reads without tool discovery. A string `linkId` selects that account; `null` explicitly requests no-auth access subject to backend policy. Do not infer no-auth access from unknown or synthetic links.
 
 `originCallId` with `threadId` takes precedence and retains the originating app/account scope. Requests without `target` retain discovery; `connectorId` continues to restrict reads to that connector. Direct targets require backend support for app/account resource reads.
 
-# Project trust
+## Project trust
 
 `thread/start` does not persist project trust for a directory where configuration
 discovery finds no project-root marker, Git checkout, or project-local `.codex`
 directory. Starting a task there does not preapprove project configuration added
-later. Existing trust decisions and permission checks for projects are unchanged.
+later.
 
-# Review delivery
+## Review delivery
 
-`review/start` runs the review on the supplied thread and returns that same
-`reviewThreadId`. Clients can omit `delivery`, send `null`, or specify `"inline"`.
-Clients that used `"detached"` should call `thread/start` and pass the new thread id
+`review/start` runs the review on the supplied thread and returns that thread's
+id as `reviewThreadId`. `delivery` can be omitted, `null`, or `"inline"`.
+To review in a thread of its own, call `thread/start` and pass the new thread id
 to `review/start`. To keep the original conversation history with custom review
 instructions, use `thread/fork` followed by `turn/start`.
 
-## Recorded Guardian reviews (experimental)
+### Recorded Guardian reviews (experimental)
 
 On an idle thread, `thread/guardianReview` assesses the supplied `toolCall`
 without appending or executing it.
@@ -396,12 +787,11 @@ The reviewer can keep its private history when the evidence is unchanged.
 Changing or omitting the evidence invalidates that history. Parent messages
 never enter the worker history. Check for both
 `usedRootEvidence: true` and the expected `callId` before using the result.
-Older servers may ignore the parent evidence and review only the injected history.
 The result measures the supplied recording under the thread's current policy,
 tool catalog and environment. It grants no permission to execute the call.
 Direct client input to V2 workers remains restricted.
 
-## Thread sampling
+### Thread sampling
 
 `thread/sample` requires the `experimentalApi` opt-in. Set `stream: true` to
 receive `thread/sample/textDelta` notifications on the requesting connection.
@@ -413,7 +803,7 @@ Treat deltas as provisional and discard them if the request fails or the final
 `text` is null. Omit `stream` or set it to `false` to receive just the final
 response.
 
-# Thread removal
+## Thread removal
 
 `thread/archive` and `thread/delete` reject attempts to remove a live internal
 worker with JSON-RPC error `-32600`. The worker's owner controls its shutdown.
@@ -421,9 +811,9 @@ For example, a Guardian reviewer remains available to its parent conversation
 after a client tries to archive or delete it.
 
 After the owner releases the worker, its saved conversation can be archived or
-deleted normally. Ordinary client-controlled threads keep their existing behavior.
+deleted normally.
 
-## Environment information (experimental)
+### Environment information (experimental)
 
 `environment/info` connects to a configured environment by `environmentId` and
 returns its detected `shell` plus its default `cwd` as a canonical
@@ -432,14 +822,14 @@ errors. After connecting, the live metadata request has a 30-second timeout. A
 timeout closes the probed connection and starts normal session recovery without
 retrying the failed request.
 
-## User verification (experimental)
+### User verification (experimental)
 
-Codex app-server advertises `openai/elicitation.userVerification` to the
+The app-server advertises `openai/elicitation.userVerification` to the
 host-owned plugin service for bundled, in-process TUI sessions (`codex-tui`) and
 local stdio desktop sessions (`Codex Desktop`) on devices with supported biometric
 hardware and the `experimentalApi` opt-in. This is an app-server decision,
 independent of whether a key exists; TUI/Desktop/mobile do not advertise this MCP
-capability. Mobile integration requires a separate rollout. Other clients and
+capability. Other clients and
 network connections do not receive this mode, even with a recognized client name.
 Before sending verification requests to desktop sessions, deploy a GUI that
 handles the typed verification request, cancellation, and late proofs. The general
@@ -451,7 +841,7 @@ this metadata for extension-specific presentation and must continue to accept
 requests without it. Metadata does not change the challenge bytes or the proof
 returned in the acceptance response.
 
-Local UI clients use five methods. They require the existing
+Local UI clients use five methods. They require the
 `experimentalApi` opt-in. The local provider reports
 `unavailable/providerUnavailable` on unsupported platforms or without the required
 ChatGPT account identity.
@@ -470,9 +860,8 @@ Unsupported platforms and missing account identity are reported in the status
 response's `unavailableReason` field.
 Enrollment creates or reuses the local key and returns its public metadata. The
 `publicKey` is unpadded base64url SPKI-DER; `algorithm` is `ecdsaP256Sha256X962`.
-During the experimental rollout, `algorithm` and `publicKey` are optional for
-compatibility with older app-servers. Current servers populate both fields;
-callers must check that both are present and non-null before backend registration.
+`algorithm` and `publicKey` are optional in the schema: check that both are
+present and non-null before backend registration.
 The trusted UI host owns backend registration: obtain an enrollment challenge,
 sign it with `userVerification/verify`, check that the proof's `credentialId`
 matches this response, and submit the public metadata and proof to the backend.
@@ -494,20 +883,14 @@ WebSocket and remote-control peers must use their own device authenticator;
 status remains available for local readiness. Dropping an embedded RPC, disconnecting,
 or changing authentication cancels its native operation. Responses recheck the
 captured identity after waiting for outbound queue capacity.
-Canceling or resolving an elicitation does not itself stop a separate
-`userVerification/verify` RPC. The GUI must use `userVerification/cancel` to
-cancel that RPC and discard late proofs when an approval is canceled or resolved.
-See [User verification cancellation](#user-verification-cancellation-experimental)
-for request ID and acknowledgment semantics.
-Only one native worker runs per app-server. If an OS call remains active after
-cancellation or timeout, subsequent local operations return `failed/providerError`
-until that worker exits.
+[User verification cancellation](#user-verification-cancellation-experimental)
+says how to cancel a verify RPC and what the single native worker does afterwards.
 
 Failures use the normal JSON-RPC error envelope with closed `{type, reason}` data:
 `invalidRequest`, `unavailable`, `cancelled`, or `failed`. UI clients branch on
 these values rather than message text. Native diagnostic payloads stay private.
 
-## Local rollout compression
+### Local rollout compression
 
 The experimental `rollout/compress` method takes no parameters and immediately
 returns `{}` after scheduling one best-effort background pass over the app-server's
@@ -515,32 +898,31 @@ local rollout storage. It does not change `features.local_thread_store_compressi
 or require that startup flag to be enabled. Non-local thread stores do not support
 this method.
 
-The worker retains its existing cold-file checks, maintenance and writer locks,
+The worker applies its cold-file checks, maintenance and writer locks,
 concurrency limit, and cooldown. Acknowledgement does not imply completion or that
-any files were compressed; failures are reported through existing logs and metrics.
+any files were compressed; failures are reported through logs and metrics.
 There are no progress notifications or cancellation API. Clients sharing this
 Codex home must support compressed rollout files, including shared histories.
 
-## Local Codex policy
+### Local Codex policy
 
 `configRequirements/read` reports the effective `allow_local` requirement in
 `requirements.allowLocal`. Clients should use `true` when `requirements` is
-`null` or an older server omits the field. When the value is `false`, Core
+`null` or the field is absent. When the value is `false`, Core
 refuses to initialize a session on this device, even with a remote executor.
 This blocks `thread/start` and `thread/resume` for unloaded threads. Clients
 can still display saved history with `thread/read` and `includeTurns: true`.
 The startup check does not revoke sessions that are already loaded.
 
-## Model provider admission
+### Model provider admission
 
 `configRequirements/read` reports `supportsIndependentSpeedModes: true` when
 `features.fast_mode` and `features.ultrafast_mode` independently control Fast and
-Ultra Fast. Older servers omit this field and use Fast mode as a shared speed
-gate. Missing individual feature requirements impose no additional restriction;
+Ultra Fast. Missing individual feature requirements impose no additional restriction;
 the model catalog still determines which service tiers a model supports.
 
 Existing threads retain their provider configuration. Input RPCs reject requests when managed
-`model_provider` or `model_providers` requirements no longer match that configuration, or cannot
+`model_provider` or `model_providers` requirements do not match that configuration, or cannot
 be loaded. This covers turn start/steer, review, compaction, manual queue start, and active goal
 updates. Realtime connections use separate routing configuration and are not checked here.
 Interrupt, realtime stop, and goal pause/clear remain available.
@@ -553,7 +935,7 @@ error's `data` contains `modelProviderNotConfigured` for a missing provider or
 to display history when input is blocked. A resume request that explicitly selects a
 different provider cannot change the thread's saved provider.
 
-## Managed network requirements
+### Managed network requirements
 
 In `requirements.toml`, put shared network constraints directly in `[permissions.network]`,
 alongside `[permissions.filesystem]`:
@@ -563,7 +945,7 @@ alongside `[permissions.filesystem]`:
 enabled = true
 ```
 
-Codex reads `[network_proxy]` and its alias `[experimental_network]` as
+jjcn reads `[network_proxy]` and its alias `[experimental_network]` as
 `[permissions.network]` within each source before merging managed requirements.
 Choose the merge operation with the domain syntax under either table name:
 `allowed_domains` and `denied_domains` each replace the previous list of that kind.
@@ -583,21 +965,14 @@ In `config.toml`, `[features.network_proxy]` configures the proxy, while
 remain separate and override conflicting profile settings. They can start the proxy without
 enabling the feature; feature settings apply only when the feature is enabled.
 
-In `requirements.toml`, `network` is reserved, like `filesystem`. Rename any managed profile
-named `network` and update its references before upgrading. An empty `[permissions.network]`
-is rejected because it is indistinguishable from an old empty profile. Omit the table when
-there are no shared network settings. A profile named `network` is still allowed in `config.toml`.
+In `requirements.toml`, `network` is reserved, like `filesystem`: a managed profile cannot
+be named `network`. An empty `[permissions.network]` is rejected. Omit the table when
+there are no shared network settings. A profile named `network` is allowed in `config.toml`.
 
-Policy publishers must continue using `[experimental_network]` until every client and policy
-validation layer supports the chosen new spelling. Older clients or intermediaries may ignore or
-strip constraints in `[network_proxy]` or `[permissions.network]`; intermediaries may also skip
-host-local validation. This reader change does not migrate or
-version-gate published policy bundles.
-
-# Amazon Bedrock authentication
+## Amazon Bedrock authentication
 
 Bedrock setup and login accept an optional `providerId`: `amazon-bedrock` (Mantle) or
-`amazon-bedrock-runtime`. Omission or `null` selects Mantle for compatibility. If the selected
+`amazon-bedrock-runtime`. Omission or `null` selects Mantle. If the selected
 provider has `aws.credential_export` configured, setup and login return an error without changing
 configuration or saved credentials. Remove the exporter configuration before selecting another
 credential source. `aws.credential_export` and
@@ -621,7 +996,7 @@ Non-Bedrock providers and commercial regions return both fields as `false`. Conf
 region resolution failures return an RPC error. This check does not block login or certify
 the entire network configuration.
 
-## Stored thread attachments
+### Stored thread attachments
 
 - `thread/attachment/add` — add a durable resource reference to a stored thread without loading it. Repeated writes with the same attachment type and identity key return the existing attachment.
 - `thread/attachment/list` — list attachments for one stored thread in a cursor-paginated request, including a thread that is not loaded.
@@ -629,7 +1004,7 @@ the entire network configuration.
 - `thread/attachment/remove` — remove an attachment by its thread, attachment type, and identity key; returns `{}`.
 - `thread/attachment/updated` — notification broadcast after an attachment is created or removed; contains the thread, attachment identity, attachment id, and operation.
 
-### Example: Manage stored thread attachments
+#### Example: Manage stored thread attachments
 
 Attachments record the resources currently associated with a thread, independently of conversation history. Clients can add, remove, and list attachments for one stored thread at a time without resuming those threads. Adding or removing an attachment does not create or delete the underlying resource or rewrite history. An attachment is idempotently identified by its thread, `attachmentType`, and `identityKey`. For pull requests, clients should reuse the canonical application identity `JSON.stringify([canonicalHostname, lowercaseOwner, lowercaseRepository, pullRequestNumber])` so addition and removal agree across surfaces.
 
@@ -690,7 +1065,7 @@ A non-ephemeral fork copies the source thread's current attachments, even when f
 
 Attachment creation and deletion requests using the same thread ID are serialized across connections. The requesting client receives its response before the compact update is broadcast, and duplicate creates or absent deletes do not emit updates. Deleting the owning thread removes its attachments under the same lifecycle exclusion; queued attachment mutations then report that the thread was not found.
 
-# Thread plugin settings
+## Thread plugin settings
 
 In `thread/start` config, a named plugin entry such as `"notes@market": {}`
 lists the plugin. Without an explicit `enabled` flag, it inherits the default.
@@ -728,7 +1103,7 @@ Read the selection from `threadSettings.disabledPluginIds` in
 across resume. Forks restore the selection from the history retained at the
 requested fork boundary.
 
-# Environment settings
+## Environment settings
 
 `turn/settings/update` can replace the environments used by later steps of the running turn; an already-started step and future turns are unchanged. `thread/settings/update` changes the selection for future turns without affecting the running turn. Both accept the same `environments` list as `turn/start`: omission or `null` keeps the selection, and `[]` clears it. A thread settings request that provides `cwd` without an explicit environment list selects the default environments for that directory. Selected environments inherit the thread's configuration.
 
@@ -746,32 +1121,31 @@ selection. A request can complete after the tool call is canceled if the turn is
 The host manages executor lifetime and supplies the selections when restoring a thread
 in a new session.
 
-# Deprecated thread personality setting
+## Thread personality setting
 
-`thread/start`, `thread/resume`, `thread/settings/update`, and `turn/start` still
-accept `personality`, but `friendly` and `pragmatic` no longer select a style.
+`thread/start`, `thread/resume`, `thread/settings/update`, and `turn/start`
+accept `personality`, but `friendly` and `pragmatic` select no style.
 `model/list` returns `supportsPersonality: false` for every model.
 
-`none` removes the literal `# Personality` section when Codex prepares
+`none` removes the literal `# Personality` section when jjcn prepares
 instructions from the model catalog, for example when starting a thread or
 switching models. Setting `friendly` or `pragmatic` can replace a previous
 `none` setting for that purpose. Changing the setting does not rewrite the
 thread's existing instructions or change explicitly supplied base instructions.
-The old `features.personality` flag is ignored.
+The `features.personality` flag is ignored.
 
-# MCP server startup
+## MCP server startup
 
 `mcpServer/startupStatus/updated` reports each server's startup state. On
 `ready` or `failed`, `durationMs` gives the elapsed milliseconds for that
 server's startup attempt, even when notifications arrive together. It is null
 when there is no new measurement, including for reused connections, `starting`
-and `cancelled`. Older servers omit the field.
+and `cancelled`.
 
-# MCP server status
+## MCP server status
 
 For HTTP servers, `mcpServerStatus/list` returns the full configured endpoint in
 `httpUrl` and its origin in `httpOrigin`. Both are null for stdio servers.
-Older servers may omit `httpUrl`.
 
 `mcpServerStatus/list` returns `serverCapabilities` for each initialized MCP server
 in both `full` and `toolsAndAuthOnly` detail modes, including thread-scoped reads.
@@ -783,30 +1157,25 @@ Pass `serverName` to discover only that server. With `threadId`, the request
 reuses the thread's current MCP connection and tool catalog after any pending
 runtime refresh; discovery then waits only for that server. Without `threadId`,
 discovery creates a connection for the selected server. An unknown name returns an empty page.
-Omitting `serverName` preserves full-inventory discovery.
+Omitting `serverName` discovers every server.
 
 Pass `connectorId` to keep only tools whose `_meta.connector_id` or `_meta.connectorId`
 matches that string exactly. A selected server with no matching tools returns an
 empty `tools` map. The server still reports its authentication and discovery status.
 Repeat the filter on each page. Omitting it or passing `null` returns all tools.
 
-# MCP OAuth login
+## MCP OAuth login
 
 `mcpServer/oauth/login` only returns HTTP(S) authorization URLs. Authorization
 endpoints with other schemes fail before client registration or URL return.
 
-# Thread rollback
+## Rolled-back history
 
-`thread/rollback` has been removed from the API, including its request and response
-types. Requests use the generic unknown-method rejection path. Use `thread/revert`
-for paginated threads instead.
+To drop turns from a paginated thread, use `thread/revert`. Rollouts may contain
+`ThreadRolledBack` events: resuming, reading, and forking such a thread replays
+them, so only the surviving history shows.
 
-Existing rollouts may contain historical `ThreadRolledBack` events. Their replay
-and migration remain supported so resuming, reading, and forking those threads
-preserves the surviving history. This disk compatibility does not require restoring
-support for new `thread/rollback` requests.
-
-# MCP configuration reload
+## MCP configuration reload
 
 `config/mcpServer/reload` returns an error when a loaded thread rejects the
 refreshed enterprise policy. The rejected thread retains its previous configuration
@@ -814,7 +1183,7 @@ layers with enterprise MCP disabled. Other planned thread refreshes are processe
 before the rejection is reported, so an error does not imply that no changes were
 applied. Correct the policy before retrying the reload.
 
-# Enterprise sign-in
+## Enterprise sign-in
 
 Call `mcpServer/oauth/login` with a directly configured server's `name` and its
 connected `threadId`. Open the returned `authorizationUrl` and match
@@ -823,7 +1192,7 @@ cancels the previous attempt and waits for its callback listener to close. Use
 `account/login/cancel` to cancel explicitly. Start a fresh session after success to
 use the saved grant.
 
-# ChatGPT sign-in from a browser on another computer
+## ChatGPT sign-in from a browser on another computer
 
 A ChatGPT browser sign-in started with `account/login/start` (`type: "chatgpt"`)
 redirects the browser to the app server's local callback address
@@ -843,24 +1212,23 @@ the code was accepted but finishing the sign-in failed; the attempt has ended an
 `account/login/completed` reports it. `notFound` means no browser sign-in with that
 `loginId` is running.
 
-# Account identity
+## Account identity
 
 `account/read` returns a nullable `userId` alongside `account`. For ChatGPT and
 personal access token sessions, this is the canonical ChatGPT user ID from the
 authenticated account metadata, when available. API-only and signed-out sessions
 return `null`. The ID belongs to the same account snapshot as the rest of the
-response. Clients should also accept an absent field from older app servers.
-PAT sessions continue to return no bearer token from `getAuthStatus`.
+response. PAT sessions return no bearer token from `getAuthStatus`.
 
 The experimental `account/voiceSettings/read` method returns the selected ChatGPT voice and the available voice IDs, display names, descriptions, accents, and preview URLs. Pass an optional `spokenLanguage` to request localized previews. Pass an ID as `{ "voice": "juniper" }` to `account/voiceSettings/write` to save it. Both methods use the connected app-server's ChatGPT account, including when the client connects to a remote host.
 
-# Selected workspace routing
+## Selected workspace routing
 
-`account/securitySetup/read` returns an optional backend-owned security reminder for the saved ChatGPT login. A returned notice includes its account and user IDs; clients must discard it after an account change and validate its copy and action URL before rendering. Ineligible, unavailable, and timed-out reads return `notice: null`. Older app-servers may not support this optional read.
+`account/securitySetup/read` returns an optional backend-owned security reminder for the saved ChatGPT login. A returned notice includes its account and user IDs; clients must discard it after an account change and validate its copy and action URL before rendering. Ineligible, unavailable, and timed-out reads return `notice: null`.
 
 The experimental `account/read.workspaceRouting` response field returns the selected ChatGPT workspace's `chatgptAccountId`, resolved HTTPS `backendOrigin`, and backend-provided `accountRoutingOverride`. The routing value is `us`, `us_cr`, or the explicit `NO_CONSTRAINT` value. API-only and signed-out accounts return `null` and do not need `accounts/check`.
 
-App-server discovers routing for saved ChatGPT logins at startup and for new logins or workspace switches. After requirements and routing are ready, it sends the existing `account/updated` notification. Newly initialized connections also receive this notification once saved-workspace routing is ready, including when discovery finished before the connection initialized. This initial notification carries `reason: "workspaceRoutingReady"` when the authenticated owner generation is unchanged. Login, logout, and workspace-switch notifications include `reason: null`. Clients then reread `configRequirements/read` and `account/read`. Saved ChatGPT credentials without a selected workspace ID retain their account information and return `workspaceRouting: null`; app-server does not guess a workspace from the backend's default account. Discovery failures for a selected workspace, including missing or null fields from older backends, return an `account/read` error. They never produce a successful unrestricted result. A later read retries failed discovery. Logout clears the cached routing, and results from earlier authentication owners are discarded. Token refreshes for the same known user and workspace invalidate cached routing without cancelling discovery or failing sign-in. Configuration is reloaded after discovery; a changed backend, model provider, or required backend rejects the result so the next read discovers against current configuration. Account notifications recheck the auth owner generation after waiting for outbound queue capacity. Superseded sign-in attempts emit a failed `account/login/completed` event instead of silently dropping completion. Notifications remain snapshots: clients reread current account and requirements state rather than treating a queued notification as authorization.
+App-server discovers routing for saved ChatGPT logins at startup and for new logins or workspace switches. After requirements and routing are ready, it sends the `account/updated` notification. Newly initialized connections also receive this notification once saved-workspace routing is ready, including when discovery finished before the connection initialized. This initial notification carries `reason: "workspaceRoutingReady"` when the authenticated owner generation is unchanged. Login, logout, and workspace-switch notifications include `reason: null`. Clients then reread `configRequirements/read` and `account/read`. Saved ChatGPT credentials without a selected workspace ID retain their account information and return `workspaceRouting: null`; app-server does not guess a workspace from the backend's default account. Discovery failures for a selected workspace, including missing or null fields from older backends, return an `account/read` error. They never produce a successful unrestricted result. A later read retries failed discovery. Logout clears the cached routing, and results from earlier authentication owners are discarded. Token refreshes for the same known user and workspace invalidate cached routing without cancelling discovery or failing sign-in. Configuration is reloaded after discovery; a changed backend, model provider, or required backend rejects the result so the next read discovers against current configuration. Account notifications recheck the auth owner generation after waiting for outbound queue capacity. Superseded sign-in attempts emit a failed `account/login/completed` event instead of silently dropping completion. Notifications remain snapshots: clients reread current account and requirements state rather than treating a queued notification as authorization.
 
 Routing compares origins by scheme, host, and effective port, ignoring API paths. A required
 `chatgpt_base_url` must match discovery; if neither provides an origin, `NO_CONSTRAINT` uses the
@@ -875,35 +1243,22 @@ API-key and explicitly external-auth providers bypass discovery. Custom ChatGPT-
 require discovery before being treated as independent. Changing a workspace-bound thread's
 bootstrap origin requires a new thread.
 
-## Windows sandbox implementation selection
+### Windows sandbox requirement
 
-`windowsSandbox/setupStart` applies only to the legacy `elevated` and
-`unelevated` backends. `windowsSandbox/readiness` reports `ready` when MXC is
-selected so clients do not offer legacy setup. The
-`allowedWindowsSandboxImplementations` requirement governs only the legacy
-backends and does not restrict MXC. Its `mxc` enum member is retained for wire
-compatibility but is not emitted. Non-Windows hosts report `notConfigured`.
+The `allowedWindowsSandboxImplementations` requirement is read and reported as
+configuration data; its `mxc` enum member is not emitted.
 
-MXC uses the standard `command/exec` streaming and process-control path, including
-ConPTY when `tty` is enabled. The buffered legacy Windows sandbox restrictions on
-process control and custom output caps do not apply to MXC.
-
-### Gateway OAuth sign-in
+#### Gateway OAuth sign-in
 
 A provider can obtain its gateway token through browser OAuth or a credential
 export command. Clients with a gateway sign-in UI set
 `initialize.capabilities.explicitGatewayOauth: true`, complete initialization, and
 successfully call `account/gatewayOAuth/read` before sending authenticated requests,
 including startup `model/list` and inference requests. Repeat this probe on each
-new connection. A successful `initialize` alone does not confirm support: older
-servers can ignore the unknown capability and retain automatic browser login.
+new connection.
 
-Support for `account/gatewayOAuth/read` and `explicitGatewayOauth` is introduced
-together, so a successful read confirms support even when `required` is `false`
-or `status` is `notReady`. The returned status determines whether sign-in is needed;
-it is separate from the capability check. If the probe fails because the method is
-unsupported, require a server upgrade. Other errors and timeouts also leave
-authenticated requests blocked until a probe succeeds; do not silently fall back
+The returned status determines whether sign-in is needed. While the probe fails
+or times out, keep authenticated requests blocked; do not silently fall back
 to automatic login.
 
 With explicit login enabled, app-server refreshes existing credentials, but only the
@@ -913,13 +1268,13 @@ sign-in fail promptly so the client can offer that flow.
 Configure `[model_providers.<id>.gateway_oauth.credential_export]` to obtain the
 gateway access token from a command on first use. Set `command`, optional `args`,
 and optional `timeout_ms` (default 30000). The command prints one access token to
-stdout. Codex caches it in memory and applies the configured gateway header or
+stdout. jjcn caches it in memory and applies the configured gateway header or
 cookie. Choose either `credential_export` or OAuth settings such as
 `authorization_url`, `token_url`, and `client_id`. If the command fails,
 the request returns the export error. Use direct
 inference and catalog URLs because command credentials require same-origin catalog
 access and reject HTTP redirects. After an inference HTTP 401 or a rejected
-WebSocket upgrade with status 401, Codex clears the cached export and reruns
+WebSocket upgrade with status 401, jjcn clears the cached export and reruns
 the command once for the retry.
 
 Clients that omit the capability or set it to `false`, including the TUI, retain
@@ -933,7 +1288,7 @@ cannot be undone by a later connection that omits the capability.
   provider uses gateway OAuth, including when already signed in. With a credential
   exporter, `required` is false and `status` is null. This read does not refresh
   tokens or open a browser. `supportsDeviceAuth` means a
-  device authorization endpoint is configured. Older servers omit this field.
+  device authorization endpoint is configured.
   `notReady` means credentials are not ready. `succeeded` means saved credentials
   are locally usable, not that a gateway request has been verified. Reads observe
   usable replacement credentials saved by another process sharing the same home.
@@ -974,9 +1329,9 @@ requests fail promptly and can be retried when sign-in succeeds.
 
 `model/list` also checks gateway authentication before returning cached models.
 If authentication fails and the catalog's provider differs from the current configuration,
-it asks the client to restart Codex so the catalog and gateway sign-in use the same provider.
+it asks the client to restart jjcn so the catalog and gateway sign-in use the same provider.
 
-## Application network policy
+### Application network policy
 
 Application policy uses the same managed TOML merge as agent-network requirements:
 higher-priority layers override conflicting values, including `enabled` and each
@@ -1009,22 +1364,22 @@ HTTP, WebSocket, and code-mode gRPC requests use the shared destination checks.
 User-directed Git, SSH, shell, and other subprocess traffic retain their existing
 execution and sandbox policies.
 
-### Configuration server sign-in during startup
+#### Configuration server sign-in during startup
 
-When Codex discovers OAuth endpoints for `[gateway.auth]` or
+When jjcn discovers OAuth endpoints for `[gateway.auth]` or
 `[config_server.oauth]`, it requests all scopes listed in the protected
-resource's `scopes_supported` field. If the field is absent, Codex requests
+resource's `scopes_supported` field. If the field is absent, it requests
 no scopes. Set `scopes` in the same TOML table to override that list, or
 set `scopes = []` to request none. Explicit authorization and token URLs
 skip discovery.
 
-`codex app-server --print-startup-config` reads requirements without starting
+`jjcn app-server --print-startup-config` reads requirements without starting
 the app server. If a required configuration server uses OAuth and needs a new
 grant, the command exits with an error whose `data` contains
 `"reason": "configServer"` and `"action": "configServerLogin"`.
 
 To share OAuth discovery across startup and sign-in, start
-`codex app-server --startup-oauth` and send
+`jjcn app-server --startup-oauth` and send
 `{"id":0,"method":"configRequirements/read"}`. The result is the usual
 requirements response with an additional `appServerVersion` field. The helper
 performs the same validation and reports the same errors as
@@ -1048,10 +1403,10 @@ If the read reports `configServerLogin`, keep the connection open.
 4. On success, send `configRequirements/read` again on the same pipe. The
    helper reloads policy with the saved credentials and reuses OAuth discovery
    if the server and proxy settings still match. Close the pipe and continue
-   only after validating the requirements. Older clients can still use the
-   one-shot command before and after sign-in.
+   only after validating the requirements. The one-shot command also works
+   before and after sign-in.
 
-# Provider spend in account usage reads
+## Provider spend in account usage reads
 
 Set `model_providers.<id>.usage_url` to the full URL of a trusted gateway's
 `GET /v1/usage/me` endpoint. By default, `account/rateLimits/read` uses the
@@ -1067,9 +1422,9 @@ If the thread's provider has neither `usage_url` nor first-party authentication,
 request fails with code `-32600` and `error.data.reason` set to
 `"usageUnavailable"`. Clients can hide usage for that thread and should not
 retry without `threadId`, which could return a different account's limits.
-Unknown threads and gateway request failures do not carry this reason. Omitting
-`threadId` or passing `null` preserves the existing account backend behavior
-when the default provider has no `usage_url`.
+Unknown threads and gateway request failures do not carry this reason. Without
+`threadId`, a default provider that has no `usage_url` reads the ChatGPT
+account's limits.
 
 Monthly spend is in `rateLimits.individualLimit` and the corresponding
 `rateLimitsByLimitId` entry. The provider returns `unit: "usd"`, exact decimal
@@ -1081,15 +1436,14 @@ for unlimited users. Rounded usage can leave 0% remaining before the cap is hit.
 Use `rateLimits.spendControlReached` (the gateway's `reached` flag) to check
 whether the cap has been reached. Both rolling windows stay null.
 
-ChatGPT spend controls also carry `unit` (`"credit"` or `"usd"`). When an
-older server omits it, clients should assume `"credit"`.
+ChatGPT spend controls also carry `unit` (`"credit"` or `"usd"`); an absent
+`unit` means `"credit"`.
 
-# Item history anchors
+## Item history anchors
 
 Live notifications and turn history return the same `ThreadItem`. Each item has
 `startedAtMs` and `completedAtMs` beside `type` and `id`. Each timestamp is in
-Unix milliseconds, or `null` when the producer has not recorded it. Clients
-reading older servers may also encounter items that omit these fields.
+Unix milliseconds, or `null` when the producer has not recorded it.
 
 `thread/items/list` accepts an optional nullable `cursor`: either an opaque string
 from a previous response or an item anchor such as
@@ -1101,9 +1455,8 @@ otherwise the request returns invalid params (`-32602`) with
 The item must belong to that turn in the thread's visible history. Empty, unknown,
 and out-of-scope item IDs return invalid params (`-32602`) with
 `cursor.itemId does not identify an item in the requested history scope`.
-Omitted or null cursors preserve normal first-page behavior. Continue anchored
-pages with the returned opaque string `nextCursor`; response fields and
-`backwardsCursor` semantics are unchanged.
+An omitted or null cursor returns the first page. Continue anchored
+pages with the returned opaque string `nextCursor`.
 
 Experimental clients can request `"deferOutput": {"commandExecution": true, "mcpToolCall": true}`
 with a `turnId`. Each option applies independently to items with a recorded
@@ -1123,7 +1476,7 @@ Both forms set `outputDeferred: true`. Use `thread/items/read` with the turn
 and item ID to retrieve the saved output. For MCP results over the 64 KiB
 history limit, this returns the bounded preview saved at completion.
 
-## Workspace switching (experimental)
+### Workspace switching (experimental)
 
 For a managed ChatGPT login, `accountSession/list` returns an opaque
 `sessionId` for that login and its selected workspace. Set
@@ -1146,7 +1499,7 @@ existing SSO session. Core accepts the callback only for the requesting login
 and target workspace. Cancel through `account/login/cancel` to keep the current
 workspace. Government workspaces require a separate sign-in.
 
-# Model provider configuration
+## Model provider configuration
 
 Use `modelProvider/list` with `{}` to list OpenAI and providers explicitly defined
 under `[model_providers.<id>]` in the effective configuration, including requirements.
@@ -1164,17 +1517,18 @@ base_url = "https://company.example/v1"
 
 The first ID is the default when nothing else selects a provider. An exact
 `model_provider` requirement pins one allowed ID. An empty list prevents strict
-startup and session creation. Omit the list to keep existing behavior.
+startup and session creation. Omitting the list imposes no restriction,
+except with a managed `[gateway]` (below).
 
 Only the built-in `openai` needs no managed definition. With a standalone
 `[config_server]`, deliver the list and definitions together. If you set the
-list locally, Codex needs the default definition before it can fetch policy.
+list locally, jjcn needs the default definition before it can fetch policy.
 
 Local provider definitions and `openai_base_url` cannot redirect an allowed
 provider. For ChatGPT routing, put any custom `chatgpt_base_url` in requirements.
 Each provider keeps its own authentication settings.
 
-With a managed `[gateway]`, Codex always includes the enrolled gateway and uses it
+With a managed `[gateway]`, jjcn always includes the enrolled gateway and uses it
 by default. An omitted or empty list allows only that gateway. To offer other
 routes, put their IDs and definitions in the gateway's managed requirements.
 An explicit MDM list takes precedence over the server list. Cloud `config.toml`
@@ -1275,7 +1629,7 @@ Saving does not select a default, authenticate, or contact the provider. Use set
 RPCs for authentication and selection. Saving the provider used by `model/list`
 invalidates its catalog for the next access. Existing threads keep their configuration.
 
-# GCP provider account
+## GCP provider account
 
 The experimental `account/gcp/setup` method configures the built-in Vertex AI provider.
 
@@ -1310,7 +1664,7 @@ Credential failures include `error.data.reason`.
 For personal sign-in, users can run `gcloud auth application-default login` on
 the app-server host and retry setup.
 
-## Managed OpenTelemetry configuration
+### Managed OpenTelemetry configuration
 
 `configRequirements/read` exposes managed `otel` settings. `config/read` applies
 those settings to the effective configuration and omits ordinary origins for
@@ -1327,19 +1681,14 @@ exporter uses its own configured headers.
 
 Set the managed helper to the absolute path of an executable, for example
 `/opt/company/bin/otel-auth`. Install it in a directory controlled by the
-administrator and grant Codex users permission to execute it. Codex launches
+administrator and grant its users permission to execute it. jjcn launches
 the executable directly with its parent as the working directory. A relative
 path makes the managed requirements invalid. If the executable is missing or
-cannot run, Codex warns and pauses exports that depend on its headers until a
+cannot run, jjcn warns and pauses exports that depend on its headers until a
 refresh succeeds.
 
-**Rollout.** Install the helper and upgrade targeted clients to a release that
-supports both keys in managed requirements before enabling either key in policy.
-Older clients can reject the requirements at startup even if they support the
-helper in ordinary config. For a mixed fleet, target only upgraded devices.
-
-**Rollback.** Remove both managed keys and confirm each device has received the
-updated policy before downgrading its client or uninstalling the helper.
+Install the helper before enabling either key in policy, and remove both keys
+from policy before uninstalling it.
 
 Managed span attributes and tracestate metadata are included in effective config
 and requirements reads. Unmanaged metadata remains writable.
