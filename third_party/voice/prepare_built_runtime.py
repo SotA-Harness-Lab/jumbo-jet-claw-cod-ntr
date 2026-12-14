@@ -1,7 +1,12 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: comments no longer name the Bazel build
+
 """Prepare an inspected build output using the existing platform runtime policy.
 
 Receipts describe the declared build inputs and inspection, not authenticity or
-approval. The current build commit comes from Bazel's workspace status file.
+approval. The current build commit comes from the status file.
 """
 
 import argparse
@@ -92,7 +97,7 @@ def prepare_built(prefix, build_receipt, status, target, output, *, sdk_output=N
 
 
 def prepare_archive(archive, build_receipt, status, target, output, *, sdk_output=None):
-    # Archives preserve native aliases through Bazel's cache and sandbox links.
+    # Archives preserve native aliases through caches and sandbox links.
     with tempfile.TemporaryDirectory(prefix="voice-prefix-") as temporary:
         prefix = Path(temporary)
         with tarfile.open(archive) as source:

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: the messages no longer name the Bazel build;
+# v8-poc turns its sandbox feature on by default
 
 """Verify that codex-rs Cargo manifests follow workspace manifest policy.
 
@@ -26,7 +31,10 @@ UTILITY_NAME_EXCEPTIONS = {
     "path-utils": "codex-utils-path",
 }
 MANIFEST_FEATURE_EXCEPTIONS = {
-    "codex-rs/v8-poc/Cargo.toml": {"sandbox": ("v8/v8_enable_sandbox",)},
+    "codex-rs/v8-poc/Cargo.toml": {
+        "default": ("sandbox",),
+        "sandbox": ("v8/v8_enable_sandbox",),
+    },
 }
 OPTIONAL_DEPENDENCY_EXCEPTIONS = set()
 INTERNAL_DEPENDENCY_FEATURE_EXCEPTIONS = {}
@@ -65,9 +73,8 @@ def main() -> int:
         "features."
     )
     print(
-        "Workspace crate features are disallowed because our Bazel build setup "
-        "does not honor them today, which can let issues hidden behind feature "
-        "gates go unnoticed, and because they add extra crate build "
+        "Workspace crate features are disallowed because issues hidden behind "
+        "feature gates can go unnoticed, and because they add extra crate build "
         "permutations we want to avoid."
     )
     print(
@@ -79,8 +86,8 @@ def main() -> int:
     print("workspace = true")
     print()
     print(
-        "Without that opt-in, `cargo clippy` can miss violations that Bazel clippy "
-        "catches."
+        "Without that opt-in, `cargo clippy` does not check the crate against "
+        "those lints."
     )
     print()
     print(
