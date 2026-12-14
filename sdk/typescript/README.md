@@ -1,16 +1,20 @@
 # Codex SDK
 
-Embed the Codex agent in your workflows and apps.
-
-The TypeScript SDK wraps the `codex` CLI from `@openai/codex`. It spawns the CLI and exchanges JSONL events over stdin/stdout.
+Embed the agent in your workflows and apps. The TypeScript SDK spawns `ccn exec --experimental-json` and reads JSONL events from its stdout.
 
 ## Installation
 
+The SDK is built from this repository; it is on no package index.
+
 ```bash
-npm install @openai/codex-sdk
+cd <JJCN_CHECKOUT>/sdk/typescript
+pnpm install
+pnpm build
+cd <YOUR_PROJECT>
+npm install <JJCN_CHECKOUT>/sdk/typescript
 ```
 
-Requires Node.js 18+.
+Requires Node.js 18+ and `ccn` on `PATH` to use, and the Node.js version in the repository's `.nvmrc` to build.
 
 ## Quickstart
 
@@ -25,7 +29,15 @@ console.log(turn.finalResponse);
 console.log(turn.items);
 ```
 
-Call `run()` repeatedly on the same `Thread` instance to continue that conversation.
+To start a `ccn` that is not on `PATH`, pass its path:
+
+```typescript
+const codex = new Codex({ codexPathOverride: "<JJCN_BINARY>" });
+```
+
+`<JJCN_BINARY>` is `codex-rs/target/debug/ccn` after `cargo build -p codex-cli --bin ccn`.
+
+Call `run()` again on the same `Thread` to continue the conversation. It throws when the turn fails.
 
 ```typescript
 const nextTurn = await thread.run("Implement the fix");
@@ -33,7 +45,7 @@ const nextTurn = await thread.run("Implement the fix");
 
 ### Streaming responses
 
-`run()` buffers events until the turn finishes. To react to intermediate progress—tool calls, streaming responses, and file change notifications—use `runStreamed()` instead, which returns an async generator of structured events.
+`run()` buffers events until the turn finishes. `runStreamed()` returns an async generator of events instead.
 
 ```typescript
 const { events } = await thread.runStreamed("Diagnose the test failure and propose a fix");
@@ -52,7 +64,7 @@ for await (const event of events) {
 
 ### Structured output
 
-The Codex agent can produce a JSON response that conforms to a specified schema. The schema can be provided for each turn as a plain JSON object.
+Pass a JSON schema for a turn's final response as a plain object.
 
 ```typescript
 const schema = {
@@ -69,23 +81,17 @@ const turn = await thread.run("Summarize repository status", { outputSchema: sch
 console.log(turn.finalResponse);
 ```
 
-You can also create a JSON schema from a [Zod schema](https://github.com/colinhacks/zod) using the [`zod-to-json-schema`](https://www.npmjs.com/package/zod-to-json-schema) package and setting the `target` to `"openAi"`.
+A [Zod schema](https://github.com/colinhacks/zod) is converted with [`zod-to-json-schema`](https://www.npmjs.com/package/zod-to-json-schema), `target` set to `"openAi"`.
 
 ```typescript
-const schema = z.object({
-  summary: z.string(),
-  status: z.enum(["ok", "action_required"]),
-});
-
 const turn = await thread.run("Summarize repository status", {
   outputSchema: zodToJsonSchema(schema, { target: "openAi" }),
 });
-console.log(turn.finalResponse);
 ```
 
 ### Attaching images
 
-Provide structured input entries when you need to include images alongside text. Text entries are concatenated into the final prompt while image entries are passed to the Codex CLI via `--image`.
+Text entries are joined with blank lines into the prompt; each image path is passed to the CLI with `--image`.
 
 ```typescript
 const turn = await thread.run([
@@ -97,76 +103,97 @@ const turn = await thread.run([
 
 ### Resuming an existing thread
 
-Threads are persisted in `~/.codex/sessions`. If you lose the in-memory `Thread` object, reconstruct it with `resumeThread()` and keep going.
+Threads are persisted in `$CODEX_HOME/sessions` (`~/.codex/sessions`). `thread.id` is set once the first turn starts; pass it to `resumeThread()` later.
 
 ```typescript
-const savedThreadId = process.env.CODEX_THREAD_ID!;
-const thread = codex.resumeThread(savedThreadId);
+const thread = codex.resumeThread("<THREAD_ID>");
 await thread.run("Implement the fix");
 ```
 
-### Working directory controls
+### Working directory
 
-Codex runs in the current working directory by default. To avoid unrecoverable errors, Codex requires the working directory to be a Git repository. You can skip the Git repository check by passing the `skipGitRepoCheck` option when creating a thread.
+The CLI runs in the current working directory and refuses one outside a Git repository unless `skipGitRepoCheck` is set.
 
 ```typescript
 const thread = codex.startThread({
-  workingDirectory: "/path/to/project",
+  workingDirectory: "<PROJECT_DIR>",
   skipGitRepoCheck: true,
 });
 ```
 
-### Controlling the Codex CLI environment
+### Cancelling a turn
 
-By default, the Codex CLI inherits the Node.js process environment. Provide the optional `env` parameter when instantiating the
-`Codex` client to fully control which variables the CLI receives—useful for sandboxed hosts like Electron apps.
+```typescript
+const controller = new AbortController();
+const turn = thread.run("Implement the fix", { signal: controller.signal });
+controller.abort();
+```
+
+## Options
+
+`new Codex(options)`:
+
+| Option              | Meaning                                                                                                         |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `codexPathOverride` | Path of the executable to spawn. Without it, the `ccn` found on `PATH`; with `env`, on its `PATH`.              |
+| `baseUrl`           | Passed as `--config openai_base_url=...`.                                                                       |
+| `apiKey`            | Set as `CODEX_API_KEY` in the CLI's environment.                                                                |
+| `config`            | Object flattened into dotted paths and passed as repeated `--config key=value`, values as TOML literals.        |
+| `configOverrides`   | Raw `--config` strings, passed unchanged after `config`; for keys that dotted paths cannot express.             |
+| `env`               | The CLI's whole environment; `process.env` is then not inherited. `CODEX_API_KEY` from `apiKey` is still added. |
+
+On the command line, `config` comes first, then `configOverrides`, then `baseUrl` and the thread's options.
 
 ```typescript
 const codex = new Codex({
-  env: {
-    PATH: "/usr/local/bin",
-  },
+  config: { default_permissions: "audit", sandbox_workspace_write: { network_access: true } },
+  configOverrides: ['permissions.audit.filesystem={":root"="read","<PROJECT_DIR>/.env"="deny"}'],
 });
 ```
 
-The SDK still injects its required variables (such as `CODEX_API_KEY`) on top of the environment you provide. If you set
-`baseUrl`, the SDK passes it as a `--config openai_base_url=...` override.
+`startThread(options)` and `resumeThread(id, options)`:
 
-### Passing `--config` overrides
+| Option                  | Meaning                                                                                                                |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `model`                 | `--model`.                                                                                                             |
+| `threadSource`          | `--thread-source`, applied only when the thread is created.                                                            |
+| `sandboxMode`           | `--sandbox`: `"read-only"`, `"workspace-write"` or `"danger-full-access"`.                                             |
+| `workingDirectory`      | `--cd`.                                                                                                                |
+| `additionalDirectories` | One `--add-dir` each.                                                                                                  |
+| `skipGitRepoCheck`      | `--skip-git-repo-check`.                                                                                               |
+| `modelReasoningEffort`  | `model_reasoning_effort`: `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, `"ultra"` or `"persistent"`. |
+| `networkAccessEnabled`  | `sandbox_workspace_write.network_access`.                                                                              |
+| `webSearchMode`         | `web_search`: `"disabled"`, `"cached"`, `"indexed"` or `"live"`.                                                       |
+| `webSearchEnabled`      | `web_search` as `"live"` or `"disabled"`; ignored when `webSearchMode` is set.                                         |
+| `approvalPolicy`        | `approval_policy`: `"never"`, `"on-request"`, `"on-failure"` or `"untrusted"`.                                         |
 
-Use the `config` option to provide additional Codex CLI configuration overrides. The SDK accepts a JSON object, flattens it
-into dotted paths, and serializes values as TOML literals before passing them as repeated `--config key=value` flags.
+`run(input, options)` and `runStreamed(input, options)`:
 
-```typescript
-const codex = new Codex({
-  config: {
-    show_raw_agent_reasoning: true,
-    sandbox_workspace_write: { network_access: true },
-  },
-});
-```
-
-For configuration keys that cannot be expressed as dotted paths, pass raw TOML overrides with `configOverrides`. Each entry
-is forwarded unchanged as a separate `--config` argument, without modifying `CODEX_HOME`:
-
-```typescript
-const codex = new Codex({
-  config: { default_permissions: "audit" },
-  configOverrides: ['permissions.audit.filesystem={":root"="read","/path/to/project/.env"="deny"}'],
-});
-```
-
-Raw overrides are applied after structured `config` overrides and take precedence over them. SDK-managed settings, such as
-`baseUrl`, and thread-specific options are applied afterward and take precedence.
+| Option               | Meaning                                                                                      |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `outputSchema`       | JSON schema of the final response.                                                           |
+| `signal`             | `AbortSignal` that cancels the turn.                                                         |
+| `cyberAccessProgram` | `--cyber-access-program`: `"standard"`, `"daybreak_blue"` or `"daybreak_red"`. Experimental. |
 
 ## Developing the SDK
 
-From `sdk/typescript`, run `pnpm typecheck` to check the source, tests, and samples
-without building the SDK. It uses `tsrs`, the Rust port of TypeScript 7.1.
-`pnpm build` uses Microsoft's native TypeScript 7.1 compiler to check and emit
-the bundled declarations. `pnpm lint` runs Oxlint. To run a sample, build the
-SDK first and use the repository's Node.js 24 runtime.
+From `sdk/typescript`:
 
-`pnpm test` checks types once before starting Jest so each worker only transpiles
-the files it loads. For continuous type checking, run `pnpm typecheck --watch`
-alongside `pnpm test:watch`.
+| Command          | Does                                                        |
+| ---------------- | ----------------------------------------------------------- |
+| `pnpm typecheck` | Checks source, tests and samples without building (`tsrs`). |
+| `pnpm build`     | Checks and emits `dist/` with bundled declarations.         |
+| `pnpm lint`      | Runs Oxlint.                                                |
+| `pnpm test`      | Checks types once, then runs Jest.                          |
+
+To run a sample, build first, then:
+
+```bash
+node samples/basic_streaming.ts
+```
+
+The samples start the `ccn` found on `PATH`, or the executable named by `CODEX_EXECUTABLE`:
+
+```bash
+CODEX_EXECUTABLE=<JJCN_BINARY> node samples/basic_streaming.ts
+```

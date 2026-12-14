@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: no dependency on a packaged CLI, repository URLs
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14"]
 build-backend = "uv_build"
@@ -9,20 +13,19 @@ description = "Python SDK for Codex"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
-authors = [{ name = "OpenAI" }]
 keywords = ["codex", "sdk", "llm", "ai", "agents"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-dependencies = ["pydantic>=2.12", "packaging>=26.2", "openai-codex-cli-bin==0.153.4"]
+dependencies = ["pydantic>=2.12", "packaging>=26.2"]
 
 [project.urls]
-Homepage = "https://github.com/openai/codex"
-Repository = "https://github.com/openai/codex"
-Issues = "https://github.com/openai/codex/issues"
-Documentation = "https://github.com/openai/codex/tree/main/sdk/python/docs"
+Homepage = "https://github.com/lutianyu2001/claw-cod-ntr"
+Repository = "https://github.com/lutianyu2001/claw-cod-ntr"
+Issues = "https://github.com/lutianyu2001/claw-cod-ntr/issues"
+Documentation = "https://github.com/lutianyu2001/claw-cod-ntr/tree/main/sdk/python/docs"
 
 [dependency-groups]
 format = ["ruff>=0.15.8"]
@@ -61,17 +64,14 @@ unfixable = ["F841"]
 
 [tool.ruff.lint.per-file-ignores]
 "examples/**/*.py" = ["E402"]
-"tests/test_real_app_server_integration.py" = ["E402"]
 
 [tool.ruff.lint.isort]
 combine-as-imports = true
 
 [tool.uv]
 exclude-newer = "7 days"
-exclude-newer-package = { openai-codex-cli-bin = "2026-09-09T06:06:45Z" }
 index-strategy = "first-index"
 
 [tool.uv.pip]
 exclude-newer = "7 days"
-exclude-newer-package = { openai-codex-cli-bin = "2026-09-09T06:06:45Z" }
 index-strategy = "first-index"

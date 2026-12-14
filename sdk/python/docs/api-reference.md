@@ -1,9 +1,6 @@
 # OpenAI Codex Python SDK - API Reference
 
-Public surface of `openai_codex` for Codex workflows.
-
-Turn streams are routed by turn ID so one client can consume multiple active turns concurrently.
-Thread starts default to `ApprovalMode.auto_review`; turn starts accept an optional `approval_mode` override.
+Public surface of `openai_codex`.
 
 ## Package Entry
 
@@ -40,9 +37,14 @@ from openai_codex.types import (
     CancelLoginAccountStatus,
     GetAccountResponse,
     InitializeResponse,
+    Notification,
     Personality,
+    ReasoningEffort,
+    ReasoningSummary,
     ThreadItem,
+    ThreadReadResponse,
     ThreadTokenUsage,
+    Turn,
     TurnError,
     TurnStatus,
 )
@@ -50,12 +52,38 @@ from openai_codex.types import (
 
 - Version: `openai_codex.__version__`
 - Requires Python >= 3.10
-- Public Codex protocol value and event types live in `openai_codex.types`
+- Protocol value and event types live in `openai_codex.types`
+
+## CodexConfig
+
+```python
+CodexConfig(codex_bin=None, launch_args_override=None, config_overrides=(), cwd=None, env=None,
+            client_name="codex_python_sdk", client_title="Codex Python SDK",
+            client_version=openai_codex.__version__, experimental_api=True)
+```
+
+| Field                                           | Meaning                                                                                          |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `codex_bin: str \| None`                        | Executable to start. `None` starts the `ccn` found on `PATH`.                                   |
+| `launch_args_override: tuple[str, ...] \| None` | Whole command line to run in place of `<codex_bin> [--config ...] app-server --listen stdio://`. |
+| `config_overrides: tuple[str, ...]`             | `key=value` entries, each passed as `--config`.                                                  |
+| `cwd: str \| None`                              | Working directory of the CLI process.                                                            |
+| `env: dict[str, str] \| None`                   | Variables added to the inherited environment.                                                    |
+| `client_name`, `client_title`, `client_version` | Client identity sent in `initialize`.                                                            |
+| `experimental_api: bool`                        | Whether `initialize` asks for the experimental API.                                              |
 
 ## Codex (sync)
 
 ```python
 Codex(config: CodexConfig | None = None)
+```
+
+The constructor starts the CLI and initializes the connection. Use it as a
+context manager, or call `close()`:
+
+```python
+with Codex() as codex:
+    ...
 ```
 
 Properties/methods:
@@ -67,48 +95,42 @@ Properties/methods:
 - `login_chatgpt_device_code() -> DeviceCodeLoginHandle`
 - `account(*, refresh_token: bool = False) -> GetAccountResponse`
 - `logout() -> None`
-- `thread_start(*, approval_mode=ApprovalMode.auto_review, base_instructions=None, config=None, cwd=None, developer_instructions=None, ephemeral=None, model=None, model_provider=None, personality=None, sandbox: Sandbox | None = None) -> Thread`
-- `thread_list(*, archived=None, cursor=None, cwd=None, limit=None, model_providers=None, sort_key=None, source_kinds=None) -> ThreadListResponse`
+- `thread_start(*, approval_mode=ApprovalMode.auto_review, base_instructions=None, config=None, cwd=None, developer_instructions=None, ephemeral=None, model=None, model_provider=None, personality=None, sandbox: Sandbox | None = None, service_name=None, service_tier=None, session_start_source=None, thread_source=None) -> Thread`
+- `thread_list(*, archived=None, cursor=None, cwd=None, limit=None, model_providers=None, search_term=None, section_id=None, sort_direction=None, sort_key=None, source_kinds=None, use_state_db_only=None) -> ThreadListResponse`
 - `thread_resume(thread_id: str, *, approval_mode=None, base_instructions=None, config=None, cwd=None, developer_instructions=None, include_turns: bool | None = None, model=None, model_provider=None, personality=None, sandbox: Sandbox | None = None, service_tier=None) -> Thread`
-- `thread_fork(thread_id: str, *, approval_mode=None, base_instructions=None, config=None, cwd=None, developer_instructions=None, ephemeral=None, include_turns: bool | None = None, model=None, model_provider=None, sandbox: Sandbox | None = None, service_tier=None) -> Thread`
+- `thread_fork(thread_id: str, *, approval_mode=None, base_instructions=None, config=None, cwd=None, developer_instructions=None, ephemeral=None, include_turns: bool | None = None, model=None, model_provider=None, sandbox: Sandbox | None = None, service_tier=None, thread_source=None) -> Thread`
 - `thread_archive(thread_id: str) -> ThreadArchiveResponse`
 - `thread_unarchive(thread_id: str) -> Thread`
 - `models(*, include_hidden: bool = False) -> ModelListResponse`
 
-Context manager:
+On `thread_resume(...)` and `thread_fork(...)`, `include_turns` says whether the
+server loads turn history into its response; `None` leaves the server's default.
+It does not change the model's context. Read the history with
+`thread.read(include_turns=True)`.
 
-```python
-with Codex() as codex:
-    ...
-```
+### Approval mode
 
-`thread_resume(...)` and `thread_fork(...)` accept `include_turns` to control
-whether the server loads turn history into its response. `False` skips that
-work; `True` requests it. Omitting the option, or passing `None`, preserves the
-server's default behavior. This does not remove history from the model's
-context. Both methods return a thread handle; use `thread.read(include_turns=True)`
-to retrieve its history.
+| Value                      | Behavior                                                          |
+| -------------------------- | ----------------------------------------------------------------- |
+| `ApprovalMode.auto_review` | Escalated permission requests go to the CLI's automatic reviewer. |
+| `ApprovalMode.deny_all`    | The CLI never asks for approval.                                  |
 
-### Deprecated personality selection
+`thread_start(...)` defaults to `auto_review`; elsewhere `None` keeps the
+thread's setting. The SDK accepts the command and file-change approval requests
+the CLI sends to it.
 
-`thread_start(...)`, `thread_resume(...)`, and the thread's `run(...)` and
-`turn(...)` still accept `personality` for compatibility. The current app-server
-accepts `Personality.friendly` and `Personality.pragmatic`, but they no longer
-select a style; model instructions define the tone.
+### Personality
 
-Python `None` or omitting the option leaves it unset. Explicit `Personality.none`
-(wire value `"none"`) strips the literal `# Personality` section the next time
-Codex prepares instructions from the model catalog, such as when starting a
-thread or switching models. It does not change explicitly supplied base
-instructions or rewrite an existing thread's instructions when resuming or
-starting a turn. Either legacy value can replace a previous `Personality.none`
-setting for future model instructions. The old `features.personality` flag is
-ignored.
+`personality` is accepted by `thread_start(...)`, `thread_resume(...)`, `run(...)`
+and `turn(...)`. `Personality.friendly` and `Personality.pragmatic` select no
+style; model instructions define the tone.
 
-Models returned by `models(...)` still expose `supports_personality` for
-compatibility. This field is deprecated and always `False` on the current
-app-server; it describes selectable personality, not the separate
-`Personality.none` opt-out.
+`Personality.none` strips the literal `# Personality` section the next time the
+CLI prepares instructions from the model catalog, such as when starting a thread
+or switching models. It leaves explicitly supplied base instructions and an
+existing thread's instructions as they are. `None` leaves the option unset.
+
+`supports_personality` on the models returned by `models(...)` is always `False`.
 
 ## AsyncCodex (async parity)
 
@@ -116,15 +138,12 @@ app-server; it describes selectable personality, not the separate
 AsyncCodex(config: CodexConfig | None = None)
 ```
 
-Preferred usage:
+`AsyncCodex` starts the CLI on context entry or on the first awaited call:
 
 ```python
 async with AsyncCodex() as codex:
     ...
 ```
-
-`AsyncCodex` initializes lazily. Context entry is the standard path because it
-ensures startup and shutdown are paired explicitly.
 
 Properties/methods:
 
@@ -135,23 +154,15 @@ Properties/methods:
 - `login_chatgpt_device_code() -> Awaitable[AsyncDeviceCodeLoginHandle]`
 - `account(*, refresh_token: bool = False) -> Awaitable[GetAccountResponse]`
 - `logout() -> Awaitable[None]`
-- `thread_start(*, approval_mode=ApprovalMode.auto_review, base_instructions=None, config=None, cwd=None, developer_instructions=None, ephemeral=None, model=None, model_provider=None, personality=None, sandbox: Sandbox | None = None) -> Awaitable[AsyncThread]`
-- `thread_list(*, archived=None, cursor=None, cwd=None, limit=None, model_providers=None, sort_key=None, source_kinds=None) -> Awaitable[ThreadListResponse]`
-- `thread_resume(thread_id: str, *, approval_mode=None, base_instructions=None, config=None, cwd=None, developer_instructions=None, include_turns: bool | None = None, model=None, model_provider=None, personality=None, sandbox: Sandbox | None = None, service_tier=None) -> Awaitable[AsyncThread]`
-- `thread_fork(thread_id: str, *, approval_mode=None, base_instructions=None, config=None, cwd=None, developer_instructions=None, ephemeral=None, include_turns: bool | None = None, model=None, model_provider=None, sandbox: Sandbox | None = None, service_tier=None) -> Awaitable[AsyncThread]`
+- `thread_start(...) -> Awaitable[AsyncThread]`
+- `thread_list(...) -> Awaitable[ThreadListResponse]`
+- `thread_resume(thread_id: str, ...) -> Awaitable[AsyncThread]`
+- `thread_fork(thread_id: str, ...) -> Awaitable[AsyncThread]`
 - `thread_archive(thread_id: str) -> Awaitable[ThreadArchiveResponse]`
 - `thread_unarchive(thread_id: str) -> Awaitable[AsyncThread]`
 - `models(*, include_hidden: bool = False) -> Awaitable[ModelListResponse]`
 
-The [deprecated personality selection](#deprecated-personality-selection)
-notes also apply to the async methods and model results.
-
-Async context manager:
-
-```python
-async with AsyncCodex() as codex:
-    ...
-```
+The thread methods take the same keyword arguments as their `Codex` counterparts.
 
 ## Login handles
 
@@ -162,8 +173,6 @@ async with AsyncCodex() as codex:
 - `wait() -> AccountLoginCompletedNotification`
 - `cancel() -> CancelLoginAccountResponse`
 
-Async handle methods return awaitables.
-
 ### DeviceCodeLoginHandle / AsyncDeviceCodeLoginHandle
 
 - `login_id: str`
@@ -172,34 +181,24 @@ Async handle methods return awaitables.
 - `wait() -> AccountLoginCompletedNotification`
 - `cancel() -> CancelLoginAccountResponse`
 
-Async handle methods return awaitables.
-
-`wait()` consumes only the completion notification for its matching login
-attempt. API-key login completes synchronously and does not return a handle.
+The async handles' methods return awaitables. `wait()` returns when its own
+login attempt completes. API-key login completes in the call and returns no
+handle.
 
 ## Thread / AsyncThread
 
-`Thread` and `AsyncThread` share the same shape and intent.
-
-### Thread
-
+- `id: str`
 - `run(input: RunInput, *, approval_mode=None, cwd=None, effort=None, model=None, output_schema=None, personality=None, sandbox: Sandbox | None = None, service_tier=None, source=None, summary=None, turn_service_tier=None) -> TurnResult`
-- `turn(input: RunInput, *, approval_mode=None, cwd=None, effort=None, model=None, output_schema=None, personality=None, sandbox: Sandbox | None = None, service_tier=None, source=None, summary=None, turn_service_tier=None) -> TurnHandle`
+- `turn(input: RunInput, ...) -> TurnHandle`, with the keyword arguments of `run(...)`
 - `read(*, include_turns: bool = False) -> ThreadReadResponse`
 - `set_name(name: str) -> ThreadSetNameResponse`
 - `compact() -> ThreadCompactStartResponse`
 
-### AsyncThread
+`AsyncThread` has the same methods, each returning an awaitable (`turn(...)` an
+`AsyncTurnHandle`).
 
-- `run(input: RunInput, *, approval_mode=None, cwd=None, effort=None, model=None, output_schema=None, personality=None, sandbox: Sandbox | None = None, service_tier=None, source=None, summary=None, turn_service_tier=None) -> Awaitable[TurnResult]`
-- `turn(input: RunInput, *, approval_mode=None, cwd=None, effort=None, model=None, output_schema=None, personality=None, sandbox: Sandbox | None = None, service_tier=None, source=None, summary=None, turn_service_tier=None) -> Awaitable[AsyncTurnHandle]`
-- `read(*, include_turns: bool = False) -> Awaitable[ThreadReadResponse]`
-- `set_name(name: str) -> Awaitable[ThreadSetNameResponse]`
-- `compact() -> Awaitable[ThreadCompactStartResponse]`
-
-`run(...)` is the common-case convenience path. It accepts the same input and
-options as `turn(...)`, consumes notifications until completion, and returns a
-small result object with:
+`run(...)` starts a turn, consumes its notifications until completion, and
+returns a `TurnResult`; it raises `RuntimeError` when the turn fails:
 
 - `id: str`
 - `status: TurnStatus`
@@ -214,31 +213,34 @@ small result object with:
 `final_response` is `None` when the turn finishes without a final-answer or
 phase-less assistant message item.
 
-Use `turn(...)` when you need low-level turn control (`stream()`, `steer()`,
-`interrupt()`) before collecting the turn result.
+Use `turn(...)` when you need `stream()`, `steer()` or `interrupt()` before
+collecting the result.
 
 ### Turn options
 
-These options have the same behavior on sync and async `run(...)` and `turn(...)`:
+| Option                                | Behavior                                                                                                                                                                     |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `approval_mode: ApprovalMode \| None` | [Approval mode](#approval-mode) for this and subsequent turns.                                                                                                               |
+| `cwd: str \| None`                    | Working directory for this and subsequent turns.                                                                                                                             |
+| `effort: ReasoningEffort \| None`     | Reasoning effort for this and subsequent turns.                                                                                                                              |
+| `model: str \| None`                  | Model for this and subsequent turns.                                                                                                                                         |
+| `output_schema: dict \| None`         | JSON schema the final response must match.                                                                                                                                   |
+| `personality: Personality \| None`    | See [personality](#personality).                                                                                                                                             |
+| `sandbox: Sandbox \| None`            | See [Sandbox](#sandbox).                                                                                                                                                     |
+| `service_tier: str \| None`           | Sets the thread's service tier for this and subsequent turns.                                                                                                                |
+| `turn_service_tier: str \| None`      | Overrides the tier for a newly started turn only. `None` inherits the thread setting; `"default"` selects standard speed. Ignored when input joins an active turn.           |
+| `source: str \| None`                 | Labels the caller that initiated a new turn, such as `"review_ui"`. This is metadata; it does not schedule work or grant authority. Ignored when input joins an active turn. |
+| `summary: ReasoningSummary \| None`   | Reasoning summary mode.                                                                                                                                                      |
 
-| Option                                    | Behavior                                                                                                                                                                                                     |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `personality: Personality \| None = None` | `Personality.friendly` and `Personality.pragmatic` are deprecated and no longer select a style. See [deprecated personality selection](#deprecated-personality-selection).                                   |
-| `service_tier: str \| None = None`        | Sets the thread's service tier for this and subsequent turns.                                                                                                                                                |
-| `turn_service_tier: str \| None = None`   | Overrides the tier for a newly started turn only. `None` inherits the thread setting; `"default"` selects standard speed. Does not change the thread default and is ignored when input joins an active turn. |
-| `source: str \| None = None`              | Labels the caller that initiated a new turn, such as `"review_ui"`. This is metadata; it does not schedule work or grant authority. Ignored when input joins an active turn.                                 |
+`ExternalMessage`, `turn_service_tier`, `source`, and `include_turns` on
+resume/fork need a CLI of version 0.151.0 or newer. For a CLI that reports
+`0.0.0` (a build from source), the SDK checks the fields against the output of
+`<codex_bin> app-server generate-json-schema --experimental` instead.
 
-`ExternalMessage`, `turn_service_tier`, `source`, and explicit `include_turns`
-on resume/fork require Codex CLI 0.151.0 or newer. The SDK raises `CodexError`
-before sending these options to an older runtime, which would otherwise ignore
-them. Published SDK releases install a matching runtime automatically; when
-using `CodexConfig.codex_bin`, choose a compatible executable. Unversioned local
-builds are checked lazily against their experimental schema before these options
-are sent. A custom `launch_args_override` must report a supported version.
+Otherwise, and always with `launch_args_override` and version `0.0.0`, it raises
+`CodexError` before sending the request.
 
 ## Sandbox
-
-Use `sandbox=` consistently on thread lifecycle methods and turns:
 
 ```python
 from openai_codex import Codex, Sandbox
@@ -248,43 +250,31 @@ with Codex() as codex:
     result = thread.run("Review the diff only.", sandbox=Sandbox.read_only)
 ```
 
-Presets:
+| Preset                    | Access                                                                |
+| ------------------------- | --------------------------------------------------------------------- |
+| `Sandbox.read_only`       | Read files, no writes.                                                |
+| `Sandbox.workspace_write` | Read files; write inside the workspace and configured writable roots. |
+| `Sandbox.full_access`     | No filesystem restrictions.                                           |
 
-- `Sandbox.read_only`: read files without allowing writes.
-- `Sandbox.workspace_write`: the normal default for projects with a recorded trust decision; read files and write inside the workspace and configured writable roots.
-- `Sandbox.full_access`: run without filesystem access restrictions.
-
-When `sandbox=` is omitted, Codex uses its configured default. A sandbox
-passed to `run(...)` or `turn(...)` applies to that turn and subsequent turns.
+Without `sandbox=`, the CLI's configured default applies. A sandbox passed to
+`run(...)` or `turn(...)` applies to that turn and subsequent turns.
 
 ## TurnHandle / AsyncTurnHandle
 
-A `thread.turn(...)` handle receives events from when the call sends its request.
-Other handles start when they join; use `thread.read(include_turns=True)` for earlier history.
-
-### TurnHandle
-
+- `id: str`
+- `thread_id: str`
 - `steer(input: str | Input) -> TurnSteerResponse`
 - `interrupt() -> TurnInterruptResponse`
 - `stream() -> Iterator[Notification]`
 - `run() -> TurnResult`
 
-Behavior notes:
+`AsyncTurnHandle` has the same methods; they return awaitables, and `stream()`
+an `AsyncIterator[Notification]`.
 
-- `stream()` and `run()` consume only notifications for their own turn ID
-- one `Codex` instance can stream multiple active turns concurrently
-
-### AsyncTurnHandle
-
-- `steer(input: str | Input) -> Awaitable[TurnSteerResponse]`
-- `interrupt() -> Awaitable[TurnInterruptResponse]`
-- `stream() -> AsyncIterator[Notification]`
-- `run() -> Awaitable[TurnResult]`
-
-Behavior notes:
-
-- `stream()` and `run()` consume only notifications for their own turn ID
-- one `AsyncCodex` instance can stream multiple active turns concurrently
+- `stream()` and `run()` consume only notifications for their own turn ID.
+- One client can stream multiple active turns concurrently.
+- A handle from `thread.turn(...)` receives events from when the call sends its
+  request.
 
 ## Inputs
 
@@ -300,19 +290,17 @@ Input = list[InputItem] | InputItem
 RunInput = Input | str | ExternalMessage
 ```
 
-Use `ImageInput` with a base64-encoded `data:image/...` URL. HTTP and HTTPS image URLs are
-deprecated; download remote images and pass their local paths with `LocalImageInput` instead.
+Use `ImageInput` with a base64-encoded `data:image/...` URL; for a remote image,
+download it and pass its local path with `LocalImageInput`.
 
-Use a plain `str` as shorthand for `TextInput(...)` anywhere a turn input is accepted:
-`thread.run("...")`, `thread.turn("...")`, and `turn.steer("...")`.
+A plain `str` is shorthand for `TextInput(...)` in `thread.run("...")`,
+`thread.turn("...")`, and `turn.steer("...")`.
 
 ### ExternalMessage
 
 `ExternalMessage` supplies **untrusted content** from another agent, tool, or
-application. Content reaches the model with tool-level authority, below user
-and developer instructions. It does not establish user authorization or
-approval. Keep the thread's sandbox and approval policies appropriate for the
-work the user has authorized.
+application. It reaches the model with tool-level authority, below user and
+developer instructions, and establishes no user authorization or approval.
 
 ```python
 from openai_codex import ExternalMessage
@@ -331,82 +319,72 @@ result = thread.run(message)
 | `content`                       | Required text, or a sequence of structured content dictionaries or generated `FunctionCallOutputContentItem` models. Structured image content requires inline data URLs. |
 | `namespace: str \| None = None` | Optional namespace for the tool name.                                                                                                                                    |
 
-Pass one `ExternalMessage` as the complete input to `run(...)` or `turn(...)`.
-It starts a turn when the thread is idle or joins an active regular turn. It
-appears in saved history and item notifications as a `functionCallOutput`
-item, retaining tool authority. No preceding tool call or call ID is required.
-Tool names and namespaces identify the source; they are not proof of its
+Pass one `ExternalMessage` as the complete input to `run(...)` or `turn(...)`,
+never inside an input list. It starts a turn when the thread is idle or joins
+an active regular turn.
+
+It appears in saved history and item notifications as a `functionCallOutput`
+item. Tool names and namespaces identify the source; they are not proof of its
 identity or permission to act.
 
-When a message joins an active turn, both handles can stream or collect the
-result independently. A joining handle receives previously completed items and
-the latest usage, followed by live notifications. Consumed transient events such
-as token deltas are discarded. Both handles collect the complete result, and
-closing one stream leaves the other active.
+When a message joins an active turn, the new handle receives the items already
+completed and the latest usage, then live notifications. Token deltas already
+consumed are not replayed. Both handles collect the complete result, and closing
+one stream leaves the other active.
 
-The async calls use the same object:
-
-```python
-result = await async_thread.run(message)
-```
-
-Use `await async_thread.turn(message)` to collect a handle for streaming and
-interruption. An `ExternalMessage` cannot be mixed into a user-input list.
-`TurnHandle.steer(...)` accepts user input; deliver an external message to an
-active turn through `thread.turn(message)`.
+`TurnHandle.steer(...)` accepts user input only; deliver an external message to
+an active turn through `thread.turn(message)`.
 
 See the [external message examples](../examples/16_external_message) for a user
 request followed by an external notification.
 
-## Public Types
+## Notifications
 
-The SDK wrappers return and accept public Codex protocol models wherever possible:
+`stream()` yields `Notification(method: str, payload)`. A known method has a
+typed payload from `openai_codex.types`; an unknown method, or a payload that
+fails validation, has an `UnknownNotification` whose raw data is in `.params`.
 
-```python
-from openai_codex.types import (
-    Account,
-    AccountLoginCompletedNotification,
-    CancelLoginAccountResponse,
-    CancelLoginAccountStatus,
-    GetAccountResponse,
-    ThreadReadResponse,
-    Turn,
-    TurnStatus,
-)
-```
-
-### Notifications and generated models
-
-Known notifications have typed `Notification.payload` values, including
-authentication recovery, thread queue/project changes, thread reversion, and
-realtime item updates. The `Notification.payload` type covers every registered
-event. Unknown methods and payloads that fail validation still produce
-`UnknownNotification`, with the raw data in
-`.params`. When an event gains a typed payload, read its named fields instead
-of `.params`.
-
-Returned models include the current CLI's thread metadata, richer turn errors,
-and `functionCallOutput` history items. Code that imports generated
-`HookMetadata` directly must access the handler through `.root`, inspect its
-`handler_type`, and then read the fields for that handler. For example, only a
-`"command"` handler has a `command` field. This reflects the app-server's
-separate command, MCP tool, prompt, and agent hook variants.
+Generated `HookMetadata` wraps one of four handler variants (command, MCP tool,
+prompt, agent): read it through `.root`, check `handler_type`, then read that
+variant's fields. Only a `"command"` handler has a `command` field.
 
 ## Retry + errors
 
 ```python
 from openai_codex import (
     retry_on_overload,
+    is_retryable_error,
+    CodexError,
+    TransportClosedError,
     JsonRpcError,
+    CodexRpcError,
+    ParseError,
+    InvalidRequestError,
     MethodNotFoundError,
     InvalidParamsError,
+    InternalRpcError,
     ServerBusyError,
-    is_retryable_error,
+    RetryLimitExceededError,
 )
 ```
 
-- `retry_on_overload(...)` retries transient overload errors with exponential backoff + jitter.
-- `is_retryable_error(exc)` checks if an exception is transient/overload-like.
+- `retry_on_overload(op, *, max_attempts=3, initial_delay_s=0.25, max_delay_s=2.0, jitter_ratio=0.2)`
+  calls `op()` again after an overload error, with exponential backoff and jitter.
+- `is_retryable_error(exc)` is true for `ServerBusyError` and other overload errors.
+
+| Error                     | Raised when                                                           |
+| ------------------------- | --------------------------------------------------------------------- |
+| `CodexError`              | Base class of the SDK's errors.                                       |
+| `TransportClosedError`    | The connection to the CLI closes unexpectedly.                        |
+| `JsonRpcError`            | The CLI answers with a JSON-RPC error; has `code`, `message`, `data`. |
+| `CodexRpcError`           | Base class of the typed JSON-RPC errors below.                        |
+| `ParseError`              | A request or response cannot be parsed.                               |
+| `InvalidRequestError`     | The CLI rejects the request's shape.                                  |
+| `MethodNotFoundError`     | The CLI does not have the method.                                     |
+| `InvalidParamsError`      | A method receives invalid parameters.                                 |
+| `InternalRpcError`        | The CLI reports an internal failure.                                  |
+| `ServerBusyError`         | The server is overloaded.                                             |
+| `RetryLimitExceededError` | The server used up its own retries; a `ServerBusyError`.              |
 
 ## Example
 

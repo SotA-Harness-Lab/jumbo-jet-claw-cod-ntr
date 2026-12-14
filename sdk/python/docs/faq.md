@@ -1,44 +1,34 @@
 # FAQ
 
-## Is the Python SDK stable?
+## Which CLI does the SDK start?
 
-`openai-codex` publishes stable releases. Install the latest one with
-`pip install openai-codex`.
-
-## Why does the SDK install a runtime package?
-
-Stable CLI releases publish the SDK with the same version and an exact runtime
-pin. CLI prereleases do not trigger Python package publishing. Independent SDK
-beta releases can still be published manually with a different version number,
-but must pin a compatible runtime. The dependency is installed automatically.
+The `ccn` found on `PATH`, as `ccn app-server --listen stdio://`. With
+`CodexConfig.codex_bin` set, the executable at that path instead.
 
 ## Thread vs turn
 
 - A `Thread` is conversation state.
-- A `Turn` is one model execution inside that thread.
+- A turn is one model execution inside that thread.
 - Multi-turn chat means multiple turns on the same `Thread`.
 
 ## `run()` vs `stream()`
 
 - `Thread.run(...)` starts a turn and returns `TurnResult`.
-- `TurnHandle.run()` / `AsyncTurnHandle.run()` consumes events for an existing turn handle and returns the same `TurnResult` shape.
-- `TurnHandle.stream()` / `AsyncTurnHandle.stream()` yields raw notifications (`Notification`) so you can react event-by-event.
+- `TurnHandle.run()` collects the same `TurnResult` for a turn started with `Thread.turn(...)`.
+- `TurnHandle.stream()` yields each `Notification` of the turn as it arrives.
 
 Choose `run()` for most apps. Choose `stream()` for progress UIs, custom timeout logic, or custom parsing.
 
 ## Sync vs async clients
 
-- `Codex` is the sync public API.
-- `AsyncCodex` is an async replica of the same public API shape.
-- Prefer `async with AsyncCodex()` for async code. It is the standard path for
-  explicit startup/shutdown, and `AsyncCodex` initializes lazily on context
-  entry or first awaited API use.
-
-If your app is not already async, stay with `Codex`.
+`AsyncCodex` has the same methods as `Codex`, awaited. `Codex()` starts the CLI
+in its constructor; `AsyncCodex` starts it on `async with` entry or on the
+first awaited call.
 
 ## How do I pass untrusted external content?
 
-Use `ExternalMessage` for messages from other agents, tools, or applications:
+Pass an `ExternalMessage` as the whole input of `thread.run(...)` or
+`thread.turn(...)`:
 
 ```python
 from openai_codex import ExternalMessage
@@ -50,119 +40,50 @@ result = thread.run(ExternalMessage(
 ))
 ```
 
-The content has tool-level authority, below user and developer instructions.
-It does not authorize actions or approve requests. Establish the user's task
-separately and keep the thread's sandbox and approval policies in place.
-Plain strings and `TextInput` represent user input.
+The content has tool-level authority, below user and developer instructions,
+and authorizes nothing. See the [API reference](api-reference.md#externalmessage)
+and the [runnable example](../examples/16_external_message).
 
-An external message starts a turn or joins an active regular turn and is
-preserved in history. Pass it as the entire input to `thread.run(...)` or
-`thread.turn(...)`; the async methods accept the same object. See the
-[API reference](api-reference.md#externalmessage) and
-[runnable example](../examples/16_external_message).
+## Why does `ExternalMessage` or a turn option raise `CodexError`?
 
-External messages and the new `include_turns`, `turn_service_tier`, and `source`
-options require CLI 0.151.0 or newer. If a custom executable is too old, the SDK
-raises `CodexError` before sending the request. Upgrade that executable or use
-the runtime installed with a matching SDK release.
+`ExternalMessage`, `turn_service_tier`, `source`, and `include_turns` on
+resume and fork need a CLI of version 0.151.0 or newer. A CLI that reports
+`0.0.0` (a build from source) passes when its schema has the field. The SDK raises `CodexError` before sending the request to any other
+CLI.
 
 ## Does `include_turns=False` remove the conversation's context?
 
-No. On `thread_resume(...)` and `thread_fork(...)`, it only skips loading turn
-history into the server's response. Omitting it preserves the server's
-existing default. Retrieve saved history with `thread.read(include_turns=True)`.
+No. On `thread_resume(...)` and `thread_fork(...)`, it only keeps the turn
+history out of the server's response. Retrieve saved history with
+`thread.read(include_turns=True)`.
 
 ## How do I change the service tier for just one turn?
 
 Pass `turn_service_tier=` to `thread.run(...)` or `thread.turn(...)`.
-`None` inherits the thread setting, and `"default"` selects standard speed.
-The override applies only when starting a new turn. Use `service_tier=` when
-you want to change the thread's setting for subsequent turns too.
+`service_tier=` changes the thread's setting for later turns too.
 
-`source=` on those methods only labels what initiated the turn. It does not
-schedule work or grant authority, and it is ignored when joining an active turn.
+## Why does the constructor fail?
 
-## How do I log in?
+`Codex()` starts the CLI and calls `initialize` in `__init__`. Common causes:
 
-- `login_api_key(...)` authenticates immediately with an API key.
-- `login_chatgpt()` starts browser login and returns a handle with `auth_url`.
-- `login_chatgpt_device_code()` starts device-code login and returns a handle
-  with `verification_url` and `user_code`.
-- Interactive handles expose `wait()` for the matching
-  `account/login/completed` notification and `cancel()` to stop that attempt.
-- `account()` reads the current account state, and `logout()` clears it.
-
-## Public kwargs are snake_case
-
-Public API keyword names are snake_case. The SDK still maps them to wire camelCase under the hood.
-
-If you are migrating older code, update these names:
-
-- `approvalPolicy` -> `approval_policy`
-- `baseInstructions` -> `base_instructions`
-- `developerInstructions` -> `developer_instructions`
-- `modelProvider` -> `model_provider`
-- `modelProviders` -> `model_providers`
-- `sortKey` -> `sort_key`
-- `sourceKinds` -> `source_kinds`
-- `outputSchema` -> `output_schema`
-
-## How do I choose sandbox access?
-
-Use the same `sandbox=` keyword for threads and turns:
-
-```python
-from openai_codex import Sandbox
-
-thread = codex.thread_start(sandbox=Sandbox.workspace_write)
-result = thread.run("Review only.", sandbox=Sandbox.read_only)
-```
-
-The presets are:
-
-- `Sandbox.read_only`: read files without allowing writes.
-- `Sandbox.workspace_write`: the normal default for projects with a recorded trust decision; read files and write inside the workspace and configured writable roots.
-- `Sandbox.full_access`: run without filesystem access restrictions.
-
-When `sandbox=` is omitted, Codex uses its configured default. A turn
-sandbox override applies to that turn and subsequent turns.
-
-## Why only `thread_start(...)` and `thread_resume(...)`?
-
-The public API keeps only explicit lifecycle calls:
-
-- `thread_start(...)` to create new threads
-- `thread_resume(thread_id, ...)` to continue existing threads
-
-This avoids duplicate ways to do the same operation and keeps behavior explicit.
-
-## Why does constructor fail?
-
-`Codex()` is eager: it starts transport and calls `initialize` in `__init__`.
-
-Common causes:
-
-- installation is incomplete and the pinned `openai-codex-cli-bin` dependency is missing
-- local `codex_bin` override points to a missing file
-- a custom local Codex executable does not support the SDK operation being used
+- `codex_bin` points to a missing file (`FileNotFoundError`)
+- `codex_bin` is not set and `ccn` is not on `PATH` (`FileNotFoundError`)
+- the CLI exits or does not answer `initialize` with its name and version
 
 ## Why does a turn "hang"?
 
-A turn is complete only when `turn/completed` arrives for that turn ID.
-
-- `run()` waits for this automatically.
-- With `stream()`, keep consuming notifications until completion.
+A turn is complete only when `turn/completed` arrives for that turn ID. With
+`stream()`, keep consuming notifications until then; `run()` does so itself.
 
 ## How do I retry safely?
 
-Use `retry_on_overload(...)` for transient overload failures (`ServerBusyError`).
-
-Do not blindly retry all errors. For `InvalidParamsError` or
-`MethodNotFoundError`, fix the input or use the runtime pinned by the SDK.
+Wrap the call in `retry_on_overload(...)`, which retries only `ServerBusyError`
+and other overload errors. `InvalidParamsError` and `MethodNotFoundError` do
+not go away on a retry: fix the input, or use a CLI that has the method.
 
 ## Common pitfalls
 
 - Starting a new thread for every prompt when you wanted continuity.
 - Forgetting to `close()` (or not using context managers).
-- Reading `Turn.items` from live start/completed payloads instead of using `TurnResult.items`.
-- Mixing SDK input classes with raw dicts incorrectly.
+- Reading a turn's items from `turn/completed` instead of `TurnResult.items`.
+- Putting an `ExternalMessage` into an input list; it must be the whole input.

@@ -1,56 +1,71 @@
 # Getting Started
 
-This guide gets a published OpenAI Codex Python SDK installation running
-with a multi-turn thread.
-
 ## 1. Install
 
-Install the SDK:
-
 ```bash
-pip install openai-codex
+pip install <JJCN_CHECKOUT>/sdk/python
 ```
 
-Requirements:
+Requires Python 3.10 or newer. To work inside the checkout instead, let uv
+create `sdk/python/.venv` with the Python named in `.python-version`:
 
-- Python `>=3.10`
-- An existing Codex account session, or one of the login flows below
+```bash
+cd <JJCN_CHECKOUT>/sdk/python
+uv sync
+source .venv/bin/activate
+```
 
-The SDK installs its matching `openai-codex-cli-bin` runtime dependency
-automatically. Stable SDK releases track the corresponding stable Codex CLI release.
+## 2. Start The CLI
 
-## 2. Authenticate When Needed
-
-Existing Codex authentication is reused automatically. For ChatGPT browser
-login:
+`Codex()` starts the `ccn` found on `PATH`:
 
 ```python
 from openai_codex import Codex
 
 with Codex() as codex:
-    login = codex.login_chatgpt()
-    print(login.auth_url)
-    print(login.wait().success)
+    print(codex.metadata.serverInfo)
+```
+
+To start a `ccn` that is not on `PATH`, pass its path:
+
+```python
+from openai_codex import Codex, CodexConfig
+
+config = CodexConfig(codex_bin="<JJCN_BINARY>")
+with Codex(config) as codex:
+    print(codex.metadata.serverInfo)
+```
+
+`<JJCN_BINARY>` is `codex-rs/target/debug/ccn` after
+`cargo build -p codex-cli --bin ccn`.
+
+## 3. Authenticate When Needed
+
+The login stored in `$CODEX_HOME` (`~/.codex`) is reused. For ChatGPT browser
+login:
+
+```python
+login = codex.login_chatgpt()
+print(login.auth_url)
+print(login.wait().success)
 ```
 
 For device-code login:
 
 ```python
-with Codex() as codex:
-    login = codex.login_chatgpt_device_code()
-    print(login.verification_url, login.user_code)
-    print(login.wait().success)
+login = codex.login_chatgpt_device_code()
+print(login.verification_url, login.user_code)
+print(login.wait().success)
 ```
 
 For API-key login:
 
 ```python
-with Codex() as codex:
-    codex.login_api_key("sk-...")
-    print(codex.account().account)
+codex.login_api_key("<API_KEY>")
+print(codex.account().account)
 ```
 
-## 3. Run A Turn
+## 4. Run A Turn
 
 ```python
 from openai_codex import Codex, Sandbox
@@ -64,61 +79,49 @@ with Codex() as codex:
     print("Items:", len(result.items))
 ```
 
-`Thread.run(...)` starts a turn, waits for completion, and returns
-`TurnResult`. Plain strings are shorthand for `TextInput(...)`.
+`Thread.run(...)` waits for the turn to complete and returns a `TurnResult`; it
+raises `RuntimeError` when the turn fails. `Thread.turn(...)` returns a
+`TurnHandle` for streaming, steering, or interrupting the turn instead.
 
-Use `Thread.turn(...)` when you need a `TurnHandle` for streaming, steering,
-or interrupting an active turn.
+Content from another agent, tool, or application is passed as an
+[`ExternalMessage`](api-reference.md#externalmessage), never as a plain string,
+which counts as user input.
 
-For **untrusted content** from another agent, tool, or application, pass an
-[`ExternalMessage`](api-reference.md#externalmessage). It retains tool-level
-authority and does not establish user authorization or approval. Plain strings
-and `TextInput` represent user input.
-
-## 4. Choose Sandbox Access
-
-Use one enum for the initial thread and later turn overrides:
+## 5. Choose Sandbox Access
 
 ```python
-from openai_codex import Codex, Sandbox
-
-with Codex() as codex:
-    thread = codex.thread_start(sandbox=Sandbox.workspace_write)
-    thread.run("Make the requested changes.")
-    review = thread.run("Review the diff only.", sandbox=Sandbox.read_only)
+thread = codex.thread_start(sandbox=Sandbox.workspace_write)
+thread.run("Make the requested changes.")
+review = thread.run("Review the diff only.", sandbox=Sandbox.read_only)
 ```
 
-Available presets:
+| Preset                    | Access                                                                |
+| ------------------------- | --------------------------------------------------------------------- |
+| `Sandbox.read_only`       | Read files, no writes.                                                |
+| `Sandbox.workspace_write` | Read files; write inside the workspace and configured writable roots. |
+| `Sandbox.full_access`     | No filesystem restrictions.                                           |
 
-- `Sandbox.read_only`: read files without allowing writes.
-- `Sandbox.workspace_write`: read files and write inside the workspace and
-  configured writable roots; this is the normal default for workspace work.
-- `Sandbox.full_access`: run without filesystem access restrictions.
+Without `sandbox=`, the CLI's configured default applies. A sandbox passed to a
+turn also applies to the thread's later turns.
 
-When `sandbox=` is omitted, Codex uses its configured default. A turn override
-also applies to subsequent turns on that thread.
+## 6. Continue A Thread
 
-## 5. Continue A Thread
+Each `run(...)` on the same thread continues its conversation:
 
 ```python
-from openai_codex import Codex
-
-with Codex() as codex:
-    thread = codex.thread_start()
-    thread.run("Summarize Rust ownership in two bullets.")
-    result = thread.run("Now explain it to a Python developer.")
-    print(result.final_response)
+thread = codex.thread_start()
+thread.run("Summarize Rust ownership in two bullets.")
+result = thread.run("Now explain it to a Python developer.")
 ```
 
 To resume a stored thread later:
 
 ```python
-with Codex() as codex:
-    thread = codex.thread_resume("thr_123")
-    print(thread.run("Continue where we left off.").final_response)
+thread = codex.thread_resume("<THREAD_ID>")
+print(thread.run("Continue where we left off.").final_response)
 ```
 
-## 6. Use The Async Client
+## 7. Use The Async Client
 
 ```python
 import asyncio
@@ -129,43 +132,15 @@ from openai_codex import AsyncCodex, Sandbox
 async def main() -> None:
     async with AsyncCodex() as codex:
         thread = await codex.thread_start(sandbox=Sandbox.workspace_write)
-        result = await thread.run("Continue where we left off.")
+        result = await thread.run("Say hello in one sentence.")
         print(result.final_response)
 
 
 asyncio.run(main())
 ```
 
-## 7. Get Help
-
-Python's built-in documentation tools cover the curated SDK surface:
-
-```python
-import openai_codex
-from openai_codex import Codex, CodexConfig
-
-help(openai_codex)
-help(Codex)
-help(CodexConfig)
-```
-
-```bash
-python -m pydoc openai_codex
-```
-
-## Developing From This Repository
-
-Contributors working from a checkout can install development dependencies from
-the repository:
-
-```bash
-cd sdk/python
-uv sync --group dev
-source .venv/bin/activate
-```
-
 ## Next Stops
 
-- [API reference](https://github.com/openai/codex/blob/main/sdk/python/docs/api-reference.md)
-- [FAQ](https://github.com/openai/codex/blob/main/sdk/python/docs/faq.md)
-- [Runnable examples](https://github.com/openai/codex/blob/main/sdk/python/examples/README.md)
+- [API reference](api-reference.md)
+- [FAQ](faq.md)
+- [Runnable examples](../examples/README.md)

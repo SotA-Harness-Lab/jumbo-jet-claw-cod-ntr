@@ -1,7 +1,12 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: the real tests start the ccn found on PATH
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,12 +19,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES_DIR = ROOT / "examples"
 NOTEBOOK_PATH = ROOT / "notebooks" / "sdk_walkthrough.ipynb"
-
-root_str = str(ROOT)
-if root_str not in sys.path:
-    sys.path.insert(0, root_str)
-
-from _runtime_setup import ensure_runtime_package_installed, pinned_runtime_version
 
 RUN_REAL_CODEX_TESTS = os.environ.get("RUN_REAL_CODEX_TESTS") == "1"
 pytestmark = pytest.mark.skipif(
@@ -64,40 +63,21 @@ EXAMPLE_CASES: list[tuple[str, str]] = [
 class PreparedRuntimeEnv:
     python: str
     env: dict[str, str]
-    runtime_version: str
+    ccn: str
 
 
 @pytest.fixture(scope="session")
-def runtime_env(tmp_path_factory: pytest.TempPathFactory) -> PreparedRuntimeEnv:
-    runtime_version = pinned_runtime_version()
-    temp_root = tmp_path_factory.mktemp("python-runtime-env")
-    isolated_site = temp_root / "site-packages"
-    python = sys.executable
-
-    _run_command(
-        [
-            python,
-            "-m",
-            "pip",
-            "install",
-            "--target",
-            str(isolated_site),
-            "pydantic>=2.12",
-        ],
-        cwd=ROOT,
-        env=os.environ.copy(),
-        timeout_s=240,
-    )
-    ensure_runtime_package_installed(
-        python,
-        ROOT,
-        install_target=isolated_site,
-    )
+def runtime_env() -> PreparedRuntimeEnv:
+    """Run snippets with this interpreter, the source SDK and the ccn found on PATH."""
+    ccn = shutil.which("ccn")
+    if ccn is None:
+        pytest.skip("`ccn` was not found on PATH")
 
     env = os.environ.copy()
-    env["PYTHONPATH"] = os.pathsep.join([str(isolated_site), str(ROOT / "src")])
+    python_path = [str(ROOT / "src"), *filter(None, [env.get("PYTHONPATH")])]
+    env["PYTHONPATH"] = os.pathsep.join(python_path)
     env["CODEX_PYTHON_SDK_DIR"] = str(ROOT)
-    return PreparedRuntimeEnv(python=python, env=env, runtime_version=runtime_version)
+    return PreparedRuntimeEnv(python=sys.executable, env=env, ccn=ccn)
 
 
 def _run_command(
@@ -145,10 +125,9 @@ def _runtime_schema_hint(
     if "ThreadStartResponse" in combined and "approvalsReviewer" in combined:
         return (
             "\nSchema hint:\n"
-            f"Pinned runtime {runtime_env.runtime_version} returned a thread/start payload "
-            "that is older than the current SDK schema and is missing "
-            "`approvalsReviewer`. Bump `sdk/python/_runtime_setup.py` to a matching "
-            "released runtime version.\n"
+            f"{runtime_env.ccn} returned a thread/start payload that is older than the "
+            "current SDK schema and is missing `approvalsReviewer`. Rebuild ccn from "
+            "this checkout.\n"
         )
     return ""
 
@@ -396,7 +375,7 @@ def test_real_async_thread_run_convenience_smoke(
     assert isinstance(data["has_usage"], bool)
 
 
-def test_notebook_bootstrap_resolves_sdk_and_runtime_from_unrelated_cwd(
+def test_notebook_bootstrap_resolves_sdk_and_ccn_from_unrelated_cwd(
     runtime_env: PreparedRuntimeEnv,
 ) -> None:
     cell_1_source = _notebook_cell_source(1)
@@ -416,7 +395,7 @@ def test_notebook_bootstrap_resolves_sdk_and_runtime_from_unrelated_cwd(
         f"STDERR:\n{result.stderr}"
     )
     assert "SDK source:" in result.stdout
-    assert f"Runtime package: {runtime_env.runtime_version}" in result.stdout
+    assert f"ccn: {runtime_env.ccn}" in result.stdout
 
 
 def test_notebook_sync_cell_smoke(runtime_env: PreparedRuntimeEnv) -> None:
