@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; test through Claude Code's tool set;
+// a nested rewrite that leaves the approval to the reviewer
 
 //! Direct review matches live action rendering, and hook updates preserve Guardian review boundaries.
 
@@ -934,10 +935,18 @@ if payload["tool_input"]["command"] != "echo score-seed":
     } else {
         rewritten_patch.clone()
     };
-    let reply = json!({"hookSpecificOutput": {
+    let mut reply = json!({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "allow",
         "updatedInput": {"command": rewritten_command},
     }});
+    if code_mode {
+        // An allow from the hook of the outer `Bash` call runs the patch inside it without
+        // asking, so the hook only rewrites the call and leaves its approval to the reviewer.
+        reply["hookSpecificOutput"]
+            .as_object_mut()
+            .expect("hook output")
+            .remove("permissionDecision");
+    }
     hook.write_all(format!("{reply}\n").as_bytes()).await?;
     if !input_is_rewritten {
         release_review
