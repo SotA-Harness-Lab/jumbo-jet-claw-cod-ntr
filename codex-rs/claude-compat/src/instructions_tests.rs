@@ -290,7 +290,7 @@ async fn file_instructions_see_through_symlinks_and_dot_dot() {
     fs::write(sub.join("CLAUDE.md"), "src doc").expect("write");
     let link = tmp.path().join("link");
     std::os::unix::fs::symlink(&cwd, &link).expect("symlink");
-    let expected = vec![
+    let expected = [
         file(sub.join("CLAUDE.md"), InstructionKind::Project, "src doc"),
         file(
             cwd.join(".claude/rules/rs.md"),

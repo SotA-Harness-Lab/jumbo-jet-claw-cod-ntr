@@ -147,7 +147,7 @@ impl ChatWidget {
             _ => tr!(
                 "Enabled {enabled} skills, disabled {disabled} skills",
                 enabled = enabled_count,
-                disabled = disabled_count; match (enabled == 1, disabled == 1) { (true, true) => format!("Enabled 1 skill, disabled 1 skill"), (true, false) => format!("Enabled 1 skill, disabled {disabled} skills"), (false, true) => format!("Enabled {enabled} skills, disabled 1 skill"), (false, false) => format!("Enabled {enabled} skills, disabled {disabled} skills"), }),
+                disabled = disabled_count; match (enabled == 1, disabled == 1) { (true, true) => "Enabled 1 skill, disabled 1 skill".to_string(), (true, false) => format!("Enabled 1 skill, disabled {disabled} skills"), (false, true) => format!("Enabled {enabled} skills, disabled 1 skill"), (false, false) => format!("Enabled {enabled} skills, disabled {disabled} skills"), }),
         };
         self.add_info_message(summary, /*hint*/ None);
     }

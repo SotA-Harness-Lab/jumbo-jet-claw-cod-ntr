@@ -947,7 +947,10 @@ fn a_path_through_a_symbolic_link_is_checked_where_it_leads_too() {
             },
         )
     };
-    assert_eq!(read_paths(&[link.clone()]), allow("Read(docs/**)"));
+    assert_eq!(
+        read_paths(std::slice::from_ref(&link)),
+        allow("Read(docs/**)")
+    );
     assert_eq!(read_paths(&[link, target]), RuleVerdict::NoMatch);
     assert_eq!(
         read_paths(&[

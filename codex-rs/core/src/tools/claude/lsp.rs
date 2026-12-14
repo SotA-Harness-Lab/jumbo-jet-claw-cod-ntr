@@ -71,11 +71,16 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
     }
 }
 
+/// The servers declared by each set of plugins, by the plugins' directories.
+type DeclaredServers = HashMap<Vec<PathBuf>, Arc<Vec<LspServerConfig>>>;
+
+/// The running managers, by workspace and by the address of the declarations they run.
+type RunningManagers = HashMap<(PathBuf, usize), Weak<LspManager>>;
+
 /// The language servers of the plugins in use, read once for each set of plugins: the
 /// tools are set up for every turn, and the declarations change only with the plugins.
 fn declared_servers(turn_context: &TurnContext) -> Arc<Vec<LspServerConfig>> {
-    static DECLARED: LazyLock<Mutex<HashMap<Vec<PathBuf>, Arc<Vec<LspServerConfig>>>>> =
-        LazyLock::new(Mutex::default);
+    static DECLARED: LazyLock<Mutex<DeclaredServers>> = LazyLock::new(Mutex::default);
     let roots: Vec<PathBuf> = turn_context
         .config
         .claude_plugins
@@ -105,8 +110,7 @@ fn declared_servers(turn_context: &TurnContext) -> Arc<Vec<LspServerConfig>> {
 /// The servers running for a workspace, shared by the sessions working in it (a session and
 /// its subagents), and ended when the last of them ends.
 fn manager_for(workspace: &Path, servers: &Arc<Vec<LspServerConfig>>) -> Arc<LspManager> {
-    static MANAGERS: LazyLock<Mutex<HashMap<(PathBuf, usize), Weak<LspManager>>>> =
-        LazyLock::new(Mutex::default);
+    static MANAGERS: LazyLock<Mutex<RunningManagers>> = LazyLock::new(Mutex::default);
     // The declarations are one allocation for each set of plugins (see `declared_servers`).
     let key = (workspace.to_path_buf(), Arc::as_ptr(servers) as usize);
     let mut managers = MANAGERS

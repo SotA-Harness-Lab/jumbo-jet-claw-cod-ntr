@@ -5,7 +5,6 @@
 
 use super::*;
 use pretty_assertions::assert_eq;
-use test_case::test_case;
 
 /// The command that goes to review is a `Bash` call that leaves the sandbox, which stands for
 /// an escalated `exec_command`.
