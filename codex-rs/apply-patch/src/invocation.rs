@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: an absolute cd before apply_patch works when the starting
+// directory is gone
+
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -242,10 +248,15 @@ pub async fn checked_patch_cwd(
     fs: &dyn ExecutorFileSystem,
     sandbox: Option<&FileSystemSandboxContext>,
 ) -> Result<(PathUri, PathUri), ApplyPatchError> {
-    let start = checked_directory(cwd.clone(), fs, sandbox).await?;
     let Some(cd) = workdir else {
-        return Ok(start);
+        return checked_directory(cwd.clone(), fs, sandbox).await;
     };
+    // An absolute cd does not depend on the starting directory, which may be gone: `Bash` has
+    // no working directory of its own to give, so the model names one with cd.
+    let absolute = cwd.infer_path_convention() != Some(PathConvention::Windows) && cd.starts_with('/');
+    if !absolute {
+        checked_directory(cwd.clone(), fs, sandbox).await?;
+    }
     // A lexical join would silently discard the missing directory in missing/../src.
     for dir in parent_steps(cwd, cd)? {
         let (dir, physical) = checked_directory(dir, fs, sandbox).await?;
