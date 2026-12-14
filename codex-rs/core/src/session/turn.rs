@@ -5,7 +5,8 @@
 // Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; run more of Claude Code's hooks;
 // read the project instructions again for a compaction
 // stop a subagent at its maxTurns
-// send a turn that stops with its work left back to work; ask the model to fold its history
+// send a turn that stops with its work left back to work; ask the model to fold its history;
+// a reviewer's compaction at the history limit counts as its one compaction of the step
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -923,6 +924,16 @@ pub(crate) async fn run_turn(
 
                 // as long as compaction works well in getting us way below the token limit, we shouldn't worry about being in an infinite loop.
                 if should_roll_over {
+                    // A reviewer's history reaches this limit before its request crosses the
+                    // complete-request budget. Its compaction is then the one of this model
+                    // step, and a reviewer whose compaction failed is not used again.
+                    let reviewer =
+                        crate::guardian::is_basic_session_source(&turn_context.session_source);
+                    if reviewer {
+                        sess.services
+                            .thread_extension_data
+                            .insert(crate::guardian::ExhaustedReviewBudget::Compacting);
+                    }
                     let compacted = run_auto_compact(
                         &sess,
                         Arc::clone(&step_context),
@@ -935,6 +946,7 @@ pub(crate) async fn run_turn(
                     .await;
                     match compacted {
                         Ok(true) if needs_follow_up => {
+                            guardian_budget_compacted = reviewer;
                             if run_pending_session_start_hooks(
                                 &sess,
                                 &turn_context,
@@ -963,7 +975,13 @@ pub(crate) async fn run_turn(
                                 };
                             continue;
                         }
-                        Ok(_) => {}
+                        Ok(_) => {
+                            if reviewer {
+                                sess.services
+                                    .thread_extension_data
+                                    .remove::<crate::guardian::ExhaustedReviewBudget>();
+                            }
+                        }
                         Err(err) => {
                             if crate::tasks::ends_turn_as_interrupted(&err) {
                                 return Err(err);
