@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+
 //! Command lifecycle callbacks observe the command and filesystem selected for execution.
 
 use std::sync::Arc;
@@ -23,7 +28,6 @@ use core_test_support::TestTargetOs;
 use core_test_support::hooks::trust_discovered_hooks;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::TestCodexHarness;
 use core_test_support::test_codex::test_codex;
@@ -134,7 +138,6 @@ async fn command_start_receives_rewritten_command_and_executor_workdir(
     mode: CommandCallMode,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "command hooks require a host-native executor");
 
     let rewritten_command = match test_target_os() {
         TestTargetOs::Linux | TestTargetOs::MacOs => "cat prepared.txt",
@@ -265,10 +268,6 @@ async fn interrupting_command_preparation_does_not_start_the_command(
     mode: CommandCallMode,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "basic PowerShell execution through Wine is not passing yet"
-    );
 
     let (entered_tx, entered_rx) = oneshot::channel();
     let (completed_tx, completed_rx) = oneshot::channel();

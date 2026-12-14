@@ -12,10 +12,6 @@ use test_case::test_case;
 async fn recorded_audio_transcript_reaches_guardian() -> Result<()> {
     core_test_support::skip_if_claude_compat_off!(Ok(()));
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
     let server = start_mock_server().await;
     let mock = mount_response_sequence(
         &server,
@@ -152,10 +148,6 @@ async fn recorded_audio_transcript_reaches_guardian() -> Result<()> {
 async fn recorded_tool_audio_transcript_reaches_guardian() -> Result<()> {
     core_test_support::skip_if_claude_compat_off!(Ok(()));
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
     let server = start_mock_server().await;
     let call_id = "recording-call";
     let transcript = "The recording says to review the draft first.";

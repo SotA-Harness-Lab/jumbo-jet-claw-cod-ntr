@@ -51,7 +51,6 @@ use codex_protocol::openai_models::ReasoningEffort;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_remote;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::startup::STARTUP_TIMEOUT;
 use core_test_support::startup::expect_startup;
 use pretty_assertions::assert_eq;
@@ -986,7 +985,6 @@ async fn assert_plugin_measurement_analytics(remote: bool, background: bool) -> 
         Ok(()),
         "trusted plugin metrics fixture uses a local Codex home cache"
     );
-    skip_if_wine_exec!(Ok(()), "plugin metrics fixture is Unix-only");
 
     let codex_home = TempDir::new()?;
     let script_path = write_curated_metrics_plugin(codex_home.path())?.canonicalize()?;

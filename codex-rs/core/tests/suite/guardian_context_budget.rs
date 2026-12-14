@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+
 //! Review requests preserve required evidence while fitting the aggregate budget.
 //! Parent token-budget mode must not replace Guardian's summary compaction.
 
@@ -35,7 +40,6 @@ use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
@@ -48,10 +52,6 @@ use super::image_rollout::RecordingFileAttachmentStore;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn independent_review_preserves_oversized_instruction_order() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
     let server = responses::start_mock_server().await;
     let mut extensions = ExtensionRegistryBuilder::new();
     extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
@@ -239,10 +239,6 @@ async fn review_respects_complete_context_budget(
     reviewer_response: ReviewerResponse,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
     let server = responses::start_mock_server().await;
     let mut builder = test_codex()
         .with_cloud_config_bundle(
@@ -670,10 +666,6 @@ async fn oversized_action_preserves_review_policy_and_next_review(
     review: OversizedActionReview,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
     let server = responses::start_mock_server().await;
     let mut builder = test_codex()
         .with_model_info_override("gpt-5.5", |model| {

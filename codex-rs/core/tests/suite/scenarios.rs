@@ -131,7 +131,6 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::stdio_server_bin;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::start_streaming_sse_server;
@@ -849,10 +848,6 @@ async fn heartbeat_compaction_after_answered_user_turn() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hook_failure_blocks_tool_execution(event: &'static str) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     let requests =
         super::hooks_mcp::failed_mcp_hook_scenario(event, "block", "unavailable-scanner").await?;
     let (name, description) = if event == "PreToolUse" {
@@ -934,7 +929,6 @@ async fn hook_failure_blocks_completion_until_recovery() -> Result<()> {
 #[tokio::test]
 async fn cached_stdio_stays_dormant_in_a_new_chat_until_first_use() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let requests = super::mcp_tool_cache::cached_stdio_first_use_scenario().await?;
     let entries = requests.iter().map(SnapshotEntry::body).collect::<Vec<_>>();
     insta::assert_snapshot!(context_snapshot::format_context_snapshot(
@@ -1119,7 +1113,6 @@ async fn unavailable_images_are_rechecked_without_rewriting_history() -> Result<
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_forwards_mixed_mcp_content() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let server = start_mock_server().await;
     let (_test, response) = super::code_mode::run_code_mode_turn_with_rmcp_model(
         &server,
@@ -1162,7 +1155,6 @@ async fn code_mode_mcp_schema_limits_preserve_explicit_overrides() -> Result<()>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_tool_discovery_in_same_turn(tool_mode: ToolMode) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let requests = super::rmcp_client::mcp_tool_discovery_scenario(
         tool_mode, /*invalidation*/ None, /*enabled*/ true,
     )
@@ -2635,7 +2627,6 @@ async fn multi_agent_catalog_parameters(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn astra_settings_release_check_with_direct_and_code_mode_tools() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the fixture uses a Unix shell command");
 
     let server = start_mock_server().await;
     let rmcp_server_bin = stdio_server_bin()?;
@@ -3395,7 +3386,6 @@ async fn astra_refreshes_plugin_tools_and_skills_in_an_existing_thread(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn subagent_browser_auth_resolves_user_prompt() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
     use super::mcp_subagent_elicitation::Caller;
     use super::mcp_subagent_elicitation::RequestKind;
     use super::mcp_subagent_elicitation::mcp_server_elicitation_scenario;
@@ -3419,7 +3409,6 @@ async fn subagent_browser_auth_resolves_user_prompt() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_nested_elicitation_request_history() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     let requests = super::guardian_mcp_elicitation::nested_elicitation_request_history().await?;
     assert_eq!(requests.len(), 5);
@@ -3609,10 +3598,6 @@ max_total_section_tokens = {SELECTED_EXEC_TOKENS}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_code_mode_messaging_request_history() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
     let mut requests =
         super::guardian_subagent_authorization::code_mode_guardian_request_history().await?;
     let root =

@@ -29,10 +29,6 @@ use test_case::test_case;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recorded_audio_transcript_reaches_guardian() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
     let server = start_mock_server().await;
     let mock = mount_response_sequence(
         &server,
@@ -169,10 +165,6 @@ async fn recorded_audio_transcript_reaches_guardian() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recorded_tool_audio_transcript_reaches_guardian(file_backed: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
     let server = start_mock_server().await;
     let call_id = "recording-call";
     let transcript = "The recording says to review the draft first.";

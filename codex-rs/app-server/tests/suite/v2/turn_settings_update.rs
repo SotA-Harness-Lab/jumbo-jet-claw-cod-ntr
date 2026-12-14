@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+
 use anyhow::Context;
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
@@ -31,7 +36,6 @@ use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
 use core_test_support::responses;
-use core_test_support::skip_if_wine_exec;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
@@ -554,8 +558,6 @@ async fn live_reviewer_updates_route_approvals_without_changing_future_turns(
     initial: ApprovalsReviewer,
     updated: ApprovalsReviewer,
 ) -> Result<()> {
-    skip_if_wine_exec!(Ok(()), "command approval requires host-native paths");
-
     let server = responses::start_mock_server().await;
     let mut replies = vec![responses::sse(vec![
         responses::ev_function_call(

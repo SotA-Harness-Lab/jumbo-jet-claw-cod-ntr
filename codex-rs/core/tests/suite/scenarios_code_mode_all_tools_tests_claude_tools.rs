@@ -19,7 +19,6 @@ async fn code_mode_all_tools_schema(
 ) -> Result<()> {
     core_test_support::skip_if_claude_compat_off!(Ok(()));
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let server = start_mock_server().await;
     let command = remote_aware_stdio_server_bin()?;
     let environment_id = remote_aware_environment_id();

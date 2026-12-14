@@ -25,12 +25,6 @@ use test_case::test_case;
 #[tokio::test]
 async fn intercepted_patch_hooks(mode: &'static str) -> Result<()> {
     core_test_support::skip_if_claude_compat_off!(Ok(()));
-    if mode == "rewrite_forbidden_original" {
-        skip_if_wine_exec!(
-            Ok(()),
-            "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-        );
-    }
     let uses_relative_glob = matches!(mode, "deny_relative_glob" | "rewrite_denied_add");
     if uses_relative_glob {
         core_test_support::skip_if_target_windows!(

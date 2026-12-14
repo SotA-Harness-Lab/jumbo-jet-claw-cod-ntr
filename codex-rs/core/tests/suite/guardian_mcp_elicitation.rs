@@ -37,7 +37,6 @@ use core_test_support::hooks::write_updating_pre_tool_use_hook;
 use core_test_support::responses;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::local_request;
 use core_test_support::test_codex::local_requests;
 use core_test_support::test_codex::test_codex;
@@ -166,7 +165,6 @@ for line in sys.stdin:
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupt_aborts_server_initiated_mcp_guardian_review() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     let server = responses::start_mock_server().await;
     let mcp_servers = serde_json::from_value(json!({
@@ -303,7 +301,6 @@ async fn server_initiated_mcp_elicitation_can_require_synchronous_auto_review(
     operation: ElicitingOperation,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     const RATIONALE: &str = "The server-side action is not authorized.";
     const REJECTION_INSTRUCTIONS: &str = "Do not retry the rejected action.";
@@ -712,7 +709,6 @@ pub(super) async fn nested_elicitation_request_history() -> Result<Vec<Responses
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_inference_continues_the_verified_node_elicitation_trace() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
     if run_in_trace_subprocess().await? {
         return Ok(());
     }
@@ -782,10 +778,6 @@ async fn assert_nested_elicitation_reviews(
     nested_approval_context: NestedApprovalContext,
 ) -> Result<Vec<ResponsesRequest>> {
     skip_if_no_network!(Ok(Vec::new()));
-    skip_if_wine_exec!(
-        Ok(Vec::new()),
-        "the MCP fixture requires a host Python interpreter"
-    );
 
     let browser = server_name == "codex_apps";
     let actions = [
@@ -1130,7 +1122,6 @@ async fn strict_browser_nested_review_requires_live_browser_identity(
     call_id: Option<&str>,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     let server = responses::start_mock_server().await;
     let mut meta = json!({
@@ -1221,7 +1212,6 @@ async fn strict_browser_nested_review_requires_live_browser_identity(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn user_review_preserves_unsupported_guardian_elicitations(mode: &str) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
     let server = responses::start_mock_server().await;
     let form_schema = json!({
         "type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]
@@ -1346,7 +1336,6 @@ async fn user_review_preserves_unsupported_guardian_elicitations(mode: &str) -> 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn yielded_code_mode_elicitation_keeps_live_invocation_metadata() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     let server = responses::start_mock_server().await;
     let meta = json!([{

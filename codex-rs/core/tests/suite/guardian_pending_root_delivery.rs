@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+
 //! Exercises confirmed Code Mode sends while root or worker Guardian reviews are pending.
 
 use super::*;
@@ -19,10 +24,6 @@ async fn confirmed_root_delivery_refreshes_pending_worker_allow(
     refreshed_outcome: GuardianAssessmentOutcome,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
 
     let server = start_mock_server().await;
     let pending_delivery = Arc::new(Notify::new());
@@ -298,10 +299,6 @@ async fn confirmed_delivery_refreshes_pending_local_allow(
     refreshed_outcome: GuardianAssessmentOutcome,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
 
     let server = start_mock_server().await;
     let messaging_server = start_mock_server().await;

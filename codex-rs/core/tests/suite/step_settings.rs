@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+
 use anyhow::Result;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -3188,7 +3193,6 @@ async fn captured_step_settings_and_history_reach_extensions(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn captured_step_controls_mcp_resource_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    core_test_support::skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let parameters = |model: &str| {
         json!({
             "type": "object",

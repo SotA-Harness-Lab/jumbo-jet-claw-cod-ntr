@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+
 //! Encrypted SessionStart context reaches sampling and survives a cold resume unchanged.
 
 use super::super::rmcp_client::remote_aware_environment_id;
@@ -9,10 +14,6 @@ use pretty_assertions::assert_eq;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn encrypted_session_start_context_survives_resume() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     let server = start_mock_server().await;
     let mock = mount_sse_sequence(
         &server,

@@ -6,7 +6,6 @@
 use super::*;
 use core_test_support::claude_tools::claude_tools_on;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use test_case::test_case;
@@ -33,7 +32,6 @@ async fn server_initiated_mcp_elicitation_can_require_synchronous_auto_review(
 ) -> Result<()> {
     core_test_support::skip_if_claude_compat_off!(Ok(()));
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
 
     const RATIONALE: &str = "The server-side action is not authorized.";
     const REJECTION_INSTRUCTIONS: &str = "Do not retry the rejected action.";
@@ -132,7 +130,7 @@ async fn server_initiated_mcp_elicitation_can_require_synchronous_auto_review(
                 .as_mut()
                 .expect("acting model messages")
                 .auto_review = Some(AutoReviewMessages {
-                    deny_threshold_basis_points: None,
+                deny_threshold_basis_points: None,
                 policy: None,
                 policy_template: None,
                 node_repl_policy: None,

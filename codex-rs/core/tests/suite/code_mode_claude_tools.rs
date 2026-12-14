@@ -6,7 +6,6 @@
 use super::*;
 use core_test_support::claude_tools::claude_tools_on;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use pretty_assertions::assert_eq;
 use test_case::test_case;
 
@@ -16,11 +15,6 @@ use test_case::test_case;
 async fn code_mode_exec_without_nested_limit_preserves_result_variable_before_configured_history_truncation()
 -> Result<()> {
     core_test_support::skip_if_claude_compat_off!(Ok(()));
-    // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
-    skip_if_wine_exec!(
-        Ok(()),
-        "only part of nested Bash stdout reaches the code-mode result"
-    );
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;

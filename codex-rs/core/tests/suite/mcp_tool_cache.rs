@@ -47,7 +47,6 @@ use core_test_support::responses;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::test_codex;
 use core_test_support::test_codex::test_env;
 use core_test_support::wait_for_event;
@@ -128,10 +127,6 @@ async fn wait_for_new_pid(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_calls_stay_bound_to_each_thread() -> anyhow::Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "requires a Windows test_stdio_server in the Wine-exec environment"
-    );
     skip_if_no_network!(Ok(()));
 
     let responses_server = responses::start_mock_server().await;
@@ -1136,7 +1131,6 @@ async fn cached_stdio_negotiates_sharing_on_first_use() -> anyhow::Result<()> {
     const LEASE_OPEN_DELAY_MS: u64 = 100;
     skip_if_no_network!(Ok(()));
     core_test_support::skip_if_remote!(Ok(()), "the shared stdio fixture runs on the host");
-    skip_if_wine_exec!(Ok(()), "requires the native stdio server");
 
     let responses_server = responses::start_mock_server().await;
     let command = core_test_support::stdio_server_bin()?;

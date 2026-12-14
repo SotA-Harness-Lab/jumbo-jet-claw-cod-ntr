@@ -13,7 +13,6 @@ use pretty_assertions::assert_eq;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn intercepted_patch_requires_a_valid_working_directory() -> Result<()> {
     core_test_support::skip_if_claude_compat_off!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc and cd command");
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness_with(|builder| {

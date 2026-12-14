@@ -62,7 +62,6 @@ use core_test_support::responses;
 use core_test_support::responses::WebSocketConnectionConfig;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_remote;
-use core_test_support::skip_if_wine_exec;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
@@ -2216,7 +2215,6 @@ async fn guardian_v2_routes_scoped_tool_approvals(
 async fn guardian_v2_trusts_invoked_user_skills_but_rejects_repository_forgery() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_remote!(Ok(()), "skill commands use host-local skill paths");
-    skip_if_wine_exec!(Ok(()), "skill commands require a host-native executor");
 
     const EXPLICIT_INSTRUCTIONS: &str =
         "---\nname: explicit\ndescription: Explicit user skill\n---\n\nInspect project files.\n";
@@ -2976,10 +2974,6 @@ async fn guardian_v2_threshold_score_requires_full_reviews() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guardian_v2_required_model_cannot_reuse_a_cached_score_for_skipped_exec() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "the echo prompt rule requires host-native shell command parsing"
-    );
     guardian_v2_routes_tool_approvals(
         GuardianRisk::Low,
         ThreadLifecycle::RequiredModelSwitch,

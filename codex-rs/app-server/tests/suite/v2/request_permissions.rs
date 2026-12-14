@@ -45,7 +45,6 @@ use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 use core_test_support::responses;
-use core_test_support::skip_if_wine_exec;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use test_case::test_case;
@@ -63,10 +62,6 @@ async fn code_mode_uses_permissions_approved_in_the_same_cell(
     scope: PermissionGrantScope,
     strict_auto_review: bool,
 ) -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
     let codex_home = tempfile::TempDir::new()?;
     let server = responses::start_mock_server().await;
     MockResponsesConfig::new(&server.uri())
@@ -262,10 +257,6 @@ text(await tools.exec_command({{cmd: "{command}"}}));"#,
 async fn steps_capture_permission_grants_and_preserve_their_scope(
     scope: PermissionGrantScope,
 ) -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
     let codex_home = tempfile::TempDir::new()?;
     let server = responses::start_mock_server().await;
     MockResponsesConfig::new(&server.uri())
@@ -519,10 +510,6 @@ async fn background_cell_uses_permissions_requested_after_next_turn_starts(
     reply: BackgroundReply,
 ) -> Result<()> {
     let strict_auto_review = matches!(reply, BackgroundReply::StrictReview);
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
     let codex_home = tempfile::TempDir::new()?;
     let server = responses::start_mock_server().await;
     MockResponsesConfig::new(&server.uri())

@@ -12,7 +12,6 @@ use pretty_assertions::assert_eq;
 async fn managed_checkpoint_requires_fresh_human_decisions() -> Result<()> {
     core_test_support::skip_if_claude_compat_off!(Ok(()));
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "command approval requires host-native paths");
     let server = start_mock_server().await;
     let builder = test_codex().with_config(claude_tools_on);
     // WINDOWS-REMNANT

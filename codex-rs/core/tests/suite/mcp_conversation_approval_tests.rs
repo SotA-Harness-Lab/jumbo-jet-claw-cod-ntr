@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+
 //! Exercise MCP approval and handoff against a host store that outlives Core.
 
 use super::*;
@@ -451,7 +456,6 @@ approvals_reviewer = "auto_review"
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn permission_request_hook_can_deny_a_host_approved_tool_after_restart() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    core_test_support::skip_if_wine_exec!(Ok(()), "command hooks require a host-native executor");
     let server = start_mock_server().await;
     let mut replies = Vec::from(calendar_responses("original", Some("link_a")));
     replies.extend(calendar_responses("blocked", Some("link_a")));

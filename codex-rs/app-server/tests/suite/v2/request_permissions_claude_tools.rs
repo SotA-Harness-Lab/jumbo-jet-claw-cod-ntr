@@ -19,10 +19,6 @@ async fn code_mode_uses_permissions_approved_in_the_same_cell(
     strict_auto_review: bool,
 ) -> Result<()> {
     core_test_support::skip_if_claude_compat_off!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Wine does not emulate Windows restricted-token and ACL sandbox semantics"
-    );
     let codex_home = tempfile::TempDir::new()?;
     let server = responses::start_mock_server().await;
     MockResponsesConfig::new(&server.uri())

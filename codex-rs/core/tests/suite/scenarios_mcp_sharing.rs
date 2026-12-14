@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+
 //! Shared MCP transports preserve each chat's model-visible tools and input responses.
 
 use super::*;
@@ -19,7 +24,6 @@ use pretty_assertions::assert_eq;
 async fn shared_mcp_keeps_tools_and_model_requested_input_per_chat() -> Result<()> {
     skip_if_no_network!(Ok(()));
     core_test_support::skip_if_remote!(Ok(()), "the shared stdio fixture runs on the host");
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
 
     let snapshot = exercise_mcp_sharing(/*resume_with_replacement_auth*/ false).await?;
     insta::assert_snapshot!(snapshot);
@@ -30,7 +34,6 @@ async fn shared_mcp_keeps_tools_and_model_requested_input_per_chat() -> Result<(
 async fn resumed_parent_and_child_share_mcp_process() -> Result<()> {
     skip_if_no_network!(Ok(()));
     core_test_support::skip_if_remote!(Ok(()), "the shared stdio fixture runs on the host");
-    skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
 
     exercise_mcp_sharing(/*resume_with_replacement_auth*/ true).await?;
     Ok(())

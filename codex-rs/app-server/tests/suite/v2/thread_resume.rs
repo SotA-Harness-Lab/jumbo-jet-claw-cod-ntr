@@ -148,7 +148,6 @@ use codex_utils_path_uri::LegacyAppPathString;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_remote;
-use core_test_support::skip_if_wine_exec;
 use core_test_support::streaming_sse::StreamingSseChunk;
 use core_test_support::streaming_sse::StreamingSseServer;
 use core_test_support::streaming_sse::start_streaming_sse_server;
@@ -6311,10 +6310,6 @@ async fn thread_resume_can_skip_turns_when_thread_is_running() -> Result<()> {
 #[tokio::test]
 async fn thread_resume_replays_pending_command_execution_request_approval() -> Result<()> {
     // TODO(anp): Remove after shell approval replay can route target-native cwd across host OSes.
-    skip_if_wine_exec!(
-        Ok(()),
-        "shell approval replay rejects the Windows cwd on the Linux host"
-    );
 
     let responses = vec![
         create_final_assistant_message_sse_response("seeded")?,

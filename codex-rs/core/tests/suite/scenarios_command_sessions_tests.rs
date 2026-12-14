@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+
 //! End-to-end command lifecycle with a snapshot of its complete model-visible history.
 
 use super::*;
@@ -12,7 +17,6 @@ use pretty_assertions::assert_eq;
 #[tokio::test]
 async fn command_sessions_world_state_tracks_retained_processes() -> Result<()> {
     skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "PowerShell execution through Wine is unavailable");
     let builder = || {
         test_codex()
             .with_model("gpt-6-astra")
