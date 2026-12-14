@@ -802,6 +802,7 @@ async fn pre_tool_use_hook_runs_only_on_the_executor_that_owns_the_command(
 ) -> Result<()> {
     use codex_exec_server::HttpRequestParams;
     use codex_protocol::models::PermissionProfile;
+    use tokio::io::AsyncReadExt;
     use tokio::io::AsyncWriteExt;
 
     let hook_ready = TcpListener::bind("127.0.0.1:0").await?;
@@ -935,6 +936,11 @@ async fn pre_tool_use_hook_runs_only_on_the_executor_that_owns_the_command(
         status = &mut completed => anyhow::bail!("hook exited while reserving the slot: {status:?}"),
         result = &mut request => anyhow::bail!("executor did not hold the request: {result:?}"),
     };
+    // An answer that arrives before the request was written is a protocol error to the client.
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(held.read_u8().await?);
+    }
     hook.write_all(b"go\n").await?;
     let status = completed.await;
     held.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
