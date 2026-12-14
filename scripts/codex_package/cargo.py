@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: find the entrypoint Cargo built under its own name
+# Modified by Tianyu (Sky) Lu in 2026: find the entrypoint Cargo built under its own name; removed the Windows targets
 
 """Cargo builds for source-built Codex package artifacts."""
 
@@ -25,8 +25,6 @@ class SourceBuildOutputs:
     code_mode_host_bin: Path
     exec_server_bin: Path
     bwrap_bin: Path | None
-    codex_command_runner_bin: Path | None
-    codex_windows_sandbox_setup_bin: Path | None
 
 
 def build_source_binaries(
@@ -39,15 +37,8 @@ def build_source_binaries(
     code_mode_host_bin: Path | None,
     exec_server_bin: Path | None,
     bwrap_bin: Path | None,
-    codex_command_runner_bin: Path | None,
-    codex_windows_sandbox_setup_bin: Path | None,
 ) -> SourceBuildOutputs:
-    validate_prebuilt_resource_inputs(
-        spec,
-        bwrap_bin=bwrap_bin,
-        codex_command_runner_bin=codex_command_runner_bin,
-        codex_windows_sandbox_setup_bin=codex_windows_sandbox_setup_bin,
-    )
+    validate_prebuilt_resource_inputs(spec, bwrap_bin=bwrap_bin)
     binaries = source_binaries_for_target(
         spec,
         variant,
@@ -55,9 +46,6 @@ def build_source_binaries(
         build_code_mode_host=code_mode_host_bin is None,
         build_exec_server=exec_server_bin is None,
         build_bwrap=spec.is_linux and bwrap_bin is None,
-        build_codex_command_runner=spec.is_windows and codex_command_runner_bin is None,
-        build_codex_windows_sandbox_setup=spec.is_windows
-        and codex_windows_sandbox_setup_bin is None,
     )
     if binaries:
         cmd = [
@@ -93,29 +81,21 @@ def build_source_binaries(
     outputs = SourceBuildOutputs(
         entrypoint_bin=resolve_output_path(
             entrypoint_bin,
-            output_dir / f"{variant.cargo_bin}{spec.exe_suffix}",
+            output_dir / variant.cargo_bin,
         ),
         code_mode_host_bin=(
             code_mode_host_bin.resolve()
             if code_mode_host_bin is not None
-            else output_dir / f"codex-code-mode-host{spec.exe_suffix}"
+            else output_dir / "codex-code-mode-host"
         ),
         exec_server_bin=(
             exec_server_bin.resolve()
             if exec_server_bin is not None
-            else output_dir / f"codex-exec-server{spec.exe_suffix}"
+            else output_dir / "codex-exec-server"
         ),
         bwrap_bin=resolve_output_path(
             bwrap_bin,
             output_dir / "bwrap" if spec.is_linux else None,
-        ),
-        codex_command_runner_bin=resolve_output_path(
-            codex_command_runner_bin,
-            output_dir / "codex-command-runner.exe" if spec.is_windows else None,
-        ),
-        codex_windows_sandbox_setup_bin=resolve_output_path(
-            codex_windows_sandbox_setup_bin,
-            output_dir / "codex-windows-sandbox-setup.exe" if spec.is_windows else None,
         ),
     )
     validate_source_outputs(outputs)
@@ -130,8 +110,6 @@ def source_binaries_for_target(
     build_code_mode_host: bool,
     build_exec_server: bool,
     build_bwrap: bool,
-    build_codex_command_runner: bool,
-    build_codex_windows_sandbox_setup: bool,
 ) -> list[str]:
     binaries = []
     if build_entrypoint:
@@ -142,10 +120,6 @@ def source_binaries_for_target(
         binaries.append("codex-exec-server")
     if build_bwrap:
         binaries.append("bwrap")
-    if build_codex_command_runner:
-        binaries.append("codex-command-runner")
-    if build_codex_windows_sandbox_setup:
-        binaries.append("codex-windows-sandbox-setup")
     return binaries
 
 
@@ -153,19 +127,9 @@ def validate_prebuilt_resource_inputs(
     spec: TargetSpec,
     *,
     bwrap_bin: Path | None,
-    codex_command_runner_bin: Path | None,
-    codex_windows_sandbox_setup_bin: Path | None,
 ) -> None:
     if bwrap_bin is not None and not spec.is_linux:
         raise RuntimeError("--bwrap-bin is only supported for Linux targets.")
-    if codex_command_runner_bin is not None and not spec.is_windows:
-        raise RuntimeError(
-            "--codex-command-runner-bin is only supported for Windows targets."
-        )
-    if codex_windows_sandbox_setup_bin is not None and not spec.is_windows:
-        raise RuntimeError(
-            "--codex-windows-sandbox-setup-bin is only supported for Windows targets."
-        )
 
 
 def resolve_output_path(
@@ -208,8 +172,6 @@ def validate_source_outputs(outputs: SourceBuildOutputs) -> None:
         outputs.code_mode_host_bin,
         outputs.exec_server_bin,
         outputs.bwrap_bin,
-        outputs.codex_command_runner_bin,
-        outputs.codex_windows_sandbox_setup_bin,
     ]:
         if path is not None and not path.is_file():
             raise RuntimeError(f"cargo build did not produce expected binary: {path}")

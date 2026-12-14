@@ -1,6 +1,11 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: the default executable is the jjcn found on PATH
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import uuid
@@ -66,7 +71,7 @@ from .retry import retry_on_overload
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 ApprovalHandler = Callable[[str, JsonObject | None], JsonObject]
-RUNTIME_PKG_NAME = "openai-codex-cli-bin"
+DEFAULT_CODEX_BIN_NAME = "jjcn"
 _GOAL_START_TIMEOUT_S = 30.0
 
 
@@ -110,72 +115,21 @@ def _params_dict(
     raise TypeError(f"Expected generated params model or dict, got {type(params).__name__}")
 
 
-def _installed_codex_path() -> Path:
-    try:
-        from codex_cli_bin import bundled_codex_path
-    except ImportError as exc:
-        raise FileNotFoundError(
-            "Unable to locate the pinned Codex runtime. Install the published SDK build "
-            f"with its {RUNTIME_PKG_NAME} dependency, or set CodexConfig.codex_bin "
-            "explicitly."
-        ) from exc
-
-    return bundled_codex_path()
-
-
-def _installed_codex_path_dirs() -> tuple[Path, ...]:
-    try:
-        from codex_cli_bin import bundled_path_dir
-    except (ImportError, AttributeError):
-        return ()
-
-    path_dir = bundled_path_dir()
-    return (path_dir,) if path_dir is not None else ()
-
-
-def _prepend_path_dirs(env: dict[str, str], path_dirs: tuple[Path, ...]) -> None:
-    if not path_dirs:
-        return
-
-    path_key = _path_env_key(env)
-    if os.name == "nt":
-        for key in list(env):
-            if key.upper() == "PATH" and key != path_key:
-                env.pop(key)
-
-    path_sep = os.pathsep
-    existing_path = env.get(path_key, "")
-    path_dir_values = [str(path_dir) for path_dir in path_dirs]
-    existing_entries = [
-        entry for entry in existing_path.split(path_sep) if entry and entry not in path_dir_values
-    ]
-    env[path_key] = path_sep.join([*path_dir_values, *existing_entries])
-
-
-def _path_env_key(env: dict[str, str]) -> str:
-    if os.name != "nt":
-        return "PATH"
-
-    matching_keys = [key for key in env if key.upper() == "PATH"]
-    if "Path" in matching_keys:
-        return "Path"
-    return matching_keys[-1] if matching_keys else "PATH"
-
-
 @dataclass(frozen=True)
 class CodexBinResolverOps:
-    installed_codex_path: Callable[[], Path]
+    which: Callable[[str], str | None]
     path_exists: Callable[[Path], bool]
 
 
 def _default_codex_bin_resolver_ops() -> CodexBinResolverOps:
     return CodexBinResolverOps(
-        installed_codex_path=_installed_codex_path,
+        which=shutil.which,
         path_exists=lambda path: path.exists(),
     )
 
 
 def resolve_codex_bin(config: "CodexConfig", ops: CodexBinResolverOps) -> Path:
+    """Return ``config.codex_bin`` when set, else the ``jjcn`` found on ``PATH``."""
     if config.codex_bin is not None:
         codex_bin = Path(config.codex_bin)
         if not ops.path_exists(codex_bin):
@@ -185,7 +139,14 @@ def resolve_codex_bin(config: "CodexConfig", ops: CodexBinResolverOps) -> Path:
             )
         return codex_bin
 
-    return ops.installed_codex_path()
+    found = ops.which(DEFAULT_CODEX_BIN_NAME)
+    if found is None:
+        raise FileNotFoundError(
+            f"`{DEFAULT_CODEX_BIN_NAME}` was not found on PATH. Put the directory of the "
+            f"{DEFAULT_CODEX_BIN_NAME} executable on PATH, or set CodexConfig.codex_bin "
+            "to its path."
+        )
+    return Path(found)
 
 
 def _resolve_codex_bin(config: "CodexConfig") -> Path:
@@ -194,10 +155,10 @@ def _resolve_codex_bin(config: "CodexConfig") -> Path:
 
 @dataclass(slots=True)
 class CodexConfig:
-    """Configuration for launching and identifying the local Codex runtime.
+    """Configuration for launching and identifying the local CLI.
 
-    Most callers can use ``Codex()`` without configuration. Set ``codex_bin``
-    only when intentionally using a specific local Codex executable.
+    ``Codex()`` without configuration starts the ``jjcn`` found on ``PATH``.
+    Set ``codex_bin`` to start a specific executable instead.
     """
 
     codex_bin: str | None = None
@@ -243,13 +204,10 @@ class CodexClient:
         if self._proc is not None:
             return
 
-        path_dirs: tuple[Path, ...] = ()
         if self.config.launch_args_override is not None:
             args = list(self.config.launch_args_override)
         else:
             codex_bin = _resolve_codex_bin(self.config)
-            if self.config.codex_bin is None:
-                path_dirs = _installed_codex_path_dirs()
             args = [str(codex_bin)]
             for kv in self.config.config_overrides:
                 args.extend(["--config", kv])
@@ -258,7 +216,6 @@ class CodexClient:
         env = os.environ.copy()
         if self.config.env:
             env.update(self.config.env)
-        _prepend_path_dirs(env, path_dirs)
 
         if self.config.launch_args_override is None:
             self._checkout_capabilities = CheckoutCapabilities(

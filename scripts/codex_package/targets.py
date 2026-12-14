@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: build the entrypoint from the jjcn binary
+# Modified by Tianyu (Sky) Lu in 2026: build the entrypoint from the jjcn binary; removed the Windows targets
 
 """Supported package targets and default binary discovery."""
 
@@ -23,17 +23,8 @@ REPO_ROOT = Path(_repo_root)
 @dataclass(frozen=True)
 class TargetSpec:
     target: str
-    is_windows: bool
     is_linux: bool
     dotslash_platform: str
-
-    @property
-    def exe_suffix(self) -> str:
-        return ".exe" if self.is_windows else ""
-
-    @property
-    def rg_name(self) -> str:
-        return f"rg{self.exe_suffix}"
 
 
 @dataclass(frozen=True)
@@ -41,9 +32,6 @@ class PackageVariant:
     name: str
     cargo_bin: str
     executable_stem: str
-
-    def entrypoint_name(self, spec: TargetSpec) -> str:
-        return f"{self.executable_stem}{spec.exe_suffix}"
 
 
 @dataclass(frozen=True)
@@ -53,8 +41,6 @@ class PackageInputs:
     exec_server_bin: Path
     rg_bin: Path
     bwrap_bin: Path | None
-    codex_command_runner_bin: Path | None
-    codex_windows_sandbox_setup_bin: Path | None
 
 
 PACKAGE_VARIANTS: dict[str, PackageVariant] = {
@@ -75,51 +61,33 @@ PACKAGE_VARIANTS: dict[str, PackageVariant] = {
 TARGET_SPECS: dict[str, TargetSpec] = {
     "x86_64-unknown-linux-gnu": TargetSpec(
         target="x86_64-unknown-linux-gnu",
-        is_windows=False,
         is_linux=True,
         dotslash_platform="linux-x86_64",
     ),
     "x86_64-unknown-linux-musl": TargetSpec(
         target="x86_64-unknown-linux-musl",
-        is_windows=False,
         is_linux=True,
         dotslash_platform="linux-x86_64",
     ),
     "aarch64-unknown-linux-gnu": TargetSpec(
         target="aarch64-unknown-linux-gnu",
-        is_windows=False,
         is_linux=True,
         dotslash_platform="linux-aarch64",
     ),
     "aarch64-unknown-linux-musl": TargetSpec(
         target="aarch64-unknown-linux-musl",
-        is_windows=False,
         is_linux=True,
         dotslash_platform="linux-aarch64",
     ),
     "x86_64-apple-darwin": TargetSpec(
         target="x86_64-apple-darwin",
-        is_windows=False,
         is_linux=False,
         dotslash_platform="macos-x86_64",
     ),
     "aarch64-apple-darwin": TargetSpec(
         target="aarch64-apple-darwin",
-        is_windows=False,
         is_linux=False,
         dotslash_platform="macos-aarch64",
-    ),
-    "x86_64-pc-windows-msvc": TargetSpec(
-        target="x86_64-pc-windows-msvc",
-        is_windows=True,
-        is_linux=False,
-        dotslash_platform="windows-x86_64",
-    ),
-    "aarch64-pc-windows-msvc": TargetSpec(
-        target="aarch64-pc-windows-msvc",
-        is_windows=True,
-        is_linux=False,
-        dotslash_platform="windows-aarch64",
     ),
 }
 
@@ -129,8 +97,6 @@ HOST_RELEASE_TARGETS: dict[tuple[str, str], str] = {
     ("darwin", "x86_64"): "x86_64-apple-darwin",
     ("linux", "aarch64"): "aarch64-unknown-linux-musl",
     ("linux", "x86_64"): "x86_64-unknown-linux-musl",
-    ("windows", "aarch64"): "aarch64-pc-windows-msvc",
-    ("windows", "x86_64"): "x86_64-pc-windows-msvc",
 }
 
 

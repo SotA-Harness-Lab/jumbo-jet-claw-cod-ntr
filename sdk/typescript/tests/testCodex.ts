@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the local debug build is jjcn
 import path from "node:path";
 
 import { Codex } from "../src/codex";
@@ -5,7 +9,7 @@ import type { CodexConfigObject } from "../src/codexOptions";
 
 export const codexExecPath =
   process.env.CODEX_EXEC_PATH ??
-  path.join(process.cwd(), "..", "..", "codex-rs", "target", "debug", "codex");
+  path.join(process.cwd(), "..", "..", "codex-rs", "target", "debug", "jjcn");
 
 type CreateTestClientOptions = {
   apiKey?: string;

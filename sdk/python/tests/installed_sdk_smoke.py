@@ -1,7 +1,11 @@
-"""Exercise a built SDK's default runtime in an otherwise isolated environment."""
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: the default executable is the jjcn found on PATH
+"""Exercise a built SDK with its default executable, the jjcn found on PATH."""
 
 from dataclasses import replace
-from importlib.metadata import distribution, version
+from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -32,7 +36,7 @@ def main() -> None:
             "Check the installed SDK"
         ]
 
-    print(f"Installed SDK passed with CLI runtime {version('openai-codex-cli-bin')}")
+    print("Installed SDK passed with the jjcn found on PATH")
 
 
 if __name__ == "__main__":

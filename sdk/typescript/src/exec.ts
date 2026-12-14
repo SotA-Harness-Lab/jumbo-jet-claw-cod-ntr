@@ -1,8 +1,11 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the default executable is the jjcn found on PATH
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { createRequire } from "node:module";
 
 import type { CodexConfigObject, CodexConfigValue } from "./codexOptions";
 import { SandboxMode, ModelReasoningEffort, ApprovalMode, WebSearchMode } from "./threadOptions";
@@ -47,27 +50,10 @@ export type CodexExecArgs = {
 
 const INTERNAL_ORIGINATOR_ENV = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE";
 const TYPESCRIPT_SDK_ORIGINATOR = "codex_sdk_ts";
-const CODEX_NPM_NAME = "@openai/codex";
-
-const PLATFORM_PACKAGE_BY_TARGET: Record<string, string> = {
-  "x86_64-unknown-linux-musl": "@openai/codex-linux-x64",
-  "aarch64-unknown-linux-musl": "@openai/codex-linux-arm64",
-  "x86_64-apple-darwin": "@openai/codex-darwin-x64",
-  "aarch64-apple-darwin": "@openai/codex-darwin-arm64",
-  "x86_64-pc-windows-msvc": "@openai/codex-win32-x64",
-  "aarch64-pc-windows-msvc": "@openai/codex-win32-arm64",
-};
-
-const moduleRequire = createRequire(import.meta.url);
-
-type CodexPathResolution = {
-  executablePath: string;
-  pathDirs: string[];
-};
+const DEFAULT_EXECUTABLE_NAME = "jjcn";
 
 export class CodexExec {
   private executablePath: string;
-  private pathDirs: string[];
   private envOverride?: Record<string, string>;
   private configOverrides?: CodexConfigObject;
   private rawConfigOverrides?: string[];
@@ -78,14 +64,7 @@ export class CodexExec {
     configOverrides?: CodexConfigObject,
     rawConfigOverrides?: string[],
   ) {
-    if (executablePath) {
-      this.executablePath = executablePath;
-      this.pathDirs = [];
-    } else {
-      const resolved = findCodexPath();
-      this.executablePath = resolved.executablePath;
-      this.pathDirs = resolved.pathDirs;
-    }
+    this.executablePath = executablePath || findExecutableOnPath(env ?? process.env);
     this.envOverride = env;
     this.configOverrides = configOverrides;
     this.rawConfigOverrides = rawConfigOverrides;
@@ -195,9 +174,6 @@ export class CodexExec {
     }
     if (args.apiKey) {
       env.CODEX_API_KEY = args.apiKey;
-    }
-    if (this.pathDirs.length > 0) {
-      prependPathDirs(env, this.pathDirs);
     }
 
     const child = spawn(this.executablePath, commandArgs, {
@@ -353,153 +329,56 @@ function isPlainObject(value: unknown): value is CodexConfigObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function findCodexPath(): CodexPathResolution {
-  const { platform, arch } = process;
-
-  let targetTriple = null;
-  switch (platform) {
-    case "linux":
-    case "android":
-      switch (arch) {
-        case "x64":
-          targetTriple = "x86_64-unknown-linux-musl";
-          break;
-        case "arm64":
-          targetTriple = "aarch64-unknown-linux-musl";
-          break;
-        default:
-          break;
-      }
-      break;
-    case "darwin":
-      switch (arch) {
-        case "x64":
-          targetTriple = "x86_64-apple-darwin";
-          break;
-        case "arm64":
-          targetTriple = "aarch64-apple-darwin";
-          break;
-        default:
-          break;
-      }
-      break;
-    case "win32":
-      switch (arch) {
-        case "x64":
-          targetTriple = "x86_64-pc-windows-msvc";
-          break;
-        case "arm64":
-          targetTriple = "aarch64-pc-windows-msvc";
-          break;
-        default:
-          break;
-      }
-      break;
-    default:
-      break;
-  }
-
-  if (!targetTriple) {
-    throw new Error(`Unsupported platform: ${platform} (${arch})`);
-  }
-
-  const platformPackage = PLATFORM_PACKAGE_BY_TARGET[targetTriple];
-  if (!platformPackage) {
-    throw new Error(`Unsupported target triple: ${targetTriple}`);
-  }
-
-  let vendorRoot: string;
-  try {
-    const codexPackageJsonPath = moduleRequire.resolve(`${CODEX_NPM_NAME}/package.json`);
-    const codexRequire = createRequire(codexPackageJsonPath);
-    const platformPackageJsonPath = codexRequire.resolve(`${platformPackage}/package.json`);
-    vendorRoot = path.join(path.dirname(platformPackageJsonPath), "vendor");
-  } catch {
-    throw new Error(
-      `Unable to locate Codex CLI binaries. Ensure ${CODEX_NPM_NAME} is installed with optional dependencies.`,
-    );
-  }
-
-  const codexBinaryName = process.platform === "win32" ? "codex.exe" : "codex";
-  const nativePackage = resolveNativePackage(vendorRoot, targetTriple, codexBinaryName);
-  if (!nativePackage) {
-    throw new Error(
-      `Unable to locate Codex CLI binaries for ${targetTriple}. Ensure ${CODEX_NPM_NAME} is installed with optional dependencies.`,
-    );
-  }
-
-  return nativePackage;
-}
-
-export function resolveNativePackage(
-  vendorRoot: string,
-  targetTriple: string,
-  codexBinaryName: string,
-): CodexPathResolution | null {
-  const packageRoot = path.join(vendorRoot, targetTriple);
-  const packageBinaryPath = path.join(packageRoot, "bin", codexBinaryName);
-  if (isFile(packageBinaryPath) && isFile(path.join(packageRoot, "codex-package.json"))) {
-    return {
-      executablePath: packageBinaryPath,
-      pathDirs: existingDirs(path.join(packageRoot, "codex-path")),
-    };
-  }
-
-  const legacyBinaryPath = path.join(packageRoot, "codex", codexBinaryName);
-  if (isFile(legacyBinaryPath)) {
-    return {
-      executablePath: legacyBinaryPath,
-      pathDirs: existingDirs(path.join(packageRoot, "path")),
-    };
-  }
-
-  return null;
-}
-
-function existingDirs(...dirs: string[]): string[] {
-  return dirs.filter(isDirectory);
-}
-
-export function prependPathDirs(
-  env: Record<string, string>,
-  pathDirs: string[],
+/**
+ * Returns the path of the `jjcn` executable found in the directories of `env`'s `PATH`.
+ */
+export function findExecutableOnPath(
+  env: Record<string, string | undefined>,
   platform: NodeJS.Platform = process.platform,
-): void {
-  const pathKey = pathEnvKey(env, platform);
-  if (platform === "win32") {
-    for (const key of Object.keys(env)) {
-      if (key.toLowerCase() === "path" && key !== pathKey) {
-        delete env[key];
+): string {
+  const isWindows = platform === "win32";
+  const pathKey = isWindows
+    ? (Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH")
+    : "PATH";
+  const extensions = isWindows
+    ? (env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";").filter((ext) => ext.length > 0)
+    : [""];
+
+  for (const dir of (env[pathKey] ?? "").split(path.delimiter)) {
+    if (dir.length === 0) {
+      continue;
+    }
+    for (const extension of extensions) {
+      const candidate = path.join(dir, `${DEFAULT_EXECUTABLE_NAME}${extension}`);
+      if (isExecutableFile(candidate, isWindows)) {
+        return candidate;
       }
     }
   }
 
-  const existingEntries = (env[pathKey] ?? "")
-    .split(path.delimiter)
-    .filter((entry) => entry.length > 0 && !pathDirs.includes(entry));
-  env[pathKey] = [...pathDirs, ...existingEntries].join(path.delimiter);
+  throw new Error(
+    `\`${DEFAULT_EXECUTABLE_NAME}\` was not found on PATH. Put the directory of the ${DEFAULT_EXECUTABLE_NAME} executable on PATH, or set the codexPathOverride option to its path.`,
+  );
 }
 
-function pathEnvKey(env: Record<string, string>, platform: NodeJS.Platform): string {
-  if (platform !== "win32") {
-    return "PATH";
+function isExecutableFile(filePath: string, isWindows: boolean): boolean {
+  if (!isFile(filePath)) {
+    return false;
   }
-
-  const matchingKeys = Object.keys(env).filter((key) => key.toLowerCase() === "path");
-  return matchingKeys.includes("Path") ? "Path" : (matchingKeys.at(-1) ?? "PATH");
-}
-
-function isFile(filePath: string): boolean {
+  if (isWindows) {
+    return true;
+  }
   try {
-    return statSync(filePath).isFile();
+    accessSync(filePath, constants.X_OK);
+    return true;
   } catch {
     return false;
   }
 }
 
-function isDirectory(filePath: string): boolean {
+function isFile(filePath: string): boolean {
   try {
-    return statSync(filePath).isDirectory();
+    return statSync(filePath).isFile();
   } catch {
     return false;
   }

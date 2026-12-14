@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the Bazel feature
+
 [package]
 name = "argument_comment_lint"
 version = "0.1.0"
@@ -7,9 +12,6 @@ publish = false
 
 [lib]
 crate-type = ["cdylib"]
-
-[features]
-bazel_native = []
 
 [dependencies]
 clippy_utils = { git = "https://github.com/rust-lang/rust-clippy", rev = "21baba9c10c5d179915cae82e6247bc2337872fb" }

@@ -7397,48 +7397,6 @@ class WindowsSandboxImplementation(Enum):
     mxc = "mxc"
 
 
-class WindowsSandboxReadiness(Enum):
-    ready = "ready"
-    not_configured = "notConfigured"
-    update_required = "updateRequired"
-
-
-class WindowsSandboxReadinessResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    status: WindowsSandboxReadiness
-
-
-class WindowsSandboxSetupMode(Enum):
-    elevated = "elevated"
-    unelevated = "unelevated"
-
-
-class WindowsSandboxSetupStartParams(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    cwd: AbsolutePathBuf | None = None
-    mode: WindowsSandboxSetupMode
-
-
-class WindowsSandboxSetupStartResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    started: bool
-
-
-class WindowsWorldWritableWarningNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    extra_count: Annotated[int, Field(alias="extraCount", ge=0)]
-    failed_scan: Annotated[bool, Field(alias="failedScan")]
-    sample_paths: Annotated[list[str], Field(alias="samplePaths")]
-
-
 class WorkspaceMessageType(Enum):
     headline = "headline"
     announcement = "announcement"
@@ -8388,28 +8346,6 @@ class McpServerToolCallRequest(BaseModel):
         Literal["mcpServer/tool/call"], Field(title="McpServer/tool/callRequestMethod")
     ]
     params: McpServerToolCallParams
-
-
-class WindowsSandboxSetupStartRequest(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: RequestId
-    method: Annotated[
-        Literal["windowsSandbox/setupStart"], Field(title="WindowsSandbox/setupStartRequestMethod")
-    ]
-    params: WindowsSandboxSetupStartParams
-
-
-class WindowsSandboxReadinessRequest(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: RequestId
-    method: Annotated[
-        Literal["windowsSandbox/readiness"], Field(title="WindowsSandbox/readinessRequestMethod")
-    ]
-    params: Annotated[None, Field(None)] = None
 
 
 class AccountLoginCancelRequest(BaseModel):
@@ -10820,24 +10756,6 @@ class ThreadRealtimeClosedServerNotification(BaseModel):
     params: ThreadRealtimeClosedNotification
 
 
-class WindowsWorldWritableWarningServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["windows/worldWritableWarning"],
-        Field(title="Windows/worldWritableWarningNotificationMethod"),
-    ]
-    params: WindowsWorldWritableWarningNotification
-
-
 class AccountLoginCompletedServerNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -11923,15 +11841,6 @@ class TurnSteerParams(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
-class WindowsSandboxSetupCompletedNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    error: str | None = None
-    mode: WindowsSandboxSetupMode
-    success: bool
-
-
 class WorkspaceMessage(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12940,24 +12849,6 @@ class ThreadRealtimeItemCompletedServerNotification(BaseModel):
         Field(title="Thread/realtime/item/completedNotificationMethod"),
     ]
     params: ThreadRealtimeItemCompletedNotification
-
-
-class WindowsSandboxSetupCompletedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["windowsSandbox/setupCompleted"],
-        Field(title="WindowsSandbox/setupCompletedNotificationMethod"),
-    ]
-    params: WindowsSandboxSetupCompletedNotification
 
 
 class SubAgentSessionSource(BaseModel):
@@ -14451,8 +14342,6 @@ class ClientRequest(
         | McpServerStatusListRequest
         | McpServerResourceReadRequest
         | McpServerToolCallRequest
-        | WindowsSandboxSetupStartRequest
-        | WindowsSandboxReadinessRequest
         | AccountLoginStartRequest
         | AccountLoginCancelRequest
         | AccountLoginSubmitCallbackRequest
@@ -14563,8 +14452,6 @@ class ClientRequest(
         | McpServerStatusListRequest
         | McpServerResourceReadRequest
         | McpServerToolCallRequest
-        | WindowsSandboxSetupStartRequest
-        | WindowsSandboxReadinessRequest
         | AccountLoginStartRequest
         | AccountLoginCancelRequest
         | AccountLoginSubmitCallbackRequest
@@ -14876,8 +14763,6 @@ class ServerNotification(
         | ThreadRealtimeSdpServerNotification
         | ThreadRealtimeErrorServerNotification
         | ThreadRealtimeClosedServerNotification
-        | WindowsWorldWritableWarningServerNotification
-        | WindowsSandboxSetupCompletedServerNotification
         | AccountLoginCompletedServerNotification
     ]
 ):
@@ -14968,8 +14853,6 @@ class ServerNotification(
         | ThreadRealtimeSdpServerNotification
         | ThreadRealtimeErrorServerNotification
         | ThreadRealtimeClosedServerNotification
-        | WindowsWorldWritableWarningServerNotification
-        | WindowsSandboxSetupCompletedServerNotification
         | AccountLoginCompletedServerNotification,
         Field(
             description="Notification sent from the server to the client.",

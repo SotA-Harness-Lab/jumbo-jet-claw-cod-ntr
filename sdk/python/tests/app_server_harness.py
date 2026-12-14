@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: the local debug build is jjcn
 from __future__ import annotations
 
 import json
@@ -227,9 +231,8 @@ class AppServerHarness:
         shutil.rmtree(self.workspace, ignore_errors=True)
 
     def app_server_config(self) -> CodexConfig:
-        """Prefer the CI binary, then a local debug build, then the installed runtime."""
-        binary_name = "codex.exe" if os.name == "nt" else "codex"
-        debug_binary = Path(__file__).resolve().parents[3] / "codex-rs/target/debug" / binary_name
+        """Prefer ``CODEX_EXEC_PATH``, then a local debug build, then ``jjcn`` on ``PATH``."""
+        debug_binary = Path(__file__).resolve().parents[3] / "codex-rs/target/debug" / "jjcn"
         codex_bin = os.environ.get("CODEX_EXEC_PATH")
         if codex_bin is None and debug_binary.is_file():
             codex_bin = str(debug_binary)

@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the tests of the Windows targets
+
 import hashlib
 import io
 import sys
@@ -34,11 +39,7 @@ class FetchCodexV8ArtifactsTest(unittest.TestCase):
     ) -> Iterator[tuple[TargetSpec, MagicMock, str]]:
         spec = TARGET_SPECS[target]
         profile = v8.V8_ARTIFACT_PROFILE
-        archive_name = (
-            f"rusty_v8_{profile}_{target}.lib.gz"
-            if spec.is_windows
-            else f"librusty_v8_{profile}_{target}.a.gz"
-        )
+        archive_name = f"librusty_v8_{profile}_{target}.a.gz"
         binding_name = f"src_binding_{profile}_{target}.rs"
         manifest_name = f"rusty_v8_{profile}_{target}.sha256"
         archive = b"trusted V8 archive"
@@ -92,8 +93,8 @@ class FetchCodexV8ArtifactsTest(unittest.TestCase):
             self.assertEqual(download.call_args_list[0].args[1].name, manifest_name)
             self.assertEqual(download.call_count, 3)
 
-    def test_authenticates_windows_manifest_with_crlf(self) -> None:
-        with self.release("x86_64-pc-windows-msvc", line_ending=b"\r\n") as (
+    def test_authenticates_manifest_with_crlf(self) -> None:
+        with self.release("x86_64-unknown-linux-gnu", line_ending=b"\r\n") as (
             spec,
             download,
             _manifest_name,
@@ -229,7 +230,6 @@ class FetchCodexV8ArtifactsTest(unittest.TestCase):
             self.assertEqual(artifacts.archive.read_bytes(), b"trusted V8 archive")
             self.assertEqual(artifacts.binding.read_bytes(), b"trusted V8 binding")
 
-    @unittest.skipIf(sys.platform == "win32", "requires unprivileged symlinks")
     def test_symlink_manifest_is_replaced_without_writing_through_link(self) -> None:
         actual_download = v8.download_file
         with self.release("x86_64-unknown-linux-gnu") as (spec, download, name):

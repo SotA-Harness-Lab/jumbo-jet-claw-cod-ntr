@@ -1,17 +1,16 @@
 # SPDX-FileCopyrightText: Copyright 2025 OpenAI
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
-# Modified by Tianyu (Sky) Lu in 2026: removed the Bazel build; renamed the program; made the interface translatable
+# Modified by Tianyu (Sky) Lu in 2026: removed the Bazel build; renamed the program; made the interface translatable; removed the recipe for the release scripts' tests; the argument-comment lint is built from this tree; removed the Windows recipes
 
 set working-directory := "codex-rs"
 set positional-arguments
 export CODEX_REPO_ROOT := justfile_directory()
 export JUST_SHELL := justfile_directory() / "scripts/just-shell.py"
 set shell := ["python3", "-c", 'import os, runpy; runpy.run_path(os.environ["JUST_SHELL"], run_name="__main__")']
-set windows-shell := ["python", "-c", 'import os, runpy; runpy.run_path(os.environ["JUST_SHELL"], run_name="__main__")']
 
 rust_min_stack := "16777216" # 16 MiB, the stack the program gives its own threads
-python := if os_family() == "windows" { "python" } else { "python3" }
+python := "python3"
 
 # Display help
 help:
@@ -65,23 +64,9 @@ fix *args:
 clippy *args:
     cargo clippy --tests {args}
 
-[unix]
 install:
     rustup show active-toolchain
     cargo fetch
-
-[windows]
-install:
-    #!powershell.exe -File
-    $pwsh = Get-Command pwsh.exe -ErrorAction SilentlyContinue
-    if (-not $pwsh) {
-        winget install --exact --id Microsoft.PowerShell --source winget --accept-package-agreements --accept-source-agreements
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    }
-    rustup show active-toolchain
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    cargo fetch
-    exit $LASTEXITCODE
 
 # Run nextest with --no-fail-fast so all tests are run.
 #
@@ -92,19 +77,8 @@ install:
 # The tests run with Claude Code's tool set and read Claude Code's configuration as the
 # program does, so they get an empty home directory and no auto memory: your own
 # `~/.claude` would otherwise change what they see.
-[unix]
 test *args:
     CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" HOME="$(mktemp -d)" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CCN_LANGUAGE=en-US RUST_MIN_STACK={{ rust_min_stack }} NEXTEST_PROFILE=local cargo nextest run --no-fail-fast "$@"
-
-[windows]
-test *args:
-    $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"; $env:CCN_LANGUAGE = "en-US"; $env:RUST_MIN_STACK = "{{ rust_min_stack }}"; $env:NEXTEST_PROFILE = "local"; cargo nextest run --no-fail-fast @($args | Select-Object -Skip 1)
-
-# Run from the repository root so scripts that resolve paths from `cwd` see
-# the same layout they use in GitHub Actions.
-[no-cd]
-test-github-scripts:
-    {{ python }} -m unittest discover -s {{ justfile_directory() }}/.github/scripts -p 'test_*.py'
 
 # Run explicit workspace benchmark targets.
 bench *args:
@@ -128,19 +102,9 @@ write-hooks-schema:
 
 # Run the argument-comment Dylint checks across codex-rs.
 [no-cd]
-[unix]
 argument-comment-lint *args:
-    {{ justfile_directory() }}/tools/argument-comment-lint/run-prebuilt-linter.py "$@"
-
-[no-cd]
-argument-comment-lint-from-source *args:
     {{ python }} {{ justfile_directory() }}/tools/argument-comment-lint/run.py {args}
 
 # Tail logs from the state SQLite database
-[unix]
 log *args:
     if [ "${1:-}" = "--" ]; then shift; fi; cargo run -p codex-cli --bin logs_client -- "$@"
-
-[windows]
-log *args:
-    $forwarded_args = @($args | Select-Object -Skip 1); if ($forwarded_args.Count -gt 0 -and $forwarded_args[0] -eq "--") { $forwarded_args = @($forwarded_args | Select-Object -Skip 1) }; cargo run -p codex-cli --bin logs_client -- @forwarded_args

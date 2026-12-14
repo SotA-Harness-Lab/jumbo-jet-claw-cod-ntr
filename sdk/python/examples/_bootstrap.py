@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: the examples start the jjcn found on PATH
 from __future__ import annotations
 
 import base64
@@ -10,11 +14,6 @@ from pathlib import Path
 from typing import Any, Iterator
 
 _SDK_PYTHON_DIR = Path(__file__).resolve().parents[1]
-_SDK_PYTHON_STR = str(_SDK_PYTHON_DIR)
-if _SDK_PYTHON_STR not in sys.path:
-    sys.path.insert(0, _SDK_PYTHON_STR)
-
-from _runtime_setup import ensure_runtime_package_installed
 
 
 def _ensure_runtime_dependencies(sdk_python_dir: Path) -> None:
@@ -48,10 +47,9 @@ def ensure_local_sdk_src() -> Path:
 
 
 def runtime_config():
-    """Return an example-friendly CodexConfig for repo-source SDK usage."""
+    """Return the examples' CodexConfig, which starts the ``jjcn`` found on ``PATH``."""
     from openai_codex import CodexConfig
 
-    ensure_runtime_package_installed(sys.executable, _SDK_PYTHON_DIR)
     return CodexConfig()
 
 

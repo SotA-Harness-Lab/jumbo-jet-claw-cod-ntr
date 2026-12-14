@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows targets
 """Add a helper and its prepared runtime to a fresh private Codex package."""
 
 import argparse
@@ -41,17 +45,11 @@ def assemble(
     targets = {
         f"{arch}-{suffix}": f"{arch}-{suffix.replace('musl', 'gnu')}"
         for arch in ("aarch64", "x86_64")
-        for suffix in (
-            "apple-darwin",
-            "unknown-linux-gnu",
-            "unknown-linux-musl",
-            "pc-windows-msvc",
-        )
+        for suffix in ("apple-darwin", "unknown-linux-gnu", "unknown-linux-musl")
     }
     if targets.get(app_target) != voice_target:
         raise ValueError("incompatible app and helper targets")
-    suffix = ".exe" if app_target.endswith("windows-msvc") else ""
-    entrypoint = f"bin/codex{suffix}"
+    entrypoint = "bin/codex"
     expected = {
         "layoutVersion": 1,
         "variant": "codex",
@@ -79,7 +77,7 @@ def assemble(
             raise ValueError("package inputs must be regular files or directories")
     if not helper.is_file() or not (package / entrypoint).is_file():
         raise ValueError("helper and app entrypoint must be regular files")
-    if not suffix and not helper.stat().st_mode & 0o111:
+    if not helper.stat().st_mode & 0o111:
         raise ValueError("helper is not executable")
     runtime = runtime.resolve(strict=True)
     if any(parent.samefile(package) for parent in (runtime, *runtime.parents)):
@@ -99,7 +97,7 @@ def assemble(
     output.mkdir()  # Exclusive creation: never clean or overwrite a pre-existing output.
     try:
         shutil.copytree(package, output, dirs_exist_ok=True)
-        relative_helper = f"codex-resources/voice/bin/codex-voice-host{suffix}"
+        relative_helper = "codex-resources/voice/bin/codex-voice-host"
         destination = output / relative_helper
         destination.parent.mkdir(parents=True)
         shutil.copy2(helper, destination)
@@ -114,7 +112,6 @@ def assemble(
             for relative in (
                 "NOTICE.md",
                 "sources.json",
-                *(("windows-crt.json",) if suffix else ()),
                 "licenses/LGPL-2.1.txt",
                 "licenses/Opus.txt",
                 "licenses/PCRE2.md",

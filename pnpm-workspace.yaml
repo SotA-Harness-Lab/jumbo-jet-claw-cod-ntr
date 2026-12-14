@@ -1,6 +1,9 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the npm packages of the CLI and of the Responses API proxy
+
 packages:
-  - codex-cli
-  - codex-rs/responses-api-proxy/npm
   - sdk/typescript
 
 ignoredBuiltDependencies:

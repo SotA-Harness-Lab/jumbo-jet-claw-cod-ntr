@@ -48,7 +48,6 @@ codex-rs/cli/src/marketplace_cmd.rs	bda006ec116aa4c1
 codex-rs/cli/src/marketplace_cmd.rs	da4ca181bbf4d09e
 codex-rs/cli/src/migrate_nfs_db.rs	34722d55069423f3
 codex-rs/cli/src/migrate_nfs_db.rs	f8e8d3fd6befba49
-codex-rs/cli/src/sandbox_uninstall.rs	7fb0d4964838a2dd
 codex-rs/cloud-tasks-mock-client/src/mock.rs	34a9af45f42309e8
 codex-rs/cloud-tasks/src/util.rs	b5132d288064e947
 codex-rs/code-mode-protocol/src/description.rs	4ee65c69deee76fb

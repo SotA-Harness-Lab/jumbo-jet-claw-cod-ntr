@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: no Windows world-writable warning notification
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -39,7 +43,6 @@ from .generated.v2_all import (
     TurnDiffUpdatedNotification as TurnDiffUpdatedNotification,
     TurnPlanUpdatedNotification as TurnPlanUpdatedNotification,
     TurnStartedNotification as TurnStartedNotification,
-    WindowsWorldWritableWarningNotification as WindowsWorldWritableWarningNotification,
 )
 
 JsonScalar: TypeAlias = str | int | float | bool | None

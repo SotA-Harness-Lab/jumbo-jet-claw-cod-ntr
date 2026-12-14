@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows target
 """Export development inputs from the same inspected build as the private runtime.
 
 SDKs are build inputs, never installed user payloads. Their receipt records byte
@@ -35,7 +39,7 @@ def export_sdk(prefix: Path, receipts: Path, target: str, output: Path):
     ):
         raise ValueError("SDK output must be fresh and outside the inputs")
     if not re.fullmatch(
-        r"(?:aarch64|x86_64)-(?:apple-darwin|unknown-linux-gnu|pc-windows-msvc)",
+        r"(?:aarch64|x86_64)-(?:apple-darwin|unknown-linux-gnu)",
         target,
     ):
         raise ValueError("unsupported SDK target")
@@ -54,8 +58,8 @@ def export_sdk(prefix: Path, receipts: Path, target: str, output: Path):
         raise ValueError("unexpected native inventory size")
     binaries = {}
     for record in inventory:
-        name = record["path"].replace("\\", "/")
-        if not re.fullmatch(r"(?:lib(?:/gstreamer-1\.0)?|bin)/[A-Za-z0-9_+.-]+", name):
+        name = record["path"]
+        if not re.fullmatch(r"lib(?:/gstreamer-1\.0)?/[A-Za-z0-9_+.-]+", name):
             raise ValueError("invalid native inventory path")
         path = prefix / name
         if (
@@ -85,7 +89,7 @@ def export_sdk(prefix: Path, receipts: Path, target: str, output: Path):
                 for module in (*MODULES, "libffi", "libpcre2-8", "zlib")
             }
             or re.fullmatch(
-                r"lib/[A-Za-z0-9_+.-]+\.(?:a|lib|dylib|so(?:\.[0-9]+)*)", name
+                r"lib/[A-Za-z0-9_+.-]+\.(?:a|dylib|so(?:\.[0-9]+)*)", name
             )
         ):
             continue

@@ -1,10 +1,13 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows target
 """Prepare receipt-verified native libraries without changing their input trees."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -26,8 +29,6 @@ def required_library_paths(target: str) -> tuple[str, ...]:
         return ("lib/libgio-2.0.0.dylib",)
     if target.endswith("-unknown-linux-gnu"):
         return ("lib/libgio-2.0.so.0",)
-    if target.endswith("-pc-windows-msvc"):
-        return ("bin/gio-2.0-0.dll",)
     raise ValueError("unsupported native runtime target")
 
 
@@ -87,9 +88,7 @@ def prepare(prefix, receipts, target, output, format):
         raise ValueError("unexpected native inventory size")
     binaries, identities, destinations = {}, {}, {}
     for record in inventory:
-        spelling = (
-            record["path"].replace("\\", "/") if os.name == "nt" else record["path"]
-        )
+        spelling = record["path"]
         relative = Path(spelling)
         if relative.anchor or ".." in relative.parts or relative.as_posix() != spelling:
             raise ValueError("native inventory path must be canonical and relative")

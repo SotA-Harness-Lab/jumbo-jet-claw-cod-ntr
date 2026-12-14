@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows targets
+
 """Fetch ripgrep from the DotSlash manifest used by the package builder."""
 
 from pathlib import Path
@@ -25,7 +30,7 @@ def fetch_rg(
         manifest_path=manifest_path,
         artifact_label="ripgrep",
         cache_key=f"{spec.target}-rg",
-        dest_name=spec.rg_name,
+        dest_name="rg",
     )
     if rg_bin is None:
         raise AssertionError("ripgrep is required for all package targets")

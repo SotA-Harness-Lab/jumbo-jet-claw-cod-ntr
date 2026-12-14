@@ -1,13 +1,14 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: the default executable is jjcn on PATH, no pinned CLI package; no Bazel/Starlark formatter group
 import ast
 import importlib.util
-import io
 import json
 import os
-import re
 import subprocess
 import sys
 import tarfile
-import urllib.error
 import zipfile
 from email.parser import BytesParser
 from pathlib import Path
@@ -41,18 +42,6 @@ def _load_update_script_module():
     spec = importlib.util.spec_from_file_location("update_sdk_artifacts", script_path)
     if spec is None or spec.loader is None:
         raise AssertionError(f"Failed to load script module: {script_path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def _load_runtime_setup_module():
-    """Load runtime setup without importing the SDK package under test."""
-    runtime_setup_path = ROOT / "_runtime_setup.py"
-    spec = importlib.util.spec_from_file_location("_runtime_setup", runtime_setup_path)
-    if spec is None or spec.loader is None:
-        raise AssertionError(f"Failed to load runtime setup module: {runtime_setup_path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -114,7 +103,7 @@ def test_root_fmt_recipes_use_shared_formatter_driver() -> None:
         if lines[index] and not lines[index].startswith((" ", "\t", "#"))
     )
     actual = {
-        "working_directory": lines[0],
+        "working_directory": next(line for line in lines if line and not line.startswith("#")),
         "fmt_commands": [
             line.strip()
             for line in lines[fmt_index + 1 : fmt_check_index]
@@ -145,7 +134,7 @@ def test_root_format_driver_covers_all_formatter_groups(
     """The shared driver should retain every formatter in both modes."""
     script = _load_root_format_script_module()
     for name in (
-        "bazel/rules/example.rs",
+        "tools/lint/example.rs",
         "codex-rs/src/lib.rs",
         "codex-rs/new file.rs",
     ):
@@ -164,13 +153,11 @@ def test_root_format_driver_covers_all_formatter_groups(
     # The Python SDK CI image has no Git; keep discovery mocked at the process boundary.
     def fake_check_output(args, *, cwd):
         assert cwd == tmp_path
-        if args == git_ls_files_args + ["--", "*.rs"]:
-            return (
-                b"codex-rs/src/lib.rs\0bazel/rules/example.rs\0"
-                b"codex-rs/new file.rs\0codex-rs/deleted.rs\0"
-            )
-        assert args == git_ls_files_args
-        return b"MODULE.bazel\0README.md\0third_party/v8/libcxx.BUILD.bazel\0"
+        assert args == git_ls_files_args + ["--", "*.rs"]
+        return (
+            b"codex-rs/src/lib.rs\0tools/lint/example.rs\0"
+            b"codex-rs/new file.rs\0codex-rs/deleted.rs\0"
+        )
 
     monkeypatch.setattr(script, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(script.subprocess, "check_output", fake_check_output)
@@ -180,12 +167,11 @@ def test_root_format_driver_covers_all_formatter_groups(
     assert [group.name for group in formatters] == [
         "Just",
         "Rust",
-        "Bazel/Starlark",
         "Python SDK",
         "Python scripts",
     ]
     assert [group.name for group in checks] == [group.name for group in formatters]
-    assert [len(group.commands) for group in formatters] == [1, 1, 1, 2, 1]
+    assert [len(group.commands) for group in formatters] == [1, 1, 2, 1]
     assert [len(group.commands) for group in checks] == [
         len(group.commands) for group in formatters
     ]
@@ -205,22 +191,22 @@ def test_root_format_driver_covers_all_formatter_groups(
     )
     assert all(
         command.args[: len(sdk_uv_run_args)] == sdk_uv_run_args
-        for group in (formatters[3], checks[3])
+        for group in (formatters[2], checks[2])
         for command in group.commands
     )
     assert all(
         command.args[: len(scripts_uv_run_args)] == scripts_uv_run_args
-        for group in (formatters[4], checks[4])
+        for group in (formatters[3], checks[3])
         for command in group.commands
     )
-    assert formatters[3].commands[0].args[-5:] == (
+    assert formatters[2].commands[0].args[-5:] == (
         "ruff",
         "check",
         "--fix",
         "--fix-only",
         "sdk/python",
     )
-    assert checks[3].commands[0].args[-4:] == (
+    assert checks[2].commands[0].args[-4:] == (
         "ruff",
         "check",
         "--diff",
@@ -238,7 +224,7 @@ def test_root_format_driver_covers_all_formatter_groups(
         "imports_granularity=Item,skip_children=true",
     )
     rust_files = (
-        os.path.join("..", "bazel", "rules", "example.rs"),
+        os.path.join("..", "tools", "lint", "example.rs"),
         "new file.rs",
         os.path.join("src", "lib.rs"),
     )
@@ -248,30 +234,11 @@ def test_root_format_driver_covers_all_formatter_groups(
     assert checks[1].commands == (
         script.Command(rustfmt_args + ("--check",) + rust_files, tmp_path / "codex-rs"),
     )
-    format_buildifier_args = formatters[2].commands[-1].args
-    check_buildifier_args = checks[2].commands[-1].args
-    assert format_buildifier_args[:4] == (
-        "dotslash",
-        str(script.REPO_ROOT / "tools" / "buildifier"),
-        "-mode=fix",
-        "-lint=off",
-    )
-    assert check_buildifier_args[:4] == (
-        "dotslash",
-        str(script.REPO_ROOT / "tools" / "buildifier"),
-        "-mode=check",
-        "-lint=off",
-    )
-    assert format_buildifier_args[4:] == check_buildifier_args[4:]
-    assert format_buildifier_args[4:] == (
-        "MODULE.bazel",
-        "third_party/v8/libcxx.BUILD.bazel",
-    )
-    assert [group.commands[-1].args[-3:] for group in formatters[3:]] == [
+    assert [group.commands[-1].args[-3:] for group in formatters[2:]] == [
         ("ruff", "format", "sdk/python"),
         ("ruff", "format", "."),
     ]
-    assert [group.commands[-1].args[-4:] for group in checks[3:]] == [
+    assert [group.commands[-1].args[-4:] for group in checks[2:]] == [
         ("ruff", "format", "--check", "sdk/python"),
         ("ruff", "format", "--check", "."),
     ]
@@ -610,31 +577,17 @@ def test_runtime_package_template_has_no_checked_in_binaries() -> None:
     ) == ["__init__.py"]
 
 
-def test_examples_readme_points_to_runtime_version_source_of_truth() -> None:
-    """Document that examples should point at the dependency pin, not release lore."""
-    readme = (ROOT / "examples" / "README.md").read_text()
-    assert "The pinned runtime version comes from the SDK package dependency." in readme
-
-
-def test_runtime_distribution_name_is_consistent() -> None:
+def test_distribution_names_are_consistent() -> None:
     script = _load_update_script_module()
-    runtime_setup = _load_runtime_setup_module()
-    from openai_codex import _version, client as client_module
+    from openai_codex import _version
 
     assert script.SDK_DISTRIBUTION_NAME == "openai-codex"
-    assert runtime_setup.SDK_PACKAGE_NAME == "openai-codex"
     assert _version.DISTRIBUTION_NAME == "openai-codex"
     assert script.RUNTIME_DISTRIBUTION_NAME == "openai-codex-cli-bin"
-    assert runtime_setup.PACKAGE_NAME == "openai-codex-cli-bin"
-    assert client_module.RUNTIME_PKG_NAME == "openai-codex-cli-bin"
-    assert (
-        "importlib.metadata.version('codex-cli-bin')"
-        not in (ROOT / "_runtime_setup.py").read_text()
-    )
 
 
 def test_source_sdk_package_declares_stable_documentation() -> None:
-    """Public package metadata should link stable docs."""
+    """Public package metadata should link stable docs and require no CLI package."""
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
     readme = (ROOT / "README.md").read_text()
 
@@ -644,91 +597,20 @@ def test_source_sdk_package_declares_stable_documentation() -> None:
         in pyproject["project"]["classifiers"],
         "license": pyproject["project"]["license"],
         "documentation": pyproject["project"]["urls"]["Documentation"],
+        "dependencies": pyproject["project"]["dependencies"],
         "readme_is_stable": "# OpenAI Codex Python SDK\n" in readme,
         "local_license_file": (ROOT / "LICENSE").exists(),
     } == {
         "description": "Python SDK for Codex",
         "is_stable": True,
         "license": "Apache-2.0",
-        "documentation": "https://github.com/openai/codex/tree/main/sdk/python/docs",
+        "documentation": (
+            "https://github.com/SotA-Harness-Lab/jumbo-jet-claw-cod-ntr/tree/main/sdk/python/docs"
+        ),
+        "dependencies": ["pydantic>=2.12", "packaging>=26.2"],
         "readme_is_stable": True,
         "local_license_file": False,
     }
-
-
-def test_release_metadata_retries_without_invalid_auth(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    runtime_setup = _load_runtime_setup_module()
-    authorizations: list[str | None] = []
-
-    def fake_urlopen(request):
-        authorization = request.headers.get("Authorization")
-        authorizations.append(authorization)
-        if authorization is not None:
-            raise urllib.error.HTTPError(
-                request.full_url,
-                401,
-                "Unauthorized",
-                hdrs=None,
-                fp=None,
-            )
-        return io.StringIO('{"assets": []}')
-
-    monkeypatch.setenv("GH_TOKEN", "invalid-token")
-    monkeypatch.setattr(runtime_setup.urllib.request, "urlopen", fake_urlopen)
-
-    assert runtime_setup._release_metadata("1.2.3") == {"assets": []}
-    assert authorizations == ["Bearer invalid-token", None]
-
-
-def test_runtime_setup_reads_independent_runtime_pin_and_release_tags() -> None:
-    """Runtime package pins remain independent of the SDK template version."""
-    runtime_setup = _load_runtime_setup_module()
-    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
-
-    assert {
-        "package_name": runtime_setup.PACKAGE_NAME,
-        "sdk_template_version": pyproject["project"]["version"],
-        "runtime_pin": runtime_setup.pinned_runtime_version(),
-        "normalized_release_version": runtime_setup._normalized_package_version(
-            "rust-v0.116.0-alpha.1"
-        ),
-        "normalized_alpha_hotfix_version": runtime_setup._normalized_package_version(
-            "rust-v0.116.0-alpha.1.2"
-        ),
-        "release_tag": runtime_setup._release_tag("0.116.0a1"),
-        "alpha_hotfix_release_tag": runtime_setup._release_tag("0.116.0a1.post2"),
-    } == {
-        "package_name": "openai-codex-cli-bin",
-        "sdk_template_version": "0.0.0-dev",
-        "runtime_pin": "0.153.4",
-        "normalized_release_version": "0.116.0a1",
-        "normalized_alpha_hotfix_version": "0.116.0a1.post2",
-        "release_tag": "rust-v0.116.0-alpha.1",
-        "alpha_hotfix_release_tag": "rust-v0.116.0-alpha.1.2",
-    }
-
-
-@pytest.mark.parametrize(
-    ("system", "machine", "asset_name"),
-    [
-        ("Darwin", "arm64", "codex-package-aarch64-apple-darwin.tar.gz"),
-        ("Linux", "x86_64", "codex-package-x86_64-unknown-linux-musl.tar.gz"),
-        ("Windows", "AMD64", "codex-package-x86_64-pc-windows-msvc.tar.gz"),
-    ],
-)
-def test_runtime_setup_downloads_codex_package_archives(
-    monkeypatch: pytest.MonkeyPatch,
-    system: str,
-    machine: str,
-    asset_name: str,
-) -> None:
-    runtime_setup = _load_runtime_setup_module()
-    monkeypatch.setattr(runtime_setup.platform, "system", lambda: system)
-    monkeypatch.setattr(runtime_setup.platform, "machine", lambda: machine)
-
-    assert runtime_setup.platform_asset_name() == asset_name
 
 
 def test_runtime_package_is_wheel_only_and_builds_platform_specific_wheels() -> None:
@@ -1031,12 +913,6 @@ def sdk_release_source(tmp_path: Path) -> Path:
     script = _load_update_script_module()
     source = tmp_path / "sdk-source"
     script._copy_package_tree(ROOT, source)
-    project = source / "pyproject.toml"
-    project.write_text(
-        re.sub(
-            r"openai-codex-cli-bin==[^\"\s]+", "openai-codex-cli-bin==0.153.0", project.read_text()
-        )
-    )
     return source
 
 
@@ -1085,24 +961,18 @@ def test_stage_sdk_release_packages_reviewed_artifacts(
     assert not any((staged / "src" / "openai_codex").glob("bin/**"))
 
 
-@pytest.mark.parametrize("source_runtime", ["0.147.0", "0.153.0"])
 @pytest.mark.parametrize("sdk_version", ["0.154.0", "0.2.0b1"])
 def test_built_sdk_uses_explicit_release_versions(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     sdk_release_source: Path,
     sdk_version: str,
-    source_runtime: str,
 ) -> None:
     script = _load_update_script_module()
     monkeypatch.setattr(script, "sdk_root", lambda: sdk_release_source)
     project_path = sdk_release_source / "pyproject.toml"
-    project_path.write_text(project_path.read_text().replace("==0.153.0", f"=={source_runtime}"))
     source_project = project_path.read_bytes()
-    expected_dependencies = {
-        *tomllib.loads(source_project.decode())["project"]["dependencies"],
-        "openai-codex-cli-bin==0.154.0",
-    } - {f"openai-codex-cli-bin=={source_runtime}"}
+    expected_dependencies = set(tomllib.loads(source_project.decode())["project"]["dependencies"])
     reviewed_files = {
         path: (sdk_release_source / path).read_bytes()
         for path in (
@@ -1111,7 +981,7 @@ def test_built_sdk_uses_explicit_release_versions(
             "src/openai_codex/api.py",
         )
     }
-    staged = script.stage_python_sdk_package(tmp_path / "sdk-stage", sdk_version, "rust-v0.154.0")
+    staged = script.stage_python_sdk_package(tmp_path / "sdk-stage", sdk_version)
     dist = tmp_path / "dist"
     subprocess.run(
         ["uv", "build", "--wheel", "--sdist", "--out-dir", str(dist), str(staged)],
@@ -1193,40 +1063,11 @@ def test_sdk_release_matches_stable_runtime(
     } == {
         "sdk_version": "0.153.0",
         "runtime_version": "0.153.0",
-        "sdk_dependencies": [
-            "pydantic>=2.12",
-            "packaging>=26.2",
-            "openai-codex-cli-bin==0.153.0",
-        ],
+        "sdk_dependencies": ["pydantic>=2.12", "packaging>=26.2"],
     }
 
 
-@pytest.mark.parametrize("runtime_version", ["0.149.0", "0.151.0a1", "0.0.0", "unknown"])
-def test_sdk_release_rejects_unsupported_runtime_even_for_beta(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    sdk_release_source: Path,
-    runtime_version: str,
-) -> None:
-    script = _load_update_script_module()
-    monkeypatch.setattr(script, "sdk_root", lambda: sdk_release_source)
-    project = sdk_release_source / "pyproject.toml"
-    project.write_text(project.read_text().replace("==0.153.0", f"=={runtime_version}"))
-
-    with pytest.raises(RuntimeError, match=r"Cannot package.*Codex CLI 0\.151\.0 or newer"):
-        script.stage_python_sdk_package(tmp_path / "sdk-stage", "0.1.0b1")
-
-
-def test_sdk_runtime_override_is_checked_after_stamping(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sdk_release_source: Path
-) -> None:
-    script = _load_update_script_module()
-    monkeypatch.setattr(script, "sdk_root", lambda: sdk_release_source)
-    with pytest.raises(RuntimeError, match=r"Cannot package.*Codex CLI 0\.151\.0 or newer"):
-        script.stage_python_sdk_package(tmp_path / "sdk-stage", "0.1.0b1", "0.149.0")
-
-
-def test_sdk_beta_can_use_a_supported_runtime(
+def test_sdk_stage_keeps_source_dependencies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sdk_release_source: Path
 ) -> None:
     script = _load_update_script_module()
@@ -1237,7 +1078,7 @@ def test_sdk_beta_can_use_a_supported_runtime(
     project = tomllib.loads((staged / "pyproject.toml").read_text())["project"]
     assert (project["version"], project["dependencies"]) == (
         "0.1.0b1",
-        ["pydantic>=2.12", "packaging>=26.2", "openai-codex-cli-bin==0.153.0"],
+        ["pydantic>=2.12", "packaging>=26.2"],
     )
 
 
@@ -1263,9 +1104,7 @@ def test_stage_runtime_stages_package_without_type_generation(
     def fake_generate_types(_schema_dir: Path) -> None:
         calls.append("generate_types")
 
-    def fake_stage_sdk_package(
-        _staging_dir: Path, _sdk_version: str, _codex_version: str | None
-    ) -> Path:
+    def fake_stage_sdk_package(_staging_dir: Path, _sdk_version: str) -> Path:
         raise AssertionError("sdk staging should not run for stage-runtime")
 
     def fake_stage_runtime_package(
@@ -1288,63 +1127,35 @@ def test_stage_runtime_stages_package_without_type_generation(
     assert calls == [f"stage_runtime:0.116.0a1:manylinux_2_17_x86_64:{source_name}"]
 
 
-def test_default_runtime_is_resolved_from_installed_runtime_package(
-    tmp_path: Path,
-) -> None:
+def test_default_binary_is_jjcn_found_on_path(tmp_path: Path) -> None:
     from openai_codex import client as client_module
 
-    fake_binary = tmp_path / ("codex.exe" if client_module.os.name == "nt" else "codex")
+    fake_binary = tmp_path / "jjcn"
     fake_binary.write_text("")
+    looked_up: list[str] = []
+
+    def fake_which(name: str) -> str | None:
+        looked_up.append(name)
+        return str(fake_binary)
+
     ops = client_module.CodexBinResolverOps(
-        installed_codex_path=lambda: fake_binary,
+        which=fake_which,
         path_exists=lambda path: path == fake_binary,
     )
 
     config = client_module.CodexConfig()
     assert config.codex_bin is None
     assert client_module.resolve_codex_bin(config, ops) == fake_binary
-
-
-def test_runtime_path_dir_is_prepended_without_duplicates(tmp_path: Path) -> None:
-    from openai_codex import client as client_module
-
-    path_dir = tmp_path / "codex-path"
-    env = {"PATH": os.pathsep.join(["/usr/bin", str(path_dir), "/bin"])}
-
-    client_module._prepend_path_dirs(env, (path_dir,))
-
-    assert env["PATH"] == os.pathsep.join([str(path_dir), "/usr/bin", "/bin"])
-
-
-def test_runtime_path_dir_preserves_windows_path_key(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    from openai_codex import client as client_module
-
-    path_dir = tmp_path / "codex-path"
-    monkeypatch.setattr(client_module.os, "name", "nt")
-    env = {
-        "PATH": "/usr/bin",
-        "Path": os.pathsep.join(["C\\Windows", str(path_dir)]),
-    }
-
-    client_module._prepend_path_dirs(env, (path_dir,))
-
-    assert env == {"Path": os.pathsep.join([str(path_dir), "C\\Windows"])}
+    assert looked_up == ["jjcn"]
 
 
 def test_explicit_codex_bin_override_takes_priority(tmp_path: Path) -> None:
     from openai_codex import client as client_module
 
-    explicit_binary = tmp_path / (
-        "custom-codex.exe" if client_module.os.name == "nt" else "custom-codex"
-    )
+    explicit_binary = tmp_path / "custom-codex"
     explicit_binary.write_text("")
     ops = client_module.CodexBinResolverOps(
-        installed_codex_path=lambda: (_ for _ in ()).throw(
-            AssertionError("packaged runtime should not be used")
-        ),
+        which=lambda _name: (_ for _ in ()).throw(AssertionError("PATH should not be searched")),
         path_exists=lambda path: path == explicit_binary,
     )
 
@@ -1352,34 +1163,35 @@ def test_explicit_codex_bin_override_takes_priority(tmp_path: Path) -> None:
     assert client_module.resolve_codex_bin(config, ops) == explicit_binary
 
 
-def test_missing_runtime_package_requires_explicit_codex_bin() -> None:
+def test_missing_jjcn_error_names_the_binary_and_the_option() -> None:
     from openai_codex import client as client_module
 
     ops = client_module.CodexBinResolverOps(
-        installed_codex_path=lambda: (_ for _ in ()).throw(
-            FileNotFoundError("missing packaged runtime")
-        ),
-        path_exists=lambda _path: False,
-    )
-
-    with pytest.raises(FileNotFoundError, match="missing packaged runtime"):
-        client_module.resolve_codex_bin(client_module.CodexConfig(), ops)
-
-
-def test_broken_runtime_package_does_not_fall_back() -> None:
-    from openai_codex import client as client_module
-
-    ops = client_module.CodexBinResolverOps(
-        installed_codex_path=lambda: (_ for _ in ()).throw(
-            FileNotFoundError("missing packaged binary")
-        ),
+        which=lambda _name: None,
         path_exists=lambda _path: False,
     )
 
     with pytest.raises(FileNotFoundError) as exc_info:
         client_module.resolve_codex_bin(client_module.CodexConfig(), ops)
 
-    assert str(exc_info.value) == ("missing packaged binary")
+    message = str(exc_info.value)
+    assert "`jjcn` was not found on PATH" in message
+    assert "CodexConfig.codex_bin" in message
+
+
+def test_default_resolver_searches_the_process_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openai_codex import client as client_module
+
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(FileNotFoundError, match="`jjcn` was not found on PATH"):
+        client_module._resolve_codex_bin(client_module.CodexConfig())
+
+    binary = tmp_path / "jjcn"
+    binary.write_text("#!/bin/sh\n")
+    binary.chmod(0o755)
+    assert client_module._resolve_codex_bin(client_module.CodexConfig()) == binary
 
 
 @pytest.mark.parametrize("version", ["rust-v1.2.3-alpha", "rust-v1.2.3-beta.1", "invalid"])
@@ -1403,43 +1215,6 @@ def test_release_version_cli_rejects_unsupported_runtime_releases(
     assert not github_output.exists()
 
 
-@pytest.mark.parametrize("runtime_dependency", ["", ', "openai-codex-cli-bin==1.2.3"' * 2])
-def test_stage_sdk_release_rejects_missing_or_duplicate_runtime_pin(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    runtime_dependency: str,
-) -> None:
-    script = _load_update_script_module()
-    template = tmp_path / "template"
-    template.mkdir()
-    (template / "pyproject.toml").write_text(
-        '[project]\nname = "openai-codex"\nversion = "0.0.0"\n'
-        f'dependencies = ["pydantic>=2.12"{runtime_dependency}]\n'
-    )
-    monkeypatch.setattr(script, "sdk_root", lambda: template)
-    with pytest.raises(RuntimeError, match="Expected exactly one openai-codex-cli-bin"):
-        script.stage_python_sdk_package(tmp_path / "sdk-stage", "1.2.3", "1.2.3")
-
-
-def test_stage_sdk_rejects_empty_runtime_version(tmp_path: Path) -> None:
-    script = _load_update_script_module()
-    args = script.parse_args(
-        ["stage-sdk", str(tmp_path / "sdk-stage"), "--sdk-version", "1.2.3", "--codex-version", ""]
-    )
-    with pytest.raises(RuntimeError, match="Could not normalize Codex version"):
-        script.run_command(args, script.default_cli_ops())
-
-
-def test_sdk_beta_can_pin_an_independent_runtime(tmp_path: Path) -> None:
-    script = _load_update_script_module()
-    staged = script.stage_python_sdk_package(tmp_path / "sdk-beta", "0.1.0b1", "0.153.0")
-    project = tomllib.loads((staged / "pyproject.toml").read_text())["project"]
-    assert (project["version"], project["dependencies"]) == (
-        "0.1.0b1",
-        ["pydantic>=2.12", "packaging>=26.2", "openai-codex-cli-bin==0.153.0"],
-    )
-
-
 @pytest.mark.parametrize(
     ("release_tag", "package_version"),
     [
@@ -1458,7 +1233,6 @@ def test_sdk_release_matches_runtime(
     sdk_stage = script.stage_python_sdk_package(
         tmp_path / "sdk-stage",
         release_tag,
-        release_tag,
     )
     runtime_stage = script.stage_python_runtime_package(
         tmp_path / "runtime-stage",
@@ -1476,10 +1250,6 @@ def test_sdk_release_matches_runtime(
     } == {
         "sdk_version": package_version,
         "runtime_version": package_version,
-        "sdk_dependencies": [
-            "pydantic>=2.12",
-            "packaging>=26.2",
-            f"openai-codex-cli-bin=={package_version}",
-        ],
+        "sdk_dependencies": ["pydantic>=2.12", "packaging>=26.2"],
     }
     assert (script.sdk_root() / "pyproject.toml").read_text() == source_pyproject

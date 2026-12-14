@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows target
 """Validate prepared runtime files before copying them into a private package.
 
 The runtime receipt records preparation, not authenticity. Preserve its bytes and
@@ -45,8 +49,6 @@ def runtime_files(
             r"lib/(?:gstreamer-1\.0/)?[A-Za-z0-9_+.-]+\.so(?:\.[0-9]+)*",
             "lib/gstreamer-1.0/libgst{}.so",
         )
-    elif target.endswith("-pc-windows-msvc"):
-        pattern, plugin = r"bin/[A-Za-z0-9_+.-]+\.[dD][lL][lL]", "bin/gst{}.dll"
     else:
         raise ValueError("unsupported native runtime target")
     libraries = manifest.get("libraries", [])

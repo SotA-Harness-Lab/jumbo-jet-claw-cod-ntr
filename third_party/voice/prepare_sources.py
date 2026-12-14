@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: a comment no longer names Windows
 """Prepare pinned native voice sources offline; never execute archive contents."""
 
 import argparse
@@ -77,7 +81,7 @@ def extract_source(source: Source, archives: Path, destination: Path) -> None:
                 raise ValueError(f"Expanded source exceeds limits: {source.name}")
         if not members:
             raise ValueError(f"Empty source archive: {source.name}")
-        # Bound Python's fallback copies when Windows cannot create archive links.
+        # Bound Python's fallback copies when archive links cannot be created.
         links = sum(member.issym() or member.islnk() for member in members)
         if size + links * max(member.size for member in members) > MAX_SOURCE_BYTES:
             raise ValueError(f"Expanded source exceeds limits: {source.name}")

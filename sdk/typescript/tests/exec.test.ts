@@ -1,6 +1,10 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: tests of finding jjcn on PATH
 import * as child_process from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -310,56 +314,90 @@ describe("CodexExec", () => {
     }
   });
 
-  it("resolves the package-layout binary and PATH directory", async () => {
-    const { resolveNativePackage } = await import("../src/exec");
-    const vendorRoot = mkdtempSync(path.join(tmpdir(), "codex-sdk-vendor-"));
-    const packageRoot = path.join(vendorRoot, "x86_64-unknown-linux-musl");
-    const binDir = path.join(packageRoot, "bin");
-    const pathDir = path.join(packageRoot, "codex-path");
-    mkdirSync(binDir, { recursive: true });
-    mkdirSync(pathDir, { recursive: true });
-    writeFileSync(path.join(packageRoot, "codex-package.json"), "{}");
-    writeFileSync(path.join(binDir, "codex"), "");
+  it("finds jjcn in the directories of PATH", async () => {
+    const { findExecutableOnPath } = await import("../src/exec");
+    const emptyDir = mkdtempSync(path.join(tmpdir(), "jjcn-sdk-empty-"));
+    const binDir = mkdtempSync(path.join(tmpdir(), "jjcn-sdk-bin-"));
+    const binary = path.join(binDir, "jjcn");
+    writeFileSync(binary, "");
+    chmodSync(binary, 0o755);
 
-    expect(resolveNativePackage(vendorRoot, "x86_64-unknown-linux-musl", "codex")).toEqual({
-      executablePath: path.join(binDir, "codex"),
-      pathDirs: [pathDir],
+    expect(findExecutableOnPath({ PATH: [emptyDir, binDir].join(path.delimiter) }, "linux")).toBe(
+      binary,
+    );
+  });
+
+  it("skips a jjcn file that is not executable", async () => {
+    const { findExecutableOnPath } = await import("../src/exec");
+    const binDir = mkdtempSync(path.join(tmpdir(), "jjcn-sdk-bin-"));
+    const binary = path.join(binDir, "jjcn");
+    writeFileSync(binary, "");
+    chmodSync(binary, 0o644);
+
+    expect(() => findExecutableOnPath({ PATH: binDir }, "linux")).toThrow(/was not found on PATH/);
+  });
+
+  it("uses PATHEXT and the Path key on Windows", async () => {
+    const { findExecutableOnPath } = await import("../src/exec");
+    const binDir = mkdtempSync(path.join(tmpdir(), "jjcn-sdk-bin-"));
+    const binary = path.join(binDir, "jjcn.EXE");
+    writeFileSync(binary, "");
+
+    expect(findExecutableOnPath({ Path: binDir, PATHEXT: ".COM;.EXE" }, "win32")).toBe(binary);
+  });
+
+  it("names jjcn and codexPathOverride when jjcn is not on PATH", async () => {
+    const { CodexExec, findExecutableOnPath } = await import("../src/exec");
+    const emptyDir = mkdtempSync(path.join(tmpdir(), "jjcn-sdk-empty-"));
+
+    expect(() => findExecutableOnPath({ PATH: emptyDir }, "linux")).toThrow(
+      /`jjcn` was not found on PATH.*codexPathOverride/,
+    );
+    expect(() => new CodexExec(null, { PATH: emptyDir })).toThrow(/`jjcn` was not found on PATH/);
+    expect(() => new CodexExec(null, {})).toThrow(/`jjcn` was not found on PATH/);
+  });
+
+  it("spawns the jjcn found on PATH when no path is given", async () => {
+    const { CodexExec } = await import("../src/exec");
+    spawnMock.mockClear();
+    const child = new FakeChildProcess();
+    spawnMock.mockReturnValue(child as unknown as child_process.ChildProcess);
+    const binDir = mkdtempSync(path.join(tmpdir(), "jjcn-sdk-bin-"));
+    const binary = path.join(binDir, process.platform === "win32" ? "jjcn.exe" : "jjcn");
+    writeFileSync(binary, "");
+    chmodSync(binary, 0o755);
+
+    setImmediate(() => {
+      child.stdout.end();
+      child.stderr.end();
+      child.emit("exit", 0, null);
     });
+
+    const exec = new CodexExec(null, { PATH: binDir });
+    for await (const _ of exec.run({ input: "default binary" })) {
+      // no-op
+    }
+
+    expect(spawnMock.mock.calls[0]?.[0]).toBe(binary);
   });
 
-  it("falls back to the legacy binary layout", async () => {
-    const { resolveNativePackage } = await import("../src/exec");
-    const vendorRoot = mkdtempSync(path.join(tmpdir(), "codex-sdk-vendor-"));
-    const packageRoot = path.join(vendorRoot, "x86_64-unknown-linux-musl");
-    const binDir = path.join(packageRoot, "codex");
-    const pathDir = path.join(packageRoot, "path");
-    mkdirSync(binDir, { recursive: true });
-    mkdirSync(pathDir, { recursive: true });
-    writeFileSync(path.join(binDir, "codex"), "");
+  it("prefers an explicit path over PATH", async () => {
+    const { CodexExec } = await import("../src/exec");
+    spawnMock.mockClear();
+    const child = new FakeChildProcess();
+    spawnMock.mockReturnValue(child as unknown as child_process.ChildProcess);
 
-    expect(resolveNativePackage(vendorRoot, "x86_64-unknown-linux-musl", "codex")).toEqual({
-      executablePath: path.join(binDir, "codex"),
-      pathDirs: [pathDir],
+    setImmediate(() => {
+      child.stdout.end();
+      child.stderr.end();
+      child.emit("exit", 0, null);
     });
-  });
 
-  it("prepends package PATH entries without duplicating them", async () => {
-    const { prependPathDirs } = await import("../src/exec");
-    const pathDir = path.join(tmpdir(), "codex-path");
-    const env = { PATH: `/usr/bin${path.delimiter}${pathDir}` };
+    const exec = new CodexExec("/explicit/jjcn", {});
+    for await (const _ of exec.run({ input: "explicit binary" })) {
+      // no-op
+    }
 
-    prependPathDirs(env, [pathDir]);
-
-    expect(env).toEqual({ PATH: `${pathDir}${path.delimiter}/usr/bin` });
-  });
-
-  it("preserves the Windows Path key when prepending package PATH entries", async () => {
-    const { prependPathDirs } = await import("../src/exec");
-    const pathDir = path.join(tmpdir(), "codex-path");
-    const env = { PATH: "/usr/bin", Path: `C\\Windows${path.delimiter}${pathDir}` };
-
-    prependPathDirs(env, [pathDir], "win32");
-
-    expect(env).toEqual({ Path: `${pathDir}${path.delimiter}C\\Windows` });
+    expect(spawnMock.mock.calls[0]?.[0]).toBe("/explicit/jjcn");
   });
 });

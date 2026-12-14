@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows targets
 """Stage verified voice libraries and seal their public-release receipt."""
 
 import argparse
@@ -15,8 +19,6 @@ def stage(source: Path, destination: Path, target: str) -> None:
         "x86_64-apple-darwin",
         "aarch64-unknown-linux-gnu",
         "x86_64-unknown-linux-gnu",
-        "aarch64-pc-windows-msvc",
-        "x86_64-pc-windows-msvc",
     }:
         raise ValueError("unsupported public release voice runtime target")
     source = source.resolve(strict=True)

@@ -2026,13 +2026,6 @@ item = "create_write_stdin_tool"
 synced = "6c59c5590994e993"
 
 [[text]]
-path = "core/tools/handlers/shell_spec/yield_time_description_windows.md"
-origin = "upstream"
-source = "codex-rs/core/src/tools/handlers/shell_spec.rs"
-item = "create_exec_command_tool"
-synced = "37dc53078a214047"
-
-[[text]]
 path = "core/tools/handlers/sleep/description.md"
 origin = "upstream"
 source = "codex-rs/core/src/tools/handlers/sleep.rs"

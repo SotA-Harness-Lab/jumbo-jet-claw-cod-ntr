@@ -1,7 +1,12 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: removed the Windows target; comments no longer name the Bazel build
 """Prepare an inspected build output using the existing platform runtime policy.
 
 Receipts describe the declared build inputs and inspection, not authenticity or
-approval. The current build commit comes from Bazel's workspace status file.
+approval. The current build commit comes from the status file's STABLE_GIT_COMMIT
+line.
 """
 
 import argparse
@@ -44,14 +49,13 @@ def prepare_built(prefix, build_receipt, status, target, output, *, sdk_output=N
     modules = {
         "apple-darwin": "macos_runtime",
         "unknown-linux-gnu": "linux_runtime",
-        "pc-windows-msvc": "windows_runtime",
     }
     if suffix not in modules or target.partition("-")[0] not in ("aarch64", "x86_64"):
         raise ValueError("unsupported native runtime target")
     platform = importlib.import_module(modules[suffix])
     records = []
     for path in sorted(prefix.rglob("*")):
-        if not re.fullmatch(r".+\.(?:dylib|dll|so(?:\.[0-9]+)*)", path.name):
+        if not re.fullmatch(r".+\.(?:dylib|so(?:\.[0-9]+)*)", path.name):
             continue
         if path.is_symlink():
             if not path.resolve(strict=True).is_relative_to(prefix):
@@ -92,7 +96,7 @@ def prepare_built(prefix, build_receipt, status, target, output, *, sdk_output=N
 
 
 def prepare_archive(archive, build_receipt, status, target, output, *, sdk_output=None):
-    # Archives preserve native aliases through Bazel's cache and sandbox links.
+    # An archive keeps the prefix's native aliases (links) intact while it is moved.
     with tempfile.TemporaryDirectory(prefix="voice-prefix-") as temporary:
         prefix = Path(temporary)
         with tarfile.open(archive) as source:
@@ -109,7 +113,7 @@ if __name__ == "__main__":
     parser.add_argument("--target", required=True)
     parser.add_argument("--sdk-output", type=Path)
     args = parser.parse_args()
-    # Executors may leave the TreeArtifact absent or create an empty directory.
+    # The output directories may be absent or already exist empty.
     try:
         args.output.rmdir()
     except FileNotFoundError:
