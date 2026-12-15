@@ -6,8 +6,8 @@
 Counts the rows of the four chapters of that file and writes:
 
 - .github/compat-progress.svg (and -zh.svg, with Chinese labels) shows the implemented,
-  partially implemented and unimplemented entries. The grey segment represents the
-  core differences in "Incompatible", which are outside the percentage totals.
+  partially implemented and unimplemented entries. Two muted segments stand outside the
+  percentages: the entries "Deferred to jjcn" and, in grey, the ones "Not planned".
 - The block between `<!-- compat-progress -->` and `<!-- /compat-progress -->` of README.md and
   README/README_CN.md: the bar and a line with the numbers.
 
@@ -22,10 +22,13 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOC = ROOT / "docs" / "claude-compat.md"
+# The program the READMEs describe: the command codex-cli builds (ccn here, jjcn in Jumbo Jet).
+PROGRAM = tomllib.loads((ROOT / "codex-rs" / "cli" / "Cargo.toml").read_text(encoding="utf-8"))["bin"][0]["name"]
 SVGS = {
     "en": ROOT / ".github" / "compat-progress.svg",
     "zh": ROOT / ".github" / "compat-progress-zh.svg",
@@ -40,7 +43,8 @@ CHAPTERS = {
     "Fully compatible": "full",
     "Differences from Claude Code": "partial",
     "Not yet implemented": "todo",
-    "Incompatible": "never",
+    "Deferred to jjcn": "jjcn",
+    "Not planned": "never",
 }
 # Each kind has a tinted fill and darker text. The pairs are (fill, text) for
 # the light theme and then for the dark theme.
@@ -48,11 +52,20 @@ COLORS = {
     "full": (("#DCFCE7", "#166534"), ("#14301F", "#86EFAC")),
     "partial": (("#FEF3C7", "#92400E"), ("#33280E", "#FCD34D")),
     "todo": (("#DBEAFE", "#1E40AF"), ("#172A46", "#93C5FD")),
+    "jjcn": (("#CFC8DE", "#3F3456"), ("#2E2A3A", "#C9BEE3")),
     "never": (("#E5E7EB", None), ("#262B33", None)),
 }
+# Kinds that count toward the percentages; the others are drawn but not counted.
+COUNTED = ("full", "partial", "todo")
 LABELS = {
-    "en": {"full": "Fully compatible", "partial": "Partly compatible", "todo": "Unimplemented", "never": "Core differences"},
-    "zh": {"full": "完全兼容", "partial": "部分兼容", "todo": "尚未实现", "never": "核心差异"},
+    "en": {
+        "full": "Fully compatible",
+        "partial": "Partly compatible",
+        "todo": "Unimplemented",
+        "jjcn": "Deferred to jjcn",
+        "never": "Not planned",
+    },
+    "zh": {"full": "完全兼容", "partial": "部分兼容", "todo": "尚未实现", "jjcn": "交给 jjcn", "never": "不做"},
 }
 SEPARATOR = re.compile(r"^\|\s*:?-{3,}")
 
@@ -76,8 +89,8 @@ def count_rows(text: str) -> dict[str, int]:
 
 
 def shares(counts: dict[str, int]) -> dict[str, float]:
-    """Percent of the ccn inventory outside core differences, summing to 100."""
-    tracked = counts["full"] + counts["partial"] + counts["todo"]
+    """Percent of the counted entries, summing to 100."""
+    tracked = sum(counts[kind] for kind in COUNTED)
     full = round(100 * counts["full"] / tracked, 1)
     partial = round(100 * counts["partial"] / tracked, 1)
     return {"full": full, "partial": partial, "todo": round(100 - full - partial, 1)}
@@ -86,23 +99,22 @@ def shares(counts: dict[str, int]) -> dict[str, float]:
 def svg(counts: dict[str, int], percent: dict[str, float], language: str) -> str:
     width, height, gap = 800, 36, 3
     total = sum(counts.values())
-    kinds = ("full", "partial", "todo", "never")
+    kinds = [kind for kind in COLORS if counts[kind]]
     parts, x = [], 0.0
     for n, kind in enumerate(kinds):
         w = width * counts[kind] / total - (gap if n < len(kinds) - 1 else 0)
         parts.append(f'<rect class="{kind}" x="{x:.2f}" y="0" width="{max(w, 0):.2f}" height="{height}"/>')
         if COLORS[kind][0][1] and w >= 150:
+            if kind in COUNTED:
+                share, gap_attr = f'<tspan class="share">{percent[kind]:.1f}%</tspan>', ' dx="8"'
+            else:
+                share, gap_attr = "", ""
             parts.append(
-                f'<text class="t-{kind}" x="{x + 16:.2f}" y="{height / 2 + 4.5:.1f}">'
-                f'<tspan class="share">{percent[kind]:.1f}%</tspan>'
-                f'<tspan class="name" dx="8">{LABELS[language][kind]}</tspan></text>'
+                f'<text class="t-{kind}" x="{x + 16:.2f}" y="{height / 2 + 4.5:.1f}">{share}'
+                f'<tspan class="name"{gap_attr}>{LABELS[language][kind]}</tspan></text>'
             )
         x += w + gap
-    label = (
-        f"Claude Code compatibility: {percent['full']:.1f}% fully compatible, "
-        f"{percent['partial']:.1f}% partly, {percent['todo']:.1f}% unimplemented. "
-        f"{counts['never']} differences tied to Codex's core."
-    )
+    label = alt_text(counts, percent, "en")
 
     def theme(which: int, indent: str) -> str:
         rules = []
@@ -136,31 +148,45 @@ def svg(counts: dict[str, int], percent: dict[str, float], language: str) -> str
 """
 
 
-def block(counts: dict[str, int], percent: dict[str, float], image: str, language: str) -> str:
-    tracked = counts["full"] + counts["partial"] + counts["todo"]
+def alt_text(counts: dict[str, int], percent: dict[str, float], language: str) -> str:
     if language == "zh":
-        alt = f"Claude Code 兼容度：完全兼容 {percent['full']:.1f}%，部分兼容 {percent['partial']:.1f}%，尚未实现 {percent['todo']:.1f}%"
-        line = (
-            f"ccn 兼容度按清单中的 {tracked} 项统计。"
-            f"完全兼容 **{percent['full']:.1f}%**（{counts['full']} 项），"
-            f"部分兼容 **{percent['partial']:.1f}%**（{counts['partial']} 项，差异逐条写明），"
-            f"尚未实现 **{percent['todo']:.1f}%**（{counts['todo']} 项）。"
-            f"灰色表示另外 {counts['never']} 项涉及 Codex 核心机制的差异。"
-            f"分工和目标见兼容表。"
+        shares_ = [f"{LABELS['zh'][kind]} {percent[kind]:.1f}%" for kind in COUNTED if counts[kind]]
+        return "Claude Code 兼容度：" + "，".join(shares_)
+    names = {"full": "fully compatible", "partial": "partly", "todo": "unimplemented"}
+    shares_ = [f"{percent[kind]:.1f}% {names[kind]}" for kind in COUNTED if counts[kind]]
+    return "Claude Code compatibility: " + ", ".join(shares_)
+
+
+def block(counts: dict[str, int], percent: dict[str, float], image: str, language: str) -> str:
+    tracked = sum(counts[kind] for kind in COUNTED)
+    alt = alt_text(counts, percent, language)
+    if language == "zh":
+        notes = {"full": "", "partial": "，差异逐条写明", "todo": ""}
+        counted = "，".join(
+            f"{LABELS['zh'][kind]} **{percent[kind]:.1f}%**（{counts[kind]} 项{notes[kind]}）"
+            for kind in COUNTED
+            if counts[kind]
         )
+        apart = [
+            f"{counts[kind]} 项{'交给 jjcn' if kind == 'jjcn' else '不做'}" for kind in ("jjcn", "never") if counts[kind]
+        ]
+        line = f"{PROGRAM} 兼容度按清单中的 {tracked} 项统计。{counted}。"
+        if apart:
+            line += f"另有 {'、'.join(apart)}，{'都' if len(apart) > 1 else ''}不计入比例。"
+        line += "分工和目标见兼容表。"
     else:
-        alt = (
-            f"Claude Code compatibility: {percent['full']:.1f}% fully compatible, "
-            f"{percent['partial']:.1f}% partly, {percent['todo']:.1f}% unimplemented"
-        )
-        line = (
-            f"The ccn compatibility figures cover {tracked} entries. "
-            f"**{percent['full']:.1f}%** are fully compatible ({counts['full']}), "
-            f"**{percent['partial']:.1f}%** are partly compatible ({counts['partial']}), "
-            f"and **{percent['todo']:.1f}%** are unimplemented ({counts['todo']}). "
-            f"The grey segment represents {counts['never']} additional differences tied to Codex's core. "
-            f"The compatibility tables give the scope for each follow-up."
-        )
+        names = {"full": "fully compatible", "partial": "partly compatible", "todo": "unimplemented"}
+        counted = [f"**{percent[kind]:.1f}%** {names[kind]} ({counts[kind]})" for kind in COUNTED if counts[kind]]
+        counted = ", ".join(counted[:-1]) + (" and " if len(counted) > 1 else "") + counted[-1]
+        apart = [
+            f"{counts[kind]} {'are deferred to jjcn' if kind == 'jjcn' else 'are not planned'}"
+            for kind in ("jjcn", "never")
+            if counts[kind]
+        ]
+        line = f"The {PROGRAM} compatibility figures cover {tracked} entries: {counted}."
+        if apart:
+            line += f" Another {' and '.join(apart)}; they do not count toward the figures."
+        line += " The compatibility tables give the scope for each follow-up."
     return (
         "<!-- compat-progress -->\n"
         "<!-- Generated by scripts/compat-progress.py from docs/claude-compat.md; do not edit. -->\n"
@@ -197,8 +223,8 @@ def main() -> int:
         path.write_text(wanted[path], encoding="utf-8")
     print(
         f"full {counts['full']} ({percent['full']}%), partial {counts['partial']} ({percent['partial']}%), "
-        f"unimplemented {counts['todo']} ({percent['todo']}%), core differences {counts['never']}. "
-        f"updated {len(stale)} file(s)"
+        f"unimplemented {counts['todo']} ({percent['todo']}%), deferred to jjcn {counts['jjcn']}, "
+        f"not planned {counts['never']}. updated {len(stale)} file(s)"
     )
     return 0
 
