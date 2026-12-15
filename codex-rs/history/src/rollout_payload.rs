@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: read the code-mode delivery text from prompts/; keep the
+// response-item variant of the wire item inline
+
 use std::borrow::Cow;
 use std::fmt;
 
@@ -49,6 +55,10 @@ const CODE_MODE_DELIVERY_UNAVAILABLE: &str =
 /// Persisted rollout item used by core history and rollout storage.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a wire item lives only while one rollout line is read or written"
+)]
 pub(super) enum RolloutItemWire<'a> {
     SessionMeta {
         payload: Cow<'a, SessionMetaLine>,

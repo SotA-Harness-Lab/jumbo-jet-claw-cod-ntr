@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep the stamp of a file read in part with its result; record
 // history folds and the notes asking for them; keep a fold's header and a reference to each
-// invoked skill across context windows
+// invoked skill across context windows; keep the response-item variant inline
 
 //! Model-history and persisted-rollout domain types.
 
@@ -521,6 +521,10 @@ impl Borrow<ResponseItem> for ResponseItemEnvelope {
 
 /// Persisted rollout item used by core history and rollout storage.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "most items are response items, so boxing the largest variant would allocate for nearly every one"
+)]
 pub enum RolloutItem {
     SessionMeta(Box<SessionMetaLine>),
     /// Complete dynamic-tool catalog for subsequent model steps, including an empty catalog.
