@@ -1264,6 +1264,31 @@ pub(crate) async fn drain_async_hook_results(
     }
 }
 
+/// Gives the model what an `asyncRewake` hook wrote when it exited with code 2, as other
+/// finished background work is given: into the running turn, or as the start of a turn in an
+/// idle session that may be woken, so that the model can react without the user typing.
+pub(crate) fn spawn_async_rewake_listener(
+    sess: &Arc<Session>,
+    rewakes: async_channel::Receiver<codex_hooks::AsyncRewake>,
+) {
+    let session = Arc::downgrade(sess);
+    tokio::spawn(async move {
+        while let Ok(rewake) = rewakes.recv().await {
+            let Some(session) = session.upgrade() else {
+                break;
+            };
+            if session.turn_starts_closed() {
+                break;
+            }
+            session
+                .deliver_background_notice(crate::context::ContextualUserFragment::into(
+                    crate::context::AsyncHookRewake::from(rewake),
+                ))
+                .await;
+        }
+    });
+}
+
 async fn run_context_injecting_hook<Fut, Outcome>(
     sess: &Arc<Session>,
     turn_context: &Arc<TurnContext>,

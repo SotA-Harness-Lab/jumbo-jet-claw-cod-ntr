@@ -464,11 +464,17 @@ fn append_claude_only_handlers(
                         let command = env.iter().fold(command.clone(), |command, (key, value)| {
                             command.replace(&format!("${{{key}}}"), value)
                         });
+                        // `asyncRewake` runs the handler in the background, as `async` does.
+                        let async_rewake = claude_hooks
+                            .extras
+                            .options
+                            .get(&position)
+                            .is_some_and(|options| options.async_rewake);
                         (
                             ConfiguredHandlerKind::Command {
                                 command,
                                 env: env.clone(),
-                                r#async: *r#async,
+                                r#async: *r#async || async_rewake,
                                 posix_sh: true,
                             },
                             timeout_sec.unwrap_or(600).max(1),
@@ -1127,8 +1133,22 @@ fn append_matcher_groups(
                         source.path.as_path(),
                         warnings,
                     );
-                    let runs_async = r#async && event_name != HookEventName::SessionEnd;
-                    if r#async && !runs_async {
+                    // `asyncRewake` runs the handler in the background, as `async` does,
+                    // except on `Interrupt`, where Claude Code ignores it.
+                    let async_rewake = event_name != HookEventName::Interrupt
+                        && source
+                            .claude
+                            .and_then(|claude| {
+                                claude.options.get(&(
+                                    hook_event_name_label(event_name).to_string(),
+                                    group_index,
+                                    handler_index,
+                                ))
+                            })
+                            .is_some_and(|options| options.async_rewake);
+                    let in_background = r#async || async_rewake;
+                    let runs_async = in_background && event_name != HookEventName::SessionEnd;
+                    if in_background && !runs_async {
                         warnings.push(format!(
                             "running async {} hook synchronously in {}",
                             hook_event_name_label(event_name),
@@ -1490,11 +1510,15 @@ fn append_matcher_groups(
                 let condition = source
                     .claude
                     .and_then(|claude| claude.conditions.get(&position));
-                let options = source
+                let mut options = source
                     .claude
                     .and_then(|claude| claude.options.get(&position))
                     .map(|options| claude_handler_options(options, &source.env, source.claude))
                     .unwrap_or_default();
+                // Claude Code ignores `asyncRewake` on `Interrupt`, and a `SessionEnd`
+                // handler runs to its end before the session does.
+                options.async_rewake &= event_name != HookEventName::Interrupt
+                    && matches!(kind, ConfiguredHandlerKind::Command { r#async: true, .. });
                 handlers.push(ConfiguredHandler {
                     builtin,
                     plugin_trust,
@@ -1548,6 +1572,7 @@ fn claude_handler_options(
     HandlerOptions {
         on_failure: options.on_failure,
         args,
+        async_rewake: options.async_rewake,
     }
 }
 

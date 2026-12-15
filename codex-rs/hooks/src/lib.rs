@@ -26,6 +26,7 @@ use codex_protocol::protocol::HookEventName;
 pub use config_rules::hook_states_from_stack;
 pub use declarations::PluginHookDeclaration;
 pub use declarations::plugin_hook_declarations;
+pub use engine::AsyncRewake;
 pub use engine::HookListEntry;
 pub use engine::HookListEntryHandler;
 pub use engine::discovery::validate_environment_hooks;

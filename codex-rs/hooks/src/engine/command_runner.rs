@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code;
-// follow more of Claude Code's behaviour; a hook still running dies with this process
+// follow more of Claude Code's behaviour; a hook still running dies with this process;
+// `asyncRewake` and a handler that moves itself to the background with `{"async": true}`
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -18,6 +19,7 @@ use std::sync::MutexGuard;
 use std::time::Duration;
 use std::time::Instant;
 
+use async_channel::Receiver;
 use async_channel::Sender;
 use codex_protocol::shell_environment::is_non_inheritable_env_var;
 #[cfg(unix)]
@@ -53,6 +55,7 @@ use codex_protocol::protocol::HookCompletedEvent;
 use codex_protocol::protocol::HookHandlerType;
 use codex_protocol::protocol::HookOutputEntry;
 use codex_protocol::protocol::HookOutputEntryKind;
+use codex_protocol::protocol::HookRunStatus;
 
 const MAX_CONCURRENT_ASYNC_HOOKS: usize = 8;
 
@@ -68,6 +71,9 @@ pub(crate) struct CommandHookRuntime {
     shell: CommandShell,
     environment: Arc<Vec<(OsString, OsString)>>,
     result_sender: Sender<HookCompletedEvent>,
+    /// What `asyncRewake` handlers that exited with code 2 have to tell the model.
+    rewake_sender: Sender<super::AsyncRewake>,
+    rewake_receiver: Receiver<super::AsyncRewake>,
     state: Arc<Mutex<CommandHookRuntimeState>>,
     output_spiller: HookOutputSpiller,
 }
@@ -93,11 +99,14 @@ impl CommandHookRuntime {
         thread_id: ThreadId,
         result_sender: Sender<HookCompletedEvent>,
     ) -> Self {
+        let (rewake_sender, rewake_receiver) = async_channel::unbounded();
         Self {
             environment_executor: None,
             shell,
             environment,
             result_sender,
+            rewake_sender,
+            rewake_receiver,
             state: Arc::new(Mutex::new(CommandHookRuntimeState::default())),
             output_spiller: HookOutputSpiller::new(thread_id),
         }
@@ -115,6 +124,8 @@ impl CommandHookRuntime {
             shell,
             environment: Arc::clone(&self.environment),
             result_sender: self.result_sender.clone(),
+            rewake_sender: self.rewake_sender.clone(),
+            rewake_receiver: self.rewake_receiver.clone(),
             state: Arc::clone(&self.state),
             output_spiller: self.output_spiller.clone(),
         }
@@ -130,6 +141,16 @@ impl CommandHookRuntime {
 
     pub(crate) fn output_spiller(&self) -> &HookOutputSpiller {
         &self.output_spiller
+    }
+
+    /// The notices of `asyncRewake` handlers that exited with code 2, for the session to
+    /// give the model; shared by every reconfiguration of this runtime.
+    pub(crate) fn async_rewakes(&self) -> Receiver<super::AsyncRewake> {
+        self.rewake_receiver.clone()
+    }
+
+    pub(crate) fn send_async_rewake(&self, rewake: super::AsyncRewake) {
+        let _ = self.rewake_sender.try_send(rewake);
     }
 
     pub(crate) fn schedule_async_hook<T: 'static>(
@@ -186,6 +207,99 @@ impl CommandHookRuntime {
             entries.extend(warnings);
             hook_result.run.entries = entries;
             let _ = result_sender.try_send(hook_result);
+        });
+    }
+
+    /// Lets a hook that printed `{"async": true}` as its first line run on in the background,
+    /// with no time limit, as in Claude Code. When it ends, what its JSON output (alone on
+    /// the lines after the first, or on a line of its own) gives in `systemMessage` and
+    /// `additionalContext` reaches the model as an `async` hook's context does.
+    fn continue_in_background(
+        &self,
+        handler: &ConfiguredHandler,
+        input_json: &str,
+        started_at: i64,
+        started: Instant,
+        run: impl Future<Output = ChildOutcome> + Send + 'static,
+    ) {
+        if self.result_sender.is_closed() {
+            return;
+        }
+        let handler = handler.clone();
+        let input = serde_json::from_str::<Value>(input_json).unwrap_or_default();
+        let runtime = self.clone();
+        self.schedule_async_task(async move {
+            let mut result = finish_command_run(started_at, started, child_completion(run.await));
+            // The first line was `{"async": true}`; the rest is the hook's output.
+            result.stdout = result
+                .stdout
+                .split_once('\n')
+                .map(|(_, rest)| rest.to_string())
+                .unwrap_or_default();
+            let mut entries = Vec::new();
+            let status = match (&result.error, result.exit_code) {
+                (Some(error), _) => {
+                    entries.push(HookOutputEntry {
+                        kind: HookOutputEntryKind::Error,
+                        text: error.clone(),
+                    });
+                    HookRunStatus::Failed
+                }
+                (None, Some(0)) => {
+                    let output = background_json_output(&result.stdout);
+                    // Claude Code gives the model both, `systemMessage` first.
+                    if let Some(message) = output
+                        .as_ref()
+                        .and_then(|output| output.get("systemMessage"))
+                        .and_then(Value::as_str)
+                        .and_then(crate::events::common::trimmed_non_empty)
+                    {
+                        entries.push(HookOutputEntry {
+                            kind: HookOutputEntryKind::Context,
+                            text: message,
+                        });
+                    }
+                    let context = output
+                        .as_ref()
+                        .and_then(|output| output.pointer("/hookSpecificOutput/additionalContext"))
+                        .and_then(Value::as_str)
+                        .and_then(crate::events::common::trimmed_non_empty);
+                    if let Some(context) = context {
+                        let text = runtime
+                            .output_spiller
+                            .maybe_spill_text_with_limit(context, handler.additional_context_limit)
+                            .await;
+                        entries.push(HookOutputEntry {
+                            kind: HookOutputEntryKind::Context,
+                            text,
+                        });
+                    }
+                    HookRunStatus::Completed
+                }
+                (None, code) => {
+                    entries.push(HookOutputEntry {
+                        kind: HookOutputEntryKind::Error,
+                        text: match code {
+                            Some(code) => {
+                                crate::events::common::exit_code_error(code, &result.stderr)
+                            }
+                            None => "hook exited without an exit code".to_string(),
+                        },
+                    });
+                    HookRunStatus::Failed
+                }
+            };
+            let mut run = super::dispatcher::completed_summary(&handler, &result, status, entries);
+            if let Some(tool_use_id) = input.get("tool_use_id").and_then(Value::as_str) {
+                run = crate::events::common::hook_run_for_tool_use(run, tool_use_id);
+            }
+            let _ = runtime.result_sender.try_send(HookCompletedEvent {
+                turn_id: input
+                    .get("turn_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                run,
+            });
         });
     }
 
@@ -302,7 +416,7 @@ pub(crate) async fn run_command(
 
     let child = command.spawn();
 
-    let mut child = match child {
+    let child = match child {
         Ok(child) => child,
         Err(err) => {
             return finish_command_run(
@@ -319,10 +433,125 @@ pub(crate) async fn run_command(
         }
     };
 
+    // A handler of Claude Code's format that prints `{"async": true}` as its first line goes
+    // on in the background from there, as in Claude Code.
+    let (async_line_sender, async_line) = tokio::sync::oneshot::channel();
+    let detects_async_line = detects_async_first_line(handler);
+    let mut run = Box::pin(wait_for_child(
+        child,
+        input_json.to_string(),
+        detects_async_line.then_some(async_line_sender),
+    ));
+    let deadline = std::pin::pin!(tokio::time::sleep(
+        duration.saturating_sub(timeout_started.elapsed())
+    ));
+    let moved_to_background = std::pin::pin!(async move {
+        if !detects_async_line || async_line.await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    });
+    let raced = match select(run.as_mut(), select(moved_to_background, deadline)).await {
+        Either::Left((outcome, _)) => Raced::Ended(outcome),
+        Either::Right((Either::Left(_), _)) => Raced::MovedToBackground,
+        Either::Right((Either::Right(_), _)) => Raced::TimedOut,
+    };
+    let outcome = match raced {
+        // A hook quick enough to end before its first line was looked at still ran in the
+        // background as far as its event is concerned.
+        Raced::Ended(outcome) if detects_async_line && begins_with_async_line(&outcome) => {
+            runtime.continue_in_background(
+                handler,
+                input_json,
+                started_at,
+                started,
+                std::future::ready(outcome),
+            );
+            return moved_to_background_result(started_at, started);
+        }
+        Raced::Ended(outcome) => outcome,
+        Raced::MovedToBackground => {
+            runtime.continue_in_background(handler, input_json, started_at, started, run);
+            return moved_to_background_result(started_at, started);
+        }
+        // Dropping the run kills what the hook started.
+        Raced::TimedOut => Err(ChildFailure {
+            outcome: "timeout",
+            error: format!("hook timed out after {}s", handler.timeout_sec),
+        }),
+    };
+    finish_command_run(started_at, started, child_completion(outcome))
+}
+
+/// What the event of a hook that moved itself to the background sees: a hook that ended
+/// without output.
+fn moved_to_background_result(started_at: i64, started: Instant) -> HandlerRunResult {
+    finish_command_run(
+        started_at,
+        started,
+        CommandRunCompletion {
+            exit_code: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+            error: None,
+            outcome: "backgrounded",
+        },
+    )
+}
+
+fn begins_with_async_line(outcome: &ChildOutcome) -> bool {
+    outcome.as_ref().is_ok_and(|(_, stdout, _)| {
+        let line_end = stdout.iter().position(|byte| *byte == b'\n');
+        is_async_line(&stdout[..line_end.unwrap_or(stdout.len())])
+    })
+}
+
+/// How a hook's process ended: its exit status and output, or why it could not be waited for.
+type ChildOutcome = Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), ChildFailure>;
+
+struct ChildFailure {
+    outcome: &'static str,
+    error: String,
+}
+
+/// What came first while a hook ran in the foreground.
+enum Raced {
+    Ended(ChildOutcome),
+    MovedToBackground,
+    TimedOut,
+}
+
+#[cfg(unix)]
+type HookChild = codex_utils_pty::Child;
+#[cfg(not(unix))]
+type HookChild = tokio::process::Child;
+
+/// Whether a handler moves itself to the background when its first line of output is
+/// `{"async": true}`: a command handler of Claude Code's format that runs in the foreground,
+/// on any event but `SessionEnd`, whose hooks run to their end before the session does.
+fn detects_async_first_line(handler: &ConfiguredHandler) -> bool {
+    matches!(
+        handler.kind,
+        super::ConfiguredHandlerKind::Command {
+            r#async: false,
+            posix_sh: true,
+            ..
+        }
+    ) && handler.execution_mode() == codex_protocol::protocol::HookExecutionMode::Sync
+        && handler.event_name != codex_protocol::protocol::HookEventName::SessionEnd
+}
+
+/// Runs a started hook to its end: sends it its input, reads its output and waits for its
+/// process. Dropping the future kills the process group, unless the hook has already
+/// exited. With `async_line`, the hook's first line of stdout is checked once it is complete
+/// or holds a `}`, and the sender fires when that line is `{"async": true}`.
+async fn wait_for_child(
+    mut child: HookChild,
+    input_json: String,
+    mut async_line: Option<tokio::sync::oneshot::Sender<()>>,
+) -> ChildOutcome {
     let mut process_tree_guard = ProcessTreeGuard {
         process_id: child.id(),
     };
-
     let stdin = child.stdin.take();
     let write_stdin = async {
         if let Some(mut stdin) = stdin
@@ -358,7 +587,7 @@ pub(crate) async fn run_command(
         };
         let exited = std::pin::pin!(exited);
         let drain_output = std::pin::pin!(try_join(
-            drain_pipe(stdout_pipe.as_mut(), &mut stdout),
+            drain_stdout(stdout_pipe.as_mut(), &mut stdout, &mut async_line),
             drain_pipe(stderr_pipe.as_mut(), &mut stderr),
         ));
         match select(drain_output, exited).await {
@@ -375,55 +604,92 @@ pub(crate) async fn run_command(
             }
         }
     };
-    let outcome = timeout(
-        duration.saturating_sub(timeout_started.elapsed()),
-        wait_with_output,
-    )
-    .await;
+    let status = wait_with_output
+        .await
+        .map_err(|(outcome, error)| ChildFailure { outcome, error })?;
+    // Successfully completed hooks may intentionally leave detached helpers running.
+    // They outlive this process too.
+    #[cfg(unix)]
+    if let Some(process_id) = process_tree_guard.process_id {
+        codex_utils_pty::lifeline::release(process_id);
+    }
+    process_tree_guard.process_id = None;
+    Ok((status, stdout, stderr))
+}
 
+fn child_completion(outcome: ChildOutcome) -> CommandRunCompletion {
     match outcome {
-        Ok(Ok(status)) => {
-            // Successfully completed hooks may intentionally leave detached helpers running.
-            // They outlive this process too.
-            #[cfg(unix)]
-            if let Some(process_id) = process_tree_guard.process_id {
-                codex_utils_pty::lifeline::release(process_id);
-            }
-            process_tree_guard.process_id = None;
-            finish_command_run(
-                started_at,
-                started,
-                CommandRunCompletion {
-                    exit_code: status.code(),
-                    stdout: String::from_utf8_lossy(&stdout).to_string(),
-                    stderr: String::from_utf8_lossy(&stderr).to_string(),
-                    error: None,
-                    outcome: "completed",
-                },
-            )
+        Ok((status, stdout, stderr)) => CommandRunCompletion {
+            exit_code: status.code(),
+            stdout: String::from_utf8_lossy(&stdout).to_string(),
+            stderr: String::from_utf8_lossy(&stderr).to_string(),
+            error: None,
+            outcome: "completed",
+        },
+        Err(ChildFailure { outcome, error }) => CommandRunCompletion {
+            exit_code: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            error: Some(error),
+            outcome,
+        },
+    }
+}
+
+/// The JSON object a hook run in the background printed, as Claude Code reads it: alone on
+/// stdout, over one line or several, or else the first line of its own that is an object
+/// without an `async` key.
+fn background_json_output(stdout: &str) -> Option<Value> {
+    let object = |text: &str| {
+        serde_json::from_str::<Value>(text.trim())
+            .ok()
+            .filter(Value::is_object)
+    };
+    object(stdout).or_else(|| {
+        stdout
+            .lines()
+            .filter(|line| line.trim_start().starts_with('{'))
+            .filter_map(object)
+            .find(|value| value.get("async").is_none())
+    })
+}
+
+/// Whether a hook's first line of output asks to go on in the background, as Claude Code
+/// reads it: a JSON object whose `async` is `true`.
+fn is_async_line(line: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(line.trim_ascii())
+        .is_ok_and(|value| value.get("async") == Some(&Value::Bool(true)))
+}
+
+/// [`drain_pipe`] for stdout, which also checks the first line for `{"async": true}`; see
+/// [`wait_for_child`].
+async fn drain_stdout<R: AsyncRead + Unpin>(
+    pipe: Option<&mut R>,
+    buf: &mut Vec<u8>,
+    async_line: &mut Option<tokio::sync::oneshot::Sender<()>>,
+) -> std::io::Result<()> {
+    let Some(pipe) = pipe else {
+        return Ok(());
+    };
+    let mut chunk = [0u8; 8192];
+    loop {
+        let read = pipe.read(&mut chunk).await?;
+        if read == 0 {
+            return Ok(());
         }
-        Ok(Err((outcome, error))) => finish_command_run(
-            started_at,
-            started,
-            CommandRunCompletion {
-                exit_code: None,
-                stdout: String::new(),
-                stderr: String::new(),
-                error: Some(error),
-                outcome,
-            },
-        ),
-        Err(_) => finish_command_run(
-            started_at,
-            started,
-            CommandRunCompletion {
-                exit_code: None,
-                stdout: String::new(),
-                stderr: String::new(),
-                error: Some(format!("hook timed out after {}s", handler.timeout_sec)),
-                outcome: "timeout",
-            },
-        ),
+        buf.extend_from_slice(&chunk[..read]);
+        if async_line.is_some() {
+            let line_end = buf.iter().position(|byte| *byte == b'\n');
+            let line = &buf[..line_end.unwrap_or(buf.len())];
+            if line_end.is_some() || line.contains(&b'}') {
+                let sender = async_line.take();
+                if is_async_line(line)
+                    && let Some(sender) = sender
+                {
+                    let _ = sender.send(());
+                }
+            }
+        }
     }
 }
 

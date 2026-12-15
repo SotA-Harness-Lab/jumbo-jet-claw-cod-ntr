@@ -243,6 +243,12 @@ impl Hooks {
             .is_some_and(|stamp| stamp.changed())
     }
 
+    /// The notices of `asyncRewake` handlers that exited with code 2, for the session to give
+    /// the model; the same receiver for every reconfiguration of these hooks.
+    pub fn async_rewakes(&self) -> Receiver<crate::AsyncRewake> {
+        self.engine.command_runtime.async_rewakes()
+    }
+
     /// Abort and join outstanding async hooks during session shutdown.
     pub async fn shutdown(&self) {
         self.engine.command_runtime.shutdown().await;

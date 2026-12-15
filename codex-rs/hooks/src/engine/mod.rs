@@ -98,6 +98,22 @@ pub(crate) struct HandlerOptions {
     /// `args`: a command handler's argument list; the command is then the program, started
     /// without a shell (newer versions).
     pub args: Option<Vec<String>>,
+    /// `asyncRewake`: a command handler that runs in the background and, when it exits with
+    /// code 2, tells the model what it wrote, waking an idle session. Never set on
+    /// `Interrupt`, where Claude Code ignores it.
+    pub async_rewake: bool,
+}
+
+/// What an `asyncRewake` handler that exited with code 2 has to tell the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsyncRewake {
+    /// The event and, for a tool's events, the tool, as Claude Code names a hook:
+    /// `PostToolUse:Write`, `Stop`.
+    pub hook_name: String,
+    /// The handler's command.
+    pub command: String,
+    /// The hook's stderr, or its stdout where stderr is empty.
+    pub output: String,
 }
 
 /// A handler's `onFailure`.

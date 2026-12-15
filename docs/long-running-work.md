@@ -79,6 +79,8 @@ An idle session starts a new turn by itself when work it left in the background 
   output.
 - **Background agents.** The notice that a spawned agent finished starts a turn in the idle
   parent.
+- **Hooks.** A hook with `"asyncRewake": true` in Claude Code's settings runs in the
+  background; at exit code 2 the model receives its stderr (or stdout) as a `<system-reminder>`.
 - While a turn is running, the notice goes into that turn.
 - A subagent, a session in Plan mode and one the user has just interrupted are not woken: the
   model reads the notice at the next turn.
@@ -91,7 +93,7 @@ To turn it off, set `CCN_BACKGROUND_WAKE=0` in the environment, or:
 wake_on_agent_messages = false
 ```
 
-Commands then send no notice, and an agent's notice waits for the next turn.
+Commands then send no notice, and the notice of an agent or a hook waits for the next turn.
 
 ## Monitor and scheduled prompts
 

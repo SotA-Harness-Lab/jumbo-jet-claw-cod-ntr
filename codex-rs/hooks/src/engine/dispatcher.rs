@@ -372,7 +372,48 @@ pub(crate) async fn execute_handler(
     metadata: Option<&Map<String, Value>>,
 ) -> HandlerRunResult {
     let result = execute_handler_once(engine, handler, event_input, cwd, metadata).await;
+    send_async_rewake(engine, handler, event_input, &result);
     apply_on_failure(handler, event_input, result)
+}
+
+/// An `asyncRewake` handler that exited with code 2 tells the model what it wrote, its
+/// stderr or else its stdout, which wakes an idle session, as in Claude Code.
+fn send_async_rewake(
+    engine: &ClaudeHooksEngine,
+    handler: &ConfiguredHandler,
+    event_input: &Value,
+    result: &HandlerRunResult,
+) {
+    let ConfiguredHandlerKind::Command { command, .. } = &handler.kind else {
+        return;
+    };
+    if !handler.options.async_rewake
+        || handler.execution_mode() != HookExecutionMode::Async
+        || result.error.is_some()
+        || result.exit_code != Some(2)
+    {
+        return;
+    }
+    let event = event_input
+        .get("hook_event_name")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| hook_event_name_label(handler.event_name));
+    let hook_name = match event_input.get("tool_name").and_then(Value::as_str) {
+        Some(tool) => format!("{event}:{tool}"),
+        None => event.to_string(),
+    };
+    let output = if result.stderr.trim().is_empty() {
+        &result.stdout
+    } else {
+        &result.stderr
+    };
+    engine
+        .command_runtime
+        .send_async_rewake(super::AsyncRewake {
+            hook_name,
+            command: command.clone(),
+            output: output.trim_end().to_string(),
+        });
 }
 
 /// A failure of a handler whose `onFailure` is `"block"` taken for its exit code 2, which

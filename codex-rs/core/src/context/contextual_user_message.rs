@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: wake an idle session when background work ends
+// Modified by Tianyu (Sky) Lu in 2026: wake an idle session when background work ends;
+// tell the model what an `asyncRewake` hook wrote
 
 use codex_protocol::items::HookPromptItem;
 use codex_protocol::items::parse_hook_prompt_fragment;
@@ -9,6 +10,7 @@ use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 
 use super::AgentMessageBoardNotification;
+use super::AsyncHookRewake;
 use super::BackgroundCommandNotification;
 use super::ContextualUserFragment;
 use super::GuardianRetainedInstructions;
@@ -43,6 +45,7 @@ const CONTEXTUAL_USER_FRAGMENT_MATCHERS: &[fn(&str) -> bool] = &[
     MonitorEvent::matches_text,
     LspDiagnostics::matches_text,
     ScheduledPrompt::matches_text,
+    AsyncHookRewake::matches_text,
     InternalModelContextFragment::matches_text,
     // compatibility for user-role recommendation messages in existing rollouts
     RecommendedPluginsInstructions::matches_text,

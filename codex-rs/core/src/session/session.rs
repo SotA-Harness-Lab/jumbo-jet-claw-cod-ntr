@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks; keep Claude Code's auto memory
 // writable under a permission profile chosen during the session; use the user's text for sections
-// of a model's instructions; no local Windows sandbox
+// of a model's instructions; no local Windows sandbox; give the model what an `asyncRewake` hook wrote
 
 use super::environment::environment_has_full_disk_write;
 use super::input_queue::InputQueue;
@@ -1928,6 +1928,7 @@ impl Session {
                 thread_id,
                 hook_mcp_executor.clone(),
             )?;
+            let async_hook_rewakes = hooks.async_rewakes();
             for warning in hooks.startup_warnings() {
                 post_session_configured_events.push(Event {
                     id: INITIAL_SUBMIT_ID.to_owned(),
@@ -2242,6 +2243,7 @@ impl Session {
                 next_internal_sub_id: AtomicU64::new(0),
             });
             let _ = hook_mcp_executor.session.set(Arc::downgrade(&sess));
+            crate::hook_runtime::spawn_async_rewake_listener(&sess, async_hook_rewakes);
             if let Some(startup) = &startup {
                 startup.set_session(Arc::clone(&sess));
             }

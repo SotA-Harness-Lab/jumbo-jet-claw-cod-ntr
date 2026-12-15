@@ -125,6 +125,7 @@ mod guardian_review;
 mod guardian_review_cancellation;
 mod guardian_subagent_authorization;
 mod hooks;
+mod hooks_async_rewake;
 mod hooks_executor;
 mod hooks_mcp;
 mod hooks_plugin_policy_refresh;

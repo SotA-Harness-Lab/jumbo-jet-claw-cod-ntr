@@ -1096,6 +1096,13 @@ item = "run_compact_task_inner_impl"
 synced = "a3145b5bc7c5fb12"
 
 [[text]]
+path = "core/context/async_hook_rewake/body.md"
+origin = "jjcn"
+source = "codex-rs/core/src/context/async_hook_rewake.rs"
+item = "body"
+synced = "a1cedfbeb4ee0119"
+
+[[text]]
 path = "core/context/background_command_notification/body.md"
 origin = "jjcn"
 source = "codex-rs/core/src/context/background_command_notification.rs"

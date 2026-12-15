@@ -159,7 +159,7 @@ pub(crate) struct ClaudeHandlerExtras {
     pub(crate) handlers: HashMap<HandlerPosition, ClaudeHandlerSpec>,
     /// A plugin's variables, filled in in its hooks' commands before they run.
     pub(crate) plugin: Option<codex_claude_compat::PluginVariables>,
-    /// The handlers' `onFailure` and `args`.
+    /// The handlers' `onFailure`, `args` and `asyncRewake`.
     pub(crate) options: HashMap<HandlerPosition, HandlerOptions>,
 }
 
@@ -456,8 +456,9 @@ pub(crate) fn handler_extras(hooks: &Value, http_policy: &HttpHookPolicy) -> Cla
     }
 }
 
-/// The `onFailure` and `args` of each handler that sets one. `onFailure` is read on
-/// `command`, `http` and `mcp_tool` handlers, `args` (a list of strings) on `command` ones.
+/// The `onFailure`, `args` and `asyncRewake` of each handler that sets one. `onFailure` is
+/// read on `command`, `http` and `mcp_tool` handlers, `args` (a list of strings) and
+/// `asyncRewake` on `command` ones.
 fn handler_options(hooks: &Value) -> HashMap<HandlerPosition, HandlerOptions> {
     handlers_by_position(hooks)
         .into_iter()
@@ -477,7 +478,13 @@ fn handler_options(hooks: &Value) -> HashMap<HandlerPosition, HandlerOptions> {
                         .map(|arg| arg.as_str().map(str::to_string))
                         .collect::<Option<Vec<_>>>()
                 });
-            let options = HandlerOptions { on_failure, args };
+            let async_rewake = kind == "command"
+                && handler.get("asyncRewake").and_then(Value::as_bool) == Some(true);
+            let options = HandlerOptions {
+                on_failure,
+                args,
+                async_rewake,
+            };
             (options != HandlerOptions::default()).then_some((position, options))
         })
         .collect()

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; read Claude Code's configuration in place;
-// follow more of Claude Code's behaviour
+// follow more of Claude Code's behaviour; `asyncRewake` and `{"async": true}`
 
 use std::collections::HashMap;
 use std::fs;
@@ -62,6 +62,8 @@ use crate::mcp::HookMcpCall;
 use crate::mcp::HookMcpExecutor;
 use crate::mcp::HookMcpOutput;
 
+#[path = "async_rewake_tests.rs"]
+mod async_rewake;
 #[path = "failure_policy_tests.rs"]
 mod failure_policy;
 

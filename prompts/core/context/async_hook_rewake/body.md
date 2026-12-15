@@ -1,0 +1,1 @@
+{hook_name} hook blocking error from command "{command}": {output}
