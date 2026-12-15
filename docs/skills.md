@@ -155,7 +155,7 @@ Every field works in a skill of either kind. The fields marked * work only with 
 | `effort` * | For a `context: fork` skill: `low`, `medium`, `high`, `xhigh` or `max`. |
 
 `hooks`, `shell`, `version` and `background` have no effect
-([Not yet implemented](./claude-compat.md#skills-and-slash-commands-1)).
+([Deferred to jjcn](./claude-compat.md#skills-and-slash-commands-1)).
 
 ### agents/openai.yaml
 
