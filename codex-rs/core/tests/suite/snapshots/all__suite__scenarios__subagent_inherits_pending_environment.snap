@@ -49,7 +49,7 @@ Scenario: A parent spawns a child before the selected environment is configured.
 -- request 2 (request; parent waits for the worker) --
 06:function_call/Agent:{"description":"worker","name":"worker","prompt":"Wait for the shared workspace to become ready.","run_in_background":true}
 07:function_call_output:Async agent launched successfully.
-    agentId: /root/worker (internal ID - do not mention to user.)
+    agentId: /root/worker (internal ID - do not mention to user. Use SendMessage with to: '/root/worker' to continue this agent.)
     The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
 
 ## Window 2 (after request 2: input diverged at item 02, settings changed (tools))
@@ -147,7 +147,7 @@ Scenario: A parent spawns a child before the selected environment is configured.
     Delegate waiting for the shared workspace, and report what the worker finds.
 06:function_call/Agent:{"description":"worker","name":"worker","prompt":"Wait for the shared workspace to become ready.","run_in_background":true}
 07:function_call_output:Async agent launched successfully.
-    agentId: /root/worker (internal ID - do not mention to user.)
+    agentId: /root/worker (internal ID - do not mention to user. Use SendMessage with to: '/root/worker' to continue this agent.)
     The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
 08:function_call/collaboration.wait_agent:{"timeout_ms":10000}
 09:function_call_output:{"message":"Wait completed.","timed_out":false}

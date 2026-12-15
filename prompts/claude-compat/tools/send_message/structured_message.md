@@ -1,0 +1,1 @@
+message must be plain text: structured messages are for agent teams, and this session has none.

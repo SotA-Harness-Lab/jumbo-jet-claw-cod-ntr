@@ -24,6 +24,7 @@ Settings:
           - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c

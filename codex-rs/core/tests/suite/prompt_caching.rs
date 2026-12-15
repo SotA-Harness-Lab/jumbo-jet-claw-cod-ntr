@@ -297,6 +297,7 @@ async fn prompt_tools_are_consistent_across_requests(
         "TodoWrite",
         "AskUserQuestion",
         "Agent",
+        "SendMessage",
         "Skill",
         "tool_search",
         "web_search",

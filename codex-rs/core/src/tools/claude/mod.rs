@@ -32,6 +32,7 @@ mod permissions;
 mod read;
 mod ripgrep;
 mod scratch_file;
+mod send_message;
 mod shell_cwd;
 mod skill;
 mod structured_patch;
@@ -98,6 +99,7 @@ pub(crate) const OFFERED_TOOLS: &[&str] = &[
     codex_claude_compat::tools::TODO_WRITE,
     codex_claude_compat::tools::ASK_USER_QUESTION,
     codex_claude_compat::tools::AGENT,
+    codex_claude_compat::tools::SEND_MESSAGE,
     codex_claude_compat::tools::SKILL,
 ];
 
@@ -131,6 +133,7 @@ pub(crate) fn replace_codex_tools(
     todo_write::install(&mut swap);
     ask_user_question::install(&mut swap);
     agent::install(&mut swap, turn_context);
+    send_message::install(&mut swap, turn_context);
     skill::install(&mut swap);
     lsp::install(&mut swap, turn_context, environment);
 }

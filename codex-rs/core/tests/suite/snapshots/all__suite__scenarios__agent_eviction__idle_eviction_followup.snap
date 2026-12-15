@@ -6,13 +6,14 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=b56a8b0528be8c54):
-        - namespace/functions; hash=6c1948396f20cb9b
+00:additional_tools/developer (2; hash=c92d5e7f5fdb2910):
+        - namespace/functions; hash=f96a8a909a4d0ce9
           - custom/exec
           - function/wait
           - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent
@@ -34,7 +35,7 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 -- request 2 (turn) --
 07:function_call/Agent:{"description":"worker","name":"worker","prompt":"Check who owns the API migration.","run_in_background":true}
 08:function_call_output:Async agent launched successfully.
-    agentId: /root/worker (internal ID - do not mention to user.)
+    agentId: /root/worker (internal ID - do not mention to user. Use SendMessage with to: '/root/worker' to continue this agent.)
     The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
 -- request 3 (turn) --
 09:message/user:
@@ -52,13 +53,14 @@ Scenario: A parent with no configured environment delegates an API migration, qu
 
 ## Window 2 (after request 6: input diverged at item 03)
 -- request 7 (turn) --
-00:additional_tools/developer (2; hash=b56a8b0528be8c54):
-        - namespace/functions; hash=6c1948396f20cb9b
+00:additional_tools/developer (2; hash=c92d5e7f5fdb2910):
+        - namespace/functions; hash=f96a8a909a4d0ce9
           - custom/exec
           - function/wait
           - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent

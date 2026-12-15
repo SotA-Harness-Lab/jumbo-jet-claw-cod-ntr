@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=2f476fb4d44a4426):
-        - namespace/functions; hash=22895579af961f14
+00:additional_tools/developer (2; hash=8accfaa60b1831d8):
+        - namespace/functions; hash=47dea314951b1fc4
           - function/Bash
           - function/write_stdin
           - function/list_agent_models
@@ -31,6 +31,7 @@ Settings:
           - function/TodoWrite
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
           - function/Skill
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
@@ -68,8 +69,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=322b5b522b994764):
-        - namespace/functions; hash=f31df6c1970119ce
+00:additional_tools/developer (2; hash=8a02367a682c93fa):
+        - namespace/functions; hash=f323b2c7296a278a
           - function/list_agent_models
           - function/Read
           - function/Write
@@ -78,6 +79,7 @@ Settings: same as window 1
           - function/TodoWrite
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
           - function/Skill
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:

@@ -15,7 +15,7 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (8; hash=fedd76d601f75f9f):
+  tools (9; hash=d979d3d9f2af9281):
     - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=92202e1b572be2e1
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=6692d8f6c55be489
     - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
@@ -27,8 +27,9 @@ Settings:
       - function/list_agents
       - function/send_message
       - function/wait_agent
-    - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=16f6df409fd1c72a
-    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, name, prompt, run_in_background, subagent_type]; hash=94e0a26cca41864c
+    - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=64a447c901d6980a
+    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, name, prompt, run_in_background, subagent_type]; hash=a73de81234e3fcab
+    - function/SendMessage: Send a message to another agent.  ```json {"to": "<agentId>", "summary": "also run the integratio...; args=[message, summary, to]; hash=c0bd0a86b87ad352
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:

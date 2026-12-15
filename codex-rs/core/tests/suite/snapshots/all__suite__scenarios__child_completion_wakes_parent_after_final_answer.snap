@@ -16,14 +16,15 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=2eeac1d824203d85):
-        - namespace/functions; hash=c7e5848d0535905c
+00:additional_tools/developer (3; hash=850b9cd39225721f):
+        - namespace/functions; hash=8d6399a340d2e0b8
           - custom/exec
           - function/wait
           - function/request_user_input_async
           - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
@@ -46,7 +47,7 @@ Settings:
 -- request 2 (turn) --
 07:function_call/Agent:{"description":"Check the release","name":"worker","prompt":"Check whether the release is ready.","run_in_background":true}
 08:function_call_output:Async agent launched successfully.
-    agentId: /root/worker (internal ID - do not mention to user.)
+    agentId: /root/worker (internal ID - do not mention to user. Use SendMessage with to: '/root/worker' to continue this agent.)
     The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
 -- request 3 (turn) --
 09:message/assistant:
@@ -56,13 +57,14 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (3; hash=6f3506f24188cf4a):
-        - namespace/functions; hash=a6bf7b75f196e643
+00:additional_tools/developer (3; hash=07d9bb4ad7783b3a):
+        - namespace/functions; hash=3515bf71e7e03e41
           - custom/exec
           - function/wait
           - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c

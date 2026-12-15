@@ -11,6 +11,7 @@ use super::AGENT;
 use super::BASH;
 use super::GLOB;
 use super::READ;
+use super::SEND_MESSAGE;
 
 /// The earlier name of `Agent`, still accepted in tool lists and permission rules.
 pub const LEGACY_AGENT: &str = "Task";
@@ -24,6 +25,19 @@ pub const GENERAL_PURPOSE_DESCRIPTION: &str =
 /// The `subagent_type` that forks the caller: the new agent starts with the caller's whole
 /// conversation, as the caller's own agent type on the caller's model.
 pub const FORK: &str = "fork";
+
+/// Claude Code's variable that turns fork mode, and with it `subagent_type: "fork"`, on and
+/// off: on unless it is set to a false value (`0`, `false`, `no`, `off`).
+pub const FORK_SUBAGENT_ENV: &str = "CLAUDE_CODE_FORK_SUBAGENT";
+
+/// Whether fork mode is on, from the value of [`FORK_SUBAGENT_ENV`].
+pub fn fork_mode_enabled(value: Option<&str>) -> bool {
+    !crate::memory_instructions::env_defined_falsy(value)
+}
+
+/// Claude Code's built-in agent types that answer once and are not continued: their result
+/// carries no agentId to continue them by.
+pub const ONE_SHOT_AGENT_TYPES: &[&str] = &["Explore", "Plan"];
 
 pub const DESCRIPTION_PARAM_DESCRIPTION: &str = "A short (3-5 word) description of the task";
 pub const PROMPT_PARAM_DESCRIPTION: &str = "The task for the agent to perform";
@@ -442,7 +456,7 @@ pub fn task_name(description: &str, call_id: &str) -> String {
     }
 }
 
-/// The text the model receives from a subagent that finished: its final message.
+/// A subagent's final message, or Claude Code's text for one that returned none.
 pub fn completed_text(final_message: Option<&str>) -> String {
     match final_message.map(str::trim) {
         Some(message) if !message.is_empty() => message.to_string(),
@@ -450,18 +464,52 @@ pub fn completed_text(final_message: Option<&str>) -> String {
     }
 }
 
+/// The header that marks a subagent's result as its output, so that text in the result
+/// cannot pass as the session's own instructions.
+pub const SUBAGENT_OUTPUT_HEADER: &str =
+    codex_prompt_texts::text!("claude-compat/tools/agent/subagent_output_header.md");
+
+/// The text the model receives from a subagent that finished: its final message indented
+/// under [`SUBAGENT_OUTPUT_HEADER`], then, unless `agent_id` is `None` (an agent type that is
+/// not continued), how to continue the agent with `SendMessage`.
+pub fn completed_result_text(final_message: Option<&str>, agent_id: Option<&str>) -> String {
+    let report = completed_text(final_message)
+        .lines()
+        .map(|line| {
+            if line.trim().is_empty() {
+                String::new()
+            } else {
+                format!("  {line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut text = format!("{SUBAGENT_OUTPUT_HEADER}\n\n{report}");
+    if let Some(agent_id) = agent_id {
+        text.push_str("\n\n");
+        text.push_str(&format!(
+            codex_prompt_texts::text!("claude-compat/tools/agent/continue_trailer.md"),
+            agent_id = agent_id,
+            SEND_MESSAGE = SEND_MESSAGE
+        ));
+    }
+    text
+}
+
+/// Whether an agent of this type is continued with `SendMessage`: every type but Claude
+/// Code's one-shot built-ins, which it tells by name.
+pub fn is_continued(agent_type: Option<&str>) -> bool {
+    !agent_type.is_some_and(|name| ONE_SHOT_AGENT_TYPES.contains(&name.trim()))
+}
+
 /// The text the model receives for an agent started in the background.
 pub fn async_launched_text(agent_id: &str) -> String {
     format!(
         codex_prompt_texts::text!("claude-compat/tools/agent/async_launched.md"),
-        agent_id = agent_id
+        agent_id = agent_id,
+        SEND_MESSAGE = SEND_MESSAGE
     )
 }
-
-/// What follows [`async_launched_text`] for an agent that is closed once it has finished:
-/// how to give it more work after that.
-pub const ASYNC_LAUNCHED_CLOSED_NOTE: &str =
-    codex_prompt_texts::text!("claude-compat/tools/agent/async_launched_closed_note.md");
 
 /// Claude Code's section of the description on forks.
 const WHEN_TO_FORK: &str = codex_prompt_texts::text!("claude-compat/tools/agent/when_to_fork.md");
@@ -545,6 +593,7 @@ pub fn description(agent_types: &[AgentType], options: &DescriptionOptions<'_>) 
         models = models,
         fresh_note = fresh_note,
         when_to_fork = when_to_fork,
+        SEND_MESSAGE = SEND_MESSAGE,
         READ = READ,
         GLOB = GLOB
     );

@@ -15,7 +15,7 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (18; hash=0afa8eac8f5a01c7):
+  tools (19; hash=7d21470a383aac0c):
     - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=9226aa5c0caf3b05
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=6692d8f6c55be489
     - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, interactive, prefix_rule, run_in_background, timeout]; hash=7dc5ff771fa6eae3
@@ -29,8 +29,9 @@ Settings:
     - function/Grep: A powerful search tool built on ripgrep    Usage:   - ALWAYS use Grep for search tasks. NEVER inv...; args=[-A, -B, -C, -i, -n, context, glob, head_limit, multiline, offset, output_mode, path, pattern, type]; hash=42d6bf093aa66b45
     - function/WebFetch: IMPORTANT: WebFetch WILL FAIL for authenticated or private URLs. Before using this tool, check if...; args=[prompt, url]; hash=461e56b42979868b
     - function/TodoWrite: Use this tool to create and manage a structured task list for your current coding session. This h...; args=[todos]; hash=7afdf08c5bbefea9
-    - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=16f6df409fd1c72a
-    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=a47ca87c8e59b024
+    - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=64a447c901d6980a
+    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=c1f8fb56db12b7fd
+    - function/SendMessage: Send a message to another agent.  ```json {"to": "<agentId>", "summary": "also run the integratio...; args=[message, summary, to]; hash=76b4c7b30d45065b
     - function/Skill: Execute a skill within the main conversation  When users ask you to perform tasks, check if any o...; args=[args, skill]; hash=2e09c21094d447b6
     - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
     - web_search; hash=e214d4db1bc49e89
@@ -54,7 +55,7 @@ Settings:
 ## Window 2 (after request 2)
 Settings: relative to window 1
   model: "updated-tools-model"
-  tools (18; hash=60ef748ab1f8fab1):
+  tools (19; hash=6be8af1d6f0ad8b2):
     ~ custom/exec: Updated execution instructions.  Some deferred nested tools may be omitted from this description....; hash=7af6961848c10849
 -- request 3 (turn) --
 00:message/developer:

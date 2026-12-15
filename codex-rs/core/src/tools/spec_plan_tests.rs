@@ -3514,6 +3514,8 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
             "AskUserQuestion",
             // `Agent` stands for `agents.spawn_agent`, which stays a normal tool here.
             "Agent",
+            // `SendMessage` stands for `agents.followup_task`.
+            "SendMessage",
             // Hosted Responses tool.
             "web_search",
         ]
@@ -3986,6 +3988,8 @@ async fn hosted_web_search_and_standalone_image_generation_follow_runtime_gates(
             "AskUserQuestion",
             // `Agent` stands for `spawn_agent` of that namespace.
             "Agent",
+            // `SendMessage` stands for `followup_task` of that namespace.
+            "SendMessage",
             // Hosted Responses tools.
             "web_search",
         ]

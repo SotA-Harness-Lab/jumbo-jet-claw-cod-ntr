@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=ef73c391912d66ec):
-        - namespace/functions; hash=22895579af961f14
+00:additional_tools/developer (3; hash=0caaabf33f5fa472):
+        - namespace/functions; hash=47dea314951b1fc4
           - function/Bash
           - function/write_stdin
           - function/list_agent_models
@@ -31,6 +31,7 @@ Settings:
           - function/TodoWrite
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
           - function/Skill
         - namespace/image_gen: Tools in the image_gen namespace.; hash=7f9a214246396279
           - function/imagegen

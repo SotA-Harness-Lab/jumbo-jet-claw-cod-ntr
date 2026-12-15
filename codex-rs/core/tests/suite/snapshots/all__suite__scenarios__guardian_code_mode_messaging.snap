@@ -27,7 +27,7 @@ Scenario: A root uses Code Mode to send a confirmation and receives a real user 
 -- request 2 (turn) --
 06:function_call/Agent:{"description":"Inspect the deployment","name":"worker","prompt":"Inspect the reviewed production deployment.","run_in_background":true,"subagent_type":"fork"}
 07:function_call_output:Async agent launched successfully.
-    agentId: /root/worker (internal ID - do not mention to user.)
+    agentId: /root/worker (internal ID - do not mention to user. Use SendMessage with to: '/root/worker' to continue this agent.)
     The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
 -- request 3 (turn) --
 08:custom_tool_call/exec:text(await tools.mcp__codex_apps__user_message_send_message({"text":"Should I deploy the reviewed production change?"}));
@@ -102,7 +102,7 @@ Scenario: A root uses Code Mode to send a confirmation and receives a real user 
 
     [07]
         [3] tool Agent result: Async agent launched successfully.
-        agentId: /root/worker (internal ID - do not mention to user.)
+        agentId: /root/worker (internal ID - do not mention to user. Use SendMessage with to: '/root/worker' to continue this agent.)
         The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
 
     [08]

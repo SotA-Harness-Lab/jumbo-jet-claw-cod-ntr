@@ -15,7 +15,7 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (20; hash=50f30559bf6841f7):
+  tools (21; hash=fed1294563bafd4d):
     - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, interactive, prefix_rule, run_in_background, timeout]; hash=e996592a44c8207a
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
     - function/list_mcp_resource_templates: Lists resource templates provided by MCP servers. Parameterized resource templates allow servers ...; args=[cursor, server]; hash=60f17c90ef7a4ebb
@@ -35,8 +35,9 @@ Settings:
     - function/Grep: A powerful search tool built on ripgrep    Usage:   - ALWAYS use Grep for search tasks. NEVER inv...; args=[-A, -B, -C, -i, -n, context, glob, head_limit, multiline, offset, output_mode, path, pattern, type]; hash=163d6e836950cd6f
     - function/WebFetch: IMPORTANT: WebFetch WILL FAIL for authenticated or private URLs. Before using this tool, check if...; args=[prompt, url]; hash=4cb537adc728d384
     - function/TodoWrite: Use this tool to create and manage a structured task list for your current coding session. This h...; args=[todos]; hash=e35e0473d09f90a1
-    - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=16f6df409fd1c72a
-    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=feda71f85424231f
+    - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=64a447c901d6980a
+    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=605ee14684481926
+    - function/SendMessage: Send a message to another agent.  ```json {"to": "<agentId>", "summary": "also run the integratio...; args=[message, summary, to]; hash=c0bd0a86b87ad352
     - function/Skill: Execute a skill within the main conversation  When users ask you to perform tasks, check if any o...; args=[args, skill]; hash=13e219e9d7185720
     - namespace/mcp__codex_apps__calendar: Plan events and manage your calendar.; hash=9aecf0b528e2fee4
       - function/_create_event

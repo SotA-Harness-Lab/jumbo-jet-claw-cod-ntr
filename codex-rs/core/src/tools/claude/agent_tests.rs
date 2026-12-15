@@ -45,6 +45,7 @@ fn handler(version: MultiAgentVersion, roles: &[&str], model_overrides: bool) ->
         service_tier: false,
         models: None,
         usage_hint: None,
+        fork_mode: true,
     }
 }
 
@@ -147,6 +148,18 @@ fn a_role_named_fork_takes_the_name() {
     let (description, _) = offered(&with_role);
     assert!(!description.contains("forks yourself"));
     assert!(!description.contains("## When to fork"));
+}
+
+#[test]
+fn fork_mode_turned_off_takes_the_fork_away() {
+    let mut no_fork = handler(MultiAgentVersion::V1, &[], /*model_overrides*/ true);
+    no_fork.fork_mode = false;
+    // `fork` is then an agent type like any other, which no role has here.
+    assert!(!no_fork.is_fork(Some("fork")));
+    let (description, _) = offered(&no_fork);
+    assert!(!description.contains("forks yourself"));
+    assert!(!description.contains("## When to fork"));
+    assert!(description.contains("preserved. Each Agent invocation starts fresh"));
 }
 
 #[test]

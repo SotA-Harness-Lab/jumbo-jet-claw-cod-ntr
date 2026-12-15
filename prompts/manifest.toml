@@ -65,11 +65,11 @@ item = "async_launched_text"
 synced = "9a618e091cb7ffee"
 
 [[text]]
-path = "claude-compat/tools/agent/async_launched_closed_note.md"
+path = "claude-compat/tools/agent/continue_trailer.md"
 origin = "jjcn"
 source = "codex-rs/claude-compat/src/tools/agent.rs"
-item = "ASYNC_LAUNCHED_CLOSED_NOTE"
-synced = "2e4887aebe4c3705"
+item = "completed_result_text"
+synced = "b77659edc9170822"
 
 [[text]]
 path = "claude-compat/tools/agent/description.md"
@@ -154,6 +154,13 @@ origin = "jjcn"
 source = "codex-rs/claude-compat/src/tools/agent.rs"
 item = "description"
 synced = "ed650c4cd1f595d7"
+
+[[text]]
+path = "claude-compat/tools/agent/subagent_output_header.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "SUBAGENT_OUTPUT_HEADER"
+synced = "e0b099fc3c0ffae9"
 
 [[text]]
 path = "claude-compat/tools/agent/when_to_fork.md"
@@ -784,6 +791,83 @@ origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/read.rs"
 item = "pages_param_description"
 synced = "d3ad04041fe3f171"
+
+[[text]]
+path = "claude-compat/tools/send_message/broadcast.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "BROADCAST_MESSAGE"
+synced = "a80b5561e76a7ce4"
+
+[[text]]
+path = "claude-compat/tools/send_message/description.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "description"
+synced = "4a5200c8dc206ed7"
+
+[[text]]
+path = "claude-compat/tools/send_message/empty_to.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "EMPTY_TO_MESSAGE"
+synced = "50aa681183b445a6"
+
+[[text]]
+path = "claude-compat/tools/send_message/message_param_description.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "MESSAGE_PARAM_DESCRIPTION"
+synced = "b4b9d2dec2c6ce24"
+
+[[text]]
+path = "claude-compat/tools/send_message/queued.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "queued_text"
+synced = "241173033403de59"
+
+[[text]]
+path = "claude-compat/tools/send_message/resume_failed.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "resume_failed_text"
+synced = "e0c44088124eca1b"
+
+[[text]]
+path = "claude-compat/tools/send_message/resumed.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "resumed_text"
+synced = "d2dc1683d98fe6ec"
+
+[[text]]
+path = "claude-compat/tools/send_message/structured_message.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "STRUCTURED_MESSAGE"
+synced = "aacf8cab090ddf20"
+
+[[text]]
+path = "claude-compat/tools/send_message/summary_param_description.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "SUMMARY_PARAM_DESCRIPTION"
+synced = "a35ed9b26197d268"
+
+[[text]]
+path = "claude-compat/tools/send_message/to_param_description.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "TO_PARAM_DESCRIPTION"
+synced = "b66b3f32ca7fd11f"
+
+[[text]]
+path = "claude-compat/tools/send_message/unknown_agent.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/send_message.rs"
+item = "unknown_agent_text"
+synced = "a0a332531c55e316"
 
 [[text]]
 path = "claude-compat/tools/skill/description.md"

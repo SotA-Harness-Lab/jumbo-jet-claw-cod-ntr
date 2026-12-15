@@ -1,0 +1,1 @@
+Agent "{to}" is stopped ({status}) and could not be resumed: {error}

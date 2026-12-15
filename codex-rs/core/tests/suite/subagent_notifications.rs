@@ -1134,6 +1134,135 @@ async fn subagent_notification_is_included_without_wait() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn send_message_resumes_a_finished_background_agent() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    const CONTINUE_PROMPT: &str = "continue the child";
+    const FOLLOW_UP: &str = "child: also check the tests";
+    const SEND_CALL_ID: &str = "send-message-call-1";
+
+    let server = start_mock_server().await;
+    let (test, _, child_request_log) = setup_turn_one_with_spawned_child(
+        &server,
+        background_agent_args("child", CHILD_PROMPT),
+        /*child_response_delay*/ None,
+        /*wait_for_parent_notification*/ true,
+        INHERITED_REASONING_EFFORT,
+        std::convert::identity,
+    )
+    .await?;
+    let child_body = child_request_log.single_request().body_json();
+    let child_id = child_body["client_metadata"]["thread_id"]
+        .as_str()
+        .expect("child thread id")
+        .to_string();
+    let child_thread_id = ThreadId::from_string(&child_id)?;
+    // The finished background agent is closed once its parent has been told.
+    wait_until_thread_closed(&test, child_thread_id).await?;
+
+    mount_sse_once_match(
+        &server,
+        |request: &wiremock::Request| body_contains(request, CONTINUE_PROMPT),
+        sse(vec![
+            ev_response_created("resp-send-1"),
+            ev_claude_tool_call(
+                SEND_CALL_ID,
+                "SendMessage",
+                &json!({
+                    "to": child_id,
+                    "summary": "check the tests",
+                    "message": FOLLOW_UP,
+                }),
+            ),
+            ev_completed("resp-send-1"),
+        ]),
+    )
+    .await;
+    let child_follow_up = mount_sse_once_match(
+        &server,
+        |request: &wiremock::Request| {
+            body_contains(request, FOLLOW_UP) && !body_contains(request, SEND_CALL_ID)
+        },
+        sse(vec![
+            ev_response_created("resp-child-2"),
+            ev_assistant_message("msg-child-2", "child follow-up done"),
+            ev_completed("resp-child-2"),
+        ]),
+    )
+    .await;
+    let parent_after_send = mount_sse_once_match(
+        &server,
+        |request: &wiremock::Request| body_contains(request, SEND_CALL_ID),
+        sse(vec![
+            ev_response_created("resp-send-2"),
+            ev_assistant_message("msg-send-2", "the child goes on"),
+            ev_completed("resp-send-2"),
+        ]),
+    )
+    .await;
+
+    test.submit_turn(CONTINUE_PROMPT).await?;
+    let output = parent_after_send
+        .function_call_output_text(SEND_CALL_ID)
+        .expect("SendMessage output");
+    let output: Value = serde_json::from_str(&output)?;
+    assert_eq!(
+        output,
+        json!({
+            "success": true,
+            "message": codex_claude_compat::tools::send_message::resumed_text(
+                &child_id,
+                "completed",
+            ),
+        })
+    );
+
+    // The reopened agent keeps its history and gets the message.
+    let resumed = timeout(
+        Duration::from_secs(10),
+        child_follow_up.wait_for_request(/*index*/ 0),
+    )
+    .await
+    .context("timed out waiting for the resumed child's request")?;
+    assert!(resumed.body_contains_text(CHILD_PROMPT));
+    assert!(resumed.body_contains_text("child done"));
+    assert_eq!(
+        resumed.body_json()["client_metadata"]["thread_id"],
+        json!(child_id)
+    );
+
+    // Its new result reaches the parent as a completion notice, and it is closed again.
+    let rollout_path = test
+        .codex
+        .rollout_path()
+        .ok_or_else(|| anyhow::anyhow!("expected parent rollout path"))?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !tokio::fs::read_to_string(&rollout_path)
+        .await
+        .is_ok_and(|rollout| rollout.contains("child follow-up done"))
+    {
+        if Instant::now() >= deadline {
+            anyhow::bail!("timed out waiting for the resumed child's completion notice");
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    wait_until_thread_closed(&test, child_thread_id).await?;
+    Ok(())
+}
+
+/// Waits until the agent `thread_id` has been closed.
+async fn wait_until_thread_closed(test: &TestCodex, thread_id: ThreadId) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while test.thread_manager.get_thread(thread_id).await.is_ok() {
+        if Instant::now() >= deadline {
+            anyhow::bail!("timed out waiting for agent {thread_id} to be closed");
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    Ok(())
+}
+
 #[test_case(ThreadHistoryMode::Legacy; "legacy")]
 #[test_case(ThreadHistoryMode::Paginated; "paginated")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -8,9 +8,11 @@
 //! waiting for it, through Codex's agent status subscription that `wait_agent` uses; a
 //! background agent's result reaches the conversation through Codex's completion notice.
 //! Added: Claude Code's parameters, its description listing the agent types, the mapping of
-//! `subagent_type` to a role or, for `fork`, to Codex's full-history fork, and its result
-//! texts. The tool takes the place `spawn_agent` has in the turn: its exposure to code mode
-//! and its review before dispatch. The other agent tools stay Codex's.
+//! `subagent_type` to a role or, for `fork`, to Codex's full-history fork (while
+//! `CLAUDE_CODE_FORK_SUBAGENT` leaves fork mode on), and its result texts. The tool takes
+//! the place `spawn_agent` has in the turn: its exposure to code mode and its review before
+//! dispatch. `SendMessage` continues the agents it starts; the other agent tools stay
+//! Codex's.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -115,6 +117,10 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
             version,
         ),
         usage_hint: multi_agent_v2.usage_hint_text.clone(),
+        fork_mode: agent::fork_mode_enabled(
+            crate::claude_env::claude_env_lookup(&turn_context.config)(agent::FORK_SUBAGENT_ENV)
+                .as_deref(),
+        ),
     };
     swap.registry.register_trusted_with_native_review(
         Arc::new(handler),
@@ -196,12 +202,21 @@ struct AgentHandler {
     models: Option<String>,
     /// `multi_agent_v2.usage_hint_text`, the user's own guidance on delegating.
     usage_hint: Option<String>,
+    /// Whether `subagent_type: "fork"` forks the caller: Claude Code's fork mode, on unless
+    /// `CLAUDE_CODE_FORK_SUBAGENT` turns it off.
+    fork_mode: bool,
 }
 
 impl AgentHandler {
     /// Whether the call asks for a fork of the caller.
     fn is_fork(&self, subagent_type: Option<&str>) -> bool {
-        agent::is_fork(subagent_type, |name| self.roles.contains(name))
+        self.offers_fork() && agent::is_fork(subagent_type, |name| self.roles.contains(name))
+    }
+
+    /// Whether the turn offers `subagent_type: "fork"`: in fork mode, unless a role has the
+    /// name.
+    fn offers_fork(&self) -> bool {
+        self.fork_mode && !self.roles.contains(agent::FORK)
     }
 
     /// Whether agents have names the model may choose (the task names of multi-agent v2).
@@ -290,7 +305,7 @@ impl ToolExecutor<ToolInvocation> for AgentHandler {
             description: agent::description(
                 &self.agent_types,
                 &DescriptionOptions {
-                    fork: !self.roles.contains(agent::FORK),
+                    fork: self.offers_fork(),
                     models: self.models.as_deref(),
                     usage_hint: self.usage_hint.as_deref(),
                 },
@@ -385,17 +400,15 @@ impl AgentHandler {
             .control(invocation.session.session_id());
         let (agent_id, thread_id) = self.spawn(&invocation, &args, role, fork).await?;
         if args.run_in_background {
-            let mut text = agent::async_launched_text(&agent_id);
             // A finished V1 agent holds one of the session's few agent threads until it is
             // closed, and nothing in Claude Code's tool set asks the model to close one, so
             // a background agent is closed once its result has reached the conversation;
-            // the model is told how to give it more work after that.
+            // `SendMessage` opens it again.
             if self.version == MultiAgentVersion::V1 {
                 close_when_finished(control, thread_id);
-                text.push_str(agent::ASYNC_LAUNCHED_CLOSED_NOTE);
             }
             return Ok(boxed_tool_output(ClaudeToolOutput::new(
-                text,
+                agent::async_launched_text(&agent_id),
                 json!({
                     "status": "async_launched",
                     "agentId": agent_id,
@@ -417,16 +430,26 @@ impl AgentHandler {
         }
         match status {
             AgentStatus::Completed(message) => {
-                let text = agent::completed_text(message.as_deref());
-                Ok(boxed_tool_output(ClaudeToolOutput::new(
-                    text.clone(),
-                    json!({
-                        "status": "completed",
-                        "agentId": agent_id,
-                        "content": [{ "type": "text", "text": text }],
-                        "prompt": args.prompt,
-                    }),
-                )))
+                // The report comes under a header that marks it as the subagent's output, and
+                // with how to continue the agent, unless its type answers once. Hooks, code
+                // mode and a `context: fork` skill take the report itself.
+                let report = agent::completed_text(message.as_deref());
+                let text = agent::completed_result_text(
+                    message.as_deref(),
+                    agent::is_continued(role).then_some(agent_id.as_str()),
+                );
+                Ok(boxed_tool_output(
+                    ClaudeToolOutput::new(
+                        text,
+                        json!({
+                            "status": "completed",
+                            "agentId": agent_id,
+                            "content": [{ "type": "text", "text": report }],
+                            "prompt": args.prompt,
+                        }),
+                    )
+                    .with_code_mode_result(Some(json!(report))),
+                ))
             }
             AgentStatus::Errored(error) => Err(failed(error)),
             other => Err(failed(format!(
@@ -613,13 +636,13 @@ async fn final_status(control: &LocalAgentControl, thread_id: ThreadId) -> Agent
 
 /// How long a finished background agent waits for Codex's completion watcher before it is
 /// closed anyway; the watcher reads one status change and injects one notice.
-const COMPLETION_WATCHER_LIMIT: Duration = Duration::from_secs(60);
+pub(super) const COMPLETION_WATCHER_LIMIT: Duration = Duration::from_secs(60);
 
 /// Closes a background V1 agent once it has finished, so that it gives back its thread slot
 /// as a foreground one does. Its result still reaches the conversation through Codex's
 /// completion notice: the close waits until the completion watcher has injected it. The
 /// final status is kept before the close, so that `wait_agent` on the agent still returns it.
-fn close_when_finished(control: LocalAgentControl, thread_id: ThreadId) {
+pub(super) fn close_when_finished(control: LocalAgentControl, thread_id: ThreadId) {
     let Ok(membership) = control.runtime.admit_start() else {
         return;
     };

@@ -16,8 +16,8 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=59e2578a97e3c267):
-        - namespace/functions; hash=22895579af961f14
+00:additional_tools/developer (2; hash=2dc92c1154c4b499):
+        - namespace/functions; hash=47dea314951b1fc4
           - function/Bash
           - function/write_stdin
           - function/list_agent_models
@@ -31,6 +31,7 @@ Settings:
           - function/TodoWrite
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
           - function/Skill
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent
@@ -107,8 +108,8 @@ Settings:
 ## Window 2 (after request 4: input diverged at item 01)
 Settings: same as window 1
 -- request 5 (turn) --
-00:additional_tools/developer (2; hash=59e2578a97e3c267):
-        - namespace/functions; hash=22895579af961f14
+00:additional_tools/developer (2; hash=2dc92c1154c4b499):
+        - namespace/functions; hash=47dea314951b1fc4
           - function/Bash
           - function/write_stdin
           - function/list_agent_models
@@ -122,6 +123,7 @@ Settings: same as window 1
           - function/TodoWrite
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
           - function/Skill
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent

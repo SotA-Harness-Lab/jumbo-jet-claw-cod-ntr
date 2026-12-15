@@ -16,14 +16,15 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=8129f2ff953baa0d):
-        - namespace/functions; hash=0a179fbe2a09837a
+00:additional_tools/developer (3; hash=0d2f03e40f868b3d):
+        - namespace/functions; hash=dc54670d02cbe7c8
           - custom/exec
           - function/wait
           - function/request_user_input_async
           - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=bca3d290e5587a60

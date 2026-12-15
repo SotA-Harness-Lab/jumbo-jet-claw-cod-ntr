@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=cd3282236c53d83d):
-        - namespace/functions; hash=041b732da4912603
+00:additional_tools/developer (2; hash=28bb61ee9963216e):
+        - namespace/functions; hash=f2b7aafd7025f236
           - custom/exec
           - function/wait
           - function/Bash
@@ -33,6 +33,7 @@ Settings:
           - function/TodoWrite
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
           - function/Skill
           - function/recording
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
@@ -58,8 +59,8 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 06)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (2; hash=cd3282236c53d83d):
-        - namespace/functions; hash=041b732da4912603
+00:additional_tools/developer (2; hash=28bb61ee9963216e):
+        - namespace/functions; hash=f2b7aafd7025f236
           - custom/exec
           - function/wait
           - function/Bash
@@ -75,6 +76,7 @@ Settings: same as window 1
           - function/TodoWrite
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
           - function/Skill
           - function/recording
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
@@ -112,8 +114,8 @@ Settings: same as window 1
 ## Window 3 (after request 4: input diverged at item 06)
 Settings: same as window 1
 -- request 5 (turn) --
-00:additional_tools/developer (2; hash=cd3282236c53d83d):
-        - namespace/functions; hash=041b732da4912603
+00:additional_tools/developer (2; hash=28bb61ee9963216e):
+        - namespace/functions; hash=f2b7aafd7025f236
           - custom/exec
           - function/wait
           - function/Bash
@@ -129,6 +131,7 @@ Settings: same as window 1
           - function/TodoWrite
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
           - function/Skill
           - function/recording
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7

@@ -18,8 +18,8 @@ Settings:
   tools (1; hash=f359ca6f02a419d6):
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=5289e9728f3fee69):
-        - namespace/functions; hash=f16edcf7e326cf6a
+00:additional_tools/developer (3; hash=8d9ae546872f901f):
+        - namespace/functions; hash=c9554ad8118008de
           - function/Bash
           - function/write_stdin
           - function/list_mcp_resource_templates
@@ -36,6 +36,7 @@ Settings:
           - function/TodoWrite
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
           - function/Skill
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
           - function/close_agent

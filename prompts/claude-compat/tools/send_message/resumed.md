@@ -1,0 +1,1 @@
+Agent "{to}" was stopped ({status}); resumed it in the background with your message. You'll be notified when it finishes.

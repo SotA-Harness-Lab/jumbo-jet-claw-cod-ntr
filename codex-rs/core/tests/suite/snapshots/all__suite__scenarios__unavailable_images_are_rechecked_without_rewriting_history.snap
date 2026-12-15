@@ -6,14 +6,15 @@ Scenario: Available file references pass through. A later request replaces missi
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=3829977ee9e5d1ed):
-        - namespace/functions; hash=911eed6992adcfc8
+00:additional_tools/developer (3; hash=f6f16eae148e89f7):
+        - namespace/functions; hash=3451055f09bb3b5c
           - custom/exec
           - function/wait
           - function/request_user_input_async
           - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
@@ -42,14 +43,15 @@ Scenario: Available file references pass through. A later request replaces missi
 
 ## Window 2 (after request 1: input diverged at item 06)
 -- request 2 (turn) --
-00:additional_tools/developer (3; hash=3829977ee9e5d1ed):
-        - namespace/functions; hash=911eed6992adcfc8
+00:additional_tools/developer (3; hash=f6f16eae148e89f7):
+        - namespace/functions; hash=3451055f09bb3b5c
           - custom/exec
           - function/wait
           - function/request_user_input_async
           - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c

@@ -6,8 +6,8 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (3; hash=fc8a64a09c84f3bf):
-        - namespace/functions; hash=6309ef9b63a16cb6
+00:additional_tools/developer (3; hash=06b13637b79f678f):
+        - namespace/functions; hash=92a44799e6189320
           - function/Bash
           - function/write_stdin
           - function/request_user_input_async
@@ -22,6 +22,7 @@ Scenario: Permission discovery preserves legacy output, exposes reply-only acces
           - function/TodoWrite
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
           - function/Skill
         - namespace/clock: Tools for reading and waiting on time.; hash=a80435c7a3a3943f
           - function/curr_time

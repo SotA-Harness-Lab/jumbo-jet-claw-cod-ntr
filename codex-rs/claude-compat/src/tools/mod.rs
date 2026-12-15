@@ -24,6 +24,7 @@ pub mod patch;
 pub mod read;
 pub mod ripgrep;
 pub mod seen_files;
+pub mod send_message;
 pub mod skill;
 pub mod todo_write;
 pub mod web_fetch;
@@ -58,6 +59,8 @@ pub const WEB_FETCH: &str = "WebFetch";
 pub const ASK_USER_QUESTION: &str = "AskUserQuestion";
 /// Claude Code's tool for invoking a skill.
 pub const SKILL: &str = "Skill";
+/// Claude Code's tool for messaging another agent, which continues a subagent.
+pub const SEND_MESSAGE: &str = "SendMessage";
 
 /// Claude Code's name of its code intelligence tool.
 pub const LSP: &str = "LSP";

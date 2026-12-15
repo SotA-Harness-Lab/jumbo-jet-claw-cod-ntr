@@ -179,16 +179,11 @@ async fn spawn_reports_effective_settings_after_child_runtime_is_removed() -> Re
         .iter()
         .find_map(|request| request.function_call_output_text(SPAWN_CALL_ID))
         .expect("parent receives successful spawn output");
-    // `Agent` answers a background start with the agent's id and, under multi-agent v1,
-    // with how to give the agent more work once it is closed; the nickname is in the spawn
-    // item above.
+    // `Agent` answers a background start with the agent's id, which `SendMessage` takes to
+    // continue it; the nickname is in the spawn item above.
     assert_eq!(
         output,
-        format!(
-            "{}{}",
-            codex_claude_compat::tools::agent::async_launched_text(&child_id.to_string()),
-            codex_claude_compat::tools::agent::ASYNC_LAUNCHED_CLOSED_NOTE,
-        ),
+        codex_claude_compat::tools::agent::async_launched_text(&child_id.to_string()),
     );
     Ok(())
 }

@@ -6,14 +6,15 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=590b9687f0c75079):
-        - namespace/functions; hash=8998eadcdf4d7bba
+00:additional_tools/developer (2; hash=ffe881613de5b393):
+        - namespace/functions; hash=35dcd59f534c432a
           - custom/exec
           - function/wait
           - function/new_context
           - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent
@@ -58,19 +59,20 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 -- request 3 (turn) --
 12:function_call/Agent:{"description":"worker","name":"worker","prompt":"Check both inherited results.","run_in_background":true,"subagent_type":"fork"}
 13:function_call_output:Async agent launched successfully.
-    agentId: /root/worker (internal ID - do not mention to user.)
+    agentId: /root/worker (internal ID - do not mention to user. Use SendMessage with to: '/root/worker' to continue this agent.)
     The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
 
 ## Window 2 (after request 3: input diverged at item 13)
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=590b9687f0c75079):
-        - namespace/functions; hash=8998eadcdf4d7bba
+00:additional_tools/developer (2; hash=ffe881613de5b393):
+        - namespace/functions; hash=35dcd59f534c432a
           - custom/exec
           - function/wait
           - function/new_context
           - function/list_agent_models
           - function/AskUserQuestion
           - function/Agent
+          - function/SendMessage
         - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
           - function/followup_task
           - function/interrupt_agent

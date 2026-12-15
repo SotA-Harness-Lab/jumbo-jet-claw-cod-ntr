@@ -1,0 +1,1 @@
+Broadcast ("*") reaches the teammates of an agent team, and this session has none. Send to one agent by its agentId.
