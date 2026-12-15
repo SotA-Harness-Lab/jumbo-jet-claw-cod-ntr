@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; questions that take several
+// choices, and option previews
 
 use super::*;
 use crate::ServerNotification;
@@ -5786,7 +5787,9 @@ fn tool_request_user_input_params_default_legacy_missing_is_blocking_to_true() {
                 options: Some(vec![ToolRequestUserInputOption {
                     label: "Yes".to_string(),
                     description: "Continue.".to_string(),
+                    preview: None,
                 }]),
+                multi_select: false,
             }],
             is_blocking: true,
             auto_resolution_ms: Some(60_000),

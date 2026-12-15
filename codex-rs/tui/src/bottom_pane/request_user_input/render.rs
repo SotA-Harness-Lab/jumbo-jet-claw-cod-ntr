@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; option previews
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -293,24 +293,47 @@ impl RequestUserInputOverlay {
 
         // Build rows with selection markers for the shared selection renderer.
         let option_rows = self.option_rows();
+        // The highlighted option's preview goes below the rows, in what the rows leave.
+        let rows_height = self.option_rows_height(content_area.width);
+        let mut preview_lines = self.preview_lines(content_area.width);
+        preview_lines.truncate(usize::from(
+            sections.options_area.height.saturating_sub(rows_height),
+        ));
+        let rows_area = Rect {
+            height: sections
+                .options_area
+                .height
+                .saturating_sub(preview_lines.len() as u16),
+            ..sections.options_area
+        };
 
         if self.has_options() {
             let mut options_state = self
                 .current_answer()
                 .map(|answer| answer.options_state)
                 .unwrap_or_default();
-            if sections.options_area.height > 0 {
+            if rows_area.height > 0 {
                 // Ensure the selected option is visible in the scroll window.
-                options_state
-                    .ensure_visible(option_rows.len(), sections.options_area.height as usize);
+                options_state.ensure_visible(option_rows.len(), rows_area.height as usize);
                 render_rows_bottom_aligned(
-                    sections.options_area,
+                    rows_area,
                     buf,
                     &option_rows,
                     &options_state,
                     option_rows.len().max(1),
                     tr!("No options"),
                 );
+            }
+            for (row, line) in preview_lines.into_iter().enumerate() {
+                let line_area = Rect {
+                    y: rows_area
+                        .y
+                        .saturating_add(rows_area.height)
+                        .saturating_add(row as u16),
+                    height: 1,
+                    ..rows_area
+                };
+                Paragraph::new(line).render(line_area, buf);
             }
         }
 
@@ -331,9 +354,8 @@ impl RequestUserInputOverlay {
         if footer_area.height == 0 {
             return;
         }
-        let options_hidden = self.has_options()
-            && sections.options_area.height > 0
-            && self.options_required_height(content_area.width) > sections.options_area.height;
+        let options_hidden =
+            self.has_options() && rows_area.height > 0 && rows_height > rows_area.height;
         let option_tip = if options_hidden {
             let selected = self.selected_option_index().unwrap_or(0).saturating_add(1);
             let total = self.options_len();

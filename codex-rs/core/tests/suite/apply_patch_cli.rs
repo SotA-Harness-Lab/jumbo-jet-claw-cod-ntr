@@ -511,8 +511,8 @@ async fn applied_patch_leaves_a_checkpoint_to_rewind_to() -> Result<()> {
     assert_eq!(
         restored,
         vec![
-            ("delete".to_string(), Some("obsolete\n".to_string())),
-            ("modify".to_string(), Some("line1\nline2\n".to_string())),
+            ("delete".to_string(), Some(b"obsolete\n".to_vec())),
+            ("modify".to_string(), Some(b"line1\nline2\n".to_vec())),
             ("new".to_string(), None),
         ]
     );
@@ -531,6 +531,103 @@ async fn applied_patch_leaves_a_checkpoint_to_rewind_to() -> Result<()> {
         .map(|(file, _)| file.clone())
         .expect("the created file");
     assert!(!created.exists());
+
+    Ok(())
+}
+
+/// The bytes of `rel` in the test's workspace.
+async fn workspace_bytes(harness: &TestCodexHarness, rel: &str) -> Result<Vec<u8>> {
+    let path = harness.test().workspace_path_uri(rel)?;
+    Ok(harness
+        .test()
+        .fs()
+        .read_file(&path, Default::default(), /*sandbox*/ None)
+        .await?)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn write_and_edit_write_the_file_as_given() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let harness = apply_patch_harness_with(|builder| {
+        builder.with_model("gpt-5.5").with_config(|config| {
+            config.mod_config.harness.file_checkpoints = Some(true);
+        })
+    })
+    .await?;
+    harness
+        .write_file("crlf.txt", "one\r\ntwo\r\nthree")
+        .await?;
+    harness.write_file("same.txt", "x\n").await?;
+    harness.write_file("latin1.txt", b"caf\xe9\n").await?;
+    let crlf = workspace_file(&harness, "crlf.txt")?;
+    let same = workspace_file(&harness, "same.txt")?;
+    let latin1 = workspace_file(&harness, "latin1.txt")?;
+    mount_tool_calls(
+        &harness,
+        vec![
+            // The content as given: its own line endings, no line break at the end.
+            ev_write_call(
+                "exact-write-new",
+                &workspace_file(&harness, "new.txt")?,
+                "a\r\nb",
+            ),
+            // `Edit` writes the whole file back in the line ending it had.
+            ev_read_call("exact-read-crlf", &crlf),
+            ev_edit_call("exact-edit-crlf", &crlf, "two", "2\nmore"),
+            // A change of the last line break alone is written too.
+            ev_read_call("exact-read-same", &same),
+            ev_write_call("exact-write-same", &same, "x"),
+            // A file that is not UTF-8 is overwritten, in UTF-8.
+            ev_read_call("exact-read-latin1", &latin1),
+            ev_write_call("exact-write-latin1", &latin1, "caf\u{e9}\n"),
+        ],
+        "done",
+    )
+    .await;
+    harness.submit("please change the files").await?;
+
+    assert_eq!(workspace_bytes(&harness, "new.txt").await?, b"a\r\nb");
+    assert_eq!(
+        workspace_bytes(&harness, "crlf.txt").await?,
+        b"one\r\n2\r\nmore\r\nthree"
+    );
+    assert_eq!(workspace_bytes(&harness, "same.txt").await?, b"x");
+    assert_eq!(
+        workspace_bytes(&harness, "latin1.txt").await?,
+        "caf\u{e9}\n".as_bytes()
+    );
+
+    // Rewinding the turn puts each file back byte for byte, the one that was not text too.
+    let history = harness.test().codex_home_path().join("file-history");
+    let thread_dir = fs::read_dir(&history)?
+        .next()
+        .expect("a thread directory")?
+        .path();
+    let checkpoint = fs::read_dir(&thread_dir)?
+        .next()
+        .expect("a checkpoint")?
+        .path();
+    let name = |path: &std::path::Path| {
+        path.file_stem()
+            .expect("a file name")
+            .to_string_lossy()
+            .into_owned()
+    };
+    let plan = codex_claude_compat::file_history::plan_restore(
+        harness.test().codex_home_path(),
+        &name(&thread_dir),
+        &[name(&checkpoint)],
+    );
+    assert_eq!(plan.incomplete, false);
+    assert_eq!(codex_claude_compat::file_history::restore(&plan).len(), 0);
+    assert_eq!(
+        workspace_bytes(&harness, "crlf.txt").await?,
+        b"one\r\ntwo\r\nthree"
+    );
+    assert_eq!(workspace_bytes(&harness, "same.txt").await?, b"x\n");
+    assert_eq!(workspace_bytes(&harness, "latin1.txt").await?, b"caf\xe9\n");
+    assert!(!harness.path_exists("new.txt").await?);
 
     Ok(())
 }
@@ -674,7 +771,7 @@ async fn apply_patch_cli_moves_file_to_new_directory() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn apply_patch_cli_updates_file_appends_trailing_newline() -> Result<()> {
+async fn edit_leaves_a_file_without_a_last_line_break_without_one() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let harness = apply_patch_harness().await?;
@@ -696,9 +793,9 @@ async fn apply_patch_cli_updates_file_appends_trailing_newline() -> Result<()> {
 
     harness.submit("replace the line by two").await?;
 
+    // As in Claude Code, `Edit` writes the file as the edit leaves it.
     let contents = harness.read_file_text("no_newline.txt").await?;
-    assert!(contents.ends_with('\n'));
-    assert_eq!(contents, "first line\nsecond line\n");
+    assert_eq!(contents, "first line\nsecond line");
     Ok(())
 }
 

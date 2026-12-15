@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows sandbox setup flow; questions that take
+// several choices, and option previews
 
 use super::*;
 use crate::ThreadParamsMode;
@@ -1004,7 +1005,9 @@ async fn startup_draft_handoff_protects_delayed_question_until_resolved() -> Res
         options: Some(vec![ToolRequestUserInputOption {
             label: "First".to_string(),
             description: "First option".to_string(),
+            preview: None,
         }]),
+        multi_select: false,
     });
     let _ = app
         .threads

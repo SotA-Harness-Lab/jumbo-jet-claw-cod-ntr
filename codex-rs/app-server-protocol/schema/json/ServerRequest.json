@@ -1785,6 +1785,13 @@
         },
         "label": {
           "type": "string"
+        },
+        "preview": {
+          "description": "Text shown beside the option while it is highlighted, such as a mockup or a snippet.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1849,6 +1856,11 @@
         },
         "isSecret": {
           "default": false,
+          "type": "boolean"
+        },
+        "multiSelect": {
+          "default": false,
+          "description": "Whether the user may choose several options.",
           "type": "boolean"
         },
         "options": {

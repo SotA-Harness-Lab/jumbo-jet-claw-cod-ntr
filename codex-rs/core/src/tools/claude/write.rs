@@ -3,13 +3,16 @@
 
 //! `Write`: Claude Code's file writing tool.
 //!
-//! Delegated: the write itself, as a patch applied by Codex's `apply_patch` runtime
-//! (approval, sandbox, patch events and the turn's diff). Added: Claude Code's parameters,
-//! the rule that an existing file is read first and not changed since, and its messages.
+//! Delegated: the write itself, to Codex's `apply_patch` runtime (approval, sandbox, patch
+//! events, the turn's diff and the checkpoints for rewinding), which writes the content as
+//! given: its line endings, a last line without a line break, and UTF-16 for a file that is
+//! UTF-16 with a byte-order mark. Added: Claude Code's parameters, the rule that an existing
+//! file is read first and not changed since, and its messages.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use codex_apply_patch::ExactContent;
 use codex_claude_compat::tools::WRITE;
 use codex_claude_compat::tools::patch;
 use codex_claude_compat::tools::write;
@@ -27,7 +30,7 @@ use super::environment::EnvironmentSelector;
 use super::files;
 use super::files::FileTarget;
 use super::files::ReadFirst;
-use super::files::apply_patch;
+use super::files::apply_exact_patch;
 use super::output::ClaudeToolOutput;
 use super::rejected;
 use crate::function_tool::FunctionCallError;
@@ -43,11 +46,8 @@ use crate::tools::registry::ToolExecutor;
 
 /// Offers `Write` in place of `apply_patch`.
 pub(super) fn install(swap: &mut ToolSwap<'_>, environment: EnvironmentSelector) {
-    if let Some(apply_patch) = patch_runtime(swap) {
-        swap.add(WriteHandler {
-            apply_patch,
-            environment,
-        });
+    if patch_runtime(swap).is_some() {
+        swap.add(WriteHandler { environment });
     }
 }
 
@@ -63,7 +63,6 @@ pub(super) fn patch_runtime(swap: &mut ToolSwap<'_>) -> Option<Arc<dyn CoreToolR
 }
 
 struct WriteHandler {
-    apply_patch: Arc<dyn CoreToolRuntime>,
     /// Whether a call may name its environment.
     environment: EnvironmentSelector,
 }
@@ -177,7 +176,10 @@ struct WriteCall<'a> {
 struct PlannedWrite {
     /// The patch that writes the content; `None` when the file has it already.
     patch: Option<String>,
-    /// The file's content before the call; `None` for a file the call creates.
+    /// What the file is to hold.
+    written: ExactContent,
+    /// The file's content before the call, as `Read` shows it; `None` for a file the call
+    /// creates.
     original: Option<String>,
 }
 
@@ -206,16 +208,20 @@ impl<'a> WriteCall<'a> {
         invocation: &ToolInvocation,
         read_first: ReadFirst,
     ) -> Result<PlannedWrite, FunctionCallError> {
+        let content = &self.args.content;
         match self.target.metadata().await? {
             None => Ok(PlannedWrite {
-                patch: Some(patch::add_file_patch(&self.path, &self.args.content)),
+                patch: Some(patch::add_file_patch(&self.path, content)),
+                written: ExactContent::utf8(content.clone()),
                 original: None,
             }),
             Some(metadata) if metadata.is_directory => {
                 Err(rejected(&write::directory_message(&self.args.file_path)))
             }
             Some(metadata) => {
-                let current = self.target.read_text().await?;
+                let bytes = self.target.read_bytes().await?;
+                // A file that is not UTF-8 is known as `Read` shows it.
+                let current = String::from_utf8_lossy(&bytes).into_owned();
                 if let Some(message) = read_first.refusal(
                     invocation,
                     &self.target,
@@ -224,8 +230,21 @@ impl<'a> WriteCall<'a> {
                 ) {
                     return Err(rejected(message));
                 }
+                let written = ExactContent {
+                    bytes: write::encoded_content(Some(&bytes), content),
+                    text: content.clone(),
+                };
+                let patch = match std::str::from_utf8(&bytes) {
+                    Ok(text) => patch::exact_update_file_patch(&self.path, text, content),
+                    // A patch cannot update a file that is not UTF-8 (a UTF-16 one among
+                    // them): it is replaced whole.
+                    Err(_) => {
+                        (written.bytes != bytes).then(|| patch::add_file_patch(&self.path, content))
+                    }
+                };
                 Ok(PlannedWrite {
-                    patch: patch::update_file_patch(&self.path, &current, &self.args.content),
+                    patch,
+                    written,
                     original: Some(current),
                 })
             }
@@ -243,10 +262,18 @@ impl WriteHandler {
             check_permission(&invocation, WRITE, PermissionInput::EditPath(&call.path)).await?;
         let PlannedWrite {
             patch: patch_text,
+            written,
             original,
         } = call.plan(&invocation, ReadFirst::Required).await?;
         if let Some(patch_text) = patch_text {
-            apply_patch(&self.apply_patch, &invocation, self.environment, patch_text).await?;
+            apply_exact_patch(
+                &invocation,
+                self.environment,
+                patch_text,
+                &call.path,
+                written,
+            )
+            .await?;
         }
         let WriteCall { args, target, .. } = call;
         target.record_written(&invocation).await;

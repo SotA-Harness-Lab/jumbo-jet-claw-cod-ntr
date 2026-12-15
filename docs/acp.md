@@ -171,8 +171,8 @@ The outcome `cancelled` stops the turn. Any answer that is not one of the offere
 ### Questions from the agent
 
 A question from the agent (`AskUserQuestion`) appears as agent text with its options numbered, and the
-prompt ends. Your next message is the answer: an option's number or label, or any other text. Answer several
-questions one per line, in order.
+prompt ends. Your next message is the answer: an option's number or label, or any other text; a question
+that takes several choices takes a list separated by commas. Answer several questions one per line, in order.
 
 ### Permission modes
 

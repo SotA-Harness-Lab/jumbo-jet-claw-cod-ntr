@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id
+// Modified by Tianyu (Sky) Lu in 2026: image generation items carry no nested request id; questions
+// that take several choices, and option previews
 
 use super::AdditionalPermissionProfile;
 use super::ExecPolicyAmendment;
@@ -1971,6 +1972,10 @@ fn dynamic_tool_error_success_schema(
 pub struct ToolRequestUserInputOption {
     pub label: String,
     pub description: String,
+    /// Text shown beside the option while it is highlighted, such as a mockup or a snippet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preview: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
@@ -1985,6 +1990,9 @@ pub struct ToolRequestUserInputQuestion {
     pub is_other: bool,
     #[serde(default)]
     pub is_secret: bool,
+    /// Whether the user may choose several options.
+    #[serde(default)]
+    pub multi_select: bool,
     pub options: Option<Vec<ToolRequestUserInputOption>>,
 }
 

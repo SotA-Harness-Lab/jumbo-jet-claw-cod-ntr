@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: questions that take several choices, and option previews
+
 use super::App;
 use super::AppEvent;
 use super::AppServerSession;
@@ -1267,9 +1272,11 @@ async fn physical_chords_route_list_and_mixed_request_input_modals() -> Result<(
                         .map(|label| ToolRequestUserInputOption {
                             label: label.to_string(),
                             description: label.to_string(),
+                            preview: None,
                         })
                         .collect(),
                 ),
+                multi_select: false,
             }],
             is_blocking: true,
         });

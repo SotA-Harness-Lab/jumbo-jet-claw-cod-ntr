@@ -3,11 +3,13 @@
 
 //! File access shared by the Claude file tools. Reading goes through the turn
 //! environment's executor filesystem under the turn's sandbox, as Codex's own tools read;
-//! writing goes through Codex's `apply_patch` runtime.
+//! writing goes through Codex's `apply_patch` runtime, which `Write` and `Edit` have write
+//! each file's bytes exactly as they give them.
 
 use std::io;
 use std::sync::Arc;
 
+use codex_apply_patch::ExactContent;
 use codex_claude_compat::tools::read;
 use codex_exec_server::ExecutorFileSystem;
 use codex_exec_server::FileMetadata;
@@ -298,13 +300,24 @@ pub(crate) fn patch_payload(
     environment: EnvironmentSelector,
     patch: String,
 ) -> ToolPayload {
-    let input = match environment.delegated_id(invocation) {
+    ToolPayload::Custom {
+        input: patch_input(invocation, environment, patch),
+    }
+}
+
+/// `patch` as a file tool hands it to Codex's `apply_patch` runtime: naming the call's
+/// environment in a turn with several.
+fn patch_input(
+    invocation: &ToolInvocation,
+    environment: EnvironmentSelector,
+    patch: String,
+) -> String {
+    match environment.delegated_id(invocation) {
         Some(environment_id) => {
             codex_claude_compat::tools::patch::in_environment(&patch, environment_id)
         }
         None => patch,
-    };
-    ToolPayload::Custom { input }
+    }
 }
 
 /// What a file tool answers a request for its patch when the call would leave `path` as it
@@ -330,4 +343,31 @@ pub(crate) async fn apply_patch(
         ))
         .await
         .map(|_| ())
+}
+
+/// Applies `patch`, a patch of the file at `path` (as the patch names it), as
+/// [`apply_patch`] does, writing the file with `content` exactly: the patch says what the
+/// approval and the turn's diff show, and has to apply to the file as it is, while the file
+/// gets `content` with its line endings, its last line break or the lack of one, and its
+/// encoding.
+pub(crate) async fn apply_exact_patch(
+    invocation: &ToolInvocation,
+    environment: EnvironmentSelector,
+    patch: String,
+    path: &str,
+    content: ExactContent,
+) -> Result<(), FunctionCallError> {
+    let input = patch_input(invocation, environment, patch);
+    let call = delegated(
+        invocation,
+        ToolPayload::Custom {
+            input: input.clone(),
+        },
+    );
+    crate::tools::handlers::apply_patch::apply_patch_with_exact_contents(
+        call,
+        &input,
+        vec![(path.to_string(), content)],
+    )
+    .await
 }

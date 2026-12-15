@@ -10,7 +10,8 @@ use codex_app_server_protocol::ToolRequestUserInputQuestion;
 use codex_app_server_protocol::ToolRequestUserInputResponse;
 use std::collections::HashMap;
 
-/// The questions as Markdown for the user: each with its header, text and numbered options.
+/// The questions as Markdown for the user: each with its header, text and numbered options, and
+/// a question that takes several choices says so.
 pub(crate) fn render(questions: &[ToolRequestUserInputQuestion]) -> String {
     let mut out = String::new();
     for question in questions {
@@ -21,6 +22,9 @@ pub(crate) fn render(questions: &[ToolRequestUserInputQuestion]) -> String {
             out.push_str(&question.question);
         } else {
             out.push_str(&format!("**{}**: {}", question.header, question.question));
+        }
+        if question.multi_select {
+            out.push_str(" (one or more, separated by commas)");
         }
         out.push('\n');
         for (index, option) in question.options.iter().flatten().enumerate() {
@@ -39,9 +43,24 @@ pub(crate) fn render(questions: &[ToolRequestUserInputQuestion]) -> String {
 }
 
 /// One answer: an option's number or its label (case ignored) stands for the option, and
-/// anything else is the user's own words.
-fn answer(question: &ToolRequestUserInputQuestion, text: &str) -> String {
+/// anything else is the user's own words. For a question that takes several choices, a list
+/// separated by commas that names only options stands for those options.
+fn answer(question: &ToolRequestUserInputQuestion, text: &str) -> Vec<String> {
     let text = text.trim();
+    if question.multi_select && text.contains(',') {
+        let labels = text
+            .split(',')
+            .map(|part| option_label(question, part.trim()))
+            .collect::<Option<Vec<_>>>();
+        if let Some(labels) = labels {
+            return labels;
+        }
+    }
+    vec![option_label(question, text).unwrap_or_else(|| text.to_string())]
+}
+
+/// The label of the option `text` names by its number or its label (case ignored).
+fn option_label(question: &ToolRequestUserInputQuestion, text: &str) -> Option<String> {
     let options = question.options.as_deref().unwrap_or_default();
     let by_number = text
         .trim_end_matches('.')
@@ -52,10 +71,7 @@ fn answer(question: &ToolRequestUserInputQuestion, text: &str) -> String {
     let by_label = options
         .iter()
         .find(|option| option.label.eq_ignore_ascii_case(text));
-    by_number
-        .or(by_label)
-        .map(|option| option.label.clone())
-        .unwrap_or_else(|| text.to_string())
+    by_number.or(by_label).map(|option| option.label.clone())
 }
 
 /// Reads the user's reply as answers. One question takes the whole reply. Several questions
@@ -87,7 +103,7 @@ pub(crate) fn answers(
             (
                 question.id.clone(),
                 ToolRequestUserInputAnswer {
-                    answers: vec![answer(question, &text)],
+                    answers: answer(question, &text),
                 },
             )
         })

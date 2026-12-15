@@ -212,6 +212,20 @@ item = "OPTIONS_PARAM_DESCRIPTION"
 synced = "2e37ed75f395fe83"
 
 [[text]]
+path = "claude-compat/tools/ask_user_question/preview_feature_description.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/ask_user_question.rs"
+item = "PREVIEW_FEATURE_DESCRIPTION"
+synced = "af6cc7b9030c155d"
+
+[[text]]
+path = "claude-compat/tools/ask_user_question/preview_param_description.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/ask_user_question.rs"
+item = "PREVIEW_PARAM_DESCRIPTION"
+synced = "2e0d40811dd28910"
+
+[[text]]
 path = "claude-compat/tools/ask_user_question/question_param_description.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/ask_user_question.rs"

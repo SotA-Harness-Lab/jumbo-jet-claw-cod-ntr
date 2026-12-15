@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: questions that take several choices, and option previews
+
 use std::collections::HashMap;
 use std::io::Cursor;
 
@@ -27,12 +32,15 @@ fn collects_option_and_free_form_answers() {
                     ToolRequestUserInputOption {
                         label: "Core".to_string(),
                         description: "Inspect core".to_string(),
+                        preview: None,
                     },
                     ToolRequestUserInputOption {
                         label: "TUI".to_string(),
                         description: "Inspect TUI".to_string(),
+                        preview: None,
                     },
                 ]),
+                multi_select: false,
             },
             ToolRequestUserInputQuestion {
                 id: "details".to_string(),
@@ -41,6 +49,7 @@ fn collects_option_and_free_form_answers() {
                 is_other: true,
                 is_secret: false,
                 options: None,
+                multi_select: false,
             },
         ],
         is_blocking: false,
@@ -101,7 +110,9 @@ fn retries_invalid_selection_and_collects_other_answer() {
             options: Some(vec![ToolRequestUserInputOption {
                 label: "Core".to_string(),
                 description: "Inspect core".to_string(),
+                preview: None,
             }]),
+            multi_select: false,
         }],
         is_blocking: true,
         auto_resolution_ms: None,

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: questions that take several choices, and option previews
+
 //! Logical copy and display wrapping for reasoning, plans, questions, and recaps.
 
 use super::*;
@@ -67,6 +72,7 @@ fn question_copy_retains_answer_labels_masks_secrets_and_keeps_unanswered_suffix
         is_other: false,
         is_secret: true,
         options: None,
+        multi_select: false,
     };
     let cell = RequestUserInputResultCell {
         questions: vec![
@@ -77,6 +83,7 @@ fn question_copy_retains_answer_labels_masks_secrets_and_keeps_unanswered_suffix
                 is_other: false,
                 is_secret: false,
                 options: None,
+                multi_select: false,
             },
             secret_question.clone(),
             ToolRequestUserInputQuestion {

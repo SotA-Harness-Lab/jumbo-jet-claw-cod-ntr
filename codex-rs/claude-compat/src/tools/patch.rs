@@ -104,6 +104,31 @@ pub fn update_file_patch(path: &str, old: &str, new: &str) -> Option<String> {
     Some(patch)
 }
 
+/// The patch for a caller that writes `new` itself in place of what the patch gives (the
+/// exact contents of `codex_apply_patch::ApplyPatchAction`): [`update_file_patch`], or, when
+/// `old` and `new` have the same lines and differ only in their line endings or the last
+/// line break, a patch that takes the last line out and puts it back, so that the write
+/// still goes through the patch tool. `None` when the two are the same.
+pub fn exact_update_file_patch(path: &str, old: &str, new: &str) -> Option<String> {
+    if old == new {
+        return None;
+    }
+    update_file_patch(path, old, new).or_else(|| {
+        let lines = split_lines(old);
+        let (last, before) = lines.split_last()?;
+        let mut patch = String::from(BEGIN);
+        patch.push_str(&format!("*** Update File: {path}\n@@\n"));
+        for line in before {
+            patch.push(' ');
+            patch.push_str(line);
+            patch.push('\n');
+        }
+        patch.push_str(&format!("-{last}\n+{last}\n"));
+        patch.push_str(END);
+        Some(patch)
+    })
+}
+
 /// `patch` (one this module made) with the line that names the environment `apply_patch`
 /// applies it in, for a turn with several environments.
 pub fn in_environment(patch: &str, environment_id: &str) -> String {

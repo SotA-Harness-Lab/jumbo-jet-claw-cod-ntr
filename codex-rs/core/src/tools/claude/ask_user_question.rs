@@ -5,7 +5,9 @@
 //!
 //! Delegated: asking, to Codex's `request_user_input` runtime (the TUI's question panel, the
 //! modes it is offered in, the root-thread rule, cancellation and the recorded answers).
-//! Added: Claude Code's parameters and checks, its description and its result text.
+//! Added: Claude Code's parameters and checks, its description and its result text. A
+//! question that takes several choices and an option's preview travel to the panel with the
+//! question.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -84,6 +86,8 @@ struct QuestionArg {
 struct OptionArg {
     label: String,
     description: String,
+    #[serde(default)]
+    preview: Option<String>,
 }
 
 impl ToolExecutor<ToolInvocation> for AskUserQuestionHandler {
@@ -109,6 +113,12 @@ impl ToolExecutor<ToolInvocation> for AskUserQuestionHandler {
                     "description".to_string(),
                     JsonSchema::string(Some(
                         ask_user_question::OPTION_DESCRIPTION_PARAM_DESCRIPTION.to_string(),
+                    )),
+                ),
+                (
+                    "preview".to_string(),
+                    JsonSchema::string(Some(
+                        ask_user_question::PREVIEW_PARAM_DESCRIPTION.to_string(),
                     )),
                 ),
             ]),
@@ -209,6 +219,7 @@ fn checked_questions(args: AskUserQuestionArgs) -> Result<Vec<Question>, Functio
                 .map(|option| QuestionOption {
                     label: option.label,
                     description: option.description,
+                    preview: option.preview,
                 })
                 .collect(),
             multi_select: question.multi_select,
@@ -242,7 +253,7 @@ impl AskUserQuestionHandler {
             .ok_or_else(|| failed("request_user_input returned no answers"))?;
         let answers = ask_user_question::answers(&questions, &response);
 
-        let tool_response = json!({
+        let mut tool_response = json!({
             "questions": questions
                 .iter()
                 .map(|question| json!({
@@ -251,16 +262,25 @@ impl AskUserQuestionHandler {
                     "options": question
                         .options
                         .iter()
-                        .map(|option| json!({
-                            "label": option.label,
-                            "description": option.description,
-                        }))
+                        .map(|option| {
+                            let mut value = json!({
+                                "label": option.label,
+                                "description": option.description,
+                            });
+                            if let Some(preview) = &option.preview {
+                                value["preview"] = Value::String(preview.clone());
+                            }
+                            value
+                        })
                         .collect::<Vec<_>>(),
                     "multiSelect": question.multi_select,
                 }))
                 .collect::<Vec<_>>(),
             "answers": ask_user_question::answers_json(&answers),
         });
+        if let Some(annotations) = ask_user_question::annotations_json(&answers) {
+            tool_response["annotations"] = annotations;
+        }
         Ok(boxed_tool_output(ClaudeToolOutput::new(
             ask_user_question::result_text(&answers),
             tool_response,

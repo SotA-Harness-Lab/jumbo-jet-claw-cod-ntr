@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: added Claude Code's tool set; MCP servers get only routing metadata
+// Modified by Tianyu (Sky) Lu in 2026: added Claude Code's tool set; MCP servers get only routing
+// metadata; questions that take several choices, and option previews
 
 pub(crate) mod recorded;
 
@@ -2451,22 +2452,26 @@ fn build_mcp_tool_approval_question(
     let mut options = vec![RequestUserInputQuestionOption {
         label: MCP_TOOL_APPROVAL_ACCEPT.to_string(),
         description: "Run the tool and continue.".to_string(),
+        preview: None,
     }];
     if prompt_options.allow_session_remember {
         options.push(RequestUserInputQuestionOption {
             label: MCP_TOOL_APPROVAL_ACCEPT_FOR_SESSION.to_string(),
             description: "Run the tool and remember this choice for this session.".to_string(),
+            preview: None,
         });
     }
     if prompt_options.allow_persistent_approval {
         options.push(RequestUserInputQuestionOption {
             label: MCP_TOOL_APPROVAL_ACCEPT_AND_REMEMBER.to_string(),
             description: "Run the tool and remember this choice for future tool calls.".to_string(),
+            preview: None,
         });
     }
     options.push(RequestUserInputQuestionOption {
         label: MCP_TOOL_APPROVAL_CANCEL.to_string(),
         description: "Cancel this tool call.".to_string(),
+        preview: None,
     });
 
     RequestUserInputQuestion {
@@ -2476,6 +2481,7 @@ fn build_mcp_tool_approval_question(
         is_other: false,
         is_secret: false,
         options: Some(options),
+        multi_select: false,
     }
 }
 

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: questions that take several choices, and option previews
+
 #[path = "agents_overview_discovery_tests.rs"]
 mod discovery;
 
@@ -1651,6 +1656,7 @@ async fn agents_overview_details_show_available_attention() -> Result<()> {
                     is_other: false,
                     is_secret: false,
                     options: None,
+                    multi_select: false,
                 }],
                 is_blocking: true,
                 auto_resolution_ms: None,

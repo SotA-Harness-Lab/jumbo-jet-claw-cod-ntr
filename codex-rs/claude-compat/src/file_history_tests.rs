@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
+use super::FileBefore;
 use super::plan_restore;
 use super::record;
 use super::restore;
@@ -67,9 +68,9 @@ fn going_back_gives_each_file_what_the_earliest_turn_replaced() {
     assert_eq!(
         plan.files,
         vec![
-            (a.clone(), Some("a0".to_string())),
+            (a.clone(), Some(b"a0".to_vec())),
             (b.clone(), None),
-            (c.clone(), Some("c0".to_string())),
+            (c.clone(), Some(b"c0".to_vec())),
         ]
     );
     assert_eq!(plan.incomplete, false);
@@ -93,7 +94,7 @@ fn going_back_to_a_later_turn_leaves_earlier_edits_alone() {
     let plan = plan_restore(&home, "thread", &turns(&["turn-2"]));
     assert_eq!(
         plan.files,
-        vec![(a, Some("a2".to_string())), (c, Some("c0".to_string()))]
+        vec![(a, Some(b"a2".to_vec())), (c, Some(b"c0".to_vec()))]
     );
 }
 
@@ -106,9 +107,47 @@ fn a_turn_without_a_checkpoint_changes_nothing_and_a_flawed_one_is_named() {
         Default::default()
     );
 
-    record(&home, "thread", "turn-1", [], true).expect("record");
+    record(
+        &home,
+        "thread",
+        "turn-1",
+        Vec::<(PathBuf, FileBefore)>::new(),
+        true,
+    )
+    .expect("record");
     assert_eq!(
         plan_restore(&home, "thread", &turns(&["turn-1"])).incomplete,
         true
     );
+}
+
+#[test]
+fn a_file_that_is_not_text_is_put_back_byte_for_byte() {
+    let tmp = TempDir::new().expect("temp dir");
+    let home = tmp.path().join("home");
+    let latin1 = tmp.path().join("latin1.txt");
+    let before = b"caf\xe9\r\n".to_vec();
+    record(
+        &home,
+        "thread",
+        "turn-1",
+        [(latin1.clone(), FileBefore::Bytes(before.clone()))],
+        false,
+    )
+    .expect("record");
+    // A later edit of the same turn keeps what the turn started from.
+    record(
+        &home,
+        "thread",
+        "turn-1",
+        [(latin1.clone(), FileBefore::Text("cafe\n".to_string()))],
+        false,
+    )
+    .expect("record");
+    fs::write(&latin1, "caf\u{e9}\n").expect("write");
+
+    let plan = plan_restore(&home, "thread", &turns(&["turn-1"]));
+    assert_eq!(plan.files, vec![(latin1.clone(), Some(before.clone()))]);
+    assert_eq!(restore(&plan).len(), 0);
+    assert_eq!(fs::read(&latin1).expect("read"), before);
 }

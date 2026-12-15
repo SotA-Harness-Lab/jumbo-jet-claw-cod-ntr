@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable; keys timed from when they were read
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface
+// translatable; keys timed from when they were read; questions that take several choices, and
+// option previews
 
 //! The bottom pane is the interactive footer of the chat UI.
 //!
@@ -3053,6 +3055,7 @@ mod tests {
                 is_other: false,
                 is_secret: false,
                 options: None,
+                multi_select: false,
             }],
         };
         let mut covering = RequestUserInputOverlay::new_with_keymap(

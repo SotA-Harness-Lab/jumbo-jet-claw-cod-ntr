@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: let a PreToolUse hook's allow or ask pass through an intercepted patch;
-// no local Windows sandbox
+// no local Windows sandbox; a patch whose files are written with the exact contents a Claude
+// file tool gives
 
 use std::collections::HashMap;
 use std::io;
@@ -52,6 +53,7 @@ use crate::tools::sandboxing::ToolCtx;
 use codex_apply_patch::ApplyPatchAction;
 use codex_apply_patch::ApplyPatchArgs;
 use codex_apply_patch::ApplyPatchFileChange;
+use codex_apply_patch::ExactContent;
 use codex_apply_patch::Hunk;
 use codex_apply_patch::StreamingPatchParser;
 use codex_async_utils::OrCancelExt;
@@ -607,6 +609,55 @@ pub(crate) async fn prepare_patch_request(
 ) -> Result<ApplyPatchRequest, FunctionCallError> {
     let args = codex_apply_patch::parse_patch(patch_input).map_err(patch_verification_error)?;
     prepare_parsed_patch(args, turn_environment.cwd(), turn_environment, step_context).await
+}
+
+/// Applies `patch` under the model's call `invocation` as an `apply_patch` call is applied
+/// (approval, the sandbox, patch events, the turn's diff, the file checkpoints), writing each
+/// file of `contents`, named as the patch names it, with that content in place of what its
+/// hunk gives. For a file tool that knows each file's whole new content: its line endings,
+/// a last line without a line break, another encoding than UTF-8.
+pub(crate) async fn apply_patch_with_exact_contents(
+    invocation: ToolInvocation,
+    patch: &str,
+    contents: Vec<(String, ExactContent)>,
+) -> Result<(), FunctionCallError> {
+    let ToolInvocation {
+        environments,
+        session,
+        step_context,
+        cancellation_token,
+        tracker,
+        call_id,
+        tool_name,
+        ..
+    } = invocation;
+    let turn_environment = selected_executor(&environments, &step_context.environments)?;
+    let args = codex_apply_patch::parse_patch(patch).map_err(patch_verification_error)?;
+    let cwd = turn_environment.cwd();
+    let fs = turn_environment.environment().get_filesystem();
+    let sandbox = turn_environment.sandbox_context(/*additional_permissions*/ None);
+    let action = codex_apply_patch::verify_apply_patch_args(args, cwd, fs.as_ref(), Some(&sandbox))
+        .await
+        .map_err(patch_verification_error)?;
+    let contents = contents
+        .into_iter()
+        .map(|(path, content)| cwd.join(&path).map(|path| (path, content)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(patch_verification_error)?;
+    let action = action
+        .with_exact_contents(contents)
+        .map_err(patch_verification_error)?;
+    let request = prepare_verified_patch(action, turn_environment.clone(), &step_context)?;
+    let tool_ctx = ToolCtx {
+        session,
+        step_context,
+        cancellation_token,
+        call_id: call_id.into(),
+        tool_name,
+    };
+    execute_prepared_patch(&request, Some(&tracker), tool_ctx)
+        .await
+        .map(|_| ())
 }
 
 async fn prepare_parsed_patch(

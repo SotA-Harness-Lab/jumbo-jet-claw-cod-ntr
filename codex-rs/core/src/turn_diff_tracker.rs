@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: an add's delta also keeps the bytes it replaced
+
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -105,7 +110,17 @@ impl TurnDiffTracker {
             return;
         }
 
-        if !delta.is_exact() {
+        // A file the delta replaced that was not text has no text to diff against.
+        let replaced_bytes = delta.changes().iter().any(|change| {
+            matches!(
+                change.change,
+                AppliedPatchFileChange::Add {
+                    overwritten_bytes: Some(_),
+                    ..
+                }
+            )
+        });
+        if !delta.is_exact() || replaced_bytes {
             self.invalidate();
             return;
         }
@@ -198,6 +213,7 @@ impl TurnDiffTracker {
             AppliedPatchFileChange::Add {
                 content,
                 overwritten_content,
+                ..
             } => self.apply_add(source_path, content, overwritten_content.as_deref()),
             AppliedPatchFileChange::Delete { content } => self.apply_delete(source_path, content),
             AppliedPatchFileChange::Update {

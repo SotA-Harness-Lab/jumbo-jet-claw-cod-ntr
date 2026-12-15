@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: questions that take several choices, and option previews
+
 use super::*;
 
 use pretty_assertions::assert_eq;
@@ -36,7 +41,9 @@ fn request_user_input_event_defaults_legacy_missing_is_blocking_to_true() {
                 options: Some(vec![RequestUserInputQuestionOption {
                     label: "Yes".to_string(),
                     description: "Continue.".to_string(),
+                    preview: None,
                 }]),
+                multi_select: false,
             }],
             is_blocking: true,
             auto_resolution_ms: Some(60_000),

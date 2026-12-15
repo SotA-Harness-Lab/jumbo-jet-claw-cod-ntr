@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 
-//! Claude Code's `Write` tool: description and messages.
+//! Claude Code's `Write` tool: description, messages and the bytes it writes.
 
 use serde_json::Value;
 
@@ -67,3 +67,25 @@ pub fn directory_message(file_path: &str) -> String {
         "Cannot write to '{file_path}': the specified path is an existing directory. To write a file inside this directory, use a path that includes a filename with extension, e.g. '{file_path}/<filename>.md'. Use {BASH} ls to list existing files in this directory."
     )
 }
+
+/// UTF-16's byte-order mark, little-endian, as a file starts with it.
+const UTF16_LE_BOM: [u8; 2] = [0xFF, 0xFE];
+
+/// The bytes `Write` puts in a file that now holds `existing` (`None` for a new file):
+/// `content` as given, in UTF-16 when the file is UTF-16 with a byte-order mark, as Claude
+/// Code keeps such a file's encoding, and in UTF-8 otherwise, whatever the file was. The
+/// byte-order mark stays, so that the file is still read as UTF-16.
+pub fn encoded_content(existing: Option<&[u8]>, content: &str) -> Vec<u8> {
+    if !existing.is_some_and(|bytes| bytes.starts_with(&UTF16_LE_BOM)) {
+        return content.as_bytes().to_vec();
+    }
+    let body = content.strip_prefix('\u{feff}').unwrap_or(content);
+    UTF16_LE_BOM
+        .into_iter()
+        .chain(body.encode_utf16().flat_map(u16::to_le_bytes))
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "write_tests.rs"]
+mod tests;

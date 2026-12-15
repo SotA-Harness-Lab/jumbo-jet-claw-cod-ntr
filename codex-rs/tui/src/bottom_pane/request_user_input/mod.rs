@@ -1,16 +1,20 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; questions that take several
+// choices, and option previews
 
 //! Request-user-input overlay state machine.
 //!
 //! Core behaviors:
 //! - Each question can be answered by selecting one option and/or providing notes.
+//! - A question that takes several choices ticks options with Space; the ticked ones are its answer.
+//! - The highlighted option's preview, when it has one, is shown below the options.
 //! - Notes are stored per question and appended as extra answers.
 //! - Typing while focused on options jumps into notes to keep freeform input fast.
 //! - The composer submit binding advances to the next question; the last question submits all answers.
 //! - Freeform-only questions submit an empty answer list when empty.
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -70,6 +74,21 @@ fn select_option_placeholder_text() -> &'static str {
     tr!("Select an option to add notes")
 }
 pub(super) const TIP_SEPARATOR: &str = " | ";
+/// What stands before each line of an option's preview.
+const PREVIEW_BAR: &str = "  │ ";
+/// Most lines of an option's preview the panel shows; a longer one ends with `…`.
+const MAX_PREVIEW_LINES: usize = 12;
+
+/// `text` cut to `width` display columns.
+fn truncate_to_width(text: &str, width: usize) -> String {
+    let mut used = 0;
+    text.chars()
+        .take_while(|ch| {
+            used += unicode_width::UnicodeWidthChar::width(*ch).unwrap_or(0);
+            used <= width
+        })
+        .collect()
+}
 pub(super) const DESIRED_SPACERS_BETWEEN_SECTIONS: u16 = 2;
 fn other_option_label() -> &'static str {
     tr!("None of the above")
@@ -154,6 +173,8 @@ struct AnswerState {
     answer_committed: bool,
     // Whether the notes UI has been explicitly opened for this question.
     notes_visible: bool,
+    // The ticked options of a question that takes several choices.
+    checked: BTreeSet<usize>,
 }
 
 /// A question keeps its original thread and RPC ID through queueing and dismissal.
@@ -385,6 +406,40 @@ impl RequestUserInputOverlay {
             .is_some_and(Self::has_numbered_options)
     }
 
+    /// Whether the current question takes several choices.
+    fn is_multi_select(&self) -> bool {
+        self.current_question()
+            .is_some_and(|question| question.multi_select && Self::has_numbered_options(question))
+    }
+
+    /// Whether `idx` is the free-form "Other" row of the current question.
+    fn is_other_option(&self, idx: usize) -> bool {
+        self.current_question().is_some_and(|question| {
+            Self::other_option_enabled_for_question(question)
+                && question.options.as_ref().map(Vec::len) == Some(idx)
+        })
+    }
+
+    /// Ticks or unticks the highlighted option of a question that takes several choices; the
+    /// "Other" row opens the notes instead.
+    fn toggle_highlighted_option(&mut self) {
+        let Some(idx) = self.selected_option_index() else {
+            return;
+        };
+        if self.is_other_option(idx) {
+            self.focus = Focus::Notes;
+            self.ensure_selected_for_notes();
+            return;
+        }
+        if let Some(answer) = self.current_answer_mut() {
+            if !answer.checked.remove(&idx) {
+                answer.checked.insert(idx);
+            }
+            answer.answer_committed = true;
+        }
+        self.sync_composer_placeholder();
+    }
+
     pub(super) fn has_numbered_options(question: &ToolRequestUserInputQuestion) -> bool {
         question
             .options
@@ -478,6 +533,8 @@ impl RequestUserInputOverlay {
                 let selected_idx = self
                     .current_answer()
                     .and_then(|answer| answer.options_state.selected_idx);
+                let multi_select = question.multi_select;
+                let checked = self.current_answer().map(|answer| &answer.checked);
                 let mut rows = options
                     .iter()
                     .enumerate()
@@ -486,7 +543,16 @@ impl RequestUserInputOverlay {
                         let prefix = if selected { '›' } else { ' ' };
                         let label = opt.label.as_str();
                         let number = idx + 1;
-                        let prefix_label = format!("{prefix} {number}. ");
+                        let prefix_label = if multi_select {
+                            let mark = if checked.is_some_and(|checked| checked.contains(&idx)) {
+                                'x'
+                            } else {
+                                ' '
+                            };
+                            format!("{prefix} [{mark}] {number}. ")
+                        } else {
+                            format!("{prefix} {number}. ")
+                        };
                         let wrap_indent = UnicodeWidthStr::width(prefix_label.as_str());
                         GenericDisplayRow {
                             selection_style: Some(crate::bottom_pane::selection_style()),
@@ -503,7 +569,12 @@ impl RequestUserInputOverlay {
                     let selected = selected_idx.is_some_and(|sel| sel == idx);
                     let prefix = if selected { '›' } else { ' ' };
                     let number = idx + 1;
-                    let prefix_label = format!("{prefix} {number}. ");
+                    // The free-form row has no box to tick, and lines up with the others.
+                    let prefix_label = if multi_select {
+                        format!("{prefix}     {number}. ")
+                    } else {
+                        format!("{prefix} {number}. ")
+                    };
                     let wrap_indent = UnicodeWidthStr::width(prefix_label.as_str());
                     rows.push(GenericDisplayRow {
                         selection_style: Some(crate::bottom_pane::selection_style()),
@@ -519,7 +590,14 @@ impl RequestUserInputOverlay {
             .unwrap_or_default()
     }
 
+    /// The height of the option rows and the highlighted option's preview.
     pub(super) fn options_required_height(&self, width: u16) -> u16 {
+        self.option_rows_height(width)
+            .saturating_add(self.preview_lines(width).len() as u16)
+    }
+
+    /// The height of the option rows alone.
+    pub(super) fn option_rows_height(&self, width: u16) -> u16 {
         if !self.has_options() {
             return 0;
         }
@@ -541,24 +619,43 @@ impl RequestUserInputOverlay {
     }
 
     pub(super) fn options_preferred_height(&self, width: u16) -> u16 {
-        if !self.has_options() {
-            return 0;
-        }
+        self.options_required_height(width)
+    }
 
-        let rows = self.option_rows();
-        if rows.is_empty() {
-            return 1;
+    /// The highlighted option's preview of a single-choice question, as the panel shows it
+    /// below the options: each line behind a bar, cut to the width, at most
+    /// `MAX_PREVIEW_LINES` of them.
+    pub(super) fn preview_lines(&self, width: u16) -> Vec<Line<'static>> {
+        let Some(preview) = self.highlighted_preview() else {
+            return Vec::new();
+        };
+        let text_width = usize::from(width).saturating_sub(UnicodeWidthStr::width(PREVIEW_BAR));
+        let mut lines = preview
+            .trim_end_matches('\n')
+            .split('\n')
+            .map(|line| {
+                let line = line.trim_end_matches('\r').replace('\t', "    ");
+                Line::from(vec![
+                    PREVIEW_BAR.dim(),
+                    truncate_to_width(&line, text_width).into(),
+                ])
+            })
+            .collect::<Vec<_>>();
+        if lines.len() > MAX_PREVIEW_LINES {
+            lines.truncate(MAX_PREVIEW_LINES - 1);
+            lines.push(Line::from(vec![PREVIEW_BAR.dim(), "…".dim()]));
         }
+        lines
+    }
 
-        let mut state = self
-            .current_answer()
-            .map(|answer| answer.options_state)
-            .unwrap_or_default();
-        if state.selected_idx.is_none() {
-            state.selected_idx = Some(0);
+    fn highlighted_preview(&self) -> Option<&str> {
+        let question = self.current_question()?;
+        if question.multi_select {
+            return None;
         }
-
-        measure_rows_height(&rows, &state, rows.len(), width.max(1))
+        let idx = self.selected_option_index()?;
+        let preview = question.options.as_ref()?.get(idx)?.preview.as_deref()?;
+        (!preview.trim().is_empty()).then_some(preview)
     }
 
     fn capture_composer_draft(&self) -> ComposerDraft {
@@ -632,6 +729,9 @@ impl RequestUserInputOverlay {
     fn footer_tips(&self) -> Vec<Line<'static>> {
         let mut tips = Vec::new();
         let notes_visible = self.notes_ui_visible();
+        if self.is_multi_select() && !self.focus_is_notes() {
+            tips.push(shortcut("space", tr!("to toggle")));
+        }
         if self.has_options() {
             if self.selected_option_index().is_some() && !notes_visible {
                 tips.push(shortcut("tab", tr!("to add notes")));
@@ -760,6 +860,7 @@ impl RequestUserInputOverlay {
                     draft: ComposerDraft::default(),
                     answer_committed: false,
                     notes_visible: !has_options,
+                    checked: BTreeSet::new(),
                 }
             })
             .collect();
@@ -854,6 +955,7 @@ impl RequestUserInputOverlay {
             answer.draft = ComposerDraft::default();
             answer.answer_committed = false;
             answer.notes_visible = false;
+            answer.checked.clear();
         }
         self.pending_submission_draft = None;
         self.composer
@@ -922,9 +1024,18 @@ impl RequestUserInputOverlay {
             } else {
                 String::new()
             };
-            let selected_label = selected_idx
-                .and_then(|selected_idx| Self::option_label_for_index(question, selected_idx));
-            let mut answer_list = selected_label.into_iter().collect::<Vec<_>>();
+            let mut answer_list = if question.multi_select {
+                answer_state
+                    .checked
+                    .iter()
+                    .filter_map(|idx| Self::option_label_for_index(question, *idx))
+                    .collect::<Vec<_>>()
+            } else {
+                selected_idx
+                    .and_then(|selected_idx| Self::option_label_for_index(question, selected_idx))
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            };
             if !notes.is_empty() {
                 answer_list.push(format!("user_note: {notes}"));
             }
@@ -1039,7 +1150,9 @@ impl RequestUserInputOverlay {
         let Some(answer) = self.answers.get(idx) else {
             return false;
         };
-        if Self::has_numbered_options(question) {
+        if question.multi_select && Self::has_numbered_options(question) {
+            !answer.checked.is_empty()
+        } else if Self::has_numbered_options(question) {
             answer.options_state.selected_idx.is_some() && answer.answer_committed
         } else {
             answer.answer_committed
@@ -1328,9 +1441,11 @@ impl BottomPaneView for RequestUserInputOverlay {
                 // Keep selection synchronized as the user moves.
                 match (self.list_keymap.action_for(key_event), key_event.code) {
                     (Some(ListAction::MoveUp), _) | (_, KeyCode::Up | KeyCode::Char('k')) => {
+                        let multi_select = self.is_multi_select();
                         let moved = if let Some(answer) = self.current_answer_mut() {
                             answer.options_state.move_up_wrap(options_len);
-                            answer.answer_committed = false;
+                            // Ticked options stay the answer while the highlight moves.
+                            answer.answer_committed &= multi_select;
                             true
                         } else {
                             false
@@ -1340,9 +1455,10 @@ impl BottomPaneView for RequestUserInputOverlay {
                         }
                     }
                     (Some(ListAction::MoveDown), _) | (_, KeyCode::Down | KeyCode::Char('j')) => {
+                        let multi_select = self.is_multi_select();
                         let moved = if let Some(answer) = self.current_answer_mut() {
                             answer.options_state.move_down_wrap(options_len);
-                            answer.answer_committed = false;
+                            answer.answer_committed &= multi_select;
                             true
                         } else {
                             false
@@ -1350,6 +1466,9 @@ impl BottomPaneView for RequestUserInputOverlay {
                         if moved {
                             self.sync_composer_placeholder();
                         }
+                    }
+                    (_, KeyCode::Char(' ')) if self.is_multi_select() => {
+                        self.toggle_highlighted_option();
                     }
                     (_, KeyCode::Char(' ')) => {
                         self.select_current_option(/*committed*/ true);
@@ -1371,10 +1490,26 @@ impl BottomPaneView for RequestUserInputOverlay {
                     }
                     (Some(ListAction::Accept), _) | (_, KeyCode::Enter) => {
                         let has_selection = self.selected_option_index().is_some();
+                        // With nothing ticked, the highlighted option is the answer.
+                        if self.is_multi_select()
+                            && self
+                                .current_answer()
+                                .is_some_and(|answer| answer.checked.is_empty())
+                        {
+                            self.toggle_highlighted_option();
+                        }
                         if has_selection {
                             self.select_current_option(/*committed*/ true);
                         }
                         self.go_next_or_submit();
+                    }
+                    (_, KeyCode::Char(ch)) if self.is_multi_select() => {
+                        if let Some(option_idx) = self.option_index_for_digit(ch) {
+                            if let Some(answer) = self.current_answer_mut() {
+                                answer.options_state.selected_idx = Some(option_idx);
+                            }
+                            self.toggle_highlighted_option();
+                        }
                     }
                     (_, KeyCode::Char(ch)) => {
                         if let Some(option_idx) = self.option_index_for_digit(ch) {
@@ -1595,16 +1730,20 @@ mod tests {
                 ToolRequestUserInputOption {
                     label: "Option 1".to_string(),
                     description: "First choice.".to_string(),
+                    preview: None,
                 },
                 ToolRequestUserInputOption {
                     label: "Option 2".to_string(),
                     description: "Second choice.".to_string(),
+                    preview: None,
                 },
                 ToolRequestUserInputOption {
                     label: "Option 3".to_string(),
                     description: "Third choice.".to_string(),
+                    preview: None,
                 },
             ]),
+            multi_select: false,
         }
     }
 
@@ -1619,16 +1758,20 @@ mod tests {
                 ToolRequestUserInputOption {
                     label: "Option 1".to_string(),
                     description: "First choice.".to_string(),
+                    preview: None,
                 },
                 ToolRequestUserInputOption {
                     label: "Option 2".to_string(),
                     description: "Second choice.".to_string(),
+                    preview: None,
                 },
                 ToolRequestUserInputOption {
                     label: "Option 3".to_string(),
                     description: "Third choice.".to_string(),
+                    preview: None,
                 },
             ]),
+            multi_select: false,
         }
     }
 
@@ -1645,20 +1788,24 @@ mod tests {
                     description:
                         "Walk through a plan, then implement it together with careful checks."
                             .to_string(),
+                    preview: None,
                 },
                 ToolRequestUserInputOption {
                     label: "Run targeted tests".to_string(),
                     description:
                         "Pick the most relevant crate and validate the current behavior first."
                             .to_string(),
+                    preview: None,
                 },
                 ToolRequestUserInputOption {
                     label: "Review the diff".to_string(),
                     description:
                         "Summarize the changes and highlight the most important risks and gaps."
                             .to_string(),
+                    preview: None,
                 },
             ]),
+            multi_select: false,
         }
     }
 
@@ -1673,12 +1820,15 @@ mod tests {
                 ToolRequestUserInputOption {
                     label: "Job: running/completed/failed/expired; Run/Experiment: succeeded/failed/unknown (Recommended when triaging long-running background work and status transitions)".to_string(),
                     description: "Keep async job statuses for progress tracking and include enough context for debugging retries, stale workers, and unexpected expiration paths.".to_string(),
+                    preview: None,
                 },
                 ToolRequestUserInputOption {
                     label: "Add a short status model".to_string(),
                     description: "Simpler labels with less detail for quick rollouts.".to_string(),
+                    preview: None,
                 },
             ]),
+            multi_select: false,
         }
     }
 
@@ -1695,21 +1845,26 @@ mod tests {
                 ToolRequestUserInputOption {
                     label: "Use Detailed Hint A (Recommended)".to_string(),
                     description: "Select this if you want a deliberately overextended explanatory hint that reads like a miniature specification, including context, rationale, expected behavior, and an explicit statement that this choice is mainly for testing how gracefully the interface wraps, truncates, and preserves readability under unusually verbose helper text conditions.".to_string(),
+                    preview: None,
                 },
                 ToolRequestUserInputOption {
                     label: "Use Detailed Hint B".to_string(),
                     description: "Select this if you want an equally verbose but differently phrased guidance block that emphasizes user-facing clarity, spacing tolerance, multiline wrapping, visual hierarchy interactions, and whether long descriptive metadata remains understandable when scanned quickly in a constrained layout where cognitive load is already high.".to_string(),
+                    preview: None,
                 },
                 ToolRequestUserInputOption {
                     label: "Use Detailed Hint C".to_string(),
                     description: "Select this when you specifically want to verify that navigating downward will keep the currently highlighted option visible, even when previous options consume many wrapped lines and would otherwise push the selection out of the viewport.".to_string(),
+                    preview: None,
                 },
                 ToolRequestUserInputOption {
                     label: "None of the above".to_string(),
                     description:
                         "Use this only if the previous long-form options do not apply.".to_string(),
+                    preview: None,
                 },
             ]),
+            multi_select: false,
         }
     }
 
@@ -1721,6 +1876,7 @@ mod tests {
             is_other: false,
             is_secret: false,
             options: None,
+            multi_select: false,
         }
     }
 
@@ -3321,6 +3477,98 @@ mod tests {
         }
     }
 
+    fn several_choice_question(id: &str, header: &str) -> ToolRequestUserInputQuestion {
+        let mut question = question_with_options(id, header);
+        question.multi_select = true;
+        question
+    }
+
+    #[test]
+    fn several_choices_are_ticked_and_submitted_together() {
+        let (tx, mut rx) = test_sender();
+        let mut overlay = RequestUserInputOverlay::new(
+            request_event("turn-1", vec![several_choice_question("q1", "Pick")]),
+            tx,
+            /*has_input_focus*/ true,
+            /*enhanced_keys_supported*/ false,
+            /*disable_paste_burst*/ false,
+        );
+
+        overlay.handle_key_event(KeyEvent::from(KeyCode::Char(' ')));
+        // A digit ticks its option and stays on the question.
+        overlay.handle_key_event(KeyEvent::from(KeyCode::Char('3')));
+        assert!(rx.try_recv().is_err());
+        let names = overlay
+            .option_rows()
+            .into_iter()
+            .map(|row| row.name)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            vec![
+                "  [x] 1. Option 1".to_string(),
+                "  [ ] 2. Option 2".to_string(),
+                "› [x] 3. Option 3".to_string(),
+            ]
+        );
+
+        overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
+
+        let event = rx.try_recv().expect("expected AppEvent");
+        let (_, _, response) = expect_user_input_answer(event);
+        let answer = response.answers.get("q1").expect("answer missing");
+        assert_eq!(
+            answer.answers,
+            vec!["Option 1".to_string(), "Option 3".to_string()]
+        );
+    }
+
+    #[test]
+    fn several_choices_take_the_highlighted_option_when_none_is_ticked() {
+        let (tx, mut rx) = test_sender();
+        let mut overlay = RequestUserInputOverlay::new(
+            request_event("turn-1", vec![several_choice_question("q1", "Pick")]),
+            tx,
+            /*has_input_focus*/ true,
+            /*enhanced_keys_supported*/ false,
+            /*disable_paste_burst*/ false,
+        );
+
+        overlay.handle_key_event(KeyEvent::from(KeyCode::Down));
+        overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
+
+        let event = rx.try_recv().expect("expected AppEvent");
+        let (_, _, response) = expect_user_input_answer(event);
+        let answer = response.answers.get("q1").expect("answer missing");
+        assert_eq!(answer.answers, vec!["Option 2".to_string()]);
+    }
+
+    #[test]
+    fn the_highlighted_option_shows_its_preview() {
+        let (tx, _rx) = test_sender();
+        let mut question = question_with_options("q1", "Layout");
+        for (idx, option) in question.options.iter_mut().flatten().enumerate() {
+            option.preview = Some(format!("+--+\n|{} |\n+--+\n", idx + 1));
+        }
+        let mut overlay = RequestUserInputOverlay::new(
+            request_event("turn-1", vec![question]),
+            tx,
+            /*has_input_focus*/ true,
+            /*enhanced_keys_supported*/ false,
+            /*disable_paste_burst*/ false,
+        );
+        let area = Rect::new(0, 0, 80, 24);
+
+        let rendered = render_snapshot(&overlay, area);
+        assert!(rendered.contains("│ +--+"), "{rendered}");
+        assert!(rendered.contains("│ |1 |"), "{rendered}");
+
+        overlay.handle_key_event(KeyEvent::from(KeyCode::Down));
+        let rendered = render_snapshot(&overlay, area);
+        assert!(rendered.contains("│ |2 |"), "{rendered}");
+        assert!(!rendered.contains("|1 |"), "{rendered}");
+    }
+
     #[test]
     fn is_other_adds_none_of_the_above_and_submits_it() {
         let (tx, mut rx) = test_sender();
@@ -3705,24 +3953,30 @@ mod tests {
                         ToolRequestUserInputOption {
                             label: "Discuss a code change (Recommended)".to_string(),
                             description: "Walk through a plan and edit code together.".to_string(),
+                            preview: None,
                         },
                         ToolRequestUserInputOption {
                             label: "Run tests".to_string(),
                             description: "Pick a crate and run its tests.".to_string(),
+                            preview: None,
                         },
                         ToolRequestUserInputOption {
                             label: "Review a diff".to_string(),
                             description: "Summarize or review current changes.".to_string(),
+                            preview: None,
                         },
                         ToolRequestUserInputOption {
                             label: "Refactor".to_string(),
                             description: "Tighten structure and remove dead code.".to_string(),
+                            preview: None,
                         },
                         ToolRequestUserInputOption {
                             label: "Ship it".to_string(),
                             description: "Finalize and open a PR.".to_string(),
+                            preview: None,
                         },
                     ]),
+                    multi_select: false,
                 }],
             ),
             tx,
@@ -3757,24 +4011,30 @@ mod tests {
                         ToolRequestUserInputOption {
                             label: "Discuss a code change (Recommended)".to_string(),
                             description: "Walk through a plan and edit code together.".to_string(),
+                            preview: None,
                         },
                         ToolRequestUserInputOption {
                             label: "Run tests".to_string(),
                             description: "Pick a crate and run its tests.".to_string(),
+                            preview: None,
                         },
                         ToolRequestUserInputOption {
                             label: "Review a diff".to_string(),
                             description: "Summarize or review current changes.".to_string(),
+                            preview: None,
                         },
                         ToolRequestUserInputOption {
                             label: "Refactor".to_string(),
                             description: "Tighten structure and remove dead code.".to_string(),
+                            preview: None,
                         },
                         ToolRequestUserInputOption {
                             label: "Ship it".to_string(),
                             description: "Finalize and open a PR.".to_string(),
+                            preview: None,
                         },
                     ]),
+                    multi_select: false,
                 }],
             ),
             tx,

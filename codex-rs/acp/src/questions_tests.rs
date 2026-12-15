@@ -18,9 +18,11 @@ fn question(id: &str, header: &str, text: &str, options: &[&str]) -> ToolRequest
                 .map(|label| ToolRequestUserInputOption {
                     label: (*label).to_string(),
                     description: String::new(),
+                    preview: None,
                 })
                 .collect()
         }),
+        multi_select: false,
     }
 }
 
@@ -59,6 +61,32 @@ fn a_number_or_a_label_selects_the_option() {
     assert_eq!(
         answered(&answers(&questions, "Neither, use a flat file"), "q1"),
         vec!["Neither, use a flat file"]
+    );
+}
+
+#[test]
+fn a_question_with_several_choices_takes_a_list() {
+    let mut several = question(
+        "q1",
+        "Features",
+        "Which ones?",
+        &["Auth", "Search", "Export"],
+    );
+    several.multi_select = true;
+    let questions = [several];
+    assert_eq!(
+        render(&questions),
+        "**Features**: Which ones? (one or more, separated by commas)\n1. Auth\n2. Search\n3. Export\n"
+    );
+    assert_eq!(
+        answered(&answers(&questions, "1, export"), "q1"),
+        vec!["Auth", "Export"]
+    );
+    assert_eq!(answered(&answers(&questions, "2"), "q1"), vec!["Search"]);
+    // A list that names something else stays the user's words.
+    assert_eq!(
+        answered(&answers(&questions, "Auth, and more"), "q1"),
+        vec!["Auth, and more"]
     );
 }
 

@@ -4,6 +4,7 @@
 use pretty_assertions::assert_eq;
 
 use super::add_file_patch;
+use super::exact_update_file_patch;
 use super::in_environment;
 use super::is_patchable_path;
 use super::patched_paths;
@@ -99,5 +100,18 @@ fn a_patch_names_its_environment_after_the_first_line() {
             "*** Begin Patch\n*** Environment ID: remote\n",
             1
         )
+    );
+}
+
+#[test]
+fn an_exact_write_has_a_patch_when_only_line_endings_differ() {
+    assert_eq!(exact_update_file_patch("/f", "a\nb\n", "a\nb\n"), None);
+    assert_eq!(
+        exact_update_file_patch("/f", "a\nb\n", "a\nc\n"),
+        update_file_patch("/f", "a\nb\n", "a\nc\n")
+    );
+    assert_eq!(
+        exact_update_file_patch("/f", "a\nb\n", "a\r\nb"),
+        Some("*** Begin Patch\n*** Update File: /f\n@@\n a\n-b\n+b\n*** End Patch\n".to_string())
     );
 }

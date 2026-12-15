@@ -50,7 +50,8 @@ Some of the `EventMsg` variants:
 - `ExecCommandBegin`, `ExecCommandEnd`: a command started and ended.
 - `ExecApprovalRequest`: a command waits for `Op::ExecApproval`.
 - `RequestUserInput`: a tool asks the user questions; a question may set `isOther` to add a
-  free-form choice.
+  free-form choice and `multiSelect` to take several choices, and an option may carry a
+  `preview` to show while it is highlighted.
 - `TurnComplete`: the turn ended, with `turn_id` and `last_agent_message`, and `error` when it
   failed.
 - `TurnAborted`: the turn was stopped; its reason is `Interrupted`, `Replaced`, `ReviewEnded` or

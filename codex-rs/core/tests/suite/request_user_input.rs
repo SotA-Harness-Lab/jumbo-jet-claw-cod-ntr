@@ -187,6 +187,136 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> anyhow::Resul
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn several_choices_and_previews_reach_the_question_panel() -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let TestCodex {
+        codex,
+        cwd,
+        session_configured,
+        ..
+    } = test_codex().build(&server).await?;
+
+    let call_id = "several-choices-call";
+    let arguments = json!({
+        "questions": [{
+            "question": "Which features?",
+            "header": "Features",
+            "options": [
+                { "label": "X", "description": "About X", "preview": "not shown" },
+                { "label": "Y", "description": "About Y" },
+                { "label": "Z", "description": "About Z" },
+            ],
+            "multiSelect": true
+        }, {
+            "question": "Which layout?",
+            "header": "Layout",
+            "options": [
+                { "label": "A", "description": "About A", "preview": "+--+\n|A |\n+--+" },
+                { "label": "B", "description": "About B", "preview": "+--+\n|B |\n+--+" },
+            ],
+            "multiSelect": false
+        }]
+    });
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_claude_tool_call(call_id, "AskUserQuestion", &arguments),
+            ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    let second_mock = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-1", "thanks"),
+            ev_completed("resp-2"),
+        ]),
+    )
+    .await;
+
+    let (sandbox_policy, permission_profile) =
+        turn_permission_fields(PermissionProfile::Disabled, cwd.path());
+    codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "ask me".into(),
+                text_elements: Vec::new(),
+            }])
+            .with_thread_settings(ThreadSettingsOverrides {
+                environments: Some(local_requests(cwd.abs())),
+                approval_policy: Some(AskForApproval::Never),
+                sandbox_policy: Some(sandbox_policy),
+                permission_profile,
+                collaboration_mode: Some(CollaborationMode {
+                    mode: ModeKind::Plan,
+                    settings: Settings {
+                        model: session_configured.model.clone(),
+                        reasoning_effort: None,
+                        developer_instructions: None,
+                    },
+                }),
+                ..Default::default()
+            }),
+        )
+        .await?;
+
+    let request = wait_for_event_match(&codex, |event| match event {
+        EventMsg::RequestUserInput(request) => Some(request.clone()),
+        _ => None,
+    })
+    .await;
+    let previews = |index: usize| {
+        request.questions[index]
+            .options
+            .iter()
+            .flatten()
+            .map(|option| option.preview.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(request.questions[0].question, "Which features?");
+    assert!(request.questions[0].multi_select);
+    // A question that takes several choices shows no previews, as in Claude Code.
+    assert_eq!(previews(0), vec![None, None, None]);
+    assert!(!request.questions[1].multi_select);
+    assert_eq!(
+        previews(1),
+        vec![
+            Some("+--+\n|A |\n+--+".to_string()),
+            Some("+--+\n|B |\n+--+".to_string()),
+        ]
+    );
+
+    let answers = HashMap::from([
+        (
+            "question_1".to_string(),
+            RequestUserInputAnswer {
+                answers: vec!["X".to_string(), "Z".to_string()],
+            },
+        ),
+        (
+            "question_2".to_string(),
+            RequestUserInputAnswer {
+                answers: vec!["A".to_string()],
+            },
+        ),
+    ]);
+    codex
+        .answer_question(&request, RequestUserInputResponse { answers })
+        .await?;
+    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+
+    assert_eq!(
+        call_output(&second_mock.single_request(), call_id),
+        "User has answered your questions: \"Which features?\"=\"X, Z\", \"Which layout?\"=\"A\" selected preview:\n+--+\n|A |\n+--+. You can now continue with the user's answers in mind."
+    );
+
+    Ok(())
+}
+
 fn ev_rate_limits() -> Value {
     json!({
         "type": "codex.rate_limits",

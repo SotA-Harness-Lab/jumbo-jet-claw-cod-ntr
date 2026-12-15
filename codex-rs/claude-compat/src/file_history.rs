@@ -5,8 +5,8 @@
 //! can put them back.
 //!
 //! One checkpoint a turn, in `$CODEX_HOME/file-history/<thread>/<turn>.json`: for every file
-//! an edit of that turn touched, its text before the first of them, or nothing when the
-//! turn created it. To go back to before a turn, each file is given what the earliest
+//! an edit of that turn touched, its text (or its bytes, for a file that is not text) before
+//! the first of them, or nothing when the turn created it. To go back to before a turn, each file is given what the earliest
 //! checkpoint from that turn on holds for it. Only edits made with the editing tools are
 //! known here; what a shell command changed is not.
 
@@ -15,6 +15,7 @@ use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 
+use base64::Engine as _;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -30,10 +31,40 @@ pub struct TurnCheckpoint {
     /// first of them; `None` for a file that did not exist.
     #[serde(default)]
     pub files: BTreeMap<PathBuf, Option<String>>,
-    /// Whether an edit of the turn could not be recorded in full (a file that is not text,
-    /// one that is too large, a write that failed half way).
+    /// Each file the turn's edits touched that was not UTF-8 text, with its bytes before the
+    /// first of them, in standard base64. A file is in `files` or here, not in both.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bytes: BTreeMap<PathBuf, String>,
+    /// Whether an edit of the turn could not be recorded in full (a file that could not be
+    /// read, one that is too large, a write that failed half way).
     #[serde(default)]
     pub incomplete: bool,
+}
+
+/// What a file held before an edit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileBefore {
+    /// The file did not exist.
+    Missing,
+    Text(String),
+    /// Content that is not UTF-8 text.
+    Bytes(Vec<u8>),
+}
+
+impl From<Option<String>> for FileBefore {
+    fn from(text: Option<String>) -> Self {
+        text.map_or(Self::Missing, Self::Text)
+    }
+}
+
+impl FileBefore {
+    fn len(&self) -> usize {
+        match self {
+            Self::Missing => 0,
+            Self::Text(text) => text.len(),
+            Self::Bytes(bytes) => bytes.len(),
+        }
+    }
 }
 
 /// What rewinding to before a turn would do to the files.
@@ -41,7 +72,7 @@ pub struct TurnCheckpoint {
 pub struct RestorePlan {
     /// The files that differ from what they held then, with what to put back; `None`
     /// removes a file created since.
-    pub files: Vec<(PathBuf, Option<String>)>,
+    pub files: Vec<(PathBuf, Option<Vec<u8>>)>,
     /// Whether some edit since then is not covered, so that the files may not end up
     /// exactly as they were.
     pub incomplete: bool,
@@ -79,27 +110,41 @@ fn read_checkpoint(path: &Path) -> io::Result<Option<TurnCheckpoint>> {
 }
 
 /// Adds to the checkpoint of `turn_id` what an edit replaced: `before` gives, for each file
-/// the edit touched, its text before the edit. A file the turn has touched before keeps
-/// what was recorded then.
-pub fn record(
+/// the edit touched, what it held before the edit (its text, given as `Option<String>`, or a
+/// [`FileBefore`]). A file the turn has touched before keeps what was recorded then.
+pub fn record<B: Into<FileBefore>>(
     codex_home: &Path,
     thread_id: &str,
     turn_id: &str,
-    before: impl IntoIterator<Item = (PathBuf, Option<String>)>,
+    before: impl IntoIterator<Item = (PathBuf, B)>,
     incomplete: bool,
 ) -> io::Result<()> {
     let path = checkpoint_path(codex_home, thread_id, turn_id);
     let mut checkpoint = read_checkpoint(&path)?.unwrap_or_default();
     checkpoint.incomplete |= incomplete;
-    for (file, text) in before {
-        if text
-            .as_ref()
-            .is_some_and(|text| text.len() > MAX_FILE_BYTES)
-        {
+    for (file, before) in before {
+        let before = before.into();
+        if before.len() > MAX_FILE_BYTES {
             checkpoint.incomplete = true;
             continue;
         }
-        checkpoint.files.entry(file).or_insert(text);
+        if checkpoint.files.contains_key(&file) || checkpoint.bytes.contains_key(&file) {
+            continue;
+        }
+        match before {
+            FileBefore::Missing => {
+                checkpoint.files.insert(file, None);
+            }
+            FileBefore::Text(text) => {
+                checkpoint.files.insert(file, Some(text));
+            }
+            FileBefore::Bytes(bytes) => {
+                checkpoint.bytes.insert(
+                    file,
+                    base64::engine::general_purpose::STANDARD.encode(bytes),
+                );
+            }
+        }
     }
     if let Some(dir) = path.parent() {
         create_private_dir(dir)?;
@@ -124,7 +169,15 @@ pub fn plan_restore(codex_home: &Path, thread_id: &str, turn_ids: &[String]) -> 
             Ok(Some(checkpoint)) => {
                 incomplete |= checkpoint.incomplete;
                 for (file, text) in checkpoint.files {
-                    earliest.entry(file).or_insert(text);
+                    earliest.entry(file).or_insert(text.map(String::into_bytes));
+                }
+                for (file, encoded) in checkpoint.bytes {
+                    match base64::engine::general_purpose::STANDARD.decode(encoded) {
+                        Ok(bytes) => {
+                            earliest.entry(file).or_insert(Some(bytes));
+                        }
+                        Err(_) => incomplete = true,
+                    }
                 }
             }
             Ok(None) => {}
@@ -134,9 +187,7 @@ pub fn plan_restore(codex_home: &Path, thread_id: &str, turn_ids: &[String]) -> 
     let files = earliest
         .into_iter()
         .filter(|(file, before)| match std::fs::read(file) {
-            Ok(now) => before
-                .as_ref()
-                .is_none_or(|before| before.as_bytes() != now),
+            Ok(now) => before.as_ref().is_none_or(|before| *before != now),
             Err(err) if err.kind() == io::ErrorKind::NotFound => before.is_some(),
             // Unreadable now: putting it back is still what was asked for.
             Err(_) => true,

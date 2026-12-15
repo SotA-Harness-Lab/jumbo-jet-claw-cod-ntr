@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: questions that take several choices, and option previews
+
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -289,13 +294,16 @@ async fn should_install_mcp_dependencies(
                 description:
                     "Install and enable the missing MCP servers in your global config."
                         .to_string(),
+                preview: None,
             },
             RequestUserInputQuestionOption {
                 label: MCP_DEPENDENCY_OPTION_SKIP.to_string(),
                 description: "Skip installation for now and do not show again for these MCP servers in this session."
                     .to_string(),
+                preview: None,
             },
         ]),
+        multi_select: false,
     };
     let args = RequestUserInputArgs {
         questions: vec![question],

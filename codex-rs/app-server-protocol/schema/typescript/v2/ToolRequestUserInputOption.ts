@@ -5,4 +5,8 @@
 /**
  * EXPERIMENTAL. Defines a single selectable option for request_user_input.
  */
-export type ToolRequestUserInputOption = { label: string, description: string, };
+export type ToolRequestUserInputOption = { label: string, description: string,
+/**
+ * Text shown beside the option while it is highlighted, such as a mockup or a snippet.
+ */
+preview?: string, };

@@ -96,3 +96,21 @@ fn success_messages() {
         "The file /p/f.rs has been updated. All occurrences were successfully replaced."
     );
 }
+
+#[test]
+fn an_edited_file_is_written_back_in_the_line_ending_it_had() {
+    use super::written_back;
+
+    // Mostly CRLF: every line ends with CRLF, and a file without a last line break keeps
+    // none.
+    assert_eq!(
+        written_back("a\r\nb\r\nc\nd", "a\nB\nc\nd"),
+        "a\r\nB\r\nc\r\nd"
+    );
+    // Mostly LF: the edit as it is.
+    assert_eq!(written_back("a\nb\r\nc\n", "a\nB\nc\n"), "a\nB\nc\n");
+    // A file without line ends, or a new one, takes the edit as it is.
+    assert_eq!(written_back("", "x\n"), "x\n");
+    // A line end the edit wrote as CRLF is not doubled.
+    assert_eq!(written_back("a\r\n", "a\r\nb\n"), "a\r\nb\r\n");
+}

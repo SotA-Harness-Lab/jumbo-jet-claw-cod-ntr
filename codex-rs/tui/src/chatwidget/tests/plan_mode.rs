@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; removed the Windows sandbox setup flow
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; removed the Windows sandbox
+// setup flow; questions that take several choices, and option previews
 
 use super::*;
 use codex_app_server_protocol::ThreadItem;
@@ -579,7 +580,9 @@ async fn request_user_input_notification_overrides_pending_agent_turn_complete_n
             options: Some(vec![ToolRequestUserInputOption {
                 label: "Plan only".to_string(),
                 description: "Update only Plan mode.".to_string(),
+                preview: None,
             }]),
+            multi_select: false,
         }],
         is_blocking: true,
     });
@@ -610,7 +613,9 @@ async fn delayed_user_input_notifies_and_is_discarded_on_disconnect() {
             options: Some(vec![ToolRequestUserInputOption {
                 label: "Plan only".to_string(),
                 description: "Update only Plan mode.".to_string(),
+                preview: None,
             }]),
+            multi_select: false,
         }],
         is_blocking: true,
     });

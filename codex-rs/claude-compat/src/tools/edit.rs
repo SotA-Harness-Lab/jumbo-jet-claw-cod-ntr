@@ -178,6 +178,33 @@ pub fn directory_message(file_path: &str) -> String {
     )
 }
 
+/// How many characters of a file Claude Code looks at for its line ending.
+const LINE_ENDING_SAMPLE_CHARS: usize = 4096;
+
+/// The edited file as Claude Code writes it back: `updated` (the edit of the file with `\r\n`
+/// read as `\n`) with every line ending `\r\n` when the first 4096 characters of `original`,
+/// the file as it was, hold more `\r\n` than `\n` line ends, and as it is otherwise.
+pub fn written_back(original: &str, updated: &str) -> String {
+    let mut crlf = 0usize;
+    let mut lf = 0usize;
+    let mut previous = None;
+    for ch in original.chars().take(LINE_ENDING_SAMPLE_CHARS) {
+        if ch == '\n' {
+            if previous == Some('\r') {
+                crlf += 1;
+            } else {
+                lf += 1;
+            }
+        }
+        previous = Some(ch);
+    }
+    if crlf > lf {
+        updated.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        updated.to_string()
+    }
+}
+
 #[cfg(test)]
 #[path = "edit_tests.rs"]
 mod tests;

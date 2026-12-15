@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox
+// Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox; writes the exact contents a
+// verified action carries
 
 //! Apply Patch runtime: executes verified patches under the orchestrator.
 //!
@@ -199,8 +200,8 @@ impl ToolRuntime<ApplyPatchRequest, ApplyPatchRuntimeOutput> for ApplyPatchRunti
         let sandbox = Self::file_system_sandbox_context_for_attempt(req, attempt);
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let result = codex_apply_patch::apply_patch_with_options(
-            &req.action.patch,
+        let result = codex_apply_patch::apply_action_with_options(
+            &req.action,
             ApplyPatchOptions {
                 // Only reject links when an otherwise-required sandbox was bypassed.
                 // Executor-managed sandboxes can have SandboxType::None.
@@ -211,7 +212,6 @@ impl ToolRuntime<ApplyPatchRequest, ApplyPatchRuntimeOutput> for ApplyPatchRunti
                         attempt.enforce_managed_network,
                     ),
             },
-            &req.action.cwd,
             &mut stdout,
             &mut stderr,
             fs.as_ref(),

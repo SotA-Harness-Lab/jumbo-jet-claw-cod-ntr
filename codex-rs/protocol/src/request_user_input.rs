@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: questions that take several choices, and option previews
+
 use std::collections::HashMap;
 
 use schemars::JsonSchema;
@@ -9,6 +14,9 @@ use ts_rs::TS;
 pub struct RequestUserInputQuestionOption {
     pub label: String,
     pub description: String,
+    /// Text shown beside the option while it is highlighted, such as a mockup or a snippet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
@@ -24,6 +32,11 @@ pub struct RequestUserInputQuestion {
     #[schemars(rename = "isSecret")]
     #[ts(rename = "isSecret")]
     pub is_secret: bool,
+    /// Whether the user may choose several options.
+    #[serde(rename = "multiSelect", default)]
+    #[schemars(rename = "multiSelect")]
+    #[ts(rename = "multiSelect")]
+    pub multi_select: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<RequestUserInputQuestionOption>>,
 }

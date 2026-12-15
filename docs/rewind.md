@@ -10,10 +10,11 @@ files they created.
 Only edits made with `Write`, `Edit` and `apply_patch` are put back. Not covered:
 
 - changes made by shell commands or by hand;
-- files that are not text or are larger than 10 MiB;
+- a file that is not text, deleted with `apply_patch`;
+- files larger than 10 MiB;
 - edits in a remote environment.
 
-When a turn holds an edit of the last two kinds, the list says the files may not end up exactly
+When a turn holds an edit of the last three kinds, the list says the files may not end up exactly
 as they were.
 
 The checkpoints are in `$CODEX_HOME/file-history/<thread>/<turn>.json`, readable by the user

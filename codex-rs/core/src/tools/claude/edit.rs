@@ -3,14 +3,15 @@
 
 //! `Edit`: Claude Code's exact string replacement tool.
 //!
-//! Delegated: the write, as a patch applied by Codex's `apply_patch` runtime (approval,
-//! sandbox, patch events and the turn's diff). Added: Claude Code's parameters, its exact
+//! Delegated: the write, to Codex's `apply_patch` runtime (approval, sandbox, patch events,
+//! the turn's diff and the checkpoints for rewinding), which writes the whole file back in
+//! the line ending it had, as Claude Code does. Added: Claude Code's parameters, its exact
 //! match and uniqueness rules (`codex_claude_compat::tools::edit`), the rule that the file
 //! is read first and not changed since, and its messages.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
+use codex_apply_patch::ExactContent;
 use codex_claude_compat::tools::EDIT;
 use codex_claude_compat::tools::edit;
 use codex_claude_compat::tools::edit::EditError;
@@ -29,7 +30,7 @@ use super::environment::EnvironmentSelector;
 use super::files;
 use super::files::FileTarget;
 use super::files::ReadFirst;
-use super::files::apply_patch;
+use super::files::apply_exact_patch;
 use super::output::ClaudeToolOutput;
 use super::rejected;
 use super::write::patch_runtime;
@@ -46,16 +47,12 @@ use crate::tools::registry::ToolExecutor;
 
 /// Offers `Edit` in place of `apply_patch`.
 pub(super) fn install(swap: &mut ToolSwap<'_>, environment: EnvironmentSelector) {
-    if let Some(apply_patch) = patch_runtime(swap) {
-        swap.add(EditHandler {
-            apply_patch,
-            environment,
-        });
+    if patch_runtime(swap).is_some() {
+        swap.add(EditHandler { environment });
     }
 }
 
 struct EditHandler {
-    apply_patch: Arc<dyn CoreToolRuntime>,
     /// Whether a call may name its environment.
     environment: EnvironmentSelector,
 }
@@ -187,6 +184,8 @@ struct PlannedEdit {
     current: Option<(String, String)>,
     /// The file's content after the call, with `\n` line ends.
     updated: String,
+    /// What the file is to hold: `updated` in the file's line ending.
+    written: ExactContent,
 }
 
 impl<'a> EditCall<'a> {
@@ -258,14 +257,24 @@ impl<'a> EditCall<'a> {
             EditError::FileMissing => rejected(&self.target.file_not_found_message()),
             error => rejected(&error.message()),
         })?;
-        let patch = match &current {
-            Some((raw, _)) => patch::update_file_patch(&self.path, raw, &updated),
-            None => Some(patch::add_file_patch(&self.path, &updated)),
+        let (patch, written) = match &current {
+            Some((raw, _)) => {
+                let written = edit::written_back(raw, &updated);
+                (
+                    patch::exact_update_file_patch(&self.path, raw, &written),
+                    written,
+                )
+            }
+            None => (
+                Some(patch::add_file_patch(&self.path, &updated)),
+                updated.clone(),
+            ),
         };
         Ok(PlannedEdit {
             patch,
             current,
             updated,
+            written: ExactContent::utf8(written),
         })
     }
 }
@@ -282,9 +291,17 @@ impl EditHandler {
             patch: patch_text,
             current,
             updated,
+            written,
         } = call.plan(&invocation, ReadFirst::Required).await?;
         if let Some(patch_text) = patch_text {
-            apply_patch(&self.apply_patch, &invocation, self.environment, patch_text).await?;
+            apply_exact_patch(
+                &invocation,
+                self.environment,
+                patch_text,
+                &call.path,
+                written,
+            )
+            .await?;
         }
         let EditCall {
             args,

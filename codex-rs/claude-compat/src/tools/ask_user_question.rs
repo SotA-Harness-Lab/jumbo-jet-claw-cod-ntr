@@ -25,6 +25,8 @@ pub const OPTION_DESCRIPTION_PARAM_DESCRIPTION: &str = codex_prompt_texts::text!
 pub const MULTI_SELECT_PARAM_DESCRIPTION: &str = codex_prompt_texts::text!(
     "claude-compat/tools/ask_user_question/multi_select_param_description.md"
 );
+pub const PREVIEW_PARAM_DESCRIPTION: &str =
+    codex_prompt_texts::text!("claude-compat/tools/ask_user_question/preview_param_description.md");
 
 /// What Codex's answer list marks as the user's own words.
 const USER_NOTE_PREFIX: &str = "user_note: ";
@@ -33,6 +35,8 @@ const USER_NOTE_PREFIX: &str = "user_note: ";
 pub struct QuestionOption {
     pub label: String,
     pub description: String,
+    /// What the question panel shows while the option is highlighted.
+    pub preview: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,15 +53,25 @@ pub struct Answer {
     pub question: String,
     /// The chosen labels (joined by `, ` for several), or the user's own text.
     pub answer: String,
+    /// The preview of the chosen option, when it has one.
+    pub preview: Option<String>,
     /// What the user wrote beside a chosen option.
     pub notes: Option<String>,
 }
 
-/// The tool description, after Claude Code's (without its notes on plan mode and previews,
-/// which Codex does not have).
+/// The tool description, after Claude Code's (without its note on plan mode, which Codex does
+/// not have), with its notes on previews as the question panel shows them.
 pub fn description() -> String {
-    codex_prompt_texts::text!("claude-compat/tools/ask_user_question/description.md").to_string()
+    let mut description =
+        codex_prompt_texts::text!("claude-compat/tools/ask_user_question/description.md")
+            .to_string();
+    description.push_str(PREVIEW_FEATURE_DESCRIPTION);
+    description
 }
+
+const PREVIEW_FEATURE_DESCRIPTION: &str = codex_prompt_texts::text!(
+    "claude-compat/tools/ask_user_question/preview_feature_description.md"
+);
 
 /// Claude Code's checks beyond the types: 1 to 4 questions of 2 to 4 options, question texts
 /// unique and option labels unique within a question.
@@ -96,32 +110,37 @@ pub fn question_id(index: usize) -> String {
     format!("question_{}", index + 1)
 }
 
-/// The `request_user_input` arguments for the questions. Codex offers one choice a question,
-/// so a multiple-choice question asks for the other choices in the user's note.
+/// The `request_user_input` arguments for the questions. A question that takes several
+/// choices shows no previews, as in Claude Code.
 pub fn request_user_input_arguments(questions: &[Question]) -> Value {
     let questions = questions
         .iter()
         .enumerate()
         .map(|(index, question)| {
-            let text = if question.multi_select {
-                format!(
-                    "{} (Several may apply: choose one and name the others in a note.)",
-                    question.question
-                )
-            } else {
-                question.question.clone()
-            };
             let options = question
                 .options
                 .iter()
-                .map(|option| json!({ "label": option.label, "description": option.description }))
+                .map(|option| {
+                    let mut value =
+                        json!({ "label": option.label, "description": option.description });
+                    if let Some(preview) =
+                        option.preview.as_ref().filter(|_| !question.multi_select)
+                    {
+                        value["preview"] = Value::String(preview.clone());
+                    }
+                    value
+                })
                 .collect::<Vec<_>>();
-            json!({
+            let mut value = json!({
                 "id": question_id(index),
                 "header": question.header,
-                "question": text,
+                "question": question.question,
                 "options": options,
-            })
+            });
+            if question.multi_select {
+                value["multiSelect"] = Value::Bool(true);
+            }
+            value
         })
         .collect::<Vec<_>>();
     json!({ "questions": questions })
@@ -160,6 +179,15 @@ pub fn answers(questions: &[Question], response: &Value) -> Vec<Answer> {
                 })
                 .copied()
                 .collect::<Vec<_>>();
+            // Claude Code reports the preview of the option whose label is the whole answer.
+            let preview = match labels.as_slice() {
+                [label] => question
+                    .options
+                    .iter()
+                    .find(|option| option.label == *label)
+                    .and_then(|option| option.preview.clone()),
+                _ => None,
+            };
             let (answer, notes) = if !labels.is_empty() {
                 (labels.join(", "), notes)
             } else if let Some(notes) = notes {
@@ -178,6 +206,7 @@ pub fn answers(questions: &[Question], response: &Value) -> Vec<Answer> {
             Some(Answer {
                 question: question.question.clone(),
                 answer,
+                preview,
                 notes,
             })
         })
@@ -190,6 +219,9 @@ pub fn result_text(answers: &[Answer]) -> String {
         .iter()
         .map(|answer| {
             let mut text = format!("\"{}\"=\"{}\"", answer.question, answer.answer);
+            if let Some(preview) = &answer.preview {
+                text.push_str(&format!(" selected preview:\n{preview}"));
+            }
             if let Some(notes) = &answer.notes {
                 text.push_str(&format!(" user notes: {notes}"));
             }
@@ -215,6 +247,26 @@ pub fn answers_json(answers: &[Answer]) -> Value {
             })
             .collect(),
     )
+}
+
+/// Claude Code's `annotations`: the selected preview and the notes of each answer that has
+/// either, keyed by question text; `None` when no answer has one.
+pub fn annotations_json(answers: &[Answer]) -> Option<Value> {
+    let annotations = answers
+        .iter()
+        .filter(|answer| answer.preview.is_some() || answer.notes.is_some())
+        .map(|answer| {
+            let mut annotation = serde_json::Map::new();
+            if let Some(preview) = &answer.preview {
+                annotation.insert("preview".to_string(), Value::String(preview.clone()));
+            }
+            if let Some(notes) = &answer.notes {
+                annotation.insert("notes".to_string(), Value::String(notes.clone()));
+            }
+            (answer.question.clone(), Value::Object(annotation))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    (!annotations.is_empty()).then_some(Value::Object(annotations))
 }
 
 #[cfg(test)]

@@ -236,6 +236,7 @@ pub async fn verify_apply_patch_args(
         changes,
         patch,
         cwd: cwd.clone(),
+        exact_contents: HashMap::new(),
     })
 }
 
@@ -907,6 +908,7 @@ PATCH"#,
                 patch: argv[1].clone(),
                 cwd: PathUri::from_host_native_path(session_dir.path())
                     .expect("absolute test path"),
+                exact_contents: HashMap::new(),
             })
         );
     }

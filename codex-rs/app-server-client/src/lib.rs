@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting; questions that take
+// several choices, and option previews
 
 // Release builds exceed rustc's default query depth when laying out the async
 // MessageProcessor::handle_initialized_client_request future.
@@ -1910,6 +1911,7 @@ mod tests {
                             is_other: false,
                             is_secret: false,
                             options: Some(vec![]),
+                            multi_select: false,
                         }],
                         is_blocking: true,
                         auto_resolution_ms: None,
@@ -1973,6 +1975,7 @@ mod tests {
                                 is_other: false,
                                 is_secret: false,
                                 options: Some(vec![]),
+                                multi_select: false,
                             }],
                             is_blocking: true,
                             auto_resolution_ms: None,

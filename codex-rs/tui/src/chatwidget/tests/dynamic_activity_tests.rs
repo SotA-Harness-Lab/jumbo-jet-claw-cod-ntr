@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: questions that take several choices, and option previews
+
 //! Dynamic calls must finish visibly whether transcript rows are retained or terminal-owned.
 
 use super::*;
@@ -125,6 +130,7 @@ async fn turn_finalization_drains_lifecycle_queue_before_interrupting_remaining_
             is_other: false,
             is_secret: false,
             options: None,
+            multi_select: false,
         }],
         is_blocking: true,
     });

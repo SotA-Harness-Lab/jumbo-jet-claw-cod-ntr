@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: keep what a patch replaced, to put files back on a rewind
+// Modified by Tianyu (Sky) Lu in 2026: keep what a patch replaced, to put files back on a rewind,
+// bytes included
 
 use crate::function_tool::FunctionCallError;
 use crate::session::session::Session;
@@ -10,6 +11,7 @@ use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::sandboxing::ToolError;
 use codex_apply_patch::AppliedPatchDelta;
 use codex_apply_patch::AppliedPatchFileChange;
+use codex_claude_compat::file_history::FileBefore;
 use codex_core_plugins::PluginCommandAttribution;
 use codex_core_plugins::recognize_artifact_operation;
 use codex_otel::ARTIFACT_OPERATION_EXPECTED_OUTPUT_COUNT_METRIC;
@@ -611,17 +613,21 @@ async fn record_file_history(ctx: &ToolEventCtx<'_>, update: &TurnDiffTrackerUpd
     let mut incomplete = delta.is_none_or(|delta| !delta.is_exact());
     for change in delta.map(AppliedPatchDelta::changes).unwrap_or_default() {
         let mut keep =
-            |path: &codex_utils_path_uri::PathUri, text: Option<String>| match path.to_abs_path() {
-                Ok(path) => before.push((path.to_path_buf(), text)),
+            |path: &codex_utils_path_uri::PathUri, kept: FileBefore| match path.to_abs_path() {
+                Ok(path) => before.push((path.to_path_buf(), kept)),
                 Err(_) => incomplete = true,
             };
         match &change.change {
             AppliedPatchFileChange::Add {
+                overwritten_bytes: Some(bytes),
+                ..
+            } => keep(&change.path, FileBefore::Bytes(bytes.clone())),
+            AppliedPatchFileChange::Add {
                 overwritten_content,
                 ..
-            } => keep(&change.path, overwritten_content.clone()),
+            } => keep(&change.path, overwritten_content.clone().into()),
             AppliedPatchFileChange::Delete { content } => {
-                keep(&change.path, Some(content.clone()));
+                keep(&change.path, FileBefore::Text(content.clone()));
             }
             AppliedPatchFileChange::Update {
                 move_path,
@@ -629,9 +635,9 @@ async fn record_file_history(ctx: &ToolEventCtx<'_>, update: &TurnDiffTrackerUpd
                 overwritten_move_content,
                 ..
             } => {
-                keep(&change.path, Some(old_content.clone()));
+                keep(&change.path, FileBefore::Text(old_content.clone()));
                 if let Some(move_path) = move_path {
-                    keep(move_path, overwritten_move_content.clone());
+                    keep(move_path, overwritten_move_content.clone().into());
                 }
             }
         }

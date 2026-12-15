@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: no Windows code; reported language server diagnostics
+// Modified by Tianyu (Sky) Lu in 2026: no Windows code; reported language server diagnostics;
+// questions that take several choices, and option previews
 
 use crate::notification_media::without_notification_media;
 use crate::outgoing_message::ClientRequestResult;
@@ -844,12 +845,14 @@ pub(crate) async fn apply_bespoke_event_handling(
                     question: question.question,
                     is_other: question.is_other,
                     is_secret: question.is_secret,
+                    multi_select: question.multi_select,
                     options: question.options.map(|options| {
                         options
                             .into_iter()
                             .map(|option| ToolRequestUserInputOption {
                                 label: option.label,
                                 description: option.description,
+                                preview: option.preview,
                             })
                             .collect()
                     }),

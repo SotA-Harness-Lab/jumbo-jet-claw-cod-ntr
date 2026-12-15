@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: exact contents a caller writes in place of a hunk's, and
+// the bytes of an overwritten file that is not text
+
 mod file_update;
 mod invocation;
 mod parser;
@@ -176,6 +182,32 @@ pub struct ApplyPatchAction {
 
     /// The working directory that was used to resolve relative paths in the patch.
     pub cwd: PathUri,
+
+    /// Files written with these contents in place of what their hunk gives
+    /// ([`ApplyPatchAction::with_exact_contents`]).
+    exact_contents: HashMap<PathUri, ExactContent>,
+}
+
+/// A file's whole new content, written as it is in place of what a patch's hunk gives: a
+/// patch ends every line it writes with a line break and gives new lines the file's first
+/// line ending, and writes UTF-8 only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExactContent {
+    /// What the file is to hold.
+    pub bytes: Vec<u8>,
+    /// The same content as text, for what reports the change (the approval, the turn's
+    /// diff); `bytes` in another encoding than UTF-8 decoded.
+    pub text: String,
+}
+
+impl ExactContent {
+    /// Content written as UTF-8.
+    pub fn utf8(text: String) -> Self {
+        Self {
+            bytes: text.clone().into_bytes(),
+            text,
+        }
+    }
 }
 
 impl ApplyPatchAction {
@@ -186,6 +218,41 @@ impl ApplyPatchAction {
     /// Returns the changes that would be made by applying the patch.
     pub fn changes(&self) -> &HashMap<PathUri, ApplyPatchFileChange> {
         &self.changes
+    }
+
+    /// The files written with contents of their own, and those contents.
+    pub fn exact_contents(&self) -> &HashMap<PathUri, ExactContent> {
+        &self.exact_contents
+    }
+
+    /// The action writing each file of `contents` with that content in place of what its
+    /// hunk gives. A hunk still has to apply: an update fails when the file no longer holds
+    /// what the hunk changes. Each file must be one the patch adds, or updates in place.
+    pub fn with_exact_contents(
+        mut self,
+        contents: impl IntoIterator<Item = (PathUri, ExactContent)>,
+    ) -> Result<Self, ApplyPatchError> {
+        for (path, content) in contents {
+            match self.changes.get_mut(&path) {
+                Some(ApplyPatchFileChange::Add { content: added }) => {
+                    added.clone_from(&content.text);
+                }
+                Some(ApplyPatchFileChange::Update {
+                    move_path: None,
+                    new_content,
+                    ..
+                }) => new_content.clone_from(&content.text),
+                _ => {
+                    return Err(ParseError::InvalidPatchError(format!(
+                        "no file added or updated in place at {}",
+                        path.inferred_native_path_string()
+                    ))
+                    .into());
+                }
+            }
+            self.exact_contents.insert(path, content);
+        }
+        Ok(self)
     }
 
     /// Should be used exclusively for testing. (Not worth the overhead of
@@ -206,6 +273,7 @@ impl ApplyPatchAction {
             changes,
             cwd: path.parent().expect("path should have parent"),
             patch,
+            exact_contents: HashMap::new(),
         }
     }
 }
@@ -263,6 +331,10 @@ pub enum AppliedPatchFileChange {
     Add {
         content: String,
         overwritten_content: Option<String>,
+        /// The bytes of the file the add replaced when they are not UTF-8 text, so that the
+        /// file can still be put back; `overwritten_content` is then `None`. A diff of text
+        /// has nothing to show the file against.
+        overwritten_bytes: Option<Vec<u8>>,
     },
     Delete {
         content: String,
@@ -335,6 +407,54 @@ pub async fn apply_patch_with_options(
     fs: &dyn ExecutorFileSystem,
     sandbox: Option<&FileSystemSandboxContext>,
 ) -> Result<AppliedPatchDelta, ApplyPatchFailure> {
+    apply_patch_text(
+        patch,
+        &HashMap::new(),
+        options,
+        cwd,
+        stdout,
+        stderr,
+        fs,
+        sandbox,
+    )
+    .await
+}
+
+/// Applies a verified action's patch using the selected options, writing the files it has
+/// exact contents for ([`ApplyPatchAction::with_exact_contents`]) with those, and prints the
+/// result to stdout/stderr.
+pub async fn apply_action_with_options(
+    action: &ApplyPatchAction,
+    options: ApplyPatchOptions,
+    stdout: &mut impl std::io::Write,
+    stderr: &mut impl std::io::Write,
+    fs: &dyn ExecutorFileSystem,
+    sandbox: Option<&FileSystemSandboxContext>,
+) -> Result<AppliedPatchDelta, ApplyPatchFailure> {
+    apply_patch_text(
+        &action.patch,
+        &action.exact_contents,
+        options,
+        &action.cwd,
+        stdout,
+        stderr,
+        fs,
+        sandbox,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn apply_patch_text(
+    patch: &str,
+    exact_contents: &HashMap<PathUri, ExactContent>,
+    options: ApplyPatchOptions,
+    cwd: &PathUri,
+    stdout: &mut impl std::io::Write,
+    stderr: &mut impl std::io::Write,
+    fs: &dyn ExecutorFileSystem,
+    sandbox: Option<&FileSystemSandboxContext>,
+) -> Result<AppliedPatchDelta, ApplyPatchFailure> {
     let hunks = match parse_patch(patch) {
         Ok(source) => source.hunks,
         Err(e) => {
@@ -362,7 +482,17 @@ pub async fn apply_patch_with_options(
         }
     };
 
-    apply_hunks_with_options(&hunks, options, cwd, stdout, stderr, fs, sandbox).await
+    apply_hunks_with_options(
+        &hunks,
+        exact_contents,
+        options,
+        cwd,
+        stdout,
+        stderr,
+        fs,
+        sandbox,
+    )
+    .await
 }
 
 /// Applies hunks and continues to update stdout/stderr
@@ -376,6 +506,7 @@ pub async fn apply_hunks(
 ) -> Result<AppliedPatchDelta, ApplyPatchFailure> {
     apply_hunks_with_options(
         hunks,
+        &HashMap::new(),
         ApplyPatchOptions::default(),
         cwd,
         stdout,
@@ -388,8 +519,10 @@ pub async fn apply_hunks(
 
 /// Applies hunks using the selected file-update mode and continues to update
 /// stdout/stderr.
+#[allow(clippy::too_many_arguments)]
 async fn apply_hunks_with_options(
     hunks: &[Hunk],
+    exact_contents: &HashMap<PathUri, ExactContent>,
     options: ApplyPatchOptions,
     cwd: &PathUri,
     stdout: &mut impl std::io::Write,
@@ -398,7 +531,7 @@ async fn apply_hunks_with_options(
     sandbox: Option<&FileSystemSandboxContext>,
 ) -> Result<AppliedPatchDelta, ApplyPatchFailure> {
     let mut delta = AppliedPatchDelta::empty();
-    match apply_hunks_to_files(hunks, options, cwd, fs, sandbox, &mut delta).await {
+    match apply_hunks_to_files(hunks, exact_contents, options, cwd, fs, sandbox, &mut delta).await {
         Ok(affected_paths) => {
             print_summary(&affected_paths, stdout).map_err(|error| {
                 ApplyPatchFailure::new(ApplyPatchError::from(error), delta.clone())
@@ -437,6 +570,7 @@ pub struct AffectedPaths {
 /// Returns an error if the patch could not be applied.
 async fn apply_hunks_to_files(
     hunks: &[Hunk],
+    exact_contents: &HashMap<PathUri, ExactContent>,
     options: ApplyPatchOptions,
     cwd: &PathUri,
     fs: &dyn ExecutorFileSystem,
@@ -471,7 +605,7 @@ async fn apply_hunks_to_files(
         let path_uri = hunk.resolve_path(cwd)?;
         match hunk {
             Hunk::AddFile { contents, .. } => {
-                let overwritten_content = read_optional_file_text_for_delta(
+                let (overwritten_content, overwritten_bytes) = read_overwritten_file_for_delta(
                     &path_uri,
                     fs,
                     follow_symlinks,
@@ -479,11 +613,15 @@ async fn apply_hunks_to_files(
                     &mut delta.exact,
                 )
                 .await;
+                let (bytes, content) = match exact_contents.get(&path_uri) {
+                    Some(exact) => (exact.bytes.as_slice(), exact.text.clone()),
+                    None => (contents.as_bytes(), contents.clone()),
+                };
                 try_write!(
                     write_file_with_missing_parent_retry(
                         fs,
                         &path_uri,
-                        contents.as_bytes(),
+                        bytes,
                         follow_symlinks,
                         sandbox,
                     )
@@ -492,8 +630,9 @@ async fn apply_hunks_to_files(
                 delta.changes.push(AppliedPatchChange {
                     path: path_uri,
                     change: AppliedPatchFileChange::Add {
-                        content: contents.clone(),
+                        content,
                         overwritten_content,
+                        overwritten_bytes,
                     },
                 });
                 added.push(affected_path);
@@ -606,6 +745,7 @@ async fn apply_hunks_to_files(
                         change: AppliedPatchFileChange::Add {
                             content: new_contents.clone(),
                             overwritten_content: overwritten_move_content.clone(),
+                            overwritten_bytes: None,
                         },
                     });
                     ensure_not_directory(&path_uri, fs, follow_symlinks, sandbox)
@@ -655,10 +795,14 @@ async fn apply_hunks_to_files(
                     };
                     modified.push(affected_path);
                 } else {
+                    let (bytes, new_contents) = match exact_contents.get(&path_uri) {
+                        Some(exact) => (exact.bytes.clone(), exact.text.clone()),
+                        None => (new_contents.clone().into_bytes(), new_contents),
+                    };
                     try_write!(
                         fs.write_file(
                             &path_uri,
-                            new_contents.clone().into_bytes(),
+                            bytes,
                             WriteFileOptions { follow_symlinks },
                             sandbox,
                         )
@@ -740,6 +884,31 @@ async fn read_optional_file_text_for_delta(
         Err(_) => {
             *exact = false;
             None
+        }
+    }
+}
+
+/// What a file an add replaces holds: its text, or its bytes when they are not UTF-8.
+async fn read_overwritten_file_for_delta(
+    path: &PathUri,
+    fs: &dyn ExecutorFileSystem,
+    follow_symlinks: bool,
+    sandbox: Option<&FileSystemSandboxContext>,
+    exact: &mut bool,
+) -> (Option<String>, Option<Vec<u8>>) {
+    note_existing_path_delta_support(path, fs, follow_symlinks, sandbox, exact).await;
+    match fs
+        .read_file(path, ReadFileOptions { follow_symlinks }, sandbox)
+        .await
+    {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => (Some(text), None),
+            Err(err) => (None, Some(err.into_bytes())),
+        },
+        Err(source) if source.kind() == io::ErrorKind::NotFound => (None, None),
+        Err(_) => {
+            *exact = false;
+            (None, None)
         }
     }
 }
@@ -851,6 +1020,108 @@ mod tests {
     /// Helper to construct a patch with the given body.
     fn wrap_patch(body: &str) -> String {
         format!("*** Begin Patch\n{body}\n*** End Patch")
+    }
+
+    #[tokio::test]
+    async fn exact_contents_are_written_in_place_of_the_hunks() {
+        let dir = tempdir().unwrap();
+        let updated = dir.path().join("updated.txt");
+        let replaced = dir.path().join("replaced.txt");
+        fs::write(&updated, "a\nb\n").unwrap();
+        fs::write(&replaced, b"caf\xe9\n").unwrap();
+        let cwd = PathUri::from_host_native_path(dir.path()).expect("absolute test path");
+        let updated_uri = PathUri::from_host_native_path(&updated).expect("absolute test path");
+        let replaced_uri = PathUri::from_host_native_path(&replaced).expect("absolute test path");
+        let patch = wrap_patch(&format!(
+            "*** Update File: {}\n@@\n a\n-b\n+c\n*** Add File: {}\n+x",
+            updated.display(),
+            replaced.display()
+        ));
+        let action = verify_apply_patch_args(
+            parse_patch(&patch).unwrap(),
+            &cwd,
+            LOCAL_FS.as_ref(),
+            /*sandbox*/ None,
+        )
+        .await
+        .unwrap();
+        let utf16 = vec![0xFF, 0xFE, b'x', 0];
+
+        // Only a file the patch adds or updates in place can be given its content.
+        let elsewhere = PathUri::from_host_native_path(dir.path().join("other.txt"))
+            .expect("absolute test path");
+        assert!(
+            ApplyPatchAction {
+                changes: HashMap::new(),
+                patch: patch.clone(),
+                cwd: cwd.clone(),
+                exact_contents: HashMap::new(),
+            }
+            .with_exact_contents([(elsewhere, ExactContent::utf8("x".to_string()))])
+            .is_err()
+        );
+
+        let action = action
+            .with_exact_contents([
+                (
+                    updated_uri.clone(),
+                    ExactContent::utf8("a\r\nc".to_string()),
+                ),
+                (
+                    replaced_uri.clone(),
+                    ExactContent {
+                        bytes: utf16.clone(),
+                        text: "x".to_string(),
+                    },
+                ),
+            ])
+            .unwrap();
+        // What the approval shows is the content written.
+        assert_eq!(
+            action.changes().get(&replaced_uri),
+            Some(&ApplyPatchFileChange::Add {
+                content: "x".to_string()
+            })
+        );
+
+        let delta = apply_action_with_options(
+            &action,
+            ApplyPatchOptions::default(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+            LOCAL_FS.as_ref(),
+            /*sandbox*/ None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fs::read(&updated).unwrap(), b"a\r\nc");
+        assert_eq!(fs::read(&replaced).unwrap(), utf16);
+        assert_eq!(
+            delta,
+            AppliedPatchDelta::new(
+                vec![
+                    AppliedPatchChange {
+                        path: updated_uri,
+                        change: AppliedPatchFileChange::Update {
+                            move_path: None,
+                            old_content: "a\nb\n".to_string(),
+                            overwritten_move_content: None,
+                            new_content: "a\r\nc".to_string(),
+                        },
+                    },
+                    // The file the add replaced was not text: its bytes are kept.
+                    AppliedPatchChange {
+                        path: replaced_uri,
+                        change: AppliedPatchFileChange::Add {
+                            content: "x".to_string(),
+                            overwritten_content: None,
+                            overwritten_bytes: Some(b"caf\xe9\n".to_vec()),
+                        },
+                    },
+                ],
+                /*exact*/ true,
+            )
+        );
     }
 
     #[tokio::test]
@@ -1114,6 +1385,7 @@ mod tests {
                     change: AppliedPatchFileChange::Add {
                         content: "line2\n".to_string(),
                         overwritten_content: None,
+                        overwritten_bytes: None,
                     },
                 }],
                 /*exact*/ true,
@@ -1352,15 +1624,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_unreadable_destinations_return_inexact_delta() {
+    async fn test_destinations_that_are_not_text_keep_the_delta_exact_for_an_add_only() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("binary.dat");
         fs::write(dir.path().join("source.txt"), "before\n").unwrap();
         let cwd = PathUri::from_host_native_path(dir.path()).expect("absolute test path");
 
-        for patch in [
-            wrap_patch("*** Add File: binary.dat\n+text"),
-            wrap_patch("*** Update File: source.txt\n*** Move to: binary.dat\n@@\n-before\n+after"),
+        // An add keeps the bytes of a file it replaces that is not text, so its delta stays
+        // exact; a move onto such a file does not keep them.
+        for (patch, exact) in [
+            (wrap_patch("*** Add File: binary.dat\n+text"), true),
+            (
+                wrap_patch(
+                    "*** Update File: source.txt\n*** Move to: binary.dat\n@@\n-before\n+after",
+                ),
+                false,
+            ),
         ] {
             fs::write(&path, [0xff, 0xfe, 0xfd]).unwrap();
             let mut stdout = Vec::new();
@@ -1376,7 +1655,7 @@ mod tests {
             .await
             .unwrap();
 
-            assert!(!delta.is_exact());
+            assert_eq!(delta.is_exact(), exact);
         }
     }
 

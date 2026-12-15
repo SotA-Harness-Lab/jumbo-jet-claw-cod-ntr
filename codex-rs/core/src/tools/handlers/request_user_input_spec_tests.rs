@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: questions that take several choices, and option previews
+
 use super::*;
 use codex_features::Feature;
 use codex_features::Features;
@@ -125,7 +130,9 @@ fn normalize_request_user_input_tool_args_sets_other_on_every_question() {
             options: Some(vec![RequestUserInputQuestionOption {
                 label: "Yes (Recommended)".to_string(),
                 description: "Continue.".to_string(),
+                preview: None,
             }]),
+            multi_select: false,
         }],
     };
 
@@ -150,6 +157,7 @@ fn normalize_request_user_input_tool_args_rejects_missing_options() {
             is_other: false,
             is_secret: false,
             options: None,
+            multi_select: false,
         }],
     };
 
