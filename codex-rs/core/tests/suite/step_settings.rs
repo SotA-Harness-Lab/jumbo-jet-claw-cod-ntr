@@ -3026,8 +3026,9 @@ async fn captured_step_controls_mcp_output_limit(supports_images: bool) -> Resul
         .filter_map(|item| item["text"].as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(output.contains("truncated"), "{output}");
-    assert!(output.matches("abcdefghij").count() < 10, "{output}");
+    // Claude Code's limits, not the step model's truncation policy, decide what of an MCP
+    // result reaches the model, and this one is well within them.
+    assert!(output.contains(&title), "{output}");
     Ok(())
 }
 

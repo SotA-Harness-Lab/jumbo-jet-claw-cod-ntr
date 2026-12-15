@@ -299,6 +299,16 @@ jjcn mcp logout <SERVER_NAME>
 | `scopes`, `oauth`, `oauth_resource`, `auth` | none | OAuth login options for an HTTP server. |
 | `environment_id` | none | The environment the server runs in. |
 
+A tool's result over `MAX_MCP_OUTPUT_TOKENS` (25,000 tokens, four characters each) or over 50,000
+characters of text is saved under `<TMPDIR>/ccn-tool-output/<SESSION_ID>/`, and the model is told
+to read the file; a result with images is cut to the limit instead. A tool can raise the character
+limit, up to 500,000, with `_meta["anthropic/maxResultSizeChars"]`. A Claude Code server with
+`"alwaysLoad": true` offers its tools without tool search, and `false` keeps them all behind it.
+
+A started server gets `CLAUDE_CODE_SESSION_ID` in its environment, and every server that asks for
+`roots/list` gets the working directory and the writable roots. A Claude Code plugin's server is
+named `plugin:<PLUGIN>:<SERVER>`, its tools `mcp__plugin_<PLUGIN>_<SERVER>__<TOOL>`.
+
 | Top-level key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `mcp_oauth_credentials_store` | string | `auto` | Where MCP OAuth credentials are kept: `auto` (the keyring when there is one, else a file), `file` (`CODEX_HOME/.credentials.json`), `keyring`, `disabled` (none are kept and OAuth login is off). A build from source uses `file` in place of `auto` and `keyring`. |

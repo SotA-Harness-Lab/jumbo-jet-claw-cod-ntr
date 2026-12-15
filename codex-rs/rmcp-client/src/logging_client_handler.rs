@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: answer roots/list with the session's roots
+
 use std::sync::Arc;
 
 use rmcp::ClientHandler;
@@ -7,11 +12,15 @@ use rmcp::model::ClientConfig;
 use rmcp::model::ElicitRequestParams;
 use rmcp::model::ElicitResult;
 #[allow(deprecated)]
+use rmcp::model::ListRootsResult;
+#[allow(deprecated)]
 use rmcp::model::LoggingLevel;
 #[allow(deprecated)]
 use rmcp::model::LoggingMessageNotificationParam;
 use rmcp::model::ProgressNotificationParam;
 use rmcp::model::ResourceUpdatedNotificationParam;
+#[allow(deprecated)]
+use rmcp::model::Root;
 use rmcp::service::NotificationContext;
 use rmcp::service::RequestContext;
 use tracing::debug;
@@ -26,6 +35,8 @@ use crate::rmcp_client::SendElicitation;
 pub(crate) struct LoggingClientHandler {
     client_info: ClientConfig,
     send_elicitation: Arc<SendElicitation>,
+    /// The `file://` URIs answered to `roots/list`.
+    roots: Arc<[String]>,
 }
 
 impl LoggingClientHandler {
@@ -33,7 +44,13 @@ impl LoggingClientHandler {
         Self {
             client_info,
             send_elicitation: Arc::new(send_elicitation),
+            roots: Arc::default(),
         }
+    }
+
+    pub(crate) fn with_roots(mut self, roots: Arc<[String]>) -> Self {
+        self.roots = roots;
+        self
     }
 }
 
@@ -47,6 +64,16 @@ impl ClientHandler for LoggingClientHandler {
             .await
             .map(Into::into)
             .map_err(|err| rmcp::ErrorData::internal_error(err.to_string(), None))
+    }
+
+    #[allow(deprecated)]
+    async fn list_roots(
+        &self,
+        _context: RequestContext<RoleClient>,
+    ) -> Result<ListRootsResult, rmcp::ErrorData> {
+        Ok(ListRootsResult::new(
+            self.roots.iter().cloned().map(Root::new).collect(),
+        ))
     }
 
     async fn on_cancelled(

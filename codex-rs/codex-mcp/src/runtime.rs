@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the session's id and roots for MCP servers
+
 //! Runtime support for Model Context Protocol (MCP) servers.
 //!
 //! This module contains the thread-owned MCP runtime and data that describes the
@@ -1215,6 +1220,10 @@ pub struct McpRuntimeContext {
     ready_environments: HashMap<String, Arc<Environment>>,
     local_process_cwd: PathBuf,
     local_http_client: Arc<dyn HttpClient>,
+    /// Variables a stdio server's environment gets beneath its own `env`.
+    session_env: HashMap<String, String>,
+    /// The `file://` URIs a server is answered to `roots/list`.
+    roots: Vec<String>,
 }
 
 /// Applies the local HTTP headers helper configured for an MCP server.
@@ -1273,7 +1282,25 @@ impl McpRuntimeContext {
             ready_environments: HashMap::new(),
             local_process_cwd,
             local_http_client,
+            session_env: HashMap::new(),
+            roots: Vec::new(),
         }
+    }
+
+    /// What Claude Code gives the servers of a session: `CLAUDE_CODE_SESSION_ID` in a stdio
+    /// server's environment, and the session's directories as `roots/list`.
+    pub fn with_session(mut self, session_id: String, roots: Vec<String>) -> Self {
+        self.session_env = HashMap::from([("CLAUDE_CODE_SESSION_ID".to_string(), session_id)]);
+        self.roots = roots;
+        self
+    }
+
+    pub(crate) fn session_env(&self) -> &HashMap<String, String> {
+        &self.session_env
+    }
+
+    pub(crate) fn roots(&self) -> Vec<String> {
+        self.roots.clone()
     }
 
     /// Uses this process's pool for compatible local stdio servers using MCP 2026-07-28.

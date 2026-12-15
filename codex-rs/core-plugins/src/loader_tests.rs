@@ -1448,7 +1448,7 @@ async fn external_plugins_load_in_place_unless_codex_has_one_of_that_name() {
     assert!(external.has_enabled_skills);
     assert_eq!(
         external.mcp_servers.keys().collect::<Vec<_>>(),
-        vec!["review"]
+        vec!["plugin:claude-only:review"]
     );
 }
 
@@ -1575,9 +1575,9 @@ async fn claude_manifest_mcp_servers_merge_with_mcp_json() {
     assert_eq!(
         commands,
         std::collections::BTreeMap::from([
-            ("default", "default-server"),
-            ("extra", "extra-server"),
-            ("shared", "shared-inline"),
+            ("plugin:demo-plugin:default", "default-server"),
+            ("plugin:demo-plugin:extra", "extra-server"),
+            ("plugin:demo-plugin:shared", "shared-inline"),
         ])
     );
 }

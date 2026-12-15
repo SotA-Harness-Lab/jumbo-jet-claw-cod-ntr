@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: answer roots/list with the session's roots
+
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -144,6 +149,11 @@ impl ElicitationClientService {
             pause_state,
             pending_verifications: Arc::default(),
         }
+    }
+
+    pub(crate) fn with_roots(mut self, roots: Arc<[String]>) -> Self {
+        self.handler = self.handler.with_roots(roots);
+        self
     }
 
     async fn create_elicitation(

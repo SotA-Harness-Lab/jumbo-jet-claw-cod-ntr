@@ -206,6 +206,8 @@ interactive program ([claude-compat.md](./claude-compat.md)). What differs:
   `--dangerously-bypass-hook-trust` runs every enabled hook for one run.
 - A server of a project's `.mcp.json` that nobody has approved is not started.
 - An enabled MCP server with `required = true` that fails to start ends the run with status 1.
+- `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` sets how long the first turn waits, in milliseconds, for MCP
+  servers that are not `required` and still starting; `0` waits for none.
 - `/<SKILL_NAME>` in the prompt is not expanded; the model may still use the skill.
 - A build from source with no version in `[version]` of `$CODEX_HOME/ccn-config.toml` waits up
   to 15 seconds at the start to look one up. Set `override` there to skip it.

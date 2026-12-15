@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: added Claude Code's tool set; load Claude Code plugins
+// Modified by Tianyu (Sky) Lu in 2026: added Claude Code's tool set; load Claude Code plugins;
+// Claude Code's limits on MCP results
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -37,6 +38,7 @@ use crate::tools::registry::ToolTelemetryTags;
 use codex_extension_api::McpToolContext;
 use codex_mcp::McpServerExposure;
 use codex_mcp::ToolInfo;
+use codex_protocol::mcp::CallToolResult;
 use codex_protocol::mcp::is_node_repl_backed_connector;
 use codex_protocol::models::ImageDetail;
 use codex_protocol::user_input::UserInput;
@@ -167,9 +169,83 @@ impl McpHandler {
     pub(crate) fn hook_tool_name_for(tool_info: &ToolInfo) -> HookToolName {
         let name = tool_info.canonical_tool_name();
         let hook_name = ensure_mcp_prefix(&join_tool_name(&name));
-        codex_claude_compat::register_mcp_tool_server(&hook_name, tool_info.server_name());
+        // The server as the tool's name spells it (`plugin:p:s` is `plugin_p_s` there), so that
+        // a rule naming the server finds it.
+        let server = name
+            .namespace
+            .as_deref()
+            .map(|namespace| namespace.trim_end_matches('_'))
+            .and_then(|namespace| namespace.strip_prefix(LEGACY_MCP_TOOL_NAME_PREFIX))
+            .filter(|server| !server.is_empty())
+            .unwrap_or(tool_info.server_name());
+        codex_claude_compat::register_mcp_tool_server(&hook_name, server);
         HookToolName::new(hook_name)
     }
+}
+
+/// Claude Code's limits on what of an MCP tool's result reaches the model: a result over
+/// them is saved to a file the model is told to read, or, with images, cut to fit.
+async fn claude_code_output_limits(
+    session: &Session,
+    tool_info: &ToolInfo,
+    mut result: CallToolResult,
+    max_output_tokens: usize,
+    max_result_chars: Option<usize>,
+) -> CallToolResult {
+    let output = codex_claude_compat::mcp_output(
+        &result.content,
+        result.structured_content.as_ref(),
+        result.is_error == Some(true),
+        max_output_tokens,
+        max_result_chars,
+    );
+    let message = match output {
+        codex_claude_compat::McpOutput::Unchanged => return result,
+        codex_claude_compat::McpOutput::Truncated(content) => {
+            result.content = content;
+            return result;
+        }
+        codex_claude_compat::McpOutput::Save { contents, format } => {
+            let chars = contents.chars().count();
+            let millis = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis();
+            let name = format!(
+                "mcp-{}-{}-{millis}",
+                file_name_part(tool_info.server_name()),
+                file_name_part(&tool_info.tool.name),
+            );
+            match crate::unified_exec::output_spill::keep_text(session.thread_id(), &name, contents)
+                .await
+            {
+                Ok(path) => codex_claude_compat::saved_mcp_output_message(
+                    &path.display().to_string(),
+                    chars,
+                    format,
+                ),
+                Err(err) => {
+                    codex_claude_compat::unsaved_mcp_output_message(chars, &err.to_string())
+                }
+            }
+        }
+    };
+    result.content = vec![serde_json::json!({ "type": "text", "text": message })];
+    result.structured_content = None;
+    result
+}
+
+/// `name` with what is not a letter, digit, `_` or `-` turned into `_`.
+fn file_name_part(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 fn join_tool_name(tool_name: &ToolName) -> String {
@@ -288,6 +364,9 @@ impl McpHandler {
         notify_tool_start(&invocation, mcp_tool.as_ref()).await;
 
         let originating_call = invocation.originating_call().await;
+        let max_output_tokens = codex_claude_compat::max_mcp_output_tokens(
+            &crate::claude_env::claude_env_lookup(&invocation.turn.config),
+        );
         let ToolInvocation {
             session,
             step_context,
@@ -350,10 +429,28 @@ impl McpHandler {
         };
 
         // Capture presentation policy from the same config snapshot used for execution.
-        let truncation_policy = prepared
-            .and_then(codex_mcp::PreparedMcpCall::output_token_limit)
+        // Claude Code's limits decide what reaches the model (`claude_code_output_limits`),
+        // so what passes them is not cut again; a tool's own `output_token_limit` wins over
+        // them, and code mode keeps Codex's limits.
+        let max_result_chars =
+            codex_claude_compat::mcp_tool_max_result_chars(self.tool_info().tool.meta.as_deref());
+        let tool_output_token_limit =
+            prepared.and_then(codex_mcp::PreparedMcpCall::output_token_limit);
+        let claude_code_limits =
+            tool_output_token_limit.is_none() && !matches!(source, ToolCallSource::CodeMode { .. });
+        let truncation_policy = tool_output_token_limit
             .map(TruncationPolicy::Tokens)
-            .unwrap_or(step_context.settings.model_info.truncation_policy.into());
+            .unwrap_or_else(|| {
+                if claude_code_limits {
+                    // At most four bytes a character.
+                    let chars = max_output_tokens
+                        .saturating_mul(4)
+                        .max(max_result_chars.unwrap_or_default());
+                    TruncationPolicy::Bytes(chars.saturating_mul(4))
+                } else {
+                    step_context.settings.model_info.truncation_policy.into()
+                }
+            });
         let started = Instant::now();
         // Bound the compiler's async-layout query depth for approval and dispatch.
         let result = Box::pin(handle_mcp_tool_call(
@@ -379,6 +476,18 @@ impl McpHandler {
                 return Ok(boxed_tool_output(AbortedToolOutput { message }));
             }
             Err(error) => return Err(error),
+        };
+        let result = if claude_code_limits {
+            claude_code_output_limits(
+                &session,
+                self.tool_info(),
+                result,
+                max_output_tokens,
+                max_result_chars,
+            )
+            .await
+        } else {
+            result
         };
         Ok(boxed_tool_output(McpToolOutput {
             result,

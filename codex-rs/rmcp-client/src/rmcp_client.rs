@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: answer roots/list with the session's roots
+
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::ffi::OsString;
@@ -54,6 +59,7 @@ use rmcp::model::ReadResourceResult;
 use rmcp::model::RequestId;
 use rmcp::model::RequestMetaObject;
 use rmcp::model::RequestParamsMeta;
+use rmcp::model::RootsCapabilities;
 use rmcp::model::ServerPeerInfo;
 use rmcp::model::ServerResult;
 use rmcp::model::Tool;
@@ -501,6 +507,8 @@ pub struct RmcpClient {
     elicitation_pause_state: ElicitationPauseState,
     tool_list_revision: Arc<AtomicU64>,
     cancel_requests_on_drop: AtomicBool,
+    /// The `file://` URIs answered to `roots/list`; with none the client declares no roots.
+    roots: Arc<[String]>,
 }
 
 impl RmcpClient {
@@ -532,6 +540,12 @@ impl RmcpClient {
     /// Requests server-side read-only filtering and invocation checks for every tool request.
     pub fn with_read_only_tools(mut self, requires_read_only_tools: bool) -> Self {
         self.requires_read_only_tools = requires_read_only_tools;
+        self
+    }
+
+    /// Offers the server `roots` (`file://` URIs) through `roots/list`.
+    pub fn with_roots(mut self, roots: Vec<String>) -> Self {
+        self.roots = roots.into();
         self
     }
 
@@ -614,6 +628,7 @@ impl RmcpClient {
             elicitation_pause_state: ElicitationPauseState::new(),
             tool_list_revision: Arc::default(),
             cancel_requests_on_drop: AtomicBool::new(false),
+            roots: Arc::default(),
         })
     }
 
@@ -690,6 +705,7 @@ impl RmcpClient {
             elicitation_pause_state: ElicitationPauseState::new(),
             tool_list_revision: Arc::default(),
             cancel_requests_on_drop: AtomicBool::new(false),
+            roots: Arc::default(),
         })
     }
 
@@ -802,6 +818,7 @@ impl RmcpClient {
             elicitation_pause_state: ElicitationPauseState::new(),
             tool_list_revision: Arc::default(),
             cancel_requests_on_drop: AtomicBool::new(false),
+            roots: Arc::default(),
         })
     }
 
@@ -1834,11 +1851,15 @@ impl RmcpClient {
             if self.protocol_mode == McpProtocolMode::DiscoverLocalStdio {
                 info.protocol_version = McpProtocolMode::Legacy.preferred_protocol_version();
             }
+            if !self.roots.is_empty() {
+                info.capabilities.roots = Some(RootsCapabilities::default());
+            }
             ElicitationClientService::new(
                 info,
                 Box::new(move |id, request| send_elicitation(id, request)),
                 self.elicitation_pause_state.clone(),
             )
+            .with_roots(Arc::clone(&self.roots))
         };
         let lifecycle = self.protocol_mode.client_lifecycle();
         let session_expired = CancellationToken::new();

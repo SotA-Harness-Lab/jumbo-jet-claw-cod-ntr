@@ -1,0 +1,1 @@
+Error: result ({chars} characters) exceeds maximum allowed tokens. Failed to save output to file: {error}. If this MCP server provides pagination or filtering tools, use them to retrieve specific portions of the data.

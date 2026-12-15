@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: the session's id and roots for MCP servers
+
 //! RMCP client lifecycle for MCP server connections.
 //!
 //! This module owns startup of individual RMCP clients: building the transport,
@@ -394,6 +399,7 @@ impl ManagedClientStartup {
                     return Err(error.into());
                 }
 
+                let roots = runtime_context.roots();
                 let client = match tokio::time::timeout(
                     startup_timeout,
                     make_rmcp_client(
@@ -412,7 +418,9 @@ impl ManagedClientStartup {
                 .await
                 {
                     Ok(result) => Arc::new(
-                        result?.with_read_only_tools(server.requires_read_only_mcp_tools()),
+                        result?
+                            .with_read_only_tools(server.requires_read_only_mcp_tools())
+                            .with_roots(roots),
                     ),
                     Err(_) => {
                         return Err(StartupOutcomeError::from(anyhow!(
@@ -1659,8 +1667,12 @@ pub(crate) async fn make_rmcp_client(
             }
             let command_os: OsString = command.into();
             let args_os: Vec<OsString> = args.into_iter().map(Into::into).collect();
-            let env_os = env.map(|env| {
-                env.into_iter()
+            let session_env = runtime_context.session_env();
+            let env_os = (env.is_some() || !session_env.is_empty()).then(|| {
+                session_env
+                    .clone()
+                    .into_iter()
+                    .chain(env.unwrap_or_default())
                     .map(|(key, value)| (key.into(), value.into()))
                     .collect::<HashMap<_, _>>()
             });

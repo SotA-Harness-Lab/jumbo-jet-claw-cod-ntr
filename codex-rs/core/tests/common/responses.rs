@@ -410,6 +410,28 @@ impl ResponsesRequest {
             .map(str::to_string)
     }
 
+    /// The text of the `function_call_output` matching `call_id`: its `output` string, or the
+    /// text items of its content, one a line.
+    pub fn function_call_output_all_text(&self, call_id: &str) -> Option<String> {
+        let binding = self.input();
+        let item = binding.iter().find(|item| {
+            item.get("type").and_then(Value::as_str) == Some("function_call_output")
+                && item.get("call_id").and_then(Value::as_str) == Some(call_id)
+        })?;
+        match item.get("output")? {
+            Value::String(text) => Some(text.clone()),
+            Value::Array(items) => Some(
+                items
+                    .iter()
+                    .filter(|item| item.get("type").and_then(Value::as_str) == Some("input_text"))
+                    .filter_map(|item| item.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            _ => None,
+        }
+    }
+
     pub fn function_call_output_content_and_success(
         &self,
         call_id: &str,

@@ -994,6 +994,38 @@ fn claude_code_timeout_becomes_tool_timeout() {
     );
 }
 
+#[test]
+fn claude_code_always_load_decides_whether_tools_are_deferred() {
+    use codex_protocol::config_types::ToolExposureSurface;
+
+    let outcome = parse_plugin_mcp_config(
+        &plugin_root(),
+        r#"{"mcpServers":{
+            "upfront":{"command":"demo-mcp","alwaysLoad":true},
+            "deferred":{"type":"http","url":"https://example.com/mcp","alwaysLoad":false},
+            "unset":{"command":"demo-mcp"},
+            "codex":{"command":"demo-mcp","alwaysLoad":true,"omit_tools_from":["code_mode"]}
+        }}"#,
+    )
+    .expect("parse plugin MCP config");
+
+    assert!(outcome.errors.is_empty());
+    let omitted = outcome
+        .servers
+        .iter()
+        .map(|(name, server)| (name.as_str(), server.omit_tools_from.clone()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        omitted,
+        BTreeMap::from([
+            ("codex", Some(vec![ToolExposureSurface::CodeMode])),
+            ("deferred", Some(Vec::new())),
+            ("unset", None),
+            ("upfront", Some(vec![ToolExposureSurface::Deferred])),
+        ])
+    );
+}
+
 fn headers_helper_of(outcome: &PluginMcpConfigParseOutcome, name: &str) -> Option<String> {
     match &outcome.servers[name].transport {
         McpServerTransportConfig::StreamableHttp {

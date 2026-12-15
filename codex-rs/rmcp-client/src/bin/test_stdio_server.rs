@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; `_meta` of the echo tool
+// from MCP_TEST_ECHO_META, the client's roots echoed with MCP_TEST_ECHO_ROOTS
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -206,6 +207,13 @@ impl TestToolServer {
             && let Some(echo) = tools.iter_mut().find(|tool| tool.name == "echo")
         {
             echo.description = Some(Cow::Owned(format!("Echo from {process_label}.")));
+        }
+        // `_meta` of the echo tool, as a JSON object.
+        if let Ok(meta) = std::env::var("MCP_TEST_ECHO_META")
+            && let Ok(meta) = serde_json::from_str::<JsonObject>(&meta)
+            && let Some(echo) = tools.iter_mut().find(|tool| tool.name == "echo")
+        {
+            echo.meta = Some(MetaObject(meta));
         }
         if std::env::var_os("MCP_TEST_OVERSIZED_TOOL_DESCRIPTION").is_some()
             && let Some(echo) = tools.iter_mut().find(|tool| tool.name == "echo")
@@ -473,6 +481,23 @@ impl TestToolServer {
 struct EchoArgs {
     message: String,
     env_var: Option<String>,
+}
+
+/// The client's answer to `roots/list`, as a JSON array of URIs.
+#[allow(deprecated)]
+async fn list_client_roots(
+    peer: &rmcp::service::Peer<rmcp::service::RoleServer>,
+) -> Result<String, McpError> {
+    let roots = peer
+        .list_roots()
+        .await
+        .map_err(|err| McpError::internal_error(err.to_string(), None))?;
+    let uris = roots
+        .roots
+        .into_iter()
+        .map(|root| root.uri)
+        .collect::<Vec<_>>();
+    Ok(json!(uris).to_string())
 }
 
 #[derive(Deserialize)]
@@ -910,8 +935,12 @@ impl ServerHandler for TestToolServer {
 
                 let env_snapshot: HashMap<String, String> = std::env::vars().collect();
                 let env_name = args.env_var.as_deref().unwrap_or("MCP_TEST_VALUE");
-                let echo = dynamic_server_process_label()
-                    .unwrap_or_else(|| format!("ECHOING: {}", args.message));
+                let echo = if std::env::var_os("MCP_TEST_ECHO_ROOTS").is_some() {
+                    format!("ROOTS: {}", list_client_roots(&context.peer).await?)
+                } else {
+                    dynamic_server_process_label()
+                        .unwrap_or_else(|| format!("ECHOING: {}", args.message))
+                };
                 let structured_content = json!({
                     "echo": echo,
                     "env": env_snapshot.get(env_name),

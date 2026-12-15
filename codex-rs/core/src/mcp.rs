@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: Claude Code's CLAUDE_CODE_MCP_STARTUP_WAIT_MS
+
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -594,6 +599,14 @@ impl McpManager {
         }
         mcp_config.mcp_server_catalog = catalog;
         mcp_config.connector_snapshot = connector_snapshot;
+        // Claude Code's `CLAUDE_CODE_MCP_STARTUP_WAIT_MS`: how long a non-interactive session's
+        // first turn waits for the servers still connecting.
+        if matches!(context.session_source(), Some(SessionSource::Exec))
+            && let Some(wait) =
+                codex_claude_compat::mcp_startup_wait(&crate::claude_env::claude_env_lookup(config))
+        {
+            mcp_config.optional_mcp_startup_grace = wait;
+        }
         McpRuntimeProjection {
             config: mcp_config,
             ready_selected_capability_roots: Vec::new(),

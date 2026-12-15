@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; give MCP servers the
+// session's id and roots
 
 //! Thread MCP runtime projection and publication.
 //!
@@ -394,8 +395,11 @@ impl Session {
             auth.as_ref(),
         );
         let mcp_config = Arc::new(config);
-        let runtime_context =
-            self.mcp_runtime_context(&desired.environments, &desired.local_process_cwd);
+        let runtime_context = self.mcp_runtime_context(
+            &desired.environments,
+            &desired.local_process_cwd,
+            &desired.config,
+        );
         McpRuntimeInput {
             network_policy_metadata: None,
             runtime_auth: desired

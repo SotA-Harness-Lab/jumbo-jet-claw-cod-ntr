@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins; load Claude Code's custom slash commands; scan skills/ beside the skills a Claude Code manifest lists; merge a Claude Code manifest's hooks and MCP servers with the default files; a plugin that is its own skill
 // Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins; load Claude Code's custom slash commands; scan skills/ beside the skills a Claude Code manifest lists;
-// read the http hooks of a Claude Code plugin's hooks file
+// read the http hooks of a Claude Code plugin's hooks file; name a Claude Code plugin's MCP servers plugin:<plugin>:<server>
 
 use crate::PluginGitMode;
 use crate::app_mcp_routing::apply_app_mcp_routing_policy;
@@ -1764,7 +1764,9 @@ pub(crate) async fn load_plugin_mcp_servers_from_manifest_with_format(
     manifest_format: PluginManifestFormat,
 ) -> HashMap<String, McpServerConfig> {
     if manifest_format == PluginManifestFormat::Legacy && has_claude_manifest(plugin_root) {
-        return load_claude_plugin_mcp_servers(plugin_root, plugin_policy, plugin_data_root).await;
+        let servers =
+            load_claude_plugin_mcp_servers(plugin_root, plugin_policy, plugin_data_root).await;
+        return claude_plugin_mcp_server_names(plugin_root, servers);
     }
     let mut mcp_servers = HashMap::new();
     match &manifest_paths.mcp_servers {
@@ -1894,6 +1896,22 @@ async fn load_claude_plugin_mcp_servers(
         }
     }
     mcp_servers
+}
+
+/// A Claude Code plugin's servers under the names Claude Code registers them with,
+/// `plugin:<plugin>:<server>`, so that its tools, permission rules and hook matchers name the
+/// plugin as in Claude Code. A manifest without a name leaves the names as declared.
+fn claude_plugin_mcp_server_names(
+    plugin_root: &Path,
+    servers: HashMap<String, McpServerConfig>,
+) -> HashMap<String, McpServerConfig> {
+    let Some(JsonValue::String(plugin)) = load_plugin_manifest_value(plugin_root, "name") else {
+        return servers;
+    };
+    servers
+        .into_iter()
+        .map(|(name, server)| (codex_mcp::plugin_mcp_server_name(&plugin, &name), server))
+        .collect()
 }
 
 /// One declaration of a Claude Code plugin's MCP servers.

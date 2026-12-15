@@ -67,6 +67,7 @@ mod bedrock_multi_agent;
 mod bedrock_service_tier;
 mod catalog_permission_messages;
 mod claude_hook_inputs;
+mod claude_mcp;
 mod claude_prefix_stability;
 mod claude_tools;
 mod cli_stream;

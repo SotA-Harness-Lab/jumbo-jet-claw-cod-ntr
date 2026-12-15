@@ -249,17 +249,49 @@ pub fn mcp_timeouts(env: &dyn Fn(&str) -> Option<String>) -> McpTimeouts {
     }
 }
 
+/// `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` read through `env`: how long the first turn of a
+/// non-interactive session waits for MCP servers still connecting. `0` is a wait of one
+/// millisecond, which leaves out every server not ready by then; `None` when it is unset or
+/// not a number.
+pub fn mcp_startup_wait(env: &dyn Fn(&str) -> Option<String>) -> Option<Duration> {
+    let millis = parse_int(&env("CLAUDE_CODE_MCP_STARTUP_WAIT_MS")?)?;
+    Some(Duration::from_millis(millis.max(1)))
+}
+
 /// The leading decimal digits of `value` after leading whitespace (JavaScript's `parseInt`,
 /// which Claude Code uses), or `None` when there are none or they read as zero. A negative
 /// value is taken as unset.
 fn parse_int_millis(value: &str) -> Option<u64> {
+    parse_int(value).filter(|millis| *millis > 0)
+}
+
+/// The leading decimal digits of `value` after leading whitespace and an optional `+`
+/// (JavaScript's `parseInt`), or `None` when there are none; a negative value is `None`.
+pub(crate) fn parse_int(value: &str) -> Option<u64> {
     let value = value.trim_start();
     let value = value.strip_prefix('+').unwrap_or(value);
     let digits = value
         .find(|c: char| !c.is_ascii_digit())
         .map_or(value, |end| &value[..end]);
-    digits.parse::<u64>().ok().filter(|millis| *millis > 0)
+    digits.parse::<u64>().ok()
 }
+
+/// The name a Claude Code plugin's MCP server registers under, `plugin:<plugin>:<server>`:
+/// it names the server wherever a configured server's name is expected, and its tools are
+/// `mcp__plugin_<plugin>_<server>__<tool>`.
+pub fn plugin_mcp_server_name(plugin: &str, server: &str) -> String {
+    format!("{PLUGIN_SERVER_PREFIX}{plugin}:{server}")
+}
+
+/// The name a plugin declared a server under, from the name [`plugin_mcp_server_name`] gave it;
+/// any other name as it is.
+pub fn plugin_mcp_server_declared_name(name: &str) -> &str {
+    name.strip_prefix(PLUGIN_SERVER_PREFIX)
+        .and_then(|rest| rest.split_once(':'))
+        .map_or(name, |(_, server)| server)
+}
+
+const PLUGIN_SERVER_PREFIX: &str = "plugin:";
 
 /// The key of the project `cwd` is in, in `projects` of `~/.claude.json`: the main checkout
 /// of its Git repository, also from a linked worktree (Claude Code's `findCanonicalGitRoot`),

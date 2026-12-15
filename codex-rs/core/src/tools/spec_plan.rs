@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; added Claude Code's tool set; the history tools
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; added Claude Code's tool set; the history tools;
+// Claude Code's alwaysLoad of MCP tools
 
 use crate::agent::exceeds_thread_spawn_depth_limit;
 use crate::agent::next_thread_spawn_depth;
@@ -335,6 +336,24 @@ fn apply_mcp_tool_exposure_policy(
                     && !omitted.contains(ToolExposures::DIRECT)
                 {
                     omitted.insert(ToolExposures::DEFERRED);
+                }
+                // Claude Code's `_meta["anthropic/alwaysLoad"]`: `true` loads the tool upfront
+                // unless its server's `alwaysLoad: false` defers them all; `false` keeps a
+                // plugin's tool deferred when its server's `alwaysLoad: true` loads the rest.
+                match codex_claude_compat::mcp_tool_always_load(tool.tool.meta.as_deref()) {
+                    Some(true) if server.config().omit_tools_from.is_none() => {
+                        omitted.insert(ToolExposures::DEFERRED);
+                    }
+                    Some(false)
+                        if matches!(
+                            server.source(),
+                            codex_mcp::McpServerSource::Plugin(_)
+                                | codex_mcp::McpServerSource::SelectedPlugin(_)
+                        ) =>
+                    {
+                        omitted.remove(ToolExposures::DEFERRED);
+                    }
+                    _ => {}
                 }
                 omitted
             });

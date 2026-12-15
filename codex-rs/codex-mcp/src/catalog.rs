@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: a Claude Code plugin's server is required under its declared name
+
 //! Resolve server declarations without changing their identities. The exposure mode
 //! selects which servers are available and how they are presented to the model.
 
@@ -521,7 +526,11 @@ impl McpCatalogBuilder {
                                         .get(attribution.plugin_id())
                                         .and_then(|plugin| plugin.mcp_servers.as_ref())
                                         .and_then(|requirements| {
-                                            requirements.get(registration.key.name())
+                                            requirements.get(
+                                                crate::plugin_mcp_server_declared_name(
+                                                    registration.key.name(),
+                                                ),
+                                            )
                                         })
                                         .is_some_and(|requirement| {
                                             registration.config.matches_requirement(requirement)

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks
+// Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks; give MCP servers the
+// session's id and roots
 
 use super::mcp_refresh::McpRefreshInvalidationGuard;
 use super::mcp_refresh::McpRefreshPermit;
@@ -194,29 +195,46 @@ impl Session {
             )
             .await
             .config;
-        let runtime_context = self.mcp_runtime_context(environments, &host_fallback_cwd);
+        let runtime_context = self.mcp_runtime_context(environments, &host_fallback_cwd, config);
         (mcp_config, runtime_context)
     }
 
     pub(crate) async fn current_mcp_runtime_context(&self) -> McpRuntimeContext {
         let host_fallback_cwd = self.state.lock().await.session_configuration.cwd().clone();
         let environments = self.services.turn_environments.snapshot().await;
-        self.mcp_runtime_context(&environments, &host_fallback_cwd)
+        let config = self.get_config().await;
+        self.mcp_runtime_context(&environments, &host_fallback_cwd, &config)
     }
 
     pub(super) fn mcp_runtime_context(
         &self,
         environments: &TurnEnvironmentSnapshot,
         host_fallback_cwd: &std::path::Path,
+        config: &Config,
     ) -> McpRuntimeContext {
         let local_process_cwd = environments
             .local_environment_cwd()
             .map(|cwd| cwd.to_path_buf())
             .unwrap_or_else(|| host_fallback_cwd.to_path_buf());
+        // Claude Code answers `roots/list` with the working directory; the writable roots
+        // follow it, since a server may work in them too.
+        let mut roots = url::Url::from_file_path(&local_process_cwd)
+            .map(String::from)
+            .into_iter()
+            .chain(
+                config
+                    .effective_workspace_roots()
+                    .iter()
+                    .map(ToString::to_string),
+            )
+            .collect::<Vec<_>>();
+        let mut seen = HashSet::new();
+        roots.retain(|root| seen.insert(root.clone()));
         McpRuntimeContext::new(
             self.services.turn_environments.environment_manager(),
             local_process_cwd,
         )
+        .with_session(self.session_id().to_string(), roots)
         .with_connection_pool(self.services.mcp_manager.connection_pool())
         .with_selected_environments(
             environments.all_selections().into(),

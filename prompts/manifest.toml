@@ -86,6 +86,27 @@ item = "INSTRUCTIONS_HEADER"
 synced = "d767b78a7be81d8e"
 
 [[text]]
+path = "claude-compat/mcp_output/saved.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/mcp_output.rs"
+item = "saved_mcp_output_message"
+synced = "128e156d2c737c6b"
+
+[[text]]
+path = "claude-compat/mcp_output/truncated.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/mcp_output.rs"
+item = "truncate_blocks"
+synced = "3f2273e9f3ea4de7"
+
+[[text]]
+path = "claude-compat/mcp_output/unsaved.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/mcp_output.rs"
+item = "unsaved_mcp_output_message"
+synced = "53795f0e65d4113c"
+
+[[text]]
 path = "claude-compat/memory/memory_index_warning.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/memory.rs"

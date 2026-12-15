@@ -305,3 +305,32 @@ fn descriptions_are_cut_only_when_the_variable_sets_a_length() {
     }
     assert_eq!(max_mcp_description_chars(&|_| None), None);
 }
+
+#[test]
+fn a_plugin_server_is_named_with_its_plugin() {
+    let name = super::plugin_mcp_server_name("my-plugin", "database-tools");
+    assert_eq!(name, "plugin:my-plugin:database-tools");
+    assert_eq!(
+        super::plugin_mcp_server_declared_name(&name),
+        "database-tools"
+    );
+    assert_eq!(super::plugin_mcp_server_declared_name("github"), "github");
+    assert_eq!(super::plugin_mcp_server_declared_name("plugin:"), "plugin:");
+}
+
+#[test]
+fn mcp_startup_wait_reads_milliseconds_and_keeps_zero() {
+    use std::time::Duration;
+
+    let wait = |value: &str| {
+        let value = value.to_string();
+        super::mcp_startup_wait(&move |name: &str| {
+            (name == "CLAUDE_CODE_MCP_STARTUP_WAIT_MS").then(|| value.clone())
+        })
+    };
+    assert_eq!(wait("5000"), Some(Duration::from_secs(5)));
+    assert_eq!(wait(" 250ms"), Some(Duration::from_millis(250)));
+    assert_eq!(wait("0"), Some(Duration::from_millis(1)));
+    assert_eq!(wait("soon"), None);
+    assert_eq!(super::mcp_startup_wait(&|_| None), None);
+}

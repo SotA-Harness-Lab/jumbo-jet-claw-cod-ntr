@@ -2169,7 +2169,10 @@ impl Config {
             let launch_cwds = self.mcp_launch_cwds.plugins.get(&plugin.config_name);
             for (name, mut plugin_server) in plugin_mcp_servers {
                 if use_launch_cwds
-                    && let Some(path) = launch_cwds.and_then(|cwds| cwds.get(&name))
+                    && let Some(path) = launch_cwds.and_then(|cwds| {
+                        cwds.get(&name)
+                            .or_else(|| cwds.get(codex_mcp::plugin_mcp_server_declared_name(&name)))
+                    })
                     && plugin_server.is_local_environment()
                     && !plugin.is_agent_plugin()
                     && let McpServerTransportConfig::Stdio { cwd, .. } =
@@ -2564,7 +2567,10 @@ fn filter_plugin_mcp_servers_by_requirements(
 
     for (name, server) in mcp_servers.iter_mut() {
         let allowed = plugin_mcp_requirements
-            .and_then(|mcp_requirements| mcp_requirements.get(name))
+            .and_then(|mcp_requirements| {
+                // A Claude Code plugin's server is required under the name it was declared with.
+                mcp_requirements.get(codex_mcp::plugin_mcp_server_declared_name(name))
+            })
             .is_some_and(|requirement| server.matches_requirement(requirement));
         if allowed {
             server.disabled_reason = None;

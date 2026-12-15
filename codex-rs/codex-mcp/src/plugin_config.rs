@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: fill in a Claude Code plugin's variables and give its
 // local servers its paths, and read Claude Code's `headers` and `timeout`
-// Claude Code's `headers`, `timeout`, `headersHelper` and `oauth.scopes`; no Windows code
+// Claude Code's `headers`, `timeout`, `headersHelper`, `oauth.scopes` and `alwaysLoad`; no Windows
+// code
 
 use codex_config::McpServerAuth;
 use codex_config::McpServerConfig;
@@ -434,6 +435,21 @@ fn normalize_plugin_mcp_server_value(
             "tool_timeout_sec".to_string(),
             JsonValue::from(millis / 1000.0),
         );
+    }
+
+    // Claude Code's `alwaysLoad`: `true` offers the server's tools upfront rather than
+    // through tool search; `false` keeps all of them deferred, those whose own
+    // `anthropic/alwaysLoad` asks to load upfront included. Codex's own `omit_tools_from` wins.
+    if let Some(always_load) = object.remove("alwaysLoad")
+        && !object.contains_key("omit_tools_from")
+        && let Some(always_load) = always_load.as_bool()
+    {
+        let omitted = if always_load {
+            vec![JsonValue::from("deferred")]
+        } else {
+            Vec::new()
+        };
+        object.insert("omit_tools_from".to_string(), JsonValue::Array(omitted));
     }
 
     if let PluginMcpSource::Host { root } = source

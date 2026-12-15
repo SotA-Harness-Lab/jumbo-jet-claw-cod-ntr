@@ -337,9 +337,7 @@ async fn mcp_tool_call_output_exceeds_limit_truncated_for_model() -> Result<()> 
         .await?;
 
     // The MCP tool call output is converted to a function_call_output for the model.
-    let output = mock2
-        .single_request()
-        .function_call_output_text(call_id)
+    let output = model_facing_output(&mock2.single_request(), call_id)
         .context("function_call_output present for rmcp call")?;
 
     assert!(
@@ -347,8 +345,12 @@ async fn mcp_tool_call_output_exceeds_limit_truncated_for_model() -> Result<()> 
         "MCP output should not include line-based truncation header: {output}"
     );
 
-    let truncated_pattern = r#"(?s)^Wall time: [0-9]+(?:\.[0-9]+)? seconds\nOutput:\n\{"echo":\s*"ECHOING: long-message-with-newlines-.*tokens truncated.*long-message-with-newlines-.*$"#;
-    assert_regex_match(truncated_pattern, &output);
+    // As in Claude Code, a result over its limits is saved to a file the model is told to read.
+    assert!(
+        output.contains("exceeds maximum allowed tokens. Output has been saved to "),
+        "{output}"
+    );
+    assert!(!output.contains(&large_msg));
     assert!(output.len() < 2600, "{}", output.len());
 
     Ok(())
@@ -689,11 +691,14 @@ async fn call_mcp_echo(
     wait_for_mcp_server(&fixture.codex, server_name).await?;
     fixture.submit_text_turn("call the MCP echo tool").await?;
 
-    let output = response
-        .single_request()
-        .function_call_output_text(call_id)
+    let output = model_facing_output(&response.single_request(), call_id)
         .context("model-facing MCP output text")?;
     Ok((fixture, output))
+}
+
+/// The text the model got for `call_id`, whether it came as a string or as content items.
+fn model_facing_output(request: &responses::ResponsesRequest, call_id: &str) -> Option<String> {
+    request.function_call_output_all_text(call_id)
 }
 
 #[test_case(3_000, 13_000; "serialization allowance")]
@@ -802,9 +807,7 @@ async fn mcp_tool_output_limit_survives_resume(output_token_limit: Option<usize>
     let resumed = resume_builder.restart(&server, &fixture).await?;
     resumed.submit_turn("continue").await?;
     assert_eq!(
-        resumed_response
-            .single_request()
-            .function_call_output_text("rmcp-output")
+        model_facing_output(&resumed_response.single_request(), "rmcp-output")
             .context("resumed MCP output")?,
         output
     );
