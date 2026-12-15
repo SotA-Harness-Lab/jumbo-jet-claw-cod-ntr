@@ -17,6 +17,7 @@ use crate::events::claude_only::CwdChangedRequest;
 use crate::events::claude_only::ElicitationAnswer;
 use crate::events::claude_only::ElicitationHookRequest;
 use crate::events::claude_only::ElicitationResultRequest;
+use crate::events::claude_only::InstructionsLoadedRequest;
 use crate::events::claude_only::NotificationRequest;
 use crate::events::claude_only::PostToolUseFailureOutcome;
 use crate::events::claude_only::PostToolUseFailureRequest;
@@ -519,6 +520,18 @@ impl Hooks {
     /// error.
     pub fn spawn_stop_failure(&self, request: StopFailureRequest) {
         self.engine().spawn_stop_failure(request);
+    }
+
+    /// Whether Claude Code's settings declare `InstructionsLoaded` hooks.
+    pub fn has_instructions_loaded_hooks(&self) -> bool {
+        self.engine
+            .has_claude_only_handlers(ClaudeOnlyEvent::InstructionsLoaded)
+    }
+
+    /// Starts Claude Code's `InstructionsLoaded` hooks for an instruction file that went into
+    /// the context, without waiting for them.
+    pub fn spawn_instructions_loaded(&self, request: InstructionsLoadedRequest) {
+        self.engine.spawn_instructions_loaded(request);
     }
 
     /// Whether Claude Code's settings declare `CwdChanged` hooks.

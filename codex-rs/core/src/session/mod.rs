@@ -1709,7 +1709,6 @@ impl Session {
         }
     }
 
-    #[cfg(test)]
     pub(crate) async fn codex_home(&self) -> AbsolutePathBuf {
         let state = self.state.lock().await;
         state.session_configuration.codex_home().clone()
@@ -6597,7 +6596,24 @@ impl Session {
         };
         self.ensure_rollout_materialized(PersistContext::Standard)
             .await;
-        Some(rollout_path)
+        self.claude_transcript(self.thread_id(), rollout_path).await
+    }
+
+    /// The transcript of `thread_id` in Claude Code's format, which hooks are given in place of
+    /// its rollout, brought up to date with `rollout`.
+    pub(crate) async fn claude_transcript(
+        &self,
+        thread_id: ThreadId,
+        rollout: PathBuf,
+    ) -> Option<PathBuf> {
+        let codex_home = self.codex_home().await.as_path().to_path_buf();
+        match crate::claude_transcript::sync(codex_home, thread_id.to_string(), rollout).await {
+            Ok(path) => Some(path),
+            Err(err) => {
+                warn!("failed to write the transcript for hooks: {err}");
+                None
+            }
+        }
     }
 
     pub(crate) async fn pending_session_start_source(

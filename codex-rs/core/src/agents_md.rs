@@ -298,103 +298,28 @@ async fn claude_project_entries(
     executor_files
         .prefetch_instructions(&directories, home_dir.as_deref())
         .await;
-    // In a worktree nested in its repository's main checkout, the checked-in files of the
-    // directories between the two are skipped, as in Claude Code; `CLAUDE.local.md` stays.
-    let nested_worktree = codex_claude_compat::nested_worktree(&executor_files, cwd_path.as_path())
-        .await
-        .ok()
-        .flatten();
-    let mut seen = std::collections::HashSet::new();
     let mut entries = Vec::new();
-    for directory in directories {
-        let skip_project = nested_worktree.as_ref().is_some_and(|(worktree, main)| {
-            directory.starts_with(main) && !directory.starts_with(worktree)
-        });
-        let files = match codex_claude_compat::directory_instructions(
-            &source,
-            directory,
-            home_dir.as_deref(),
-            cwd_path.as_path(),
-            &mut seen,
-        )
-        .await
-        {
-            Ok(files) => files,
-            Err(err) => {
-                warnings.push(format!(
-                    "Failed to read Claude Code instructions in `{}`: {err}",
-                    directory.display()
-                ));
-                continue;
-            }
+    for file in claude_project_files(
+        &source,
+        &executor_files,
+        cwd_path.as_path(),
+        home_dir.as_deref(),
+        workspace_roots,
+        warnings,
+    )
+    .await
+    {
+        let Ok(path) = AbsolutePathBuf::from_absolute_path_checked(&file.path) else {
+            continue;
         };
-        let files = files
-            .into_iter()
-            .filter(|file| {
-                !skip_project || file.kind != codex_claude_compat::InstructionKind::Project
-            })
-            .collect::<Vec<_>>();
-        if let Some(warning) = codex_claude_compat::large_instruction_files_warning(&files) {
-            warnings.push(warning);
-        }
-        for file in files {
-            let Ok(path) = AbsolutePathBuf::from_absolute_path_checked(&file.path) else {
-                continue;
-            };
-            entries.push(InstructionEntry {
-                contents: codex_claude_compat::render_instruction_files(std::slice::from_ref(
-                    &file,
-                )),
-                provenance: InstructionProvenance::Project {
-                    source_path: PathUri::from_abs_path(&path),
-                    environment_id: environment_id.to_string(),
-                    cwd: cwd.clone(),
-                },
-            });
-        }
-    }
-    // The directories added to the session (`--add-dir` and Codex's other writable roots),
-    // when Claude Code would read them.
-    if codex_claude_compat::added_directories_instructions_enabled(
-        &crate::claude_memory::process_env,
-    ) {
-        for dir in workspace_roots
-            .iter()
-            .filter(|dir| dir.as_path() != cwd_path.as_path())
-        {
-            let files = match codex_claude_compat::added_directory_instructions(
-                &source,
-                dir.as_path(),
-                home_dir.as_deref(),
-                &mut seen,
-            )
-            .await
-            {
-                Ok(files) => files,
-                Err(err) => {
-                    warnings.push(format!(
-                        "Failed to read Claude Code instructions in `{}`: {err}",
-                        dir.display()
-                    ));
-                    continue;
-                }
-            };
-            for file in files {
-                let Ok(path) = AbsolutePathBuf::from_absolute_path_checked(&file.path) else {
-                    continue;
-                };
-                entries.push(InstructionEntry {
-                    contents: codex_claude_compat::render_instruction_files(std::slice::from_ref(
-                        &file,
-                    )),
-                    provenance: InstructionProvenance::Project {
-                        source_path: PathUri::from_abs_path(&path),
-                        environment_id: environment_id.to_string(),
-                        cwd: cwd.clone(),
-                    },
-                });
-            }
-        }
+        entries.push(InstructionEntry {
+            contents: codex_claude_compat::render_instruction_files(std::slice::from_ref(&file)),
+            provenance: InstructionProvenance::Project {
+                source_path: PathUri::from_abs_path(&path),
+                environment_id: environment_id.to_string(),
+                cwd: cwd.clone(),
+            },
+        });
     }
     // Unit tests never read the real home directory's Claude Code settings; they test
     // `crate::claude_memory` with a home directory of their own.
@@ -663,6 +588,85 @@ impl codex_claude_compat::FileSource for CachedFiles<'_> {
 /// The name of the auto memory's index in its directory.
 const AUTO_MEMORY_INDEX: &str = "MEMORY.md";
 
+/// Claude Code's project instruction files for `cwd`, in the order Claude Code loads them:
+/// those of every directory from the top of the filesystem down to `cwd`, then those of
+/// the directories added to the session when Claude Code would read them. `source` reads
+/// with the user's excludes applied; `files` is the filesystem itself.
+pub(crate) async fn claude_project_files(
+    source: &dyn codex_claude_compat::FileSource,
+    files: &dyn codex_claude_compat::FileSource,
+    cwd: &Path,
+    home_dir: Option<&Path>,
+    workspace_roots: &[AbsolutePathBuf],
+    warnings: &mut Vec<String>,
+) -> Vec<codex_claude_compat::InstructionFile> {
+    let mut directories = cwd
+        .ancestors()
+        .filter(|directory| directory.parent().is_some())
+        .collect::<Vec<_>>();
+    directories.reverse();
+    // In a worktree nested in its repository's main checkout, the checked-in files of the
+    // directories between the two are skipped, as in Claude Code; `CLAUDE.local.md` stays.
+    let nested_worktree = codex_claude_compat::nested_worktree(files, cwd)
+        .await
+        .ok()
+        .flatten();
+    let mut seen = std::collections::HashSet::new();
+    let mut loaded = Vec::new();
+    for directory in directories {
+        let skip_project = nested_worktree.as_ref().is_some_and(|(worktree, main)| {
+            directory.starts_with(main) && !directory.starts_with(worktree)
+        });
+        let files = match codex_claude_compat::directory_instructions(
+            source, directory, home_dir, cwd, &mut seen,
+        )
+        .await
+        {
+            Ok(files) => files,
+            Err(err) => {
+                warnings.push(format!(
+                    "Failed to read Claude Code instructions in `{}`: {err}",
+                    directory.display()
+                ));
+                continue;
+            }
+        };
+        let files = files
+            .into_iter()
+            .filter(|file| {
+                !skip_project || file.kind != codex_claude_compat::InstructionKind::Project
+            })
+            .collect::<Vec<_>>();
+        if let Some(warning) = codex_claude_compat::large_instruction_files_warning(&files) {
+            warnings.push(warning);
+        }
+        loaded.extend(files);
+    }
+    // The directories added to the session (`--add-dir` and Codex's other writable roots),
+    // when Claude Code would read them.
+    if codex_claude_compat::added_directories_instructions_enabled(
+        &crate::claude_memory::process_env,
+    ) {
+        for dir in workspace_roots.iter().filter(|dir| dir.as_path() != cwd) {
+            match codex_claude_compat::added_directory_instructions(
+                source,
+                dir.as_path(),
+                home_dir,
+                &mut seen,
+            )
+            .await
+            {
+                Ok(files) => loaded.extend(files),
+                Err(err) => warnings.push(format!(
+                    "Failed to read Claude Code instructions in `{}`: {err}",
+                    dir.display()
+                )),
+            }
+        }
+    }
+    loaded
+}
+
 /// The index of the project's Claude Code auto memory, cut as Claude Code cuts it.
 async fn auto_memory_index(
     source: &dyn codex_claude_compat::FileSource,
@@ -675,6 +679,8 @@ async fn auto_memory_index(
         path,
         kind: codex_claude_compat::InstructionKind::AutoMemory,
         content,
+        parent: None,
+        globs: None,
     })
 }
 

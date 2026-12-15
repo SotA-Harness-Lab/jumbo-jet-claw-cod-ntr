@@ -56,6 +56,9 @@ pub struct HookJudgeRequest {
     pub model: Option<String>,
     /// How long the handler may take.
     pub timeout: Duration,
+    /// A `prompt` hook of `Stop` or `SubagentStop`, which judges with the conversation before
+    /// its prompt, as Claude Code's does.
+    pub conversation: bool,
 }
 
 pub struct EnvironmentHookOutput {

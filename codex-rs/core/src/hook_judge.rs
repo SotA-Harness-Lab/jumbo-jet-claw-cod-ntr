@@ -4,7 +4,9 @@
 //! Runs the model behind Claude Code's `prompt` and `agent` hooks.
 //!
 //! A `prompt` hook is one request without tools, as in Claude Code: short instructions, the
-//! hook's prompt, the answer as JSON, at low reasoning effort where the model has it. An
+//! hook's prompt, the answer as JSON, at low reasoning effort where the model has it. For
+//! `Stop` and `SubagentStop` the conversation comes before the prompt, as the model sees it
+//! (folded stretches as their summaries), its tool calls and results written out as text. An
 //! `agent` hook is judged in a child session of the turn it belongs to, with read-only
 //! permissions and no approvals to ask for, where it may look around with its tools first.
 //! Either ends with one JSON object, `{"ok": bool, "reason": string}`.
@@ -169,6 +171,7 @@ async fn judge_with(
             verdict_schema(),
             request.prompt.clone(),
             model,
+            request.conversation,
         )
         .await
     }
@@ -198,6 +201,7 @@ pub(crate) async fn ask_small_model(
         schema.clone(),
         prompt.clone(),
         model,
+        /*conversation*/ false,
     )
     .await;
     match (answer, model) {
@@ -215,6 +219,7 @@ pub(crate) async fn ask_small_model(
                 schema,
                 prompt,
                 /*model*/ None,
+                /*conversation*/ false,
             )
             .await
         }
@@ -223,7 +228,8 @@ pub(crate) async fn ask_small_model(
 }
 
 /// A `prompt` hook, or another question of the harness: one request, no tools, nothing
-/// recorded in any history.
+/// recorded in any history. With `conversation`, the session's conversation comes before the
+/// prompt.
 async fn judge_once(
     session: &Arc<Session>,
     turn: &Arc<TurnContext>,
@@ -231,6 +237,7 @@ async fn judge_once(
     schema: Value,
     prompt: String,
     model: Option<&str>,
+    conversation: bool,
 ) -> anyhow::Result<String> {
     let model_info = match model {
         Some(model) => Arc::new(
@@ -242,16 +249,27 @@ async fn judge_once(
         ),
         None => Arc::clone(turn.model_info()),
     };
+    let mut input = if conversation {
+        session
+            .clone_history()
+            .await
+            .for_prompt(
+                &model_info.input_modalities,
+                session.services.image_store.as_ref(),
+            )
+            .await
+            .iter()
+            .filter_map(conversation_message)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    input.push(message(
+        "user",
+        vec![ContentItem::InputText { text: prompt }],
+    ));
     let request = Arc::new(Prompt {
-        input: vec![ResponseItem::Message {
-            encrypted_content: None,
-            status: None,
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText { text: prompt }],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        }],
+        input,
         base_instructions: BaseInstructions {
             text: instructions.to_string(),
             provenance: Some(BaseInstructionsProvenance::Custom),
@@ -305,6 +323,77 @@ async fn judge_once(
         return Err(anyhow::Error::msg(ModelFailed("the model gave no answer")));
     }
     Ok(text)
+}
+
+fn message(role: &str, content: Vec<ContentItem>) -> ResponseItem {
+    ResponseItem::Message {
+        encrypted_content: None,
+        status: None,
+        id: None,
+        role: role.to_string(),
+        content,
+        phase: None,
+        internal_chat_message_metadata_passthrough: None,
+    }
+}
+
+/// An item of the conversation as a `prompt` hook of `Stop` or `SubagentStop` reads it: the
+/// user's and the model's messages, and the tool calls and their results as text, since the
+/// request declares no tools and its model may be another than the one that called them.
+/// Instructions and the harness's context, reasoning and encrypted items are left out.
+fn conversation_message(item: &ResponseItem) -> Option<ResponseItem> {
+    let text = |role: &str, text: String| {
+        let content = if role == "assistant" {
+            ContentItem::OutputText {
+                text,
+                annotations: None,
+                logprobs: None,
+            }
+        } else {
+            ContentItem::InputText { text }
+        };
+        Some(message(role, vec![content]))
+    };
+    match item {
+        ResponseItem::Message { role, content, .. } => {
+            match crate::event_mapping::parse_turn_item(item)? {
+                TurnItem::UserMessage(_) | TurnItem::HookPrompt(_) if role == "user" => {
+                    Some(message("user", content.clone()))
+                }
+                TurnItem::AgentMessage(_) if role == "assistant" => {
+                    Some(message("assistant", content.clone()))
+                }
+                _ => None,
+            }
+        }
+        ResponseItem::FunctionCall {
+            name, arguments, ..
+        } => text(
+            "assistant",
+            format!(
+                codex_prompt_texts::text!("core/hook_judge/conversation/tool_call.md"),
+                name = name,
+                input = arguments
+            ),
+        ),
+        ResponseItem::CustomToolCall { name, input, .. } => text(
+            "assistant",
+            format!(
+                codex_prompt_texts::text!("core/hook_judge/conversation/tool_call.md"),
+                name = name,
+                input = input
+            ),
+        ),
+        ResponseItem::FunctionCallOutput { output, .. }
+        | ResponseItem::CustomToolCallOutput { output, .. } => text(
+            "user",
+            format!(
+                codex_prompt_texts::text!("core/hook_judge/conversation/tool_result.md"),
+                output = output.body.to_text().unwrap_or_default()
+            ),
+        ),
+        _ => None,
+    }
 }
 
 /// An `agent` hook: a child session that may use its tools, read-only, before it answers.

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: remove the hooks' transcript when the session ends
+
 use super::Submission;
 use super::sampling_interrupt::SamplingInterrupt;
 use super::submission::SubmissionOp;
@@ -589,6 +594,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
     writes.wait().await;
 
     crate::hook_runtime::run_session_end_hooks(sess).await;
+    crate::claude_transcript::remove(
+        sess.codex_home().await.as_path().to_path_buf(),
+        sess.thread_id().to_string(),
+    )
+    .await;
     emit_thread_stop_lifecycle(sess).await;
 }
 

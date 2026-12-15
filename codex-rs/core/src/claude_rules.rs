@@ -9,6 +9,7 @@
 //! files a shell command reads and the files a patch changes count as worked on (Claude
 //! Code's own editing tools require the file to have been read first).
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
@@ -175,7 +176,11 @@ pub(crate) async fn record_for_tool(invocation: &ToolInvocation) {
         )
         .await
         {
-            Ok(instructions) => found.extend(instructions),
+            Ok(instructions) => found.extend(
+                instructions
+                    .into_iter()
+                    .map(|instruction| (instruction, file.clone())),
+            ),
             Err(err) => tracing::warn!(
                 "failed to read Claude Code instructions for `{}`: {err}",
                 file.display()
@@ -199,19 +204,36 @@ pub(crate) async fn record_for_tool(invocation: &ToolInvocation) {
             extension_data.get_or_init::<ShownFiles>(|| ShownFiles(Mutex::new(seed)))
         }
     };
-    let (new, too_large) = {
+    let (new, too_large, mut triggers) = {
         let mut shown = shown
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The file worked on that brought each instruction file in.
+        let mut triggers = HashMap::new();
         // A file too large is noted once, and tried again after a compaction or a resume.
         let new = found
             .into_iter()
-            .filter(|instruction| shown.insert(instruction.path.clone()))
-            .map(cut_to_limit)
+            .filter(|(instruction, _)| shown.insert(instruction.path.clone()))
+            .map(|(instruction, trigger)| {
+                triggers.insert(instruction.path.clone(), trigger);
+                cut_to_limit(instruction)
+            })
             .collect::<Vec<_>>();
-        fit_in_context(new, tokens_left)
+        let (new, too_large) = fit_in_context(new, tokens_left);
+        (new, too_large, triggers)
     };
+    crate::claude_instructions_loaded::loaded_for_files(
+        &invocation.session,
+        &invocation.turn,
+        new.iter()
+            .filter_map(|instruction| {
+                let trigger = triggers.remove(&instruction.path)?;
+                Some((instruction.clone(), trigger))
+            })
+            .collect(),
+    )
+    .await;
     let text = [render_instruction_files(&new), too_large_note(&too_large)]
         .into_iter()
         .filter(|text| !text.is_empty())
@@ -531,6 +553,8 @@ mod tests {
             path: "/repo/sub/CLAUDE.md".into(),
             kind: InstructionKind::Project,
             content: "sub doc".to_string(),
+            parent: None,
+            globs: None,
         };
         let message: ResponseItem = ContextualUserFragment::into(HookAdditionalContext::new(
             render_instruction_files(&[shown]),
@@ -549,6 +573,8 @@ mod tests {
             path: "/repo/sub/CLAUDE.md".into(),
             kind: InstructionKind::Project,
             content,
+            parent: None,
+            globs: None,
         };
         let small = file("é".repeat(MAX_ON_DEMAND_CHARACTERS));
         assert_eq!(cut_to_limit(small.clone()), small);
@@ -573,6 +599,8 @@ mod tests {
             path: path.into(),
             kind: InstructionKind::Project,
             content,
+            parent: None,
+            globs: None,
         };
         let small = file("/repo/a/CLAUDE.md", "a".repeat(400));
         let large = file("/repo/b/CLAUDE.md", "b".repeat(4_000));

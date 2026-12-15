@@ -23,6 +23,24 @@ fn file(path: std::path::PathBuf, kind: InstructionKind, content: &str) -> Instr
         path,
         kind,
         content: content.to_string(),
+        parent: None,
+        globs: None,
+    }
+}
+
+/// `file` as brought in by an `@` import of `parent`.
+fn imported(file: InstructionFile, parent: std::path::PathBuf) -> InstructionFile {
+    InstructionFile {
+        parent: Some(parent),
+        ..file
+    }
+}
+
+/// `file` as a rule loaded for a file its `paths:` match.
+fn matched(file: InstructionFile, globs: &[&str]) -> InstructionFile {
+    InstructionFile {
+        globs: Some(globs.iter().map(ToString::to_string).collect()),
+        ..file
     }
 }
 
@@ -59,13 +77,22 @@ async fn user_instructions_follow_imports_and_skip_conditional_rules() {
                 InstructionKind::User,
                 "main @extra.md and @~/notes.md\n`@not.md`"
             ),
-            file(
-                claude.join("extra.md"),
-                InstructionKind::User,
-                "extra @CLAUDE.md @deeper.md"
+            imported(
+                file(
+                    claude.join("extra.md"),
+                    InstructionKind::User,
+                    "extra @CLAUDE.md @deeper.md"
+                ),
+                claude.join("CLAUDE.md")
             ),
-            file(claude.join("deeper.md"), InstructionKind::User, "deeper"),
-            file(home.path().join("notes.md"), InstructionKind::User, "notes"),
+            imported(
+                file(claude.join("deeper.md"), InstructionKind::User, "deeper"),
+                claude.join("extra.md")
+            ),
+            imported(
+                file(home.path().join("notes.md"), InstructionKind::User, "notes"),
+                claude.join("CLAUDE.md")
+            ),
             file(
                 claude.join("rules/always.md"),
                 InstructionKind::User,
@@ -105,7 +132,10 @@ async fn directory_instructions_load_each_kind_and_keep_imports_inside_the_proje
                 InstructionKind::Project,
                 "project @../outside.md @docs.md"
             ),
-            file(project.join("docs.md"), InstructionKind::Project, "docs"),
+            imported(
+                file(project.join("docs.md"), InstructionKind::Project, "docs"),
+                project.join("CLAUDE.md")
+            ),
             file(
                 project.join(".claude/CLAUDE.md"),
                 InstructionKind::Project,
@@ -224,7 +254,10 @@ async fn file_instructions_follow_claude_code_phases() {
     assert_eq!(
         files,
         vec![
-            file(user_rules.join("rs.md"), InstructionKind::User, "user rs"),
+            matched(
+                file(user_rules.join("rs.md"), InstructionKind::User, "user rs"),
+                &["**/*.rs"]
+            ),
             file(sub.join("CLAUDE.md"), InstructionKind::Project, "sub doc"),
             file(
                 sub.join("CLAUDE.local.md"),
@@ -236,20 +269,29 @@ async fn file_instructions_follow_claude_code_phases() {
                 InstructionKind::Project,
                 "sub always"
             ),
-            file(
-                sub.join(".claude/rules/scoped.md"),
-                InstructionKind::Project,
-                "sub scoped"
+            matched(
+                file(
+                    sub.join(".claude/rules/scoped.md"),
+                    InstructionKind::Project,
+                    "sub scoped"
+                ),
+                &["deep"]
             ),
-            file(
-                top.join(".claude/rules/top.md"),
-                InstructionKind::Project,
-                "top rule"
+            matched(
+                file(
+                    top.join(".claude/rules/top.md"),
+                    InstructionKind::Project,
+                    "top rule"
+                ),
+                &["repo/sub"]
             ),
-            file(
-                cwd.join(".claude/rules/repo.md"),
-                InstructionKind::Project,
-                "repo rule"
+            matched(
+                file(
+                    cwd.join(".claude/rules/repo.md"),
+                    InstructionKind::Project,
+                    "repo rule"
+                ),
+                &["sub/deep/*.rs"]
             ),
         ]
     );
@@ -266,10 +308,9 @@ async fn file_instructions_follow_claude_code_phases() {
     .expect("load");
     assert_eq!(
         user_only,
-        vec![file(
-            user_rules.join("rs.md"),
-            InstructionKind::User,
-            "user rs"
+        vec![matched(
+            file(user_rules.join("rs.md"), InstructionKind::User, "user rs"),
+            &["**/*.rs"]
         )]
     );
 }
@@ -292,10 +333,13 @@ async fn file_instructions_see_through_symlinks_and_dot_dot() {
     std::os::unix::fs::symlink(&cwd, &link).expect("symlink");
     let expected = [
         file(sub.join("CLAUDE.md"), InstructionKind::Project, "src doc"),
-        file(
-            cwd.join(".claude/rules/rs.md"),
-            InstructionKind::Project,
-            "src rule",
+        matched(
+            file(
+                cwd.join(".claude/rules/rs.md"),
+                InstructionKind::Project,
+                "src rule",
+            ),
+            &["src"],
         ),
     ];
 
@@ -419,6 +463,8 @@ fn large_instruction_files_get_claude_code_s_warning() {
         path: std::path::PathBuf::from(path),
         kind: InstructionKind::Project,
         content: "x".repeat(length),
+        parent: None,
+        globs: None,
     };
     assert_eq!(
         super::large_instruction_files_warning(&[file("/a/CLAUDE.md", 40_000)]),

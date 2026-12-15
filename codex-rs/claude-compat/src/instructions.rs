@@ -124,6 +124,10 @@ pub struct InstructionFile {
     pub path: PathBuf,
     pub kind: InstructionKind,
     pub content: String,
+    /// The file whose `@` import brought this one in.
+    pub parent: Option<PathBuf>,
+    /// The `paths:` of a rule loaded for a file they match.
+    pub globs: Option<Vec<String>>,
 }
 
 /// Renders files as `Contents of <path> (<kind>):` sections, without the header.
@@ -527,14 +531,16 @@ async fn push_matching_rules(
     files: &mut Vec<InstructionFile>,
 ) -> io::Result<()> {
     for rule in load_rules(source, rules_dir).await? {
-        let Some(globs) = &rule.globs else {
+        let Some(globs) = rule.globs else {
             continue;
         };
-        if glob_matches(globs, base, file) && seen.insert(rule.path.clone()) {
+        if glob_matches(&globs, base, file) && seen.insert(rule.path.clone()) {
             files.push(InstructionFile {
                 path: rule.path,
                 kind,
                 content: rule.content,
+                parent: None,
+                globs: Some(globs),
             });
         }
     }
@@ -578,8 +584,8 @@ pub async fn load_instruction_file(
 ) -> io::Result<()> {
     // Depth-first with an explicit stack; each entry's imports are pushed in reverse so
     // that they come out in the order they are written.
-    let mut stack = vec![(path.to_path_buf(), 0usize)];
-    while let Some((path, depth)) = stack.pop() {
+    let mut stack = vec![(path.to_path_buf(), 0usize, None)];
+    while let Some((path, depth, parent)) = stack.pop() {
         if !seen.insert(path.clone()) {
             continue;
         }
@@ -595,7 +601,11 @@ pub async fn load_instruction_file(
                 .filter_map(|import| resolve_import(import, base, home_dir))
                 .filter(|import| import_root.is_none_or(|root| import.starts_with(root)))
                 .filter(|import| has_text_extension(import));
-            stack.extend(imports.rev().map(|import| (import, depth + 1)));
+            stack.extend(
+                imports
+                    .rev()
+                    .map(|import| (import, depth + 1, Some(path.clone()))),
+            );
         }
         let content = body.trim();
         if !content.is_empty() {
@@ -603,6 +613,8 @@ pub async fn load_instruction_file(
                 path,
                 kind,
                 content: content.to_string(),
+                parent,
+                globs: None,
             });
         }
     }

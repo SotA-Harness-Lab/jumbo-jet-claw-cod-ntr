@@ -575,6 +575,10 @@ async fn execute_handler_once(
                 prompt,
                 *agentic,
                 model.as_deref(),
+                matches!(
+                    event_input.get("hook_event_name").and_then(Value::as_str),
+                    Some("Stop" | "SubagentStop")
+                ),
                 &event_input.to_string(),
             )
             .await

@@ -80,6 +80,7 @@ pub use events::claude_only::CwdChangedRequest;
 pub use events::claude_only::ElicitationAnswer;
 pub use events::claude_only::ElicitationHookRequest;
 pub use events::claude_only::ElicitationResultRequest;
+pub use events::claude_only::InstructionsLoadedRequest;
 pub use events::claude_only::NotificationRequest;
 pub use events::claude_only::PostToolUseFailureOutcome;
 pub use events::claude_only::PostToolUseFailureRequest;

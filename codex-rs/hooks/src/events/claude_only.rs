@@ -3,7 +3,7 @@
 
 //! Claude Code hook events that Codex's own hook configuration does not have:
 //! `Notification`, `PostToolUseFailure`, `StopFailure`, `CwdChanged`, `ConfigChange`,
-//! `Elicitation` and `ElicitationResult`.
+//! `Elicitation`, `ElicitationResult` and `InstructionsLoaded`.
 //!
 //! They are read from Claude Code's settings files and receive Claude Code's input shapes.
 //! They run outside the transcript. `PostToolUseFailure` can send the model additional
@@ -47,10 +47,12 @@ pub(crate) enum ClaudeOnlyEvent {
     Elicitation,
     /// The user answered an MCP server's request, before the answer is sent.
     ElicitationResult,
+    /// An instruction file (`CLAUDE.md`, `CLAUDE.local.md`, a rule) went into the context.
+    InstructionsLoaded,
 }
 
 impl ClaudeOnlyEvent {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Notification,
         Self::PostToolUseFailure,
         Self::StopFailure,
@@ -58,6 +60,7 @@ impl ClaudeOnlyEvent {
         Self::ConfigChange,
         Self::Elicitation,
         Self::ElicitationResult,
+        Self::InstructionsLoaded,
     ];
 
     /// The event's name in Claude Code's settings and in `hook_event_name`.
@@ -70,6 +73,7 @@ impl ClaudeOnlyEvent {
             Self::ConfigChange => "ConfigChange",
             Self::Elicitation => "Elicitation",
             Self::ElicitationResult => "ElicitationResult",
+            Self::InstructionsLoaded => "InstructionsLoaded",
         }
     }
 
@@ -85,7 +89,9 @@ impl ClaudeOnlyEvent {
         match self {
             Self::Notification => HookEventName::PermissionRequest,
             Self::PostToolUseFailure => HookEventName::PostToolUse,
-            Self::StopFailure | Self::ConfigChange => HookEventName::Stop,
+            Self::StopFailure | Self::ConfigChange | Self::InstructionsLoaded => {
+                HookEventName::Stop
+            }
             Self::CwdChanged => HookEventName::PostToolUse,
             Self::Elicitation | Self::ElicitationResult => HookEventName::PermissionRequest,
         }
@@ -197,6 +203,24 @@ pub struct ElicitationResultRequest {
     pub content: Option<Value>,
     pub mode: Option<String>,
     pub elicitation_id: Option<String>,
+}
+
+/// An instruction file went into the context. `memory_type` is Claude Code's name for its
+/// kind (`User`, `Project`, `Local` or `Managed`); `load_reason`, matched by the handlers'
+/// matchers, says why: `session_start`, `nested_traversal`, `path_glob_match`, `include` or
+/// `compact`.
+#[derive(Debug, Clone)]
+pub struct InstructionsLoadedRequest {
+    pub common: ClaudeOnlyCommon,
+    pub file_path: PathBuf,
+    pub memory_type: String,
+    pub load_reason: String,
+    /// The `paths:` of a rule loaded for a file they match.
+    pub globs: Option<Vec<String>>,
+    /// The file whose reading brought the instruction file in.
+    pub trigger_file_path: Option<PathBuf>,
+    /// The file whose `@` import brought the instruction file in.
+    pub parent_file_path: Option<PathBuf>,
 }
 
 /// What `Elicitation` or `ElicitationResult` hooks answer in place of the user.
@@ -441,6 +465,47 @@ impl ClaudeHooksEngine {
             .run_claude_only(handlers, &input, &request.common.cwd)
             .await;
         elicitation_answer(&results)
+    }
+
+    /// Starts the `InstructionsLoaded` hooks in the background. They are for observing what
+    /// was loaded: Claude Code waits for none of them and ignores their output.
+    pub(crate) fn spawn_instructions_loaded(&self, request: InstructionsLoadedRequest) {
+        let handlers = self.select_claude_only(
+            ClaudeOnlyEvent::InstructionsLoaded,
+            &[request.load_reason.as_str()],
+            /*tool_call*/ None,
+        );
+        if handlers.is_empty() {
+            return;
+        }
+        let mut fields = json!({
+            "file_path": request.file_path.display().to_string(),
+            "memory_type": request.memory_type,
+            "load_reason": request.load_reason,
+        });
+        insert_some(
+            &mut fields,
+            "globs",
+            request
+                .globs
+                .map(|globs| Value::Array(globs.into_iter().map(Value::String).collect())),
+        );
+        insert_some(
+            &mut fields,
+            "trigger_file_path",
+            request
+                .trigger_file_path
+                .map(|path| Value::String(path.display().to_string())),
+        );
+        insert_some(
+            &mut fields,
+            "parent_file_path",
+            request
+                .parent_file_path
+                .map(|path| Value::String(path.display().to_string())),
+        );
+        let input = with_common(ClaudeOnlyEvent::InstructionsLoaded, &request.common, fields);
+        self.spawn_all(handlers, input, request.common.cwd);
     }
 
     /// Runs `handlers`, the ones marked `async` in the background; the results of the others.

@@ -11713,9 +11713,14 @@ async fn hook_transcript_path_materializes_lazy_local_thread() {
     let rollout_path = open_thread_persistence(&mut session).await;
     assert!(!rollout_path.exists());
 
+    // Hooks are given the transcript in Claude Code's format, written from the rollout.
+    let codex_home = session.codex_home().await;
     assert_eq!(
         session.hook_transcript_path().await,
-        Some(rollout_path.clone())
+        Some(crate::claude_transcript::transcript_path(
+            codex_home.as_path(),
+            &session.thread_id.to_string()
+        ))
     );
     let (items, thread_id, parse_errors) = RolloutRecorder::load_rollout_items(&rollout_path)
         .await

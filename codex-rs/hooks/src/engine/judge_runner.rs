@@ -36,6 +36,7 @@ pub(crate) async fn run_judge(
     prompt: &str,
     agentic: bool,
     model: Option<&str>,
+    conversation: bool,
     input_json: &str,
 ) -> HandlerRunResult {
     let started_at = chrono::Utc::now().timestamp();
@@ -49,6 +50,7 @@ pub(crate) async fn run_judge(
                 agentic,
                 model: model.map(str::to_string),
                 timeout,
+                conversation: conversation && !agentic,
             };
             match tokio::time::timeout(timeout, executor.judge(request)).await {
                 Ok(answer) => answer.map_err(|err| err.to_string()),

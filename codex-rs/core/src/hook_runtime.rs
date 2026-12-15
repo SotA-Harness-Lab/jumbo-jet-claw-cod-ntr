@@ -193,6 +193,13 @@ pub(crate) async fn run_pending_session_start_hooks(
                 source: session_start_source,
             },
         };
+        // The main session's context is built with its instruction files at its start and
+        // again after a compaction, when Claude Code's `InstructionsLoaded` hooks hear of them.
+        let instructions_loaded =
+            matches!(target, StartHookTarget::SessionStart { .. }).then_some(matches!(
+                session_start_source,
+                codex_hooks::SessionStartSource::Compact
+            ));
         let request = codex_hooks::SessionStartRequest {
             session_id: sess.session_id().into(),
             #[allow(deprecated)]
@@ -228,6 +235,10 @@ pub(crate) async fn run_pending_session_start_hooks(
         .await;
         sess.take_pending_session_start_source().await;
         crate::claude_env::load_session_start_env(sess);
+        if let Some(compact) = instructions_loaded {
+            crate::claude_instructions_loaded::loaded_with_context(sess, turn_context, compact)
+                .await;
+        }
         if should_stop {
             return true;
         }
@@ -735,7 +746,10 @@ fn elicitation_response(answer: ElicitationAnswer) -> ElicitationResponse {
     }
 }
 
-async fn claude_only_common(sess: &Session, turn_context: &TurnContext) -> ClaudeOnlyCommon {
+pub(crate) async fn claude_only_common(
+    sess: &Session,
+    turn_context: &TurnContext,
+) -> ClaudeOnlyCommon {
     ClaudeOnlyCommon {
         session_id: sess.session_id().into(),
         #[allow(deprecated)]
@@ -869,7 +883,10 @@ pub(crate) async fn run_turn_stop_hooks(
                     })
                     .await
                 {
-                    Ok(thread) => thread.rollout_path,
+                    Ok(thread) => match thread.rollout_path {
+                        Some(rollout) => sess.claude_transcript(parent_thread_id, rollout).await,
+                        None => None,
+                    },
                     Err(error) => {
                         tracing::warn!(
                             parent_thread_id = %parent_thread_id,

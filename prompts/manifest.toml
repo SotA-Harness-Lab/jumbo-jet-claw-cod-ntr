@@ -1355,6 +1355,20 @@ item = "AGENT_INSTRUCTIONS"
 synced = "5b8051c71e1ee9a3"
 
 [[text]]
+path = "core/hook_judge/conversation/tool_call.md"
+origin = "jjcn"
+source = "codex-rs/core/src/hook_judge.rs"
+item = "conversation_message"
+synced = "c3975cdcb63b974e"
+
+[[text]]
+path = "core/hook_judge/conversation/tool_result.md"
+origin = "jjcn"
+source = "codex-rs/core/src/hook_judge.rs"
+item = "conversation_message"
+synced = "8126256c5461fc56"
+
+[[text]]
 path = "core/hook_judge/hook_text_kinds.md"
 origin = "ccn"
 source = "codex-rs/core/src/hook_judge.rs"

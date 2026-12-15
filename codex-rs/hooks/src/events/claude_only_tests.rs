@@ -24,6 +24,7 @@ use super::CwdChangedRequest;
 use super::ElicitationAnswer;
 use super::ElicitationHookRequest;
 use super::ElicitationResultRequest;
+use super::InstructionsLoadedRequest;
 use super::NotificationRequest;
 use super::PostToolUseFailureRequest;
 use super::StopFailureRequest;
@@ -34,6 +35,8 @@ use crate::ClaudeHookSettings;
 use crate::EnvironmentHookOutput;
 use crate::HookEnvironmentExecutor;
 use crate::HookJudgeRequest;
+use crate::StopHookTarget;
+use crate::StopRequest;
 use crate::engine::ClaudeHooksEngine;
 use crate::engine::CommandShell;
 use crate::engine::ConfiguredHandlerKind;
@@ -335,7 +338,68 @@ async fn failure_hooks_dispatch_judges_and_mcp_and_apply_http_policy() {
             .any(|call| !call.agentic && call.model.as_deref() == Some("haiku"))
     );
     assert!(judges.iter().any(|call| call.agentic));
+    assert!(judges.iter().all(|call| !call.conversation));
     assert_eq!(calls.mcp.lock().expect("MCP calls")[0].server, "report");
+}
+
+#[tokio::test]
+async fn stop_prompt_hooks_judge_with_the_conversation() {
+    let tmp = TempDir::new().expect("temp dir");
+    let root = tmp.path().join("home/.claude");
+    fs::create_dir_all(&root).expect("create settings directory");
+    fs::create_dir_all(tmp.path().join("project")).expect("create project");
+    let hooks = json!([{"hooks": [
+        {"type":"prompt", "prompt":"Did the tests pass? $ARGUMENTS"},
+        {"type":"agent", "prompt":"Check the tests ran"}
+    ]}]);
+    fs::write(
+        root.join("settings.json"),
+        json!({"hooks": {"Stop": hooks, "SubagentStop": hooks}}).to_string(),
+    )
+    .expect("write settings");
+    let mut engine = engine(&tmp, /*bypass_hook_trust*/ false);
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    let calls = Arc::new(HookCalls::default());
+    engine.command_runtime.environment_executor = Some(calls.clone());
+
+    for target in [
+        StopHookTarget::Stop,
+        StopHookTarget::SubagentStop {
+            agent_id: "agent".to_string(),
+            agent_type: "default".to_string(),
+            agent_transcript_path: None,
+        },
+    ] {
+        let outcome = engine
+            .run_stop(StopRequest {
+                session_id: ThreadId::new(),
+                turn_id: "turn".to_string(),
+                cwd: absolute(tmp.path()),
+                transcript_path: None,
+                model: "test".to_string(),
+                permission_mode: "default".to_string(),
+                request_metadata: None,
+                stop_hook_active: false,
+                last_assistant_message: Some("done".to_string()),
+                target,
+            })
+            .await;
+        assert!(outcome.should_block);
+    }
+
+    let mut judged = calls
+        .judges
+        .lock()
+        .expect("judge calls")
+        .iter()
+        .map(|call| (call.agentic, call.conversation))
+        .collect::<Vec<_>>();
+    judged.sort();
+    // Each event's `prompt` handler judges with the conversation, its `agent` handler without.
+    assert_eq!(
+        judged,
+        [(false, true), (false, true), (true, false), (true, false)]
+    );
 }
 
 #[tokio::test]
@@ -396,6 +460,91 @@ async fn notification_and_stop_failure_hooks_run_in_the_background() {
             "error": "rate_limit",
             "error_details": "Rate limit reached",
         })
+    );
+}
+
+#[tokio::test]
+async fn instructions_loaded_hooks_match_the_load_reason_and_run_in_the_background() {
+    let tmp = TempDir::new().expect("temp dir");
+    let root = tmp.path().join("home/.claude");
+    fs::create_dir_all(&root).expect("create settings directory");
+    fs::create_dir_all(tmp.path().join("project")).expect("create project");
+    let dir = tmp.path().display().to_string();
+    fs::write(
+        root.join("settings.json"),
+        json!({"hooks": {"InstructionsLoaded": [
+            {"matcher": "path_glob_match", "hooks": [
+                {"type": "command", "command": format!("cat > '{dir}/glob.json'")}
+            ]},
+            {"matcher": "session_start", "hooks": [
+                {"type": "command", "command": format!("cat > '{dir}/start.json'")},
+                {"type": "prompt", "prompt": "Was it loaded?"}
+            ]}
+        ]}})
+        .to_string(),
+    )
+    .expect("write settings");
+    let engine = engine(&tmp, /*bypass_hook_trust*/ false);
+    // Claude Code runs no `prompt` handler for this event.
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|warning| warning.contains("unsupported InstructionsLoaded hook handler")),
+        "{:?}",
+        engine.warnings()
+    );
+    assert!(engine.has_claude_only_handlers(ClaudeOnlyEvent::InstructionsLoaded));
+    let session_id = ThreadId::new();
+    let common = ClaudeOnlyCommon {
+        session_id,
+        cwd: absolute(tmp.path()),
+        transcript_path: None,
+        permission_mode: "default".to_string(),
+    };
+    let rule = tmp.path().join("project/.claude/rules/rust.md");
+    let source = tmp.path().join("project/src/main.rs");
+
+    engine.spawn_instructions_loaded(InstructionsLoadedRequest {
+        common: common.clone(),
+        file_path: rule.clone(),
+        memory_type: "Project".to_string(),
+        load_reason: "path_glob_match".to_string(),
+        globs: Some(vec!["src/**/*.rs".to_string()]),
+        trigger_file_path: Some(source.clone()),
+        parent_file_path: None,
+    });
+    engine.spawn_instructions_loaded(InstructionsLoadedRequest {
+        common,
+        file_path: tmp.path().join("home/.claude/CLAUDE.md"),
+        memory_type: "User".to_string(),
+        load_reason: "session_start".to_string(),
+        globs: None,
+        trigger_file_path: None,
+        parent_file_path: None,
+    });
+
+    assert_eq!(
+        read_when_written(&tmp.path().join("glob.json")).await,
+        json!({
+            "session_id": session_id.to_string(),
+            "transcript_path": null,
+            "cwd": tmp.path().display().to_string(),
+            "permission_mode": "default",
+            "hook_event_name": "InstructionsLoaded",
+            "file_path": rule.display().to_string(),
+            "memory_type": "Project",
+            "load_reason": "path_glob_match",
+            "globs": ["src/**/*.rs"],
+            "trigger_file_path": source.display().to_string(),
+        })
+    );
+    assert_eq!(
+        read_when_written(&tmp.path().join("start.json")).await["file_path"],
+        tmp.path()
+            .join("home/.claude/CLAUDE.md")
+            .display()
+            .to_string()
     );
 }
 
