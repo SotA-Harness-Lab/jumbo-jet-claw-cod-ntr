@@ -272,5 +272,5 @@ write yourself.
 
 Besides the [settings you start with](#what-you-start-with), trust decides whether the folder's
 own configuration, hooks and command rules are used: only in a trusted folder. What it means for
-Claude Code's files (a project's `allow` rules, its hooks, its `env`) is in the "Incompatible"
-chapter of [claude-compat.md](./claude-compat.md#incompatible).
+Claude Code's files (a project's `allow` rules, its hooks, its `env`) is under "Changes to
+Codex's core" in [claude-compat.md](./claude-compat.md#changes-to-codexs-core).
