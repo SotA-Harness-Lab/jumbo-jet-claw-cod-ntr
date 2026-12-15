@@ -13,7 +13,7 @@ fn plugin(manifest: serde_json::Value, lsp_json: Option<serde_json::Value>) -> t
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(dir.path().join(".claude-plugin")).expect("manifest dir");
     std::fs::write(
-        dir.path().join(MANIFEST),
+        dir.path().join(".claude-plugin/plugin.json"),
         serde_json::to_string(&manifest).expect("manifest"),
     )
     .expect("write manifest");

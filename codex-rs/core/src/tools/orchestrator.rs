@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; added Claude Code's tool set; Full Access still
-// asks what the user's rules and hooks ask about; the automatic reviewer decides a retry outside the sandbox
+// asks what the user's rules and hooks ask about; the automatic reviewer decides a retry outside the sandbox;
+// a skill's shell command is not retried outside the sandbox
 
 //! Coordinates tool approval, sandbox selection, and retries after sandbox denial.
 //! Guardian approval applies to the reviewed authority; escalating a sandboxed
@@ -512,6 +513,24 @@ impl ToolOrchestrator {
                     initial_attempt
                 };
 
+                // A skill's shell command asks nobody, so its retry outside the sandbox is
+                // refused.
+                if retry_action.is_some()
+                    && crate::tools::claude::refuse_skill_shell_retry(
+                        &tool_ctx.session,
+                        &tool_ctx.call_id,
+                        &retry_reason,
+                    )
+                {
+                    otel.sandbox_outcome(
+                        &otel_tn,
+                        otel_ci,
+                        "denied",
+                        initial_duration,
+                        /*escalated_duration*/ None,
+                    );
+                    return Err(ToolError::Codex(err));
+                }
                 if let Some(action) = retry_action {
                     let approval_ctx = ApprovalContext {
                         retry_reason: Some(retry_reason),

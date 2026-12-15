@@ -104,7 +104,7 @@ impl ClientAttendance {
 
     /// The attendance of the session `invocation` runs in: the process's, or where the
     /// session was started without it, its own source's.
-    fn of_invocation(invocation: &ToolInvocation) -> bash::Attendance {
+    pub(super) fn of_invocation(invocation: &ToolInvocation) -> bash::Attendance {
         invocation
             .session
             .services

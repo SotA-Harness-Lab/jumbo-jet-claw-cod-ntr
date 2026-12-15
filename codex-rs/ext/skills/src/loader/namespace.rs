@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: do not prefix a skill name that has its plugin's prefix;
-// skip a byte order mark at the start of plugin.json
+// skip a byte order mark at the start of plugin.json; take the manifest a Claude Code plugin's
+// marketplace entry makes
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -207,6 +208,16 @@ struct RawPluginManifestName {
     name: String,
 }
 
+/// Where a Claude Code plugin keeps its manifest.
+const CLAUDE_PLUGIN_MANIFEST: &str = ".claude-plugin/plugin.json";
+
+/// The manifest a Claude Code plugin's marketplace entry makes for the plugin at `plugin_root`.
+fn manifest_override(
+    plugin_root: &PathUri,
+) -> Option<std::sync::Arc<codex_claude_compat::ManifestOverride>> {
+    codex_claude_compat::manifest_override(&plugin_root.to_path_buf())
+}
+
 /// Finds the first manifest supported by plugin discovery under this root.
 pub(crate) async fn discoverable_plugin_manifest_uri(
     fs: &dyn EnvironmentAccess,
@@ -214,6 +225,10 @@ pub(crate) async fn discoverable_plugin_manifest_uri(
 ) -> Option<PathUri> {
     for relative_path in DISCOVERABLE_PLUGIN_MANIFEST_PATHS {
         let candidate = plugin_root.join(relative_path).ok()?;
+        // A Claude Code plugin whose marketplace entry makes its manifest has it in memory.
+        if *relative_path == CLAUDE_PLUGIN_MANIFEST && manifest_override(plugin_root).is_some() {
+            return Some(candidate);
+        }
         match fs
             .get_metadata(&candidate, GetMetadataOptions::default())
             .await
@@ -231,10 +246,19 @@ async fn plugin_namespace_for_root_uri(
     plugin_root: &PathUri,
 ) -> Option<String> {
     let manifest_path = discoverable_plugin_manifest_uri(fs, plugin_root).await?;
-    let contents = fs
-        .read_file_text(&manifest_path, ReadFileOptions::default())
-        .await
-        .ok()?;
+    let contents = match manifest_override(plugin_root) {
+        Some(manifest)
+            if manifest_path
+                .encoded_path()
+                .ends_with(CLAUDE_PLUGIN_MANIFEST) =>
+        {
+            manifest.manifest.clone()
+        }
+        _ => fs
+            .read_file_text(&manifest_path, ReadFileOptions::default())
+            .await
+            .ok()?,
+    };
     // A manifest saved with a UTF-8 byte order mark is read as if it had none, as Claude
     // Code reads it.
     let contents = contents

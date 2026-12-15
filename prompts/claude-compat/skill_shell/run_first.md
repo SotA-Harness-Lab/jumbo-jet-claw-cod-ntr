@@ -1,0 +1,1 @@
+[This command needs approval and was not run while the skill loaded. Run it with the Bash tool before following the rest of these instructions, and use its output here: `{command}`]

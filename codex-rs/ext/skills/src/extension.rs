@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; grant a skill's allowed-tools
+// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; grant a skill's allowed-tools; run a
+// skill's shell commands
 
 use std::sync::Arc;
 
@@ -38,6 +39,7 @@ use crate::catalog::SkillReadResult;
 use crate::catalog::SkillSourceKind;
 use crate::catalog::SkillSourceLocation;
 use crate::claude_invocation::expand_explicit_skill;
+use crate::claude_invocation::invoked_with_slash;
 use crate::fragments::AvailableSkillsInstructions;
 use crate::fragments::SkillInstructions;
 use crate::fragments::SkillResourceAccess;
@@ -423,22 +425,38 @@ where
                                 turn_store,
                                 &read_result.contents,
                             );
-                            crate::claude_grants::grant_skill_tools(
-                                turn_store,
-                                crate::claude_grants::skill_tool_grants(
-                                    &read_result.contents,
-                                    rendered_path,
-                                    variables.project_dir.as_deref(),
-                                ),
+                            let grants = crate::claude_grants::skill_tool_grants(
+                                &read_result.contents,
+                                rendered_path,
+                                variables.project_dir.as_deref(),
                             );
-                            expand_explicit_skill(
+                            crate::claude_grants::grant_skill_tools(turn_store, grants.clone());
+                            let expanded = expand_explicit_skill(
                                 read_result.contents,
                                 &entry.name,
                                 rendered_path,
                                 thread_store.level_id(),
                                 input.user_input,
                                 variables,
-                            )
+                            );
+                            // A skill invoked as `/<name>` runs its shell commands now; one
+                            // that is refused or fails ends the turn.
+                            let shell = input
+                                .step_store
+                                .get::<codex_claude_compat::StepSkillShell>()
+                                .filter(|_| invoked_with_slash(&entry.name, input.user_input));
+                            match shell {
+                                Some(shell) => match shell.0.expand(&expanded, grants).await {
+                                    Ok(expanded) => expanded,
+                                    Err(message) => {
+                                        turn_store.insert(
+                                            codex_claude_compat::SkillInvocationAborted(message),
+                                        );
+                                        break;
+                                    }
+                                },
+                                None => expanded,
+                            }
                         } else {
                             read_result.contents
                         };

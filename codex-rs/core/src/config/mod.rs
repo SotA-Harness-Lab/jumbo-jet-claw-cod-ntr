@@ -2143,12 +2143,12 @@ impl Config {
         {
             let mut plugin_mcp_servers = plugin.mcp_servers.clone();
             // A Claude Code plugin's servers take Claude Code's MCP time limits.
-            if plugin
-                .root
-                .as_path()
-                .join(".claude-plugin/plugin.json")
-                .is_file()
-            {
+            if codex_claude_compat::manifest_file_exists(
+                &plugin
+                    .root
+                    .as_path()
+                    .join(codex_claude_compat::CLAUDE_PLUGIN_MANIFEST),
+            ) {
                 for server in plugin_mcp_servers.values_mut() {
                     apply_claude_code_mcp_timeouts(server, claude_mcp_timeouts);
                 }
@@ -6010,6 +6010,11 @@ fn claude_code_plugins(
     );
     startup_warnings.extend(warnings);
     let (plugins, warnings) = codex_claude_compat::applicable_plugins(plugins, enable);
+    startup_warnings.extend(warnings);
+    let (plugins, warnings) = codex_claude_compat::with_dependencies_met(
+        plugins,
+        &codex_claude_compat::installed_plugin_ids(&claude_home),
+    );
     startup_warnings.extend(warnings);
     plugins
 }

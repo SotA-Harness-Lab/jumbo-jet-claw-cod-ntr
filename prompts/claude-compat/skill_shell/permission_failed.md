@@ -1,0 +1,1 @@
+Shell command permission check failed for pattern "{pattern}": {message}

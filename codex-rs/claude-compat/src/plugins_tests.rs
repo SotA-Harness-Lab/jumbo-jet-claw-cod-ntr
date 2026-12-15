@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
+use serde_json::Value;
 use serde_json::json;
 
 use super::ClaudePlugin;
@@ -17,6 +19,10 @@ use super::installed_enabled_plugins;
 use super::installed_plugin_paths;
 use super::load_claude_plugins;
 use super::load_claude_plugins_for;
+use super::with_dependencies_met;
+use crate::plugin_manifest::clear_manifest_override;
+use crate::plugin_manifest::manifest_override;
+use crate::plugin_manifest::read_claude_manifest;
 
 fn write(path: &Path, contents: &str) {
     fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
@@ -527,4 +533,125 @@ fn a_plugin_for_other_claude_code_versions_is_incompatible() {
     );
     assert_eq!(manifest(">=2.1.300"), None);
     assert_eq!(manifest("not a range"), None);
+}
+
+#[test]
+fn a_marketplace_entry_makes_the_manifest_of_a_plugin_without_one() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let claude_home = tmp.path().join(".claude");
+    let marketplace = tmp.path().join("marketplaces/tools");
+    let entry_only = tmp.path().join("cache/deploy");
+    let conflicting = tmp.path().join("cache/kit");
+    write(&entry_only.join("commands/ship.md"), "Ship\n");
+    write(
+        &conflicting.join(".claude-plugin/plugin.json"),
+        r#"{"name": "kit"}"#,
+    );
+    write(
+        &claude_home.join("plugins/installed_plugins.json"),
+        &json!({"version": 2, "plugins": {
+            "deploy@tools": [{"scope": "user", "installPath": entry_only}],
+            "kit@tools": [{"scope": "user", "installPath": conflicting}]
+        }})
+        .to_string(),
+    );
+    write(
+        &claude_home.join("settings.json"),
+        r#"{"enabledPlugins": {"deploy@tools": true, "kit@tools": true}}"#,
+    );
+    write(
+        &claude_home.join("plugins/known_marketplaces.json"),
+        &json!({"tools": {"installLocation": marketplace}}).to_string(),
+    );
+    write(
+        &marketplace.join(".claude-plugin/marketplace.json"),
+        r#"{"name": "tools", "plugins": [
+            {"name": "deploy", "source": "./deploy", "description": "Deploys"},
+            {"name": "kit", "source": "./kit", "strict": false, "skills": ["./s"]}
+        ]}"#,
+    );
+
+    let (plugins, warnings) = load_claude_plugins(&claude_home, /*project_dir*/ None);
+    let (applicable, applicable_warnings) = applicable_plugins(plugins.clone(), &[]);
+    let manifest = read_claude_manifest(&entry_only);
+    let kit_override = manifest_override(&conflicting);
+    clear_manifest_override(&entry_only);
+
+    let deploy = ClaudePlugin {
+        id: "deploy@tools".to_string(),
+        install_path: entry_only,
+        enabled_by_user: true,
+    };
+    assert_eq!(plugins, vec![deploy.clone()]);
+    assert_eq!(
+        warnings,
+        vec![
+            "Claude Code plugin kit@tools skipped: Plugin kit has conflicting manifests: both \
+             plugin.json and marketplace entry specify components. Set strict: true in \
+             marketplace entry or remove component specs from one location."
+                .to_string()
+        ]
+    );
+    assert_eq!(
+        (applicable, applicable_warnings),
+        (vec![deploy], Vec::<String>::new())
+    );
+    assert_eq!(
+        manifest,
+        Some(json!({"name": "deploy", "description": "Deploys"}))
+    );
+    assert_eq!(kit_override, None);
+}
+
+#[test]
+fn a_plugin_whose_dependency_is_not_used_is_left_out_and_so_are_its_dependents() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let plugin = |name: &str, dependencies: Value| {
+        let root = tmp.path().join(name);
+        write(
+            &root.join(".claude-plugin/plugin.json"),
+            &json!({"name": name, "dependencies": dependencies}).to_string(),
+        );
+        ClaudePlugin {
+            id: format!("{name}@m"),
+            install_path: root,
+            enabled_by_user: true,
+        }
+    };
+    let base = plugin("base", json!([]));
+    let uses_base = plugin("uses-base", json!(["base"]));
+    let uses_disabled = plugin("uses-disabled", json!([{"name": "off", "version": "^1"}]));
+    let uses_dependent = plugin("uses-dependent", json!(["uses-disabled@m"]));
+    let uses_missing = plugin("uses-missing", json!(["gone@other"]));
+    let installed = ["base@m", "off@m", "uses-base@m"]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<BTreeSet<_>>();
+
+    let (kept, warnings) = with_dependencies_met(
+        vec![
+            base.clone(),
+            uses_base.clone(),
+            uses_dependent,
+            uses_disabled,
+            uses_missing,
+        ],
+        &installed,
+    );
+
+    assert_eq!(kept, vec![base, uses_base]);
+    assert_eq!(
+        warnings,
+        vec![
+            "Claude Code plugin uses-disabled@m disabled: Dependency \"off@m\" is disabled — \
+             enable it or remove the dependency"
+                .to_string(),
+            "Claude Code plugin uses-dependent@m disabled: Dependency \"uses-disabled@m\" is \
+             disabled — enable it or remove the dependency"
+                .to_string(),
+            "Claude Code plugin uses-missing@m disabled: Dependency \"gone@other\" is not found \
+             in any configured marketplace"
+                .to_string(),
+        ]
+    );
 }

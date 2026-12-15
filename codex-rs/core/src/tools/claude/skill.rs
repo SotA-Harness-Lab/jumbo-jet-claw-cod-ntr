@@ -4,12 +4,12 @@
 //! `Skill`: Claude Code's tool for invoking a skill by name, with arguments.
 //!
 //! The skill is one of those Codex lists for the turn, read from this machine and expanded
-//! as `/<name> <arguments>` expands it (frontmatter left out, headed by its directory,
-//! arguments and `${CLAUDE_SKILL_DIR}` filled in). A `context: fork` skill is delegated to
-//! the `Agent` tool, which runs the expanded text in a subagent. Added: Claude Code's
-//! parameters, description, refusals and result texts.
-//! its directory, arguments, `${CLAUDE_SKILL_DIR}` and a plugin's variables filled in).
-//! Added: Claude Code's parameters, description, refusals and result text.
+//! as `/<name> <arguments>` expands it (frontmatter left out, headed by its directory, its
+//! arguments, `${CLAUDE_SKILL_DIR}` and a plugin's variables filled in, its shell commands
+//! run). A `context: fork` skill is delegated to the `Agent` tool, which runs the expanded
+//! text in a subagent, in the background unless `background: false`. A skill that runs
+//! inline sets the effort of the rest of the turn. Added: Claude Code's parameters,
+//! description, refusals and result texts.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -17,10 +17,14 @@ use std::sync::Arc;
 use codex_claude_compat::SkillFrontmatter;
 use codex_claude_compat::tools::AGENT;
 use codex_claude_compat::tools::SKILL;
+use codex_claude_compat::tools::bash;
 use codex_claude_compat::tools::skill;
+use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HookSource;
 use codex_protocol::protocol::SkillScope;
+use codex_protocol::protocol::TurnSettingsUpdate;
+use codex_protocol::protocol::TurnSettingsUpdateOutcome;
 use codex_protocol::protocol::WarningEvent;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
@@ -32,7 +36,9 @@ use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 
+use super::ClientAttendance;
 use super::PermissionInput;
+use super::SkillShell;
 use super::ToolSwap;
 use super::check_permission;
 use super::failed;
@@ -253,13 +259,30 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
         path.as_path(),
     );
     let frontmatter = codex_claude_compat::skill_frontmatter_at(&contents, path.as_path());
-    if frontmatter.context_fork
-        && let Some(agent) = invocation
-            .step_context
-            .tool_router
-            .registered_tool(&ToolName::plain(AGENT))
-            .map(|tool| Arc::clone(&tool.runtime))
-    {
+    let grants = codex_skills_extension::skill_tool_grants(
+        &contents,
+        &path.as_path().to_string_lossy(),
+        variables.project_dir.as_deref(),
+    );
+    let agent = invocation
+        .step_context
+        .tool_router
+        .registered_tool(&ToolName::plain(AGENT))
+        .map(|tool| Arc::clone(&tool.runtime))
+        .filter(|_| frontmatter.context_fork);
+    // The skill's shell commands run now, and their output takes their place; one that is
+    // refused or fails stops the invocation.
+    let expanded = SkillShell::new(
+        &invocation.session,
+        &invocation.step_context,
+        &invocation.cancellation_token,
+        grants.clone(),
+        agent.is_some() && frontmatter.agent.is_some(),
+    )
+    .expand(&expanded)
+    .await
+    .map_err(failed)?;
+    if let Some(agent) = agent {
         return run_forked(&invocation, agent, &name, &expanded, &frontmatter).await;
     }
     register_skill_hooks(
@@ -272,17 +295,12 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
         &contents,
     )
     .await;
+    // The skill's `effort` holds for the rest of this turn.
+    apply_skill_effort(&invocation, &frontmatter).await;
     // The skill's `allowed-tools` run without asking for the rest of this turn, and its
     // `disallowed-tools` are taken away from the next request on.
     codex_skills_extension::deny_skill_tools(&invocation.turn.extension_data, &contents);
-    codex_skills_extension::grant_skill_tools(
-        &invocation.turn.extension_data,
-        codex_skills_extension::skill_tool_grants(
-            &contents,
-            &path.as_path().to_string_lossy(),
-            variables.project_dir.as_deref(),
-        ),
-    );
+    codex_skills_extension::grant_skill_tools(&invocation.turn.extension_data, grants);
     Ok(boxed_tool_output(
         ClaudeToolOutput::new(
             skill::result_text(&name, &expanded),
@@ -347,10 +365,81 @@ pub(crate) async fn register_skill_hooks(
     }
 }
 
+/// Sets the rest of the turn `turn` to the `effort` of a skill that runs inline, and with
+/// `with_model` (a skill the user invoked as `/<name>`) to its `model`, mapped to a Codex
+/// model through `[hooks.models]` of `ccn-config.toml` and left out when no entry fits.
+/// Whether the turn's settings changed.
+pub(crate) async fn apply_skill_turn_settings(
+    session: &Session,
+    turn: &TurnContext,
+    frontmatter: &SkillFrontmatter,
+    with_model: bool,
+) -> bool {
+    let effort = frontmatter
+        .effort
+        .as_deref()
+        .and_then(codex_claude_compat::codex_effort)
+        .and_then(|effort| effort.parse::<ReasoningEffort>().ok());
+    let model = frontmatter
+        .model
+        .as_deref()
+        .filter(|_| with_model)
+        .and_then(|model| turn.config.mod_config.hooks.model_for(Some(model)))
+        .map(str::to_string);
+    if effort.is_none() && model.is_none() {
+        return false;
+    }
+    let update = TurnSettingsUpdate {
+        model,
+        effort: effort.map(Some),
+        ..Default::default()
+    };
+    match session
+        .apply_skill_turn_settings(&turn.sub_id, update)
+        .await
+    {
+        TurnSettingsUpdateOutcome::Applied => true,
+        outcome => {
+            tracing::warn!("the model or effort of a skill was not applied: {outcome:?}");
+            false
+        }
+    }
+}
+
+/// Sets the effort of the rest of the turn to the skill's `effort`. The model stays the
+/// session's, as Claude Code keeps it for a skill the model invokes.
+async fn apply_skill_effort(invocation: &ToolInvocation, frontmatter: &SkillFrontmatter) {
+    apply_skill_turn_settings(
+        &invocation.session,
+        &invocation.turn,
+        frontmatter,
+        /*with_model*/ false,
+    )
+    .await;
+}
+
+/// Whether a `context: fork` skill runs in the background, as Claude Code runs it unless its
+/// `background` is `false`: not in a session nobody attends (`jjcn exec`, a program's
+/// app-server), in a VS Code client, or with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` set.
+fn runs_in_background(invocation: &ToolInvocation, frontmatter: &SkillFrontmatter) -> bool {
+    frontmatter.background != Some(false)
+        && ClientAttendance::of_invocation(invocation) == bash::Attendance::Attended
+        && !matches!(
+            invocation.turn.session_source,
+            codex_protocol::protocol::SessionSource::VSCode
+        )
+        && !codex_claude_compat::background_tasks_disabled(
+            std::env::var(codex_claude_compat::DISABLE_BACKGROUND_TASKS_ENV)
+                .ok()
+                .as_deref(),
+        )
+}
+
 /// Runs a `context: fork` skill as Claude Code runs it: its expanded text is the prompt of
 /// a subagent of the type `agent` names (`general-purpose` when it names none), with the
-/// skill's `model` (through `[hooks.models]` of `ccn-config.toml`) and `effort`, started and
-/// waited for by the `Agent` tool; the subagent's answer is the result.
+/// skill's `model` (through `[hooks.models]` of `ccn-config.toml`) and `effort`, started by
+/// the `Agent` tool, in the background (see [`runs_in_background`]) or waited for, in which
+/// case the subagent's answer is the result.
 async fn run_forked(
     invocation: &ToolInvocation,
     agent: Arc<dyn CoreToolRuntime>,
@@ -377,6 +466,10 @@ async fn run_forked(
     if let Some(effort) = &frontmatter.effort {
         arguments.insert("effort".to_string(), json!(effort));
     }
+    let background = runs_in_background(invocation, frontmatter);
+    if background {
+        arguments.insert("run_in_background".to_string(), json!(true));
+    }
     let payload = ToolPayload::Function {
         arguments: Value::Object(arguments).to_string(),
     };
@@ -387,6 +480,11 @@ async fn run_forked(
             ..invocation.clone()
         })
         .await?;
+    if background {
+        // The `Agent` tool's notice that the subagent started; its answer comes later, as
+        // that of any agent in the background.
+        return Ok(output);
+    }
     let result = match output.code_mode_result(&payload).into_json() {
         Value::String(text) => text,
         other => other.to_string(),

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: skip a byte order mark at the start of plugin.json;
-// read a manifest's values as written; read Claude Code's map of commands
+// read a manifest's values as written; read Claude Code's map of commands; read the manifests
+// Claude Code's marketplace entries make
 
 use codex_config::HooksFile;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -12,7 +13,6 @@ use codex_utils_plugins::AGENT_PLUGIN_MANIFEST_RELATIVE_PATH;
 use codex_utils_plugins::find_plugin_manifest_path;
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
-use std::fs;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
@@ -198,7 +198,7 @@ pub(crate) fn load_plugin_command_paths(plugin_root: &Path) -> io::Result<Option
         return Ok(None);
     };
     let manifest = serde_json::from_str::<RawPluginCommandManifest>(without_bom(
-        &fs::read_to_string(manifest_path)?,
+        &codex_utils_plugins::read_plugin_manifest_file(&manifest_path)?,
     ))
     .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     let Some(commands) = manifest.commands else {
@@ -228,7 +228,7 @@ pub(crate) fn load_plugin_command_paths(plugin_root: &Path) -> io::Result<Option
 /// it cannot be read, or it leaves `key` out.
 pub(crate) fn load_plugin_manifest_value(plugin_root: &Path, key: &str) -> Option<JsonValue> {
     let manifest_path = find_plugin_manifest_path(plugin_root)?;
-    let contents = fs::read_to_string(manifest_path).ok()?;
+    let contents = codex_utils_plugins::read_plugin_manifest_file(&manifest_path).ok()?;
     let mut manifest = serde_json::from_str::<JsonValue>(without_bom(&contents)).ok()?;
     manifest.get_mut(key).map(JsonValue::take)
 }

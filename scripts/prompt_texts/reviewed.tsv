@@ -19,6 +19,7 @@ codex-rs/app-server/src/turn_metadata/schema.rs	97576b348261a0df
 codex-rs/apply-patch/src/parser.rs	918b146ca7bda5e9
 codex-rs/arg0/src/lib.rs	afd7f02db7f4aca1
 codex-rs/bwrap/src/main.rs	4bf474cae6e820e2
+codex-rs/claude-compat/src/marketplace.rs	36341178a93eb5c8
 codex-rs/claude-compat/src/tools/edit.rs	353e0030afe42fe3
 codex-rs/claude-compat/src/tools/edit.rs	7f4ba531adc74f16
 codex-rs/claude-compat/src/tools/read.rs	121f32ba6f8fef61

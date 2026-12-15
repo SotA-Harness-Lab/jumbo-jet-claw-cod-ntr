@@ -15,12 +15,21 @@
 //! could misbehave in Codex; the user can still turn such a plugin on in `ccn-config.toml`.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 
 use serde_json::Value;
 
+use crate::marketplace::EntryManifest;
+use crate::marketplace::entry_manifest;
+use crate::marketplace::manifest_dependencies;
+use crate::marketplace::marketplace_entry;
 use crate::mod_config::MOD_CONFIG_FILE;
+use crate::plugin_manifest::clear_manifest_override;
+use crate::plugin_manifest::read_claude_manifest;
+use crate::plugin_manifest::read_manifest_file;
+use crate::plugin_manifest::set_manifest_override;
 use crate::settings::read_settings;
 use crate::settings::settings_paths;
 
@@ -227,6 +236,128 @@ pub fn load_claude_plugins_for(
     let (plugins, missing) =
         installed_enabled_plugins(&installed, &settings, /*first_is_user*/ true);
     warnings.extend(missing);
+    let plugins = with_marketplace_entries(claude_home, plugins, &mut warnings);
+    (plugins, warnings)
+}
+
+/// The plugins with the manifests their marketplace entries make (see [`crate::marketplace`])
+/// put in place, less those whose entry conflicts with their `plugin.json`, each with a
+/// warning.
+fn with_marketplace_entries(
+    claude_home: &Path,
+    plugins: Vec<ClaudePlugin>,
+    warnings: &mut Vec<String>,
+) -> Vec<ClaudePlugin> {
+    let mut kept = Vec::new();
+    for plugin in plugins {
+        let root = plugin.install_path.as_path();
+        clear_manifest_override(root);
+        let resolved = match marketplace_entry(claude_home, &plugin.id) {
+            Some(entry) if root.is_dir() => entry_manifest(root, &entry),
+            _ => EntryManifest::Unchanged,
+        };
+        match resolved {
+            EntryManifest::Unchanged => {}
+            EntryManifest::Override(manifest) => set_manifest_override(root, manifest),
+            EntryManifest::Conflict(reason) => {
+                warnings.push(format!(
+                    "Claude Code plugin {} skipped: {reason}",
+                    plugin.id
+                ));
+                continue;
+            }
+        }
+        kept.push(plugin);
+    }
+    kept
+}
+
+/// The ids of the plugins recorded as installed under `claude_home` (`~/.claude`), enabled or
+/// not.
+pub fn installed_plugin_ids(claude_home: &Path) -> BTreeSet<String> {
+    read_settings(&claude_home.join(INSTALLED_PLUGINS_FILE))
+        .ok()
+        .flatten()
+        .map(|installed| installed_plugin_paths(&installed).into_keys().collect())
+        .unwrap_or_default()
+}
+
+/// The plugins whose `dependencies` are all among the plugins kept, as Claude Code checks them
+/// when it loads plugins: a plugin with a dependency that is not is left out with a warning,
+/// and so, in turn, is every plugin that depends on it. `installed` (see
+/// [`installed_plugin_ids`]) and the plugins given tell a dependency that is installed but not
+/// used from one that is not installed.
+pub fn with_dependencies_met(
+    plugins: Vec<ClaudePlugin>,
+    installed: &BTreeSet<String>,
+) -> (Vec<ClaudePlugin>, Vec<String>) {
+    let dependencies = plugins
+        .iter()
+        .map(|plugin| {
+            read_claude_manifest(&plugin.install_path)
+                .map(|manifest| manifest_dependencies(&manifest, &plugin.id))
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    let mut kept = vec![true; plugins.len()];
+    let mut warnings = Vec::new();
+    let name_of = |id: &str| id.rsplit_once('@').map_or(id, |(name, _)| name).to_string();
+    loop {
+        let kept_ids = plugins
+            .iter()
+            .zip(&kept)
+            .filter(|(_, kept)| **kept)
+            .map(|(plugin, _)| plugin.id.clone())
+            .collect::<BTreeSet<_>>();
+        let kept_names = kept_ids
+            .iter()
+            .map(|id| name_of(id.as_str()))
+            .collect::<BTreeSet<_>>();
+        let mut changed = false;
+        for (index, plugin) in plugins.iter().enumerate() {
+            if !kept[index] {
+                continue;
+            }
+            let unmet = dependencies[index].iter().find(|dependency| {
+                if dependency.contains('@') {
+                    !kept_ids.contains(*dependency)
+                } else {
+                    !kept_names.contains(*dependency)
+                }
+            });
+            let Some(dependency) = unmet else {
+                continue;
+            };
+            let mut known_ids = installed
+                .iter()
+                .chain(plugins.iter().map(|plugin| &plugin.id));
+            let known = if dependency.contains('@') {
+                known_ids.any(|id| id == dependency)
+            } else {
+                known_ids.any(|id| name_of(id.as_str()) == *dependency)
+            };
+            let hint = if known {
+                "disabled — enable it or remove the dependency"
+            } else {
+                "not found in any configured marketplace"
+            };
+            warnings.push(format!(
+                "Claude Code plugin {} disabled: Dependency \"{dependency}\" is {hint}",
+                plugin.id
+            ));
+            kept[index] = false;
+            changed = true;
+            break;
+        }
+        if !changed {
+            break;
+        }
+    }
+    let plugins = plugins
+        .into_iter()
+        .zip(kept)
+        .filter_map(|(plugin, kept)| kept.then_some(plugin))
+        .collect();
     (plugins, warnings)
 }
 
@@ -259,9 +390,7 @@ pub const COMPARED_RELEASE: (u64, u64, u64) = (2, 1, 330);
 ///   one of the settings that configure only Claude Code's interface ([`UI_SETTINGS`]:
 ///   `statusLine`, `outputStyle` and the like).
 pub fn incompatibility(root: &Path) -> Option<String> {
-    let manifest = std::fs::read_to_string(root.join(CLAUDE_MANIFEST))
-        .ok()
-        .and_then(|contents| serde_json::from_str::<Value>(without_bom(&contents)).ok());
+    let manifest = read_claude_manifest(root);
     let field = |name: &str| manifest.as_ref().and_then(|manifest| manifest.get(name));
 
     let output_styles = match field("outputStyles") {
@@ -447,7 +576,7 @@ pub fn applicable_plugins(
 }
 
 fn manifest_parses(path: &Path) -> bool {
-    std::fs::read_to_string(path).ok().is_some_and(|contents| {
+    read_manifest_file(path).ok().is_some_and(|contents| {
         serde_json::from_str::<Value>(without_bom(&contents)).is_ok_and(|v| v.is_object())
     })
 }

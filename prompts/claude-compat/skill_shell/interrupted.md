@@ -1,0 +1,1 @@
+Shell command interrupted for pattern "{pattern}": [Command interrupted]

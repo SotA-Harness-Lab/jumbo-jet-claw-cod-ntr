@@ -371,8 +371,13 @@ pub(crate) async fn check_permission(
         invocation.turn.config.cwd.as_path(),
         invocation.turn.config.active_project.is_trusted(),
     );
-    // The `allowed-tools` of the skills invoked in this turn allow what they name.
-    let granted = codex_skills_extension::granted_skill_tools(&invocation.turn.extension_data);
+    // The `allowed-tools` of the skills invoked in this turn allow what they name, and those
+    // of the skill whose shell command this call runs.
+    let mut granted = codex_skills_extension::granted_skill_tools(&invocation.turn.extension_data);
+    granted.extend(super::skill_shell::granted_tools(
+        &invocation.session,
+        &invocation.call_id,
+    ));
     let rules = if granted.is_empty() {
         rules
     } else {
@@ -746,8 +751,27 @@ pub(crate) fn apply_hook_permission_updates(
 /// settings file also outside the sandbox where the call asks to leave it (a managed rule
 /// that wants a person and a forbidden command keep Codex's requirement), an ask rule asks
 /// even where Codex would not,
-/// in Full Access too.
+/// in Full Access too. A skill's shell command asks nobody: what would be asked is refused.
 pub(crate) fn apply_rule_decision(
+    session: &Session,
+    call_id: &str,
+    approval_policy: AskForApproval,
+    full_access: bool,
+    sandbox_permissions: SandboxPermissions,
+    requirement: ExecApprovalRequirement,
+) -> ExecApprovalRequirement {
+    let requirement = rule_requirement(
+        session,
+        call_id,
+        approval_policy,
+        full_access,
+        sandbox_permissions,
+        requirement,
+    );
+    super::skill_shell::without_asking(session, call_id, requirement)
+}
+
+fn rule_requirement(
     session: &Session,
     call_id: &str,
     approval_policy: AskForApproval,

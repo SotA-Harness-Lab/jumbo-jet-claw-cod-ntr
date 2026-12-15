@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins; load Claude Code's custom slash commands; scan skills/ beside the skills a Claude Code manifest lists; merge a Claude Code manifest's hooks and MCP servers with the default files; a plugin that is its own skill
 // Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins; load Claude Code's custom slash commands; scan skills/ beside the skills a Claude Code manifest lists;
-// read the http hooks of a Claude Code plugin's hooks file; name a Claude Code plugin's MCP servers plugin:<plugin>:<server>
+// read the http hooks of a Claude Code plugin's hooks file; name a Claude Code plugin's MCP servers plugin:<plugin>:<server>;
+// apply the hooks of a Claude Code plugin's marketplace entry
 
 use crate::PluginGitMode;
 use crate::app_mcp_routing::apply_app_mcp_routing_policy;
@@ -59,6 +60,7 @@ use codex_skills::SkillRootLoader;
 use codex_skills::SkillRootSnapshots;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
+use codex_utils_plugins::MarketplaceEntryHooks;
 use codex_utils_plugins::PluginIdentity;
 use codex_utils_plugins::PluginSkillRoot;
 use codex_utils_plugins::SkillDiscoveryMode;
@@ -1484,7 +1486,86 @@ fn load_claude_plugin_hooks(
             )),
         }
     }
+    apply_marketplace_entry_hooks(
+        plugin_root,
+        plugin_id,
+        plugin_data_root,
+        &mut sources,
+        &mut warnings,
+    );
     (sources, warnings)
+}
+
+/// The inline hooks of a Claude Code plugin's marketplace entry, as Claude Code applies them:
+/// when the entry is the plugin's manifest they are all its hooks, and when it adds to a
+/// `plugin.json` each event they name replaces that event's matchers.
+fn apply_marketplace_entry_hooks(
+    plugin_root: &AbsolutePathBuf,
+    plugin_id: &PluginId,
+    plugin_data_root: &AbsolutePathBuf,
+    sources: &mut Vec<PluginHookSource>,
+    warnings: &mut Vec<String>,
+) {
+    let Some(entry_hooks) = codex_utils_plugins::plugin_manifest_override(plugin_root.as_path())
+        .and_then(|manifest| manifest.hooks.clone())
+    else {
+        return;
+    };
+    let (events, replace_all) = match entry_hooks {
+        MarketplaceEntryHooks::ReplaceAll(events) => (events, true),
+        MarketplaceEntryHooks::ReplaceEvents(events) => (events, false),
+    };
+    let parsed = if events.get("hooks").is_some() {
+        serde_json::from_value::<HooksFile>(events).map(|file| file.hooks)
+    } else {
+        serde_json::from_value::<HookEventsToml>(events)
+    };
+    let hooks = match parsed {
+        Ok(hooks) => hooks,
+        Err(err) => {
+            warnings.push(format!(
+                "failed to parse the hooks of plugin {}'s marketplace entry: {err}",
+                plugin_id.as_key()
+            ));
+            return;
+        }
+    };
+    if replace_all {
+        sources.clear();
+    } else {
+        let replaced = match serde_json::to_value(&hooks) {
+            Ok(JsonValue::Object(events)) => events
+                .into_iter()
+                .filter(|(_, matchers)| {
+                    matchers.as_array().is_some_and(|groups| !groups.is_empty())
+                })
+                .map(|(event, _)| event)
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        for source in sources.iter_mut() {
+            let Ok(JsonValue::Object(mut events)) = serde_json::to_value(&source.hooks) else {
+                continue;
+            };
+            for event in &replaced {
+                events.remove(event);
+            }
+            if let Ok(kept) = serde_json::from_value::<HookEventsToml>(JsonValue::Object(events)) {
+                source.hooks = kept;
+            }
+        }
+        sources.retain(|source| !source.hooks.is_empty());
+    }
+    if !hooks.is_empty() {
+        sources.push(PluginHookSource {
+            plugin_id: plugin_id.clone(),
+            plugin_root: plugin_root.clone(),
+            plugin_data_root: plugin_data_root.clone(),
+            source_path: plugin_root.join(CLAUDE_PLUGIN_MANIFEST_PATH),
+            source_relative_path: "marketplace.json#hooks".to_string(),
+            hooks,
+        });
+    }
 }
 
 // Installation copies only real directories and regular files. A symlink to another

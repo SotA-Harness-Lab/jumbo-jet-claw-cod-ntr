@@ -18,7 +18,6 @@ use crate::mcp::expand_env_text;
 use crate::plugin_vars::PluginVariables;
 use crate::settings::read_settings;
 
-const MANIFEST: &str = ".claude-plugin/plugin.json";
 const DEFAULT_FILE: &str = ".lsp.json";
 
 /// The fields of a server's settings; any other makes the entry invalid, as in Claude Code.
@@ -118,7 +117,7 @@ fn declared_servers(
     if default_file.is_file() {
         add_file(&default_file, DEFAULT_FILE, plugin, &mut servers, warnings);
     }
-    let manifest = read_settings(&root.join(MANIFEST)).ok().flatten();
+    let manifest = crate::plugin_manifest::read_claude_manifest(root);
     let declarations = match manifest
         .as_ref()
         .and_then(|manifest| manifest.get("lspServers"))

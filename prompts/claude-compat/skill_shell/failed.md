@@ -1,0 +1,1 @@
+Shell command failed for pattern "{pattern}": {output}

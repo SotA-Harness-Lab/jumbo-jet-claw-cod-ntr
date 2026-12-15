@@ -121,6 +121,55 @@ item = "INSTRUCTIONS_TEMPLATE"
 synced = "c12dfd4ccac02009"
 
 [[text]]
+path = "claude-compat/skill_shell/disabled.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/skill_shell.rs"
+item = "SHELL_EXECUTION_DISABLED"
+synced = "2258d6f7e597c985"
+
+[[text]]
+path = "claude-compat/skill_shell/error.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/skill_shell.rs"
+item = "error_text"
+synced = "7e12080d7a11b5e9"
+
+[[text]]
+path = "claude-compat/skill_shell/failed.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/skill_shell.rs"
+item = "failed_text"
+synced = "cde1472814916e69"
+
+[[text]]
+path = "claude-compat/skill_shell/interrupted.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/skill_shell.rs"
+item = "interrupted_text"
+synced = "33cd79652e223ebd"
+
+[[text]]
+path = "claude-compat/skill_shell/permission_denied.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/skill_shell.rs"
+item = "PERMISSION_DENIED"
+synced = "59b77dbd5bd2fc76"
+
+[[text]]
+path = "claude-compat/skill_shell/permission_failed.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/skill_shell.rs"
+item = "permission_failed_text"
+synced = "cdb565e79098ae88"
+
+[[text]]
+path = "claude-compat/skill_shell/run_first.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/skill_shell.rs"
+item = "run_first_text"
+synced = "5a18a49e63085055"
+
+[[text]]
 path = "claude-compat/tools/agent/async_launched.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/agent.rs"
@@ -1625,6 +1674,13 @@ origin = "ccn"
 source = "codex-rs/core/src/tools/claude/permissions.rs"
 item = "REJECT_MESSAGE"
 synced = "8621ef054998d150"
+
+[[text]]
+path = "core/tools/claude/skill_shell/not_granted.md"
+origin = "jjcn"
+source = "codex-rs/core/src/tools/claude/skill_shell.rs"
+item = "NOT_GRANTED_MESSAGE"
+synced = "820d8fdbc04ad3d9"
 
 [[text]]
 path = "core/tools/claude/subagent_tools/skill_denied_tool.md"

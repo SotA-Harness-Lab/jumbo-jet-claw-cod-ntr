@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: switch the model and effort for a Claude Code skill
+
 //! Restricted updates to a running turn's immutable settings snapshots.
 
 use super::environment::ensure_configs_stay_owner_provided;
@@ -277,14 +282,36 @@ impl Session {
 
     /// Only the captured task receives this update. Later spawns can inherit
     /// its new settings. Existing children and future root turns are unchanged.
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "the final managed-policy check and active settings publication must remain atomic"
-    )]
     pub(super) async fn apply_turn_settings(
         &self,
         turn_id: &str,
         update: TurnSettingsUpdate,
+    ) -> TurnSettingsUpdateOutcome {
+        self.apply_turn_settings_checked(turn_id, update, /*requires_feature*/ true)
+            .await
+    }
+
+    /// The model and effort of a Claude Code skill for the rest of the turn that invokes it,
+    /// applied as [`Self::apply_turn_settings`] applies an update, without the
+    /// `step_model_switching` feature: Claude Code always switches them.
+    pub(crate) async fn apply_skill_turn_settings(
+        &self,
+        turn_id: &str,
+        update: TurnSettingsUpdate,
+    ) -> TurnSettingsUpdateOutcome {
+        self.apply_turn_settings_checked(turn_id, update, /*requires_feature*/ false)
+            .await
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the final managed-policy check and active settings publication must remain atomic"
+    )]
+    async fn apply_turn_settings_checked(
+        &self,
+        turn_id: &str,
+        update: TurnSettingsUpdate,
+        requires_feature: bool,
     ) -> TurnSettingsUpdateOutcome {
         let updates_model_settings = update.model.is_some()
             || update.effort.is_some()
@@ -294,7 +321,10 @@ impl Session {
             || (update.approvals_reviewer.is_none()
                 && update.environments.is_none()
                 && update.request_country.is_none());
-        if requires_model_switching && !self.features.enabled(Feature::StepModelSwitching) {
+        if requires_feature
+            && requires_model_switching
+            && !self.features.enabled(Feature::StepModelSwitching)
+        {
             return TurnSettingsUpdateOutcome::Rejected {
                 reason: "turn settings updates require the step_model_switching feature"
                     .to_string(),

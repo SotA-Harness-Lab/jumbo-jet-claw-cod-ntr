@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: skip a byte order mark at the start of plugin.json
+// Modified by Tianyu (Sky) Lu in 2026: skip a byte order mark at the start of plugin.json; take a
+// Claude Code plugin's manifest made by its marketplace entry
 
 //! Locate local plugin manifests and recognize Agent Plugins schemas.
 
@@ -62,6 +63,12 @@ pub fn find_plugin_manifest_path(plugin_root: &Path) -> Option<PathBuf> {
 
     for relative_path in DISCOVERABLE_PLUGIN_MANIFEST_PATHS {
         let manifest_path = plugin_root.join(relative_path);
+        // A Claude Code plugin whose marketplace entry makes its manifest has it in memory.
+        if *relative_path == codex_claude_compat::CLAUDE_PLUGIN_MANIFEST
+            && codex_claude_compat::manifest_override(plugin_root).is_some()
+        {
+            return Some(manifest_path);
+        }
         let manifest_parent = manifest_path.parent()?;
         match std::fs::symlink_metadata(manifest_parent) {
             Ok(metadata) if !metadata.file_type().is_dir() => return None,

@@ -140,3 +140,22 @@ fn booleans_take_claude_code_s_spellings() {
         assert_eq!(frontmatter.user_invocable, invocable, "{value}");
     }
 }
+
+#[test]
+fn shell_and_background_are_read() {
+    let read = |frontmatter: &str| {
+        let read = skill_frontmatter(&format!("---\n{frontmatter}\n---\nBody\n"));
+        (read.shell, read.background)
+    };
+    assert_eq!(read("name: demo"), (None, None));
+    assert_eq!(
+        read("shell: PowerShell\nbackground: false"),
+        (Some("powershell".to_string()), Some(false))
+    );
+    assert_eq!(
+        read("shell: bash\nbackground: yes"),
+        (Some("bash".to_string()), Some(true))
+    );
+    // An unknown shell is Bash's; a background that is no boolean is the default.
+    assert_eq!(read("shell: fish\nbackground: later"), (None, None));
+}

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: load Claude Code's custom slash commands
+// Modified by Tianyu (Sky) Lu in 2026: load Claude Code's custom slash commands; read manifests that
+// marketplace entries make
 
 //! Plugin path resolution, plaintext mention sigils, and MCP connector helpers shared across Codex
 //! crates.
@@ -12,6 +13,15 @@ pub mod mcp_connector;
 pub mod mention_syntax;
 pub mod plugin_namespace;
 
+/// The manifest a Claude Code plugin's marketplace entry makes, with the entry's hooks.
+pub use codex_claude_compat::EntryHooks as MarketplaceEntryHooks;
+pub use codex_claude_compat::ManifestOverride as PluginManifestOverride;
+pub use codex_claude_compat::clear_manifest_override as clear_plugin_manifest_override;
+pub use codex_claude_compat::manifest_override as plugin_manifest_override;
+/// The text of a plugin's manifest file, the one a Claude Code plugin's marketplace entry makes
+/// included.
+pub use codex_claude_compat::read_manifest_file as read_plugin_manifest_file;
+pub use codex_claude_compat::set_manifest_override as set_plugin_manifest_override;
 pub use codex_exec_server_protocol::DISCOVERABLE_PLUGIN_MANIFEST_PATHS;
 pub use plugin_namespace::AGENT_PLUGIN_MANIFEST_RELATIVE_PATH;
 pub use plugin_namespace::AGENT_PLUGIN_SCHEMA_PREFIX;

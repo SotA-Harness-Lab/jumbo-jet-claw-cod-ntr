@@ -39,6 +39,22 @@ pub struct SkillFrontmatter {
     /// `effort`: the effort level the skill runs with (`low`, `medium`, `high`, `xhigh`,
     /// `max`); another value is none.
     pub effort: Option<String>,
+    /// `shell`: the shell of the skill's `!` commands, `bash` or `powershell`, in lowercase;
+    /// another value is none, which is `bash`.
+    pub shell: Option<String>,
+    /// `background` (newer versions): whether a `context: fork` skill runs in the background
+    /// while the turn that invoked it goes on. `None` when the field is missing, which is
+    /// `true`.
+    pub background: Option<bool>,
+}
+
+/// The environment variable that keeps every task in the foreground, `context: fork` skills
+/// included.
+pub const DISABLE_BACKGROUND_TASKS_ENV: &str = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
+
+/// Whether `value`, that of [`DISABLE_BACKGROUND_TASKS_ENV`], keeps tasks in the foreground.
+pub fn background_tasks_disabled(value: Option<&str>) -> bool {
+    crate::memory_instructions::env_is_truthy(value)
 }
 
 impl Default for SkillFrontmatter {
@@ -54,6 +70,8 @@ impl Default for SkillFrontmatter {
             agent: None,
             model: None,
             effort: None,
+            shell: None,
+            background: None,
         }
     }
 }
@@ -110,6 +128,10 @@ pub fn skill_frontmatter(contents: &str) -> SkillFrontmatter {
         effort: string_field(&value, "effort").filter(|effort| {
             matches!(effort.as_str(), "low" | "medium" | "high" | "xhigh" | "max")
         }),
+        shell: string_field(&value, "shell")
+            .map(|shell| shell.to_ascii_lowercase())
+            .filter(|shell| matches!(shell.as_str(), "bash" | "powershell")),
+        background: value.get("background").and_then(frontmatter_bool),
     }
 }
 

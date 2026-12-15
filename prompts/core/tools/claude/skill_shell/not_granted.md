@@ -1,0 +1,1 @@
+Claude requested permissions to use Bash, but you haven't granted it yet.

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: read the manifests Claude Code's marketplace entries make
+
 //! Reuse parsed manifest revisions within an explicitly owned plugin store.
 //! Store clones share the cache; independently created stores do not share entries or warnings.
 
@@ -66,7 +71,7 @@ impl ManifestCache {
         plugin_root: &Path,
         manifest_path: &Path,
     ) -> Option<LoadedPluginManifest> {
-        let contents = fs::read_to_string(manifest_path).ok()?;
+        let contents = codex_utils_plugins::read_plugin_manifest_file(manifest_path).ok()?;
         let is_agent_plugin =
             manifest_path == plugin_root.join(AGENT_PLUGIN_MANIFEST_RELATIVE_PATH);
         let overlay = if is_agent_plugin {

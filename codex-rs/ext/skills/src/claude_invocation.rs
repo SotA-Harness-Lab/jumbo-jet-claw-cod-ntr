@@ -9,7 +9,8 @@
 //! `${CLAUDE_SKILL_DIR}` and `${CLAUDE_SESSION_ID}` replaced. A skill mentioned as `$<name>`
 //! keeps its text, apart from `${CLAUDE_SKILL_DIR}` and `${CLAUDE_SESSION_ID}`. Either way a
 //! plugin's skill or command gets `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` and
-//! `${user_config.KEY}` filled in. Nothing is changed when `CCN_CLAUDE_COMPAT=0`.
+//! `${user_config.KEY}` filled in. A skill invoked as `/<name>` also runs its shell commands
+//! ([`invoked_with_slash`]). Nothing is changed when `CCN_CLAUDE_COMPAT=0`.
 
 use std::path::Path;
 
@@ -49,6 +50,18 @@ pub(crate) fn expand_explicit_skill(
         variables.substitute(expanded),
         Path::new(skill_md_path),
     )
+}
+
+/// Whether the skill `name` is invoked as `/<name> <arguments>` in `user_input`, which runs
+/// its shell commands and applies its `model` and `effort`, as in Claude Code.
+pub(crate) fn invoked_with_slash(name: &str, user_input: &[UserInput]) -> bool {
+    codex_claude_compat::enabled()
+        && user_input.iter().any(|input| match input {
+            UserInput::Text { text, .. } => {
+                codex_claude_compat::slash_invocation_arguments(text, name).is_some()
+            }
+            _ => false,
+        })
 }
 
 #[cfg(test)]
@@ -116,6 +129,16 @@ mod tests {
                 root.display()
             )
         );
+    }
+
+    #[test]
+    fn only_a_slash_invocation_runs_the_skill() {
+        if !codex_claude_compat::enabled() {
+            return;
+        }
+        assert!(invoked_with_slash("demo", &[text("/demo src")]));
+        assert!(!invoked_with_slash("demo", &[text("use $demo here")]));
+        assert!(!invoked_with_slash("demo", &[text("/demonstrate")]));
     }
 
     #[test]

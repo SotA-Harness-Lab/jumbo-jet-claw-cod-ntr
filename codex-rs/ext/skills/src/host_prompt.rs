@@ -1,11 +1,16 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; grant a skill's allowed-tools
+// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; grant a skill's allowed-tools; run a
+// skill's shell commands
 
 use std::collections::HashSet;
 
+use std::path::Path;
+
 use codex_claude_compat::SkillExecutionVariables;
+use codex_claude_compat::SkillFrontmatter;
+use codex_claude_compat::SkillShellHost;
 use codex_exec_server::EnvironmentAccess;
 use codex_extension_api::ContextualUserFragment;
 use codex_protocol::user_input::UserInput;
@@ -15,6 +20,7 @@ use codex_skills::normalize_skill_path;
 use crate::HostSkillsSnapshot;
 use crate::claude_grants::skill_tool_grants;
 use crate::claude_invocation::expand_explicit_skill;
+use crate::claude_invocation::invoked_with_slash;
 use crate::fragments::SkillInstructions;
 use crate::render::truncate_main_prompt_contents;
 
@@ -65,6 +71,12 @@ pub struct HostSkillPrompts {
     pub claude_allowed_tools: Vec<String>,
     /// The texts of the skills, whose `disallowed-tools` the turn takes away.
     pub claude_skill_texts: Vec<String>,
+    /// The frontmatter of the skills invoked as `/<name>`, whose `model` and `effort` the
+    /// turn takes.
+    pub claude_invoked_frontmatter: Vec<SkillFrontmatter>,
+    /// The message that stopped a skill invoked as `/<name>`: one of its shell commands was
+    /// refused or failed, and the turn ends without a request.
+    pub claude_aborted: Option<String>,
 }
 
 fn normalize_host_skill_path(path: &str) -> String {
@@ -77,7 +89,12 @@ impl HostSkillsSnapshot {
     /// Core calls this directly, including for hosts without an installed skills extension.
     ///
     /// `user_input` and `session_id` (the thread's id) are used to expand a skill invoked
-    /// in Claude Code's way, as `/<name> <arguments>`.
+    /// in Claude Code's way, as `/<name> <arguments>`; `shell` runs the shell commands of
+    /// such a skill, unless `injected` holds it (an extension expanded it already).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the turn's input and the skill shell join the loader's own context"
+    )]
     #[tracing::instrument(
         level = "trace",
         skip_all,
@@ -90,6 +107,8 @@ impl HostSkillsSnapshot {
         user_input: &[UserInput],
         session_id: &str,
         variables: &SkillExecutionVariables,
+        shell: Option<&dyn SkillShellHost>,
+        injected: Option<&InjectedHostSkillPrompts>,
     ) -> HostSkillPrompts {
         let mut prompts = HostSkillPrompts {
             fragments: Vec::with_capacity(selected_skills.len()),
@@ -97,18 +116,24 @@ impl HostSkillsSnapshot {
             warnings: Vec::new(),
             claude_allowed_tools: Vec::new(),
             claude_skill_texts: Vec::new(),
+            claude_invoked_frontmatter: Vec::new(),
+            claude_aborted: None,
         };
 
         for skill in selected_skills {
             match self.read_skill_text(skill, accessors).await {
                 Ok(contents) => {
                     let path = skill.path_to_skills_md.inferred_native_path_string();
-                    prompts.claude_allowed_tools.extend(skill_tool_grants(
-                        &contents,
-                        &path,
-                        variables.project_dir.as_deref(),
-                    ));
+                    let grants =
+                        skill_tool_grants(&contents, &path, variables.project_dir.as_deref());
+                    prompts.claude_allowed_tools.extend(grants.iter().cloned());
                     prompts.claude_skill_texts.push(contents.clone());
+                    let invoked = invoked_with_slash(&skill.name, user_input);
+                    if invoked {
+                        prompts.claude_invoked_frontmatter.push(
+                            codex_claude_compat::skill_frontmatter_at(&contents, Path::new(&path)),
+                        );
+                    }
                     let contents = expand_explicit_skill(
                         contents,
                         &skill.name,
@@ -117,6 +142,19 @@ impl HostSkillsSnapshot {
                         user_input,
                         variables,
                     );
+                    let shell = shell.filter(|_| {
+                        invoked && !injected.is_some_and(|injected| injected.contains_path(&path))
+                    });
+                    let contents = match shell {
+                        Some(shell) => match shell.expand(&contents, grants).await {
+                            Ok(contents) => contents,
+                            Err(message) => {
+                                prompts.claude_aborted = Some(message);
+                                break;
+                            }
+                        },
+                        None => contents,
+                    };
                     let (contents, truncated) = if self.outcome().is_agent_plugin_skill(skill) {
                         truncate_main_prompt_contents(&contents)
                     } else {

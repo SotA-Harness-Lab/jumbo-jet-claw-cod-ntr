@@ -1620,3 +1620,93 @@ fn a_claude_code_plugin_can_be_its_own_skill() {
         vec!["SKILL.md", "skills"]
     );
 }
+
+/// Stops the manifest a marketplace entry makes from outliving a test.
+struct ManifestOverrideGuard(AbsolutePathBuf);
+
+impl Drop for ManifestOverrideGuard {
+    fn drop(&mut self) {
+        codex_utils_plugins::clear_plugin_manifest_override(self.0.as_path());
+    }
+}
+
+fn hook_events(event: &str, command: &str) -> serde_json::Value {
+    serde_json::json!({
+        event: [{ "hooks": [{ "type": "command", "command": command }] }]
+    })
+}
+
+#[test]
+fn claude_marketplace_entry_hooks_replace_the_events_they_name() {
+    let manifest = r#"{
+  "name": "demo-plugin",
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "echo inline" }] }]
+  }
+}"#;
+    let (_tmp, plugin_root) = claude_plugin_root(manifest);
+    fs::create_dir_all(plugin_root.join("hooks")).expect("create hooks dir");
+    write_hook_file(
+        &plugin_root,
+        "hooks/hooks.json",
+        "PreToolUse",
+        "echo default",
+    );
+    let _guard = ManifestOverrideGuard(plugin_root.clone());
+    codex_utils_plugins::set_plugin_manifest_override(
+        plugin_root.as_path(),
+        codex_utils_plugins::PluginManifestOverride {
+            manifest: manifest.to_string(),
+            hooks: Some(MarketplaceEntryHooks::ReplaceEvents(hook_events(
+                "PreToolUse",
+                "echo entry",
+            ))),
+        },
+    );
+
+    let (sources, warnings) = load_sources(&plugin_root);
+
+    assert_eq!(warnings, Vec::<String>::new());
+    // The default file's only event is the entry's now.
+    assert_sources(
+        &sources,
+        &["plugin.json#hooks[0]", "marketplace.json#hooks"],
+    );
+}
+
+#[test]
+fn claude_marketplace_entry_is_the_manifest_of_a_plugin_without_one() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let plugin_root =
+        AbsolutePathBuf::try_from(tmp.path().join("demo-plugin")).expect("plugin root");
+    write_file(plugin_root.join("extra/two.md").as_path(), "Two\n");
+    write_file(plugin_root.join("commands/one.md").as_path(), "One\n");
+    fs::create_dir_all(plugin_root.join("hooks")).expect("create hooks dir");
+    write_hook_file(
+        &plugin_root,
+        "hooks/hooks.json",
+        "PreToolUse",
+        "echo default",
+    );
+    let _guard = ManifestOverrideGuard(plugin_root.clone());
+    codex_utils_plugins::set_plugin_manifest_override(
+        plugin_root.as_path(),
+        codex_utils_plugins::PluginManifestOverride {
+            manifest: r#"{"name": "demo-plugin", "commands": ["./commands", "./extra"]}"#
+                .to_string(),
+            hooks: Some(MarketplaceEntryHooks::ReplaceAll(hook_events(
+                "Stop",
+                "echo entry",
+            ))),
+        },
+    );
+
+    assert_eq!(
+        plugin_command_roots(&plugin_root),
+        vec![plugin_root.join("commands"), plugin_root.join("extra")]
+    );
+    let (sources, warnings) = load_sources(&plugin_root);
+    assert_eq!(warnings, Vec::<String>::new());
+    // The entry's hooks are all the plugin's: `hooks/hooks.json` is not read.
+    assert_sources(&sources, &["marketplace.json#hooks"]);
+}

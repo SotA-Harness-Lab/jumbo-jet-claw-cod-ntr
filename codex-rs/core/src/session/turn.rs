@@ -8,6 +8,7 @@
 // send a turn that stops with its work left back to work; ask the model to fold its history;
 // a reviewer's compaction at the history limit counts as its one compaction of the step
 // end the turn after its tool calls when a tool hook asks
+// run the shell commands, model and effort of a skill invoked as /name
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -552,7 +553,7 @@ pub(crate) async fn run_turn(
     let (extensions, display_roots) = tokio::join!(
         build_skills_and_plugins(
             &sess,
-            first_step_context.as_ref(),
+            &first_step_context,
             &user_input,
             &mentioned_plugins,
             &cancellation_token,
@@ -560,8 +561,10 @@ pub(crate) async fn run_turn(
         cancellation_token
             .run_until_cancelled(turn_diff_display_roots(first_step_context.as_ref())),
     );
-    let (Some((injection_items, explicitly_enabled_connectors)), Some(display_roots)) =
-        (extensions, display_roots)
+    let (
+        Some((injection_items, explicitly_enabled_connectors, skill_settings_changed)),
+        Some(display_roots),
+    ) = (extensions, display_roots)
     else {
         return Ok(None);
     };
@@ -643,7 +646,9 @@ pub(crate) async fn run_turn(
     // 1. At the start of a turn, so the fresh turn input in `input` gets sampled first.
     // 2. After auto-compact, unless the continuation was preempted or a steer is waiting.
 
-    let mut next_step_context = Some(first_step_context);
+    // A skill invoked as `/<name>` that changed the turn's model or effort has the first
+    // request built for them.
+    let mut next_step_context = (!skill_settings_changed).then_some(first_step_context);
     let mut guardian_budget_compacted = false;
     let mut unfinished_plan_id = None;
     // As in Claude Code, an agent whose subagent definition sets `maxTurns` stops after that
@@ -1713,20 +1718,27 @@ async fn required_mcp_servers_for_input(
     (required_servers.into_iter().collect(), mentioned_plugins)
 }
 
+/// The items the turn's skills and plugins add, the connectors they enable, and whether a
+/// skill invoked as `/<name>` changed the turn's model or effort. `None` ends the turn: it
+/// was cancelled, or the shell command of a skill invoked as `/<name>` was refused or failed.
 #[instrument(level = "trace", skip_all)]
 async fn build_skills_and_plugins(
     sess: &Arc<Session>,
-    step_context: &StepContext,
+    step_context: &Arc<StepContext>,
     user_input: &[UserInput],
     mentioned_plugins: &[crate::plugins::PluginCapabilitySummary],
     cancellation_token: &CancellationToken,
-) -> Option<(Vec<ResponseItem>, HashSet<String>)> {
+) -> Option<(Vec<ResponseItem>, HashSet<String>, bool)> {
     let turn_context = step_context.turn.as_ref();
     // Guardian input embeds the parent transcript as untrusted evidence. Do not interpret skill or
     // plugin mentions from that generated prompt as requests to inject additional instructions.
     if crate::guardian::is_basic_session_source(&turn_context.session_source) {
-        return Some((Vec::new(), HashSet::new()));
+        return Some((Vec::new(), HashSet::new(), false));
     }
+    // The shell commands of a skill invoked as `/<name>` run as `Bash` calls of this step.
+    let skill_shell =
+        crate::tools::claude::StepShellHost::for_step(sess, step_context, cancellation_token);
+    step_context.extension_data.insert(skill_shell.clone());
 
     let connector_snapshot = step_context.mcp.config().connector_snapshot.clone();
     let mcp_tools = if turn_context.apps_enabled() || !mentioned_plugins.is_empty() {
@@ -1784,6 +1796,8 @@ async fn build_skills_and_plugins(
         warnings: host_skill_warnings,
         claude_allowed_tools,
         claude_skill_texts,
+        claude_invoked_frontmatter,
+        claude_aborted,
     } = skills_snapshot
         .load_skill_prompts(
             &mentioned_skills,
@@ -1791,13 +1805,39 @@ async fn build_skills_and_plugins(
             user_input,
             &sess.thread_id.to_string(),
             &claude_skill_variables(step_context),
+            Some(skill_shell.0.as_ref()),
+            injected_host_skill_prompts.as_deref(),
         )
-        .await;
-    emit_explicit_skill_invocations(sess, turn_context, &mentioned_skills, &injected_host_skills)
         .await;
     for message in host_skill_warnings {
         sess.send_event(turn_context, EventMsg::Warning(WarningEvent { message }))
             .await;
+    }
+    // As in Claude Code, a skill whose shell command was refused or failed is not invoked,
+    // and the model is not asked: the user sees why.
+    let aborted = turn_context
+        .extension_data
+        .remove::<codex_claude_compat::SkillInvocationAborted>()
+        .map(|aborted| aborted.0.clone())
+        .or(claude_aborted);
+    if let Some(message) = aborted {
+        sess.send_event(turn_context, EventMsg::Warning(WarningEvent { message }))
+            .await;
+        return None;
+    }
+    emit_explicit_skill_invocations(sess, turn_context, &mentioned_skills, &injected_host_skills)
+        .await;
+    // The `model` and `effort` of a skill invoked as `/<name>` hold for the turn; the last
+    // such skill wins.
+    let mut skill_settings_changed = false;
+    if let Some(frontmatter) = claude_invoked_frontmatter.last() {
+        skill_settings_changed = crate::tools::claude::apply_skill_turn_settings(
+            sess,
+            turn_context,
+            frontmatter,
+            /*with_model*/ true,
+        )
+        .await;
     }
     codex_skills_extension::grant_skill_tools(&turn_context.extension_data, claude_allowed_tools);
     for contents in &claude_skill_texts {
@@ -1851,7 +1891,11 @@ async fn build_skills_and_plugins(
     };
     injection_items.extend(plugin_items);
     injection_items.extend(extension_injection_items);
-    Some((injection_items, explicitly_enabled_connectors))
+    Some((
+        injection_items,
+        explicitly_enabled_connectors,
+        skill_settings_changed,
+    ))
 }
 
 /// The same primary directory is supplied to Claude Code hooks.

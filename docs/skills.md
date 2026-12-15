@@ -147,13 +147,15 @@ Every field works in a skill of either kind. The tools they name are those of th
 | `paths` | Globs relative to the working directory, as a list or a comma-separated string. The skill stays out of the model's list, the `Skill` tool and `$<SKILL_NAME>` until a tool call works on a file a glob covers. |
 | `allowed-tools` | Permission rules such as `Read` or `Bash(git add *)`, as a list or a string. The tools they cover run without asking for the rest of the turn that invokes the skill. Deny and ask rules still win. |
 | `disallowed-tools` | A call of a tool it names is refused, from the skill's start until your next message. |
-| `context` | With `fork`, a skill the model invokes through the `Skill` tool runs in a subagent, whose answer is the result. Needs the `Agent` tool. Invoked with `/` or `$`, the skill runs in the main conversation. |
+| `context` | With `fork`, a skill the model invokes through the `Skill` tool runs in a subagent. Needs the `Agent` tool. Invoked with `/` or `$`, the skill runs in the main conversation. |
 | `agent` | The subagent type of a `context: fork` skill; `general-purpose` when left out. |
-| `model` | For a `context: fork` skill: a Claude model name, mapped to a Codex model by `[hooks.models]` of `ccn-config.toml`. Left out without an entry, and for `inherit`. |
-| `effort` | For a `context: fork` skill: `low`, `medium`, `high`, `xhigh` or `max`. |
+| `background` | With `false`, the model waits for a `context: fork` skill's subagent. Otherwise the subagent runs in the background, except in `jjcn exec`, in a VS Code client and with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. |
+| `model` | A Claude model name, mapped to a Codex model by `[hooks.models]` of `ccn-config.toml`; left out without an entry, and for `inherit`. Used for the turn of `/<SKILL_NAME>`, and by a `context: fork` skill's subagent. |
+| `effort` | `low`, `medium`, `high`, `xhigh` or `max`, for the rest of the turn that invokes the skill, or for a `context: fork` skill's subagent. |
+| `shell` | Read, but commands always run through `Bash`. |
 | `hooks` | Hooks in the shape of a settings file's `hooks`, which run from the skill's invocation to the end of the session, the skill's folder as `CLAUDE_PLUGIN_ROOT`. A handler with `once: true` runs until its first success. A project's skill brings them once the project is trusted. A `context: fork` skill the `Skill` tool runs in a subagent brings none. |
 
-`shell`, `version` and `background` have no effect
+`version` has no effect
 ([Not yet implemented](./claude-compat.md#skills-and-slash-commands-1)).
 
 The skills of one source (the project's, yours, one plugin's) bring at most 1,024 hooks in a
@@ -229,8 +231,31 @@ starts its login.
 - With `/<name> <args>` and the `Skill` tool, the body is headed
   `Base directory for this skill: <dir>` and the frontmatter is left out.
 - With `$<name>` the file is given whole, as it is on disk.
-- The commands of ```` ```! ```` blocks and inline ``!`<command>` `` are not run, and an
-  `@<file>` is not attached. Tell the model in words to run the command or read the file.
+- An `@<file>` is not attached. Tell the model in words to read the file.
+
+## Shell commands in a skill
+
+With `/<name> <args>` and the `Skill` tool, each ```` ```! ```` block and each inline
+``!`<command>` `` (at the start of a line or after a space) runs before the model gets the
+skill, and its output takes its place:
+
+````markdown
+Changed files: !`git diff --name-only`
+
+```!
+git log -1 --format=%s
+```
+````
+
+- Each command is a `Bash` call in the sandbox, with the skill's `allowed-tools` allowed. Nobody
+  is asked: a command that would need an approval is refused. Under "Approve for me" the model
+  is told to run it first instead.
+- A command that is denied, refused or fails stops the skill: the `Skill` tool returns
+  `Shell command failed for pattern "..."` (or `permission check failed`), and `/<name>` ends
+  the turn with that warning.
+- `$<name>` leaves the commands as written.
+- `"disableSkillShellExecution": true` in Claude Code's settings puts
+  `[shell command execution disabled by policy]` in place of each command.
 
 ## Invoking a skill
 

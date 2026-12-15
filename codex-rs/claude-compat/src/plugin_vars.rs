@@ -27,6 +27,8 @@ use std::sync::LazyLock;
 use regex_lite::Regex;
 use serde_json::Value;
 
+use crate::plugin_manifest::manifest_file_exists;
+use crate::plugin_manifest::read_claude_manifest;
 use crate::plugins::INSTALLED_PLUGINS_FILE;
 use crate::plugins::installed_plugin_paths;
 use crate::settings::read_settings;
@@ -95,7 +97,7 @@ impl PluginVariables {
 
     /// As [`Self::load`], with Claude Code's configuration directory given.
     pub fn load_with_home(root: &Path, claude_home: Option<&Path>) -> Option<Self> {
-        let manifest = read_settings(&root.join(MANIFEST)).ok()??;
+        let manifest = read_claude_manifest(root)?;
         let name = manifest
             .get("name")
             .and_then(Value::as_str)
@@ -342,7 +344,7 @@ pub struct MappedCommand {
 /// `file`. `None` when the manifest gives `commands` in another form or has no entry for the
 /// file.
 pub fn mapped_plugin_command(root: &Path, file: &Path) -> Option<MappedCommand> {
-    let manifest = read_settings(&root.join(MANIFEST)).ok()??;
+    let manifest = read_claude_manifest(root)?;
     let commands = manifest.get("commands")?.as_object()?;
     let file = canonical(file);
     commands.iter().find_map(|(name, entry)| {
@@ -384,7 +386,7 @@ fn canonical(path: &Path) -> PathBuf {
 pub fn plugin_root_of(file: &Path) -> Option<&Path> {
     file.ancestors()
         .skip(1)
-        .find(|dir| dir.join(MANIFEST).is_file())
+        .find(|dir| manifest_file_exists(&dir.join(MANIFEST)))
 }
 
 /// `contents` of `file`, a skill's or a command's, with its plugin's variables filled in as
