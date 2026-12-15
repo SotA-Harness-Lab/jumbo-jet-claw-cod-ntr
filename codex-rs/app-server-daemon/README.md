@@ -23,8 +23,8 @@ jjcn app-server daemon start
 | `update --from-cli [--yes]` | Replaces the daemon's package with the invoking CLI's and pins it. A running server restarts, which may interrupt active or queued work. |
 
 On success each command prints one JSON object to stdout: `status`, and the
-paths and versions that apply. `start`, `restart`, `stop`,
-`bootstrap` and the remote-control commands run one at a time per `CODEX_HOME`.
+paths and versions that apply. The commands that change the daemon run one at a
+time per `CODEX_HOME`.
 
 `jjcn remote-control start` turns remote control on, saves it and starts the
 daemon. `jjcn remote-control stop` stops the daemon and keeps the setting.
@@ -43,7 +43,7 @@ Upgrading the CLI leaves the daemon's package as it is: run
 `--from-cli` and the scheduled updater install nothing, since jjcn has no
 installer to download.
 
-Managed `requirements.toml` can forbid updates:
+Managed `requirements.toml` on the machine can forbid updates:
 
 ```toml
 [features]

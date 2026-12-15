@@ -25,7 +25,7 @@ be left out; a command without them takes none.
 | `/clear [<NAME>]` | Clears the terminal and starts a new conversation, named `<NAME>` when given. |
 | `/compact` | Replaces the earlier part of the conversation with a summary, to free room in the context window. |
 | `/config` | Opens the panel of preferences. |
-| `/copy` | Opens a picker to copy the last response, or one code block of it, to the clipboard. |
+| `/copy` | Opens a picker to copy the last response, or one code block or quote of it, to the clipboard. |
 | `/daemon` | Opens the menu for the local background server. |
 | `/daybreak` | Turns Daybreak (wider access for security work) on or off for this conversation. |
 | `/debug-config` | Prints the layers the configuration came from and where each requirement comes from. |
@@ -46,9 +46,9 @@ be left out; a command without them takes none.
 | `/keymap [debug]` | Opens the picker to change keyboard shortcuts. `debug` shows the shortcuts in effect. |
 | `/logout` | Signs out of the account. See [authentication.md](./authentication.md). |
 | `/mcp [verbose \| login <SERVER_NAME> [--environment <ENVIRONMENT_ID>]]` | Lists the MCP servers with their tools and sign-in state, in full with `verbose`. `login` starts the sign-in for one configured server. |
-| `/memories` | Opens the settings for using and writing memories. |
+| `/memories` | Opens the settings for using and writing memories, or offers to turn the feature on. |
 | `/mention` | Puts `@` into the input, which opens the file search. |
-| `/model [<MODEL>] [--reasoning=<LEVEL>] [--speed=<TIER>]` | Opens the picker for the model and its reasoning effort. With arguments it sets them for this session: `<MODEL>` is one the picker lists, `<LEVEL>` an effort the model supports, `<TIER>` `standard`, `flex` or a speed tier of the model. Without `<MODEL>` the model is kept; without `--reasoning` a new model takes its default effort. |
+| `/model [<MODEL>] [--reasoning=<LEVEL>] [--speed=<TIER>]` | Opens the picker for the model and its reasoning effort. With arguments it sets them for this session: `<MODEL>` is one the picker lists, `<LEVEL>` an effort the model supports, `<TIER>` `standard`, a speed tier of the model, or `flex` with an OpenAI API key. Without `<MODEL>` the model is kept; without `--reasoning` a new model takes its default effort. |
 | `/new [<NAME>]` | Starts a new conversation in the same process, named `<NAME>` when given. The screen is not cleared. |
 | `/permissions [<PROFILE_ID> [--approval-policy=<POLICY>] [--reviewer=user\|auto_review]]` | Opens the menu that sets what `jjcn` may do without asking, or selects a permission profile directly. `<POLICY>` is `untrusted`, `on-request`, `never` or a granular policy as JSON. See [permissions.md](./permissions.md), [sandbox.md](./sandbox.md) and [execpolicy.md](./execpolicy.md). |
 | `/pets [<PET_ID> \| off]`, `/pet` | Opens the picker for the terminal pet, selects the pet with that id, or hides it. |
@@ -78,13 +78,13 @@ be left out; a command without them takes none.
 | `/vim` | Turns Vim mode of the input on or off. |
 | `/voice [settings \| mute \| stop]` | Starts or stops voice. `settings` opens the voice settings. |
 | `/warnings` | Shows the warnings kept from this session, with their details. |
-| `/worktree` | Opens a menu to continue this conversation, or start a new one, in a new Git worktree that `jjcn` manages, and to browse those it made. |
+| `/worktree` | Opens a menu to continue this conversation, or start a new one, in a new Git worktree that `jjcn` manages, and to browse those it made. Needs a Git repository. |
 
 When the current model offers speed tiers, each tier is one more command named after it, such
 as `/fast`, listed after `/model`. It turns the tier on or off.
 
-In a Git repository where `jjcn` manages worktrees, `/new` and `/fork` first ask where the
-conversation runs: the current worktree, or a new one.
+In a Git repository on this machine, `/new` and `/fork` first ask where the conversation runs: the
+current worktree, or a new one.
 
 ### When a command exists
 
@@ -97,13 +97,13 @@ conversation runs: the current worktree, or a new one.
 | `/pets` | With `features.pets` on |
 | `/plugins` | With `features.plugins` on |
 | `/rollout`, `/test-approval` | In a debug build |
-| `/voice` | Where real-time voice is supported |
+| `/voice` | In a jjcn started from its package, with the voice runtime in it |
 | `/worktree` | When the session's workspace is on this machine |
 
 The features are keys of `[features]` in `~/.codex/config.toml` ([config.md](./config.md)); all
 but `tui_dots` are on by default.
 
-Some commands run only when typed in full:
+Some commands are left out of the popup and run when typed in full:
 
 | Command | In the popup |
 | --- | --- |

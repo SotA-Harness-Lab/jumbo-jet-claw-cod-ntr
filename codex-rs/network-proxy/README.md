@@ -201,7 +201,7 @@ An injected header can additionally set `placeholder` to require one exact
 whole-header value before substituting the secret. Missing, mismatched, or
 duplicate values fail closed. This form requires HTTPS port 443 and cannot
 modify routing or framing headers. Resolved secret headers and signing headers
-are marked sensitive in diagnostics. Body substitution is available as `body_secret_substitution` with `replacements`
+are marked sensitive in diagnostics. Body substitution is available as `body_secret_substitution` with up to 32 `replacements`
 (each containing an exact `placeholder` and a trusted `secret` source), `port`,
 and `max_body_bytes`. Markers must be opaque ASCII values of 16–256 bytes.
 Input and expanded output are bounded (8 MiB default, 16 MiB maximum), each

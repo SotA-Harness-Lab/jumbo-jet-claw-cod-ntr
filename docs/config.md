@@ -53,6 +53,7 @@ A `config.toml` that is not valid TOML stops `jjcn`. An unknown key is ignored w
 | `-s <MODE>`, `--sandbox <MODE>` | `sandbox_mode` |
 | `-a <POLICY>`, `--ask-for-approval <POLICY>` | `approval_policy`: `on-request` or `never` |
 | `--approve-for-me` | `approvals_reviewer = "auto_review"`, `approval_policy = "on-request"`, `sandbox_mode = "workspace-write"` |
+| `--dangerously-bypass-approvals-and-sandbox` | `approval_policy = "never"`, `sandbox_mode = "danger-full-access"` |
 | `-p <PROFILE_NAME>`, `--profile <PROFILE_NAME>` | Adds the [profile](#profiles) file. |
 | `--search` | `web_search = "live"` |
 | `--oss`, `--local-provider <PROVIDER>` | A local [provider](#model-providers). |
@@ -128,10 +129,11 @@ writable_roots = ["<EXTRA_WRITABLE_DIR>"]
 | `approval_policy` | string or table | `on-request` | `on-request` (the model decides when to ask), `never` (a command that fails is reported to the model), or `{ granular = { ... } }`. `on-failure` is read as `on-request`; `untrusted` is an error. |
 | `approvals_reviewer` | string | `user` | `user` asks you. `auto_review` (also written `guardian_subagent`) sends the request to an automatic reviewer first. |
 | `auto_review.model` | string | the provider's review model | The model that reviews. |
-| `auto_review.policy` | string | not set | Extra instructions for the reviewer. |
+| `auto_review.policy` | string | not set | Instructions for the reviewer, in place of the built-in policy. |
 | `auto_review.timeout_ms` | integer | `90000` | Time allowed for one review. `0`: no limit. |
 | `auto_review.circuit_break_action` | string | `default` | `default` or `strict` (an interruption carries a structured error). |
 | `auto_review.conversation_history_max_output_tokens` | integer | `4000` | Most tokens of one answer of the reviewer's history tools. |
+| `auto_review.experimental_conversation_history_prompt` | string | not set | Replaces the instructions for those tools. |
 | `default_permissions` | string | not set | Name of a permission profile: `:read-only`, `:workspace`, `:danger-full-access`, or one from `[permissions]`. Use it or `sandbox_mode`, not both. `:workspace` ignores `[sandbox_workspace_write]`. |
 | `permissions.<NAME>` | table | not set | A permission profile of your own: `description`, `extends`, `filesystem`, `network`, `workspace_roots`, `credentials`. With a `[permissions]` table and no `sandbox_mode`, `default_permissions` is required. |
 | `allow_login_shell` | boolean | `true` | `false`: the model can never start a login shell. |
@@ -189,11 +191,14 @@ env_key = "<API_KEY_ENV_VAR>"
 | `model_catalog_url` | none | Full HTTPS address of a model catalog in Codex's format. Requests to it carry the provider's credentials. |
 | `usage_url` | none | Full address of the provider's spend endpoint. Requests to it carry the provider's credentials. |
 | `auth` | none | A command that prints a bearer token: `command`, `args`, `cwd`, `timeout_ms` (default `5000`), `refresh_interval_ms` (default `300000`; `0` runs the command again only after a rejected request). |
+| `gateway_oauth` | none | OAuth login of an inference gateway, or a command that prints its access token. |
+| `capabilities` | none | Optional API features: `cyber_access_programs`, `external_web_access`, `remote_compaction` (`unsupported` or `v2`). |
 
 `openai`, `ollama` and `lmstudio` cannot be defined again, except for `model_catalog_url` under
 `[model_providers.openai]`. `amazon-bedrock`, `amazon-bedrock-runtime` and `gcp` accept a table
-that changes single keys: `[model_providers.amazon-bedrock.aws]` takes `profile` and `region`,
-`[model_providers.gcp]` takes `project_id`, `location` and `credential_file` (an absolute path).
+that changes single keys: `[model_providers.amazon-bedrock.aws]` takes `profile`, `region`,
+`auth_refresh` and `credential_export`, `[model_providers.gcp]` takes `project_id`, `location` and
+`credential_file` (an absolute path).
 
 A Claude model named in Claude Code's files is mapped to one of your models by
 [`[hooks.models]`](#hooksmodels).
@@ -215,8 +220,8 @@ jjcn --profile <PROFILE_NAME>
 
 - The name may contain only ASCII letters, digits, `-` and `_`.
 - `--profile` works with `jjcn`, `exec`, `review`, `resume`, `queue`, `archive`, `delete`,
-  `unarchive`, `fork`, `mcp`, `migrate-nfs-db`, `sandbox` and `debug prompt-input`, and is an error
-  with other subcommands.
+  `unarchive`, `fork`, `agents`, `mcp`, `migrate-nfs-db`, `sandbox` and `debug prompt-input`, and is
+  an error with other subcommands.
 - `profile = "<PROFILE_NAME>"` in `config.toml` is an error, and so is `--profile <PROFILE_NAME>`
   while `config.toml` has a `[profiles.<PROFILE_NAME>]` table. Write those keys into the profile
   file.
@@ -264,19 +269,22 @@ jjcn mcp logout <SERVER_NAME>
 | `http_headers_helper` | none | A command that prints the headers. `http_headers_helper_env_vars` names the variables passed to it. |
 | `enabled` | `true` | `false` keeps the entry and does not start the server. |
 | `required` | `false` | `true`: `jjcn exec` stops with an error when the server does not start. |
-| `startup_timeout_sec` | `30` | How long the server may take to start and list its tools. |
+| `startup_timeout_sec` | `30` | How long the server may take to start and list its tools. `startup_timeout_ms` is the same in milliseconds. |
+| `startup_readiness` | `connection` | `connection` waits for the live server, `catalog` starts with its cached list of tools. |
 | `tool_timeout_sec` | `300` | How long one tool call may take. |
 | `enabled_tools` | all | Only these tools are offered to the model. |
 | `disabled_tools` | none | These tools are removed, after `enabled_tools` is applied. |
+| `omit_tools_from` | none | Keep the tools out of `direct` (the first list the model gets), `deferred` (tool search) or `code_mode`. |
 | `default_tools_approval_mode` | none | Approval for the server's tools: `auto`, `prompt`, `writes`, `approve`. |
 | `tools.<TOOL_NAME>` | none | For one tool: `approval_mode`, `output_token_limit`. |
 | `supports_parallel_tool_calls` | `false` | The server's tools may be called in parallel. |
 | `tool_input_schema_max_bytes` | `5000` | Size above which a tool's input schema is compacted. |
 | `scopes`, `oauth`, `oauth_resource`, `auth` | none | OAuth login options for an HTTP server. |
+| `environment_id` | none | The environment the server runs in. |
 
 | Top-level key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `mcp_oauth_credentials_store` | string | `auto` | Where MCP OAuth credentials are kept: `auto` (the keyring when there is one, else a file), `file` (`CODEX_HOME/.credentials.json`), `keyring`, `disabled` (none are kept and OAuth login is off). |
+| `mcp_oauth_credentials_store` | string | `auto` | Where MCP OAuth credentials are kept: `auto` (the keyring when there is one, else a file), `file` (`CODEX_HOME/.credentials.json`), `keyring`, `disabled` (none are kept and OAuth login is off). A build from source uses `file` in place of `auto` and `keyring`. |
 | `mcp_oauth_callback_port` | integer | a free port | Fixed port for the local server that receives the OAuth callback. |
 | `mcp_oauth_callback_url` | string | not set | Redirect address in the OAuth request, in place of the local one. |
 | `mcp_optional_startup_grace_ms` | integer | `1000` | How long startup waits for servers that are not `required`. `0` waits for each server's own `startup_timeout_sec`. |
@@ -363,7 +371,7 @@ submit = ["enter", "ctrl-m"]
 | `hide_agent_reasoning` | boolean | `false` | Hide the model's reasoning. |
 | `show_raw_agent_reasoning` | boolean | `false` | Show raw reasoning when the model sends it. |
 | `disable_paste_burst` | boolean | `false` | Same as `tui.disable_paste_burst`, which wins. |
-| `check_for_update_on_startup` | boolean | `true` | Check for a new version at startup. |
+| `check_for_update_on_startup` | boolean | `true` | Check for a new version at startup. A build from source never does. |
 | `notice` | table | not set | Written by the program: which one-time notices you have seen. |
 
 ## History and local files
@@ -400,7 +408,6 @@ set = { "<VARIABLE>" = "<VALUE>" }
 | `filters` | none | A table of patterns, each with `"exclude"` or `"include"`. |
 | `set` | none | Variables to add, with their values. |
 | `exclude`, `include_only` | none | Two lists of patterns, in place of `filters`. Using them together with `filters` is an error. |
-| `experimental_use_profile` | `false` | Run commands through your shell's profile. |
 
 Patterns use `*` and `?`, and letter case does not matter. The steps run in this order:
 
@@ -465,8 +472,8 @@ trust_level = "trusted"
 
 - `trusted`: `jjcn` reads the project's `.codex/` directory (its `config.toml`, hooks and command
   rules).
-- `untrusted`: none of it is read, and every command that no rule allows and every file edit needs
-  your approval.
+- `untrusted`: none of it is read. Unless you set an `approval_policy`, every command that no rule
+  allows and every file edit needs your approval.
 
 Trust also decides which of a project's Claude Code files are used
 ([Claude Code compatibility](./claude-compat.md)).
@@ -488,7 +495,7 @@ rule files are read after the `AGENTS.md` files.
 | `include_collaboration_mode_instructions` | boolean | `true` | Tell the model about the collaboration mode. |
 | `include_environment_context` | boolean | `true` | Tell the model about the environment (working directory, shell). |
 | `include_environment_context_time` | boolean | `true` | Include the date and time zone in that. |
-| `skills.include_instructions` | boolean | not set | Give turns the list of skills. See [Skills](./skills.md). |
+| `skills.include_instructions` | boolean | `true` | Give turns the list of skills. See [Skills](./skills.md). |
 | `skills.max_context_tokens` | integer | 5% of the context window | Most tokens of the list of skills. At most 100,000. |
 | `skills.bundled.enabled` | boolean | `true` | Use the skills that come with the program. |
 | `[[skills.config]]` | list of tables | none | Turns one skill on or off: `name` or `path`, and `enabled`. |
@@ -523,6 +530,12 @@ optional `matcher` and a list `hooks` of handlers.
 | `timeout` | `600`; for `SessionEnd` and `Interrupt` `1`, at most `3` | Seconds the command may run. |
 | `async` | `false` | Do not wait for the command. |
 | `statusMessage` | none | Text shown while it runs. |
+| `onFailure` | `continue` | `block`: a hook that fails blocks what it was called for, where the event can block. |
+| `additionalContextLimit` | `2500` | Tokens of `additionalContext` above which it is kept in a file. `0`: never. |
+
+A handler of type `mcp_tool` calls a tool of an MCP server instead: `server`, `tool` and `input`, with
+the same keys except `command` and `async`. Its `additionalContextLimit` is `1` to `10000`, and
+`SessionEnd` does not run it.
 
 `[hooks.state]` is written by the program: which hooks you turned off and which you trusted.
 
@@ -535,7 +548,7 @@ The `hooks` of Claude Code's settings files (`~/.claude/settings.json`, a projec
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `plugins._default.enabled` | boolean | `true` | Whether a plugin without a setting of its own is used. |
-| `plugins."<PLUGIN>@<MARKETPLACE>"` | table | none | One plugin: `enabled`, and `mcp_servers` and `apps` tables for what it brings. |
+| `plugins."<PLUGIN>@<MARKETPLACE>"` | table | none | One plugin: `enabled`, and `mcp_servers` and `apps` tables for what it brings. `remote_plugin_id`, `release_id` and `auto_provision` are for plugins hosted by ChatGPT. |
 | `marketplaces.<NAME>` | table | none | A plugin marketplace: `source`, `source_type` (`git` or `local`), `ref`, `sparse_paths`, `auto_update` (default `false`). The program writes `last_updated` and `last_revision`. |
 | `apps._default` | table | not set | For all apps: `enabled` (default `true`), `destructive_enabled`, `open_world_enabled`, `default_tools_approval_mode`, `approvals_reviewer`. |
 | `apps.<APP_ID>` | table | not set | One app: the same keys, and `default_tools_enabled`, `omit_tools_from`, `tools`, `links`. |
@@ -543,8 +556,8 @@ The `hooks` of Claude Code's settings files (`~/.claude/settings.json`, a projec
 | `tools.update_plan.enabled` | boolean | `false` | Offer the model the `update_plan` tool. |
 | `tools.experimental_request_user_input.enabled` | boolean | `true` | Offer the model the tool that asks you a question. |
 | `agents.enabled` | boolean | `true` | Offer the subagent tools. `features.multi_agent_v2`, when on, wins. |
-| `agents.max_concurrent_threads_per_session` | integer, at least 1 | not set | Most subagents open at once in a session. Also read as `max_threads`. |
-| `agents.max_depth` | integer | not set | How deep subagents may start subagents. |
+| `agents.max_concurrent_threads_per_session` | integer, at least 1 | `6`; `3` with `multi_agent_v2` | Most subagents open at once in a session. Also read as `max_threads`. |
+| `agents.max_depth` | integer | `1` | How deep subagents may start subagents. `multi_agent_v2` ignores it. |
 | `agents.default_subagent_model` | string | not set | Model of a subagent whose start names none. |
 | `agents.default_subagent_reasoning_effort` | string | not set | Reasoning effort of a subagent whose start names none. |
 | `agents.interrupt_message` | boolean | `true` | Record a message the model sees when a subagent's turn is interrupted. |
@@ -617,13 +630,13 @@ them, or only for a part it shares.
 
 | Key | Meaning |
 | --- | --- |
-| `ghost_snapshot`, `js_repl_node_path`, `js_repl_node_module_dirs`, `agents.job_max_runtime_seconds` | No effect. `otel.metrics_exporter = "statsig"` is read as `"none"`. |
+| `ghost_snapshot`, `js_repl_node_path`, `js_repl_node_module_dirs`, `agents.job_max_runtime_seconds`, `orchestrator.skills`, `shell_environment_policy.experimental_use_profile` | No effect. `otel.metrics_exporter = "statsig"` is read as `"none"`. |
 | `windows` | Windows sandbox options. `jjcn` is built for macOS and Linux only. |
 | `desktop` | Settings of the desktop app. |
 | `browser_use`, `computer_use` | Browser and computer control settings. |
 | `audio`, `realtime`, `experimental_realtime_ws_base_url`, `experimental_realtime_webrtc_call_base_url`, `experimental_realtime_ws_model`, `experimental_realtime_ws_backend_prompt`, `experimental_realtime_ws_startup_context`, `experimental_realtime_start_instructions` | Realtime voice. Experimental. |
 | `experimental_thread_store` | Experimental choice of where sessions are stored. `experimental_thread_store_endpoint` is an error. |
-| `orchestrator`, `cloud` | Switches for cloud features (`skills.enabled`, `mcp.enabled`). |
+| `orchestrator`, `cloud` | Switches for cloud features: `orchestrator.mcp.enabled`, `cloud.skills.enabled`. |
 
 ## The fork's own file: `ccn-config.toml`
 

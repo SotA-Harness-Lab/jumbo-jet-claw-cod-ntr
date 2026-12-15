@@ -2,6 +2,8 @@ How a client drives the core: the types are in [protocol.rs](../protocol/src/pro
 [turn_input.rs](../protocol/src/turn_input.rs), the entry points in
 [codex_thread.rs](../core/src/codex_thread.rs).
 
+A program outside this workspace uses the [app server](../app-server/README.md) instead.
+
 ## Entities
 
 - Model: the service that answers requests, over the Responses API.
@@ -49,7 +51,8 @@ Some of the `EventMsg` variants:
 - `ExecApprovalRequest`: a command waits for `Op::ExecApproval`.
 - `RequestUserInput`: a tool asks the user questions; a question may set `isOther` to add a
   free-form choice.
-- `TurnComplete`: the turn ended, with `turn_id` and `last_agent_message`.
+- `TurnComplete`: the turn ended, with `turn_id` and `last_agent_message`, and `error` when it
+  failed.
 - `TurnAborted`: the turn was stopped; its reason is `Interrupted`, `Replaced`, `ReviewEnded` or
   `BudgetLimited`.
 - `Error`, `Warning`: a failure of the submission, and a notice to show while the turn goes on.

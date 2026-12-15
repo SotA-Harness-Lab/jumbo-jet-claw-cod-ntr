@@ -12,6 +12,7 @@ counts as Linux).
 | Linux: bubblewrap | The sandbox runs `bwrap` from your `PATH`: install your system's `bubblewrap` package. A package carries a copy of its own. |
 | poppler-utils | Optional, at run time: the `Read` tool needs it for PDFs. |
 | ripgrep (`rg`) | Only to make a package by hand. |
+| Python 3 | Only to make a package by hand. |
 | libcap's headers | Linux, only to make a package by hand without `--bwrap-bin`. |
 | podman or docker | Only for the container build. |
 
@@ -54,17 +55,18 @@ ln -s <PACKAGE_DIR>/bin/codex ~/.local/bin/jjcn
 
 - `<TARGET>` is your platform's target triple, such as `x86_64-unknown-linux-gnu` or
   `aarch64-apple-darwin`; `rustc -vV` prints it on the line `host:`.
-- `<PACKAGE_DIR>` is any directory of yours. `--force` replaces what is there.
+- `<PACKAGE_DIR>` is the absolute path of a new or empty directory; `--force` deletes whatever is
+  in it first.
 - The package's entrypoint is named `codex`; the link gives it the name `jjcn`.
-- On Linux the command also builds `bwrap`. To take your system's instead, add
-  `--bwrap-bin "$(command -v bwrap)"`.
+- The command also builds `codex-exec-server` and, on Linux, `bwrap`. To take your system's
+  `bwrap` instead, add `--bwrap-bin "$(command -v bwrap)"`.
 
 The first `jjcn --daemon` installs and starts the server.
 
 ### Building the Linux package in a container
 
 With podman or docker and nothing else installed, on Linux or on macOS (where the engine's virtual
-machine has to be running: `podman machine start`):
+machine has to be running, with at least 8 GiB of memory: `podman machine start`):
 
 ```shell
 scripts/build-linux-package.sh

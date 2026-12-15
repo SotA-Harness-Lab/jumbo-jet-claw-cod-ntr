@@ -253,42 +253,43 @@ impl WebFetchHandler {
         let cache = WebFetchCache::of(&invocation.session);
         let page = match cache.get(&cache_key) {
             Some(page) => page,
-            None => match {
+            None => {
                 let deadline_ms = web_fetch::deadline_ms(&crate::claude_env::claude_env_lookup(
                     &invocation.turn.config,
                 ));
-                tokio::time::timeout(
+                let fetched = tokio::time::timeout(
                     std::time::Duration::from_millis(deadline_ms),
                     self.fetch(&invocation, web_fetch::upgrade_to_https(url.clone())),
                 )
                 .await
-                .map_err(|_| failed(web_fetch::deadline_message(deadline_ms)))??
-            } {
-                Fetched::Content(page) => {
-                    cache.insert(cache_key, page.clone());
-                    page
+                .map_err(|_| failed(web_fetch::deadline_message(deadline_ms)))??;
+                match fetched {
+                    Fetched::Content(page) => {
+                        cache.insert(cache_key, page.clone());
+                        page
+                    }
+                    Fetched::Redirect {
+                        original,
+                        redirect,
+                        status,
+                    } => {
+                        let message =
+                            web_fetch::redirect_message(&original, &redirect, status, &args.prompt);
+                        let tool_response = json!({
+                            "bytes": message.len(),
+                            "code": status,
+                            "codeText": web_fetch::redirect_status_text(status),
+                            "result": message,
+                            "durationMs": elapsed_ms(start),
+                            "url": args.url,
+                        });
+                        return Ok(boxed_tool_output(ClaudeToolOutput::new(
+                            message,
+                            tool_response,
+                        )));
+                    }
                 }
-                Fetched::Redirect {
-                    original,
-                    redirect,
-                    status,
-                } => {
-                    let message =
-                        web_fetch::redirect_message(&original, &redirect, status, &args.prompt);
-                    let tool_response = json!({
-                        "bytes": message.len(),
-                        "code": status,
-                        "codeText": web_fetch::redirect_status_text(status),
-                        "result": message,
-                        "durationMs": elapsed_ms(start),
-                        "url": args.url,
-                    });
-                    return Ok(boxed_tool_output(ClaudeToolOutput::new(
-                        message,
-                        tool_response,
-                    )));
-                }
-            },
+            }
         };
 
         let preapproved = web_fetch::is_preapproved(&url);

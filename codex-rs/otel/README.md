@@ -71,14 +71,14 @@ let settings = OtelSettings {
     service_version: env!("CARGO_PKG_VERSION").to_string(),
     exporter: OtelExporter::OtlpHttp {
         auth: None,
-        endpoint: "https://otlp.example.com".to_string(),
+        endpoint: "https://otlp.example.com/v1/logs".to_string(),
         headers: std::collections::HashMap::new(),
         protocol: OtelHttpProtocol::Binary,
         tls: None,
     },
     trace_exporter: OtelExporter::OtlpHttp {
         auth: None,
-        endpoint: "https://otlp.example.com".to_string(),
+        endpoint: "https://otlp.example.com/v1/traces".to_string(),
         headers: std::collections::HashMap::new(),
         protocol: OtelHttpProtocol::Binary,
         tls: None,

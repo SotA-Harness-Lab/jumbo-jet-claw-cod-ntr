@@ -38,23 +38,19 @@ The crate builds the `codex-linux-sandbox` executable and exposes its logic as
   modes block `io_uring` to prevent bypassing socket-family restrictions.
 - When bubblewrap is active, the filesystem is read-only by default via `--ro-bind / /`.
 - When bubblewrap is active, writable roots are layered with `--bind <root> <root>`.
-- When bubblewrap is active, protected subpaths under writable roots (for
-  example `.git`,
-  resolved `gitdir:`, and `.codex`) are re-applied as read-only via `--ro-bind`.
+- When bubblewrap is active, protected subpaths under writable roots (`.git`,
+  its resolved `gitdir:`, `.agents`, `.codex` and `.aws`) are re-applied as read-only via `--ro-bind`.
 - When bubblewrap is active, overlapping split-policy
   entries are applied in path-specificity order so narrower writable children
   can reopen broader read-only or denied parents while narrower denied subpaths
-  still win. For example, `/repo = write`, `/repo/a = none`, `/repo/a/b = write`
+  still win. For example, `/repo = write`, `/repo/a = deny`, `/repo/a/b = write`
   keeps `/repo` writable, denies `/repo/a`, and reopens `/repo/a/b` as
   writable again.
-- When bubblewrap is active, unreadable glob entries are expanded before
-  launching the sandbox and matching files are masked in bubblewrap:
-
-  ```text
-  Prefer:   rg --files --hidden --no-ignore --glob <pattern> -- <search-root>
-  Fallback: internal globset walker when rg is not installed
-  Failure:  any other rg failure aborts sandbox construction
-  ```
+- When bubblewrap is active, glob entries that deny reading are expanded before
+  launching the sandbox: the helper walks the pattern's fixed directory, hidden
+  and ignored files included, and masks each matching file. The launch is
+  aborted when the walk fails or finds more than 8,192 paths, or when a pattern
+  starts at `/`.
 
   Users can cap the scan depth per permissions profile:
 
@@ -63,7 +59,7 @@ The crate builds the `codex-linux-sandbox` executable and exposes its logic as
   glob_scan_max_depth = 2
 
   [permissions.workspace.filesystem.":workspace_roots"]
-  "**/*.env" = "none"
+  "**/*.env" = "deny"
   ```
 
 - When bubblewrap is active, symlink-in-path and non-existent protected paths inside

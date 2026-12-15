@@ -21,10 +21,16 @@ one JSON object per line.
 | `--ws-auth <MODE>` | Authentication for WebSocket connections: `capability-token` or `signed-bearer-token`. |
 | `--ws-token-file <PATH>`, `--ws-token-sha256 <HEX>` | The capability token, as a file or as the SHA-256 digest of the token. |
 | `--ws-shared-secret-file <PATH>`, `--ws-issuer <ISSUER>`, `--ws-audience <AUDIENCE>`, `--ws-max-clock-skew-seconds <SECONDS>` | Validation of signed JWT bearer tokens. |
+| `--code-mode-host <URL>` | Connect to a remote code-mode host instead of starting a local one. |
 | `--attended` | A person works in this server's sessions, so background commands have no time limit. |
 | `--strict-config` | Fail when `config.toml` has fields this version does not know. |
 | `--cloud-skills-snapshot <PATH>` | Load cloud skills from a JSON snapshot instead of a live skill service. |
 | `--print-startup-config`, `--startup-oauth` | [Configuration server sign-in during startup](#configuration-server-sign-in-during-startup). |
+
+WebSocket and Unix socket clients send one message per WebSocket text frame. A
+`ws://` address that is not loopback needs `--ws-auth`. The `ws://` listener
+refuses a request with an `Origin` header, and answers `GET /readyz` and
+`GET /healthz` with 200.
 
 `jjcn app-server proxy [--sock <SOCKET_PATH>]` copies stdio to a running
 server's control socket. `jjcn app-server daemon` manages a background server
@@ -58,8 +64,35 @@ A connection starts with one `initialize` request, then the client's
 | `requestAttestation` | The client answers `attestation/generate` requests. |
 | `extensions` | MCP extension settings the client declares. |
 
-Errors use JSON-RPC codes: `-32600` invalid request, `-32602` invalid params,
-`-32603` internal error, `-32001` server overloaded.
+Errors use JSON-RPC codes: `-32600` invalid request, an unknown method included,
+`-32601` a method that is not available on this server or for this thread,
+`-32602` invalid params, `-32603` internal error, `-32001` server overloaded.
+
+### A turn
+
+`thread/start` (or `thread/resume` with a saved `threadId`) loads a thread and
+subscribes the connection to it. `turn/start` sends the user's input:
+
+```json
+{ "id": 1, "method": "thread/start", "params": { "cwd": "<DIR>" } }
+{ "id": 1, "result": { "thread": { "id": "<THREAD_ID>", ... }, ... } }
+{ "id": 2, "method": "turn/start", "params": {
+    "threadId": "<THREAD_ID>",
+    "input": [{ "type": "text", "text": "List the tracked files." }]
+} }
+{ "id": 2, "result": { "turn": { "id": "<TURN_ID>", ... } } }
+{ "method": "item/agentMessage/delta", "params": { "threadId": "<THREAD_ID>", "turnId": "<TURN_ID>", "itemId": "...", "delta": "..." } }
+{ "method": "turn/completed", "params": { "threadId": "<THREAD_ID>", "turn": { "id": "<TURN_ID>", "status": "completed", ... } } }
+```
+
+Each step of the turn (a message, a command, a file change) is an item, between
+`item/started` and `item/completed`. The turn ends with `turn/completed`, whose
+`turn.status` is `completed`, `interrupted` or `failed`.
+
+While it runs, the server may ask for an approval, for example with
+`item/commandExecution/requestApproval`; answer `{"decision": "accept"}`,
+`"decline"` (the turn goes on) or `"cancel"` (the turn stops). `turn/steer` adds
+input to the running turn, `turn/interrupt` stops it.
 
 ## Types
 
@@ -295,7 +328,8 @@ The server sends these to the client, which answers with the result.
 | `applyPatchApproval` | `ApplyPatchApprovalParams` | `ApplyPatchApprovalResponse` |
 | `execCommandApproval` | `ExecCommandApprovalParams` | `ExecCommandApprovalResponse` |
 
-`applyPatchApproval` and `execCommandApproval` are deprecated.
+`applyPatchApproval` and `execCommandApproval` are defined but not sent: handle
+the `item/...` requests.
 
 ### Server notifications
 
@@ -391,7 +425,10 @@ The server sends these to the client, which answers with the result.
 | `turn/started` | `TurnStartedNotification` |
 | `warning` | `WarningNotification` |
 
-`item/fileChange/outputDelta` and `thread/compacted` are deprecated.
+Defined but not sent: `item/fileChange/outputDelta` (use
+`item/fileChange/patchUpdated`), `thread/compacted` (use the
+`contextCompaction` item) and `thread/prediction/updated`, whose request
+`thread/prediction/request` fails with `-32601`.
 `rawResponseItem/completed` and `rawResponse/completed` are internal.
 
 ## Managed human command checkpoints
@@ -626,7 +663,7 @@ models for a chat that retained its provider after a default change. An unknown 
 
 `model/list` checks its selected provider, and periodic model catalog refreshes check the
 current default provider, against current managed provider requirements. If that provider does not
-comply, `model/list` returns JSON-RPC error `-32600` asking the client to restart jjcn,
+comply, `model/list` returns JSON-RPC error `-32600`,
 and background refreshes skip the old endpoint. Requirement load failures also block these
 operations. Checks apply even when the catalog is cached.
 
@@ -1006,7 +1043,7 @@ the entire network configuration.
 
 #### Example: Manage stored thread attachments
 
-Attachments record the resources currently associated with a thread, independently of conversation history. Clients can add, remove, and list attachments for one stored thread at a time without resuming those threads. Adding or removing an attachment does not create or delete the underlying resource or rewrite history. An attachment is idempotently identified by its thread, `attachmentType`, and `identityKey`. For pull requests, clients should reuse the canonical application identity `JSON.stringify([canonicalHostname, lowercaseOwner, lowercaseRepository, pullRequestNumber])` so addition and removal agree across surfaces.
+Attachments record the resources currently associated with a thread, independently of conversation history. Clients can add, remove, and list attachments for one stored thread at a time without resuming those threads. Adding or removing an attachment does not create or delete the underlying resource or rewrite history. An attachment is idempotently identified by its thread, `attachmentType`, and `identityKey` (at most 256 bytes each); its JSON `payload` is at most 64 KiB. For pull requests, clients should reuse the canonical application identity `JSON.stringify([canonicalHostname, lowercaseOwner, lowercaseRepository, pullRequestNumber])` so addition and removal agree across surfaces.
 
 ```json
 { "method": "thread/attachment/add", "id": 20, "params": {
@@ -1516,8 +1553,8 @@ base_url = "https://company.example/v1"
 ```
 
 The first ID is the default when nothing else selects a provider. An exact
-`model_provider` requirement pins one allowed ID. An empty list prevents strict
-startup and session creation. Omitting the list imposes no restriction,
+`model_provider` requirement pins one allowed ID. An empty list allows no provider, so
+no session starts. Omitting the list imposes no restriction,
 except with a managed `[gateway]` (below).
 
 Only the built-in `openai` needs no managed definition. With a standalone

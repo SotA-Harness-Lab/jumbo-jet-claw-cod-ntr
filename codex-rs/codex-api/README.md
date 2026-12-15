@@ -2,7 +2,7 @@
 
 Typed clients for the model provider's APIs, built on the transport and retry policy of `codex-client`.
 
-Each client is created with `new(transport, provider, auth)`: an `HttpTransport`, a `Provider` (base URL, headers, query parameters, retry settings, stream idle timeout) and a `SharedAuthProvider` that supplies the auth headers. Refreshing credentials is the caller's job.
+The HTTP clients are created with `new(transport, provider, auth)`: an `HttpTransport`, a `Provider` (base URL, headers, query parameters, retry settings, stream idle timeout) and a `SharedAuthProvider` that supplies the auth headers. The WebSocket clients take no transport: `ResponsesWebsocketClient::new(provider, auth)`, `RealtimeWebsocketClient::new(provider, http_client_factory)`. Refreshing credentials is the caller's job.
 
 | Client | Calls |
 | --- | --- |

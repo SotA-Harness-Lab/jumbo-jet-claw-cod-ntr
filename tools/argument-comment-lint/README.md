@@ -1,7 +1,8 @@
 # argument-comment-lint
 
 Isolated [Dylint](https://github.com/trailofbits/dylint) library for enforcing
-Rust argument comments in the exact `/*param*/` shape.
+Rust argument comments in the exact `/*param*/` shape, in calls to the
+workspace's own crates.
 
 Where a call would read like `foo(false)` or `bar(None)`, consider an enum, a
 named helper or a newtype first. Use an argument comment when the smaller
@@ -77,7 +78,7 @@ already set them:
 | `--manifest-path codex-rs/Cargo.toml` | `--manifest-path` |
 | `--workspace` | `-p`, `--package`, `--workspace` or `--manifest-path` |
 | `--no-deps` | `--no-deps` |
-| `--all-targets`, after `--` | `--fix`, or a target selection such as `--lib` or `--tests` |
+| `--all-targets`, after `--` | `--fix`, or a target selection after `--` such as `-- --lib` or `-- --tests` |
 | `--all` | `--lib` or `--lib-path` with a value |
 
 It also adds `-D argument-comment-mismatch` and

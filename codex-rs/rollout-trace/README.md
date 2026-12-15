@@ -19,7 +19,8 @@ jjcn debug trace-reduce <TRACE_BUNDLE>
 
 The first command writes one bundle per root session, `<TRACE_ROOT>/trace-<TRACE_ID>-<THREAD_ID>`;
 threads the session spawns share their root's bundle. The second writes `<TRACE_BUNDLE>/state.json`, or the file
-given with `-o <FILE>`. A bundle still being written can be reduced too.
+given with `-o <FILE>`. A bundle still being written can be reduced too. A session started with
+`--daemon` runs in the background server, which does not see the variable.
 
 **Reduce a bundle with the executable that recorded it.** The event log and payload formats are
 private to one build: the same release or schema version does not make another binary compatible.
@@ -63,8 +64,8 @@ changes are allowed.
 | -------------------------------------------------------------------- | ---------------------------------------------------- |
 | `threads`, `codex_turns`                                             | The session's threads and their turns.               |
 | `conversation_items`                                                 | What the model saw, taken from requests and responses. |
-| `inference_calls`, `tool_calls`, `code_cells`, `terminal_operations`, `compactions` | What the runtime did.                 |
-| `interaction_edges`                                                  | Flow between objects: spawn, task, result, close.    |
+| `inference_calls`, `tool_calls`, `code_cells`, `terminal_sessions`, `terminal_operations`, `compactions`, `compaction_requests` | What the runtime did. |
+| `interaction_edges`                                                  | Flow between objects: spawn, task, message, result, close. |
 | `raw_payloads`                                                       | References to the recorded evidence.                 |
 | `recording_status`                                                   | `unclosed`, `complete` or `closed_with_partial_payloads`. |
 
@@ -109,7 +110,7 @@ flowchart TD
         Threads["threads + turns"]
         Conversation["conversation_items\nwhat the model saw"]
         RuntimeObjects["inference_calls, tool_calls,\ncode_cells, terminals, compactions"]
-        Edges["interaction_edges\nspawn, task, result, close"]
+        Edges["interaction_edges\nspawn, task, message, result, close"]
         RawRefs["raw_payload refs"]
     end
 

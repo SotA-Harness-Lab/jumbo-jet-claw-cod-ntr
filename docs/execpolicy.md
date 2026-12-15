@@ -215,13 +215,14 @@ list has one entry: **`rm` with a force option** (`-f` alone or inside a group s
 
 | A forced `rm` is found | It is not found |
 | --- | --- |
-| behind `sudo` and `env` | behind `xargs`, `find -exec`, `find -delete`, `command`, `exec`, `nohup`, `time` or `eval` |
+| behind `sudo` and `env` | behind `xargs`, `find -exec`, `command`, `exec`, `nohup`, `time` or `eval` |
 | inside the text of a `trap` | when its name comes from a variable (`cmd=rm; $cmd -rf <DIR>`) |
 | anywhere inside a `bash`, `zsh` or `sh` script, also one that is not split | in a `dash -c` or `fish -c` script, or in a script with a syntax error |
 
 With a sandbox, a command on the list never runs silently: jjcn asks, and under
 `approval_policy = "never"` it refuses with "rm -f style commands are not permitted. Use a safer
-approach". In [Full Access](./permissions.md#full-access) the list is not applied.
+approach". In [Full Access](./permissions.md#full-access) the list is not applied. `find -delete` is
+not on the list.
 
 An `allow` rule with the pattern `["rm"]` lets `rm -rf <DIR>` run without a question, since the
 list is for commands no rule matches. Do not write one.
@@ -268,8 +269,9 @@ prefix_rule(pattern=["git", "pull"], decision="allow")
 ```
 
 It is an ordinary `allow` rule, so later commands with that prefix run outside the sandbox: read
-the prefix before you choose. "Yes, and allow this host in the future" in a network prompt
-appends a `network_rule(...)` line to the same file.
+the prefix before you choose. It may be a single word, such as `python3`, when that was the whole
+command. "Yes, and allow this host in the future" in a network prompt appends a
+`network_rule(...)` line to the same file.
 
 The prefix is one the model proposed, or else the command that needed approval. jjcn offers the
 command in place of the model's proposal when:

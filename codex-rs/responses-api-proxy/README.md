@@ -43,7 +43,7 @@ curl --fail --silent --show-error "${PROXY_BASE_URL}/shutdown"
 
 - The request must be exactly `POST /v1/responses`, without a query string. Its headers are
   forwarded, with `Authorization` replaced and `Host` set to the upstream host; the response's
-  status and content type are passed back.
+  status, headers and body are passed back.
 - A dump is a pair of files with a shared sequence and timestamp prefix
   (`000001-1846179912345-request.json`, `000001-1846179912345-response.json`). `Authorization` and
   headers whose name contains `cookie` are redacted; a body is written as JSON when it parses,
@@ -53,7 +53,7 @@ curl --fail --silent --show-error "${PROXY_BASE_URL}/shutdown"
 For Azure (the deployment must accept `Authorization: Bearer <key>`):
 
 ```shell
-printenv AZURE_OPENAI_API_KEY | env -u AZURE_OPENAI_API_KEY codex-responses-api-proxy \
+printenv AZURE_OPENAI_API_KEY | env -u AZURE_OPENAI_API_KEY ./target/debug/codex-responses-api-proxy \
   --http-shutdown \
   --server-info <SERVER_INFO_FILE> \
   --upstream-url "https://<PROJECT_NAME>.openai.azure.com/openai/deployments/<DEPLOYMENT>/responses?api-version=2025-04-01-preview"
@@ -83,7 +83,7 @@ the API-key example:
 ```bash
 printenv ACTIONS_ID_TOKEN_REQUEST_TOKEN | (
   exec env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
-    codex-responses-api-proxy \
+    ./target/debug/codex-responses-api-proxy \
     --github-oidc \
     --oidc-audience "$OPENAI_WIF_AUDIENCE" \
     --identity-provider-id "$OPENAI_IDENTITY_PROVIDER_ID" \
@@ -132,6 +132,8 @@ guarantee for tokens passing through the HTTP/JSON client.
 ## How the key is kept
 
 - The process is hardened with [`codex-process-hardening`](../process-hardening/README.md).
+  `jjcn responses-api-proxy` takes the same options, but its process is not hardened: keep to this
+  binary where the key must stay hidden.
 - The key is read from stdin into a 1024-byte stack buffer after `"Bearer "`, checked, and copied
   into a `String` that is leaked as a `&'static str`; the stack buffer is zeroed with `zeroize`.
 - On Unix the memory behind the `&'static str` is locked with `mlock(2)`.

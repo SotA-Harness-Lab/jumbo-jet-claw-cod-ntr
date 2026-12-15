@@ -27,10 +27,10 @@ process listening on the same port.
 
 | Option | Effect |
 | --- | --- |
-| `--codex-bin <PATH>` (`CODEX_BIN`) | Spawn `<PATH> app-server` as a child and talk to it over stdio. |
+| `--codex-bin <PATH>` (`CODEX_BIN`) | Spawn `<PATH> app-server` as a child and talk to it over stdio. `serve` without it starts the `codex` on `PATH`. |
 | `--url <URL>` (`CODEX_APP_SERVER_URL`) | Connect to a running websocket server. Without either option: `ws://127.0.0.1:4222`. |
 | `-c`, `--config <key=value>` | Passed on to the spawned CLI. Repeatable. |
-| `--dynamic-tools <JSON-or-@FILE>` | Dynamic tool specs for `send-message-v2`, which then needs `--experimental-api`. |
+| `--dynamic-tools <JSON-or-@FILE>` | Dynamic tool specs for `send-message-v2` (which then needs `--experimental-api`), `send-follow-up-v2` and the approval commands. |
 
 ## Commands
 

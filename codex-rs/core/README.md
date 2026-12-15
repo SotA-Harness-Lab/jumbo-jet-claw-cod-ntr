@@ -50,7 +50,7 @@ Then no local MCP OAuth credential is looked up, and the headers or bearer token
 server are used. An explicit OAuth login or token save fails with a storage-disabled error.
 
 Deleting a token leaves the local stores untouched, and installing a skill's dependencies skips
-the login step.
+the login step. Enterprise MCP servers can still use the signed-in account's grant.
 
 The other values are `"auto"` (the default: the keyring, or a file when there is no keyring),
 `"file"` and `"keyring"`.

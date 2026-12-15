@@ -125,19 +125,20 @@ machines):
 ssh <USER>@<HOST> 'mkdir -p ~/.codex && umask 077 && cat > ~/.codex/auth.json' < ~/.codex/auth.json
 ```
 
-For a container, `docker cp ~/.codex/auth.json <CONTAINER>:<CONTAINER_HOME>/.codex/auth.json`.
+For a container, `docker cp ~/.codex/auth.json <CONTAINER>:<CONTAINER_HOME>/.codex/auth.json`, once
+`.codex` exists there.
 
 ## Another model provider
 
 A provider set up under `[model_providers.<ID>]` in `config.toml` and chosen with
-`model_provider = "<ID>"` authenticates by its own settings ([Configuration](./config.md)):
+`model_provider = "<ID>"` authenticates by its own settings ([Configuration](./config.md#model-providers)):
 
 | Setting of the provider | What jjcn sends |
 | --- | --- |
 | `env_key = "<VARIABLE_NAME>"` | The key in that environment variable. No sign-in screen; `jjcn login` and `jjcn logout` do not touch it |
 | `requires_openai_auth = true` | Your ChatGPT or API key login, as for OpenAI. For a proxy in front of OpenAI |
 | `[model_providers.<ID>.auth]` | A token printed by a command that you name |
-| none of these | Nothing, as for a model on your own machine |
+| no credential setting | Nothing, as for a model on your own machine |
 
 ## Settings an administrator can force
 
@@ -170,7 +171,7 @@ that does not fit is removed when `jjcn` or `jjcn exec` starts, with a message t
 | --- | --- |
 | The browser does not open, or the page cannot reach `127.0.0.1:1455` | See [A machine without a browser](#a-machine-without-a-browser) |
 | `Port 127.0.0.1:1457 is already in use` | Ports 1455 and 1457 are both taken. Find what holds them (`ss -ltnp` on Linux, `lsof -iTCP:1455 -sTCP:LISTEN` on macOS) and stop it |
-| `device code login is not enabled for this Codex server` | The account or workspace does not allow the one-time code. Sign in another way |
+| `device code login is not enabled for this Codex server` | The sign-in server does not offer the one-time code. Sign in another way |
 | `device auth timed out after 15 minutes` | Run `jjcn login --device-auth` again |
 | `Your access token could not be refreshed ...` | The tokens ran out, were revoked, or were renewed first by another copy of `auth.json`. Run `jjcn logout`, then `jjcn login` |
 | The API key was saved, but requests fail | `jjcn login status` shows which key is stored. Sign in again with the right one |

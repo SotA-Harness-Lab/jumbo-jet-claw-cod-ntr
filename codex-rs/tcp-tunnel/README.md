@@ -1,6 +1,6 @@
 # codex-tcp-tunnel
 
-`jjcn tcp-tunnel` connects stdin and stdout to a Cloud environment's SSH port through the gateway, for use as an OpenSSH `ProxyCommand`:
+`jjcn tcp-tunnel` connects stdin and stdout to a Cloud environment's SSH port through the gateway, for use as an OpenSSH `ProxyCommand`. It needs a ChatGPT sign-in (`jjcn login`):
 
 ```sh
 ssh -o ProxyCommand='jjcn tcp-tunnel --environment-id <ENVIRONMENT_ID>' <HOST>
@@ -8,11 +8,11 @@ ssh -o ProxyCommand='jjcn tcp-tunnel --environment-id <ENVIRONMENT_ID>' <HOST>
 
 | Option | Meaning |
 | --- | --- |
-| `--environment-id <ID>` | Cloud environment to reach, with the sign-in's OAuth credential. Required unless `--target` is given. |
-| `--port <PORT>` | Published SSH port of that environment. |
-| `--target <IP:PORT>` | Legacy JWT admission; needs `--token-file`, CONNECT only. |
-| `--token-file <PATH>` | One-use bearer in a private file. It is read and removed once the gateway is verified. |
-| `--proxy-url <URL>` | Gateway origin (default `https://codex-portals.api.openai.com`). |
+| `--environment-id <ID>` | Cloud environment to reach. Required unless `--target` is given. |
+| `--port <PORT>` | Published SSH port of that environment (default 22). |
+| `--target <IPV4:PORT>` | Legacy JWT admission; needs `--token-file`, CONNECT only. |
+| `--token-file <PATH>` | One-use bearer to send instead of the sign-in's, in a file only its owner can read. It is read and deleted once the gateway is verified. |
+| `--proxy-url <URL>` | Gateway origin. Only the default, `https://codex-portals.api.openai.com`, is accepted. |
 | `--transport auto\|connect\|websocket` | Default `auto`. `connect` allows only HTTP/3 and HTTP/2 CONNECT; `websocket` forces the WebSocket upgrade and needs OAuth. |
 
 ## Transports

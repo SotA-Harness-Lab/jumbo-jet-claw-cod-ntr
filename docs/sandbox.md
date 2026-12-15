@@ -40,16 +40,13 @@ With the network off, `git fetch`, package installs and `curl` fail.
 
 ### Paths that stay read-only inside a writable directory
 
-In `workspace-write`, these stay read-only in every writable directory, with everything below them:
-
-- `.git`, as a directory or a file, and the directory a `.git` file points to (`gitdir: ...`, as
-  in a worktree or a submodule).
-- `.agents` and `.aws`, when they exist as directories.
-- `.codex`, when it exists as a directory. In the working directory it is protected before it
-  exists too.
+In `workspace-write`, `.git`, `.agents`, `.codex` and `.aws` at the top of every writable directory
+stay read-only with everything below them, and a command cannot create them where they do not
+exist. The directory a `.git` file points to (`gitdir: ...`, as in a worktree or a submodule) is
+read-only too.
 
 So a sandboxed command can change your files but cannot commit, change Git hooks, or change the
-project's jjcn configuration: `git commit` has to ask to run without the sandbox.
+project's jjcn configuration: `git commit` and `git init` have to ask to run without the sandbox.
 
 `.claude` is not on this list: a sandboxed command may write to a project's `.claude` directory.
 
@@ -232,8 +229,8 @@ jjcn runs each command under Seatbelt (`/usr/bin/sandbox-exec`). Nothing has to 
 
 jjcn uses bubblewrap (`bwrap`) and a seccomp filter. It needs:
 
-- `bwrap` on your `PATH`: install the package `bubblewrap`. Without it jjcn uses a bubblewrap
-  that ships with it, and says so at startup.
+- `bwrap` on your `PATH`: install the package `bubblewrap`. Without it jjcn uses the copy
+  in its [package](./install.md#make-a-package-for-the-background-server), and says so at startup.
 - Permission to create user namespaces without root, which some systems restrict, for example
   through AppArmor. Otherwise jjcn warns at startup:
   `Codex's Linux sandbox uses bubblewrap and needs access to create user namespaces.`
@@ -241,7 +238,8 @@ jjcn uses bubblewrap (`bwrap`) and a seccomp filter. It needs:
 Inside the sandbox:
 
 - Programs that need `io_uring` do not work. While the network is off, neither do debuggers and
-  tracers that need `ptrace` (`gdb`, `strace`); Unix sockets stay available.
+  tracers that need `ptrace` (`gdb`, `strace`), nor programs that connect to a Unix socket, such
+  as `docker`.
 - `/dev` holds only the standard devices and the host's GPU devices (`/dev/nvidia*`, `/dev/dri`,
   `/dev/kfd`), so that CUDA runs in the sandbox. `CCN_SANDBOX_GPU=0` in the environment leaves
   the GPU out.

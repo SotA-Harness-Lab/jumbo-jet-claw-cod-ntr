@@ -32,7 +32,7 @@ packaged executor.
 
 | Option | Meaning |
 | --- | --- |
-| `--target <TRIPLE>` | Rust target. Default: the host's release target, which on Linux is musl; pass a `-gnu` target for a glibc build. |
+| `--target <TRIPLE>` | macOS or Linux Rust target. Default: the host's release target, which on Linux is musl; pass a `-gnu` target for a glibc build. |
 | `--variant <NAME>` | `codex` (default) or `codex-app-server`. |
 | `--package-version <VERSION>` | Version in `codex-package.json`. Default: `[workspace.package].version` of `codex-rs/Cargo.toml`. |
 | `--package-dir <DIR>` | Package directory to create. Default: a new temporary directory. |
@@ -54,14 +54,13 @@ Every binary without a prebuilt file is built in one `cargo build` command. A
 package of binaries already signed or notarized takes them through the prebuilt
 options, so that it holds those exact files.
 
-For a Darwin or Linux entrypoint, the builder first downloads and verifies the
-matching prebuilt V8 pair and sets `RUSTY_V8_ARCHIVE` and
+Before it builds the entrypoint, the code-mode host or the executor, the builder
+downloads and verifies the matching prebuilt V8 pair and sets `RUSTY_V8_ARCHIVE` and
 `RUSTY_V8_SRC_BINDING_PATH`. If both variables are already set, it uses them. Set
 `V8_FROM_SOURCE=1` to build V8 from source.
 
 Without `--rg-bin`, `rg` comes from the DotSlash manifest `scripts/codex_package/rg`.
-The download is cached under `<TMPDIR>/codex-package/` and reused once its size and
-SHA-256 digest are verified.
+Both downloads are cached under `<TMPDIR>/codex-package/` and reused once verified.
 
 ## Stripping
 

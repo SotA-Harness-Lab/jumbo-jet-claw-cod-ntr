@@ -140,7 +140,7 @@ Codex's sandbox, approvals and command rules: [Claude tool set](./claude-compat.
 | `jjcn review` | Review code without the interface: `--uncommitted`, `--base <BRANCH>` or `--commit <SHA>` |
 | `jjcn resume` | Choose a saved session of this directory (`--all`: of every directory) and continue it |
 | `jjcn resume --last`, `jjcn resume <SESSION>` | Continue the most recent session, or one by id or name |
-| `jjcn fork`, `jjcn fork --last`, `jjcn fork <SESSION_ID>` | The same, as a new session that starts as a copy |
+| `jjcn fork`, `jjcn fork --last`, `jjcn fork <SESSION>` | The same, as a new session that starts as a copy |
 | `jjcn archive <SESSION>`, `jjcn unarchive <SESSION>` | Put a session away, bring it back |
 | `jjcn delete <SESSION>` | Remove a session for good |
 | `jjcn agents` | Browse the background server's sessions |

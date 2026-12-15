@@ -67,8 +67,8 @@ Every handler in the API validates its input with the schemas in `src/api/schema
 
 ## Files shown later
 
-The files of rows 7 and 8 are shown once in a session, and again after a compaction. Working on
-a file means one of these tool calls:
+The files of rows 7 and 8 are shown once in a session whose workspace is on this machine, and
+again after a compaction. Working on a file means one of these tool calls:
 
 - `Read`, `Write` or `Edit` on the file;
 - a `Bash` command that reads it (`cat`, `head`, `sed -n` and similar);

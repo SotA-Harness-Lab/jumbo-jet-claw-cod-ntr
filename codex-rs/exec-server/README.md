@@ -173,8 +173,9 @@ Each connection follows this sequence:
 If the server receives any notification other than `initialized`, it replies
 with an error using request id `-1`.
 
-If the websocket connection closes, the server terminates any remaining managed
-processes for that client connection.
+If the connection closes, the session and its processes are kept for 80 seconds.
+To take it up again, send its id as `resumeSessionId` in `initialize`; otherwise
+its processes are terminated. `process/read` returns the output missed meanwhile.
 
 ## Command metadata
 
@@ -221,8 +222,6 @@ Response:
 `executorVersion` is the executor's package release version, or `0.0.0` when
 unknown. The optional `providerId` is `codex_build_info::build_id(commit, target)`:
 an opaque key for the build configuration, not for the executable's bytes.
-
-To resume a session after a reconnect, send its id as `resumeSessionId`.
 
 ### `initialized`
 
@@ -474,9 +473,9 @@ callers must convert them to `file:` URIs before sending requests:
 Writable handles require `fileWriteStreaming`; `fs/writeBlock` writes a nonempty
 base64 `chunk` of up to 1 MiB at an explicit `offset`.
 
-Path-based filesystem requests accept an optional `sandbox` object. When `sandbox`
-contains a `ReadOnly` or `WorkspaceWrite` policy, the operation runs in a
-hidden helper process launched from the `jjcn` executable, which takes its
+Path-based filesystem requests accept an optional `sandbox` object. When its
+`permissions` restrict the operation, it runs in a sandboxed
+helper process launched from the `jjcn` executable, which takes its
 requests and gives its responses over stdin and stdout.
 
 ## Other methods

@@ -1,8 +1,9 @@
-# Native voice source inputs
+# Native voice libraries
 
-This stage pins and prepares sources for a privately bundled, GStreamer-based
-audio runtime, including its native dependencies and build tools. It does not
-compile native libraries, link them into Codex or enable voice.
+Builds the GStreamer libraries that the voice helper
+([`codex-voice-host`](../../codex-rs/voice-host/README.md)) links and loads, from
+pinned sources, and prepares them for a package. An ordinary build of `jjcn`
+does not need them.
 
 `sources.json` records the versions, URLs and SHA-256 digests of 11 archives:
 
@@ -16,11 +17,19 @@ compile native libraries, link them into Codex or enable voice.
 GLib also includes `gvdb` in its archive; it is recorded without a separate fetch.
 These inputs do not include the complete platform toolchain for native builds.
 
-To prepare the sources, use Python 3.12 or newer and an existing archive
-directory whose filenames match the manifest:
+The scripts need Python 3.12 or newer and run from the repository's root. Download
+the archives under the names the manifest gives them:
 
 ```sh
-python3 third_party/voice/prepare_sources.py --archives /path/to/archives --output /path/to/new-sources
+jq -r '.sources[] | "\(.url) \(.archive)"' third_party/voice/sources.json |
+  while read -r url archive; do curl -fL -o "<ARCHIVES_DIR>/$archive" "$url"; done
+```
+
+`build_native.py`, below, verifies and unpacks them itself. To do only that, and to
+run the scripts' tests:
+
+```sh
+python3 third_party/voice/prepare_sources.py --archives <ARCHIVES_DIR> --output <NEW_SOURCES_DIR>
 python3 -m unittest discover -s third_party/voice -p 'test_*.py'
 ```
 
@@ -30,33 +39,24 @@ targets when link creation is unavailable. It refuses an
 existing output directory and cleans up incomplete output. `prepared.json` records
 successful preparation, not the integrity of later edits to the extracted tree.
 
-Ordinary CLI builds do not prepare these sources.
-
-Checksums establish input identity, not security or license approval. Native
-compilation, final Cargo linking, installed packages, minimum OS support
-and duplex audio validation remain separate stages. These inputs do not establish
-a shared Opus build with Rust consumers or a reduced dependency count.
-
-Rust `opus` 0.4.0 is available through Socket. Adding Rust transport dependencies
-and establishing a shared Opus build remain separate integration work.
+Checksums establish input identity, not security or license approval. The voice
+helper's Rust `opus` crate builds an Opus of its own, apart from this one.
 
 ## Native development inputs
 
-The private native CI job also emits `sdk.tar.gz` from the same inspected prefix.
-It contains headers (including the target's GLib configuration), development
+`prepare_built_runtime.py --sdk-output`, below, exports an SDK from the inspected
+prefix. It contains headers (including the target's GLib configuration), development
 library names, import/static libraries and pkg-config metadata. `sdk.json`
 records the target, source commit, pinned manifest and every exported file hash.
 Shared-library bytes must match the native inspection receipt; other development
 files are hashed during export. This is provenance, not an authenticity check.
 
 Meson generates relocatable pkg-config metadata using its standard option.
-Consumers must restrict `PKG_CONFIG_LIBDIR` to the SDK, clear `PKG_CONFIG_PATH`,
-and use `pkg-config --define-prefix` for libffi/PCRE2/zlib metadata too. Only the
+Put the SDK's `lib/pkgconfig` in `PKG_CONFIG_PATH`; the libffi/PCRE2/zlib metadata
+names the build's prefix unless `pkg-config --define-prefix` is used. Only the
 required native metadata is exported; capture Opus uses `opusic-sys`. Native
 library loader paths are not changed by SDK export. These build inputs do not replace the
-separate runtime projection and are never copied into users' Codex packages.
-Final helper linkage and moved-package execution remain separate integration
-work; exporting an SDK does not enable voice.
+separate runtime projection and are never copied into users' packages.
 
 The Rust GStreamer bindings also link GLib's GIO library. Its pkg-config metadata
 is included in the SDK, and runtime preparation treats its loader identity as an
@@ -66,6 +66,14 @@ transitive imports must satisfy the same private-library and system-import check
 
 ## Native build recipe
 
+```sh
+python3 third_party/voice/build_native.py \
+  --archives <ARCHIVES_DIR> --output <BUILD_DIR> --target <TARGET> \
+  --cc <CC> --cxx <CXX> --cmake <CMAKE> --make <MAKE> \
+  --pkg-config <PKG_CONFIG> --shell <BASH>
+```
+
+`<TARGET>` is `aarch64` or `x86_64` with `-apple-darwin` or `-unknown-linux-gnu`.
 `build_native.py` runs the unmodified upstream build systems in a new output
 directory, using the same archives. It accepts repeated `--c-flag=...`,
 `--cxx-flag=...`, `--link-flag=...` and optional `--ar`/`--ranlib` inputs;
@@ -97,12 +105,11 @@ and the recorded tool/configuration inputs remain part of the build provenance.
 
 The recipe disables optional plugins and Meson fallback dependency resolution,
 with pkg-config restricted to this prefix. Only system ABI libraries/frameworks
-may remain external; runtime closure inspection must verify that independently.
-A successful prefix build does not prove final Cargo linkage, safe private runtime loading, or an installed voice-capable Codex package.
+may remain external; preparing the runtime checks that.
 
 ## Private macOS runtime projection
 
-`macos_runtime.py --prefix <extracted-prefix> --receipts <native-ci-receipts>
+`macos_runtime.py --prefix <extracted-prefix> --receipts <receipts-directory>
 --target <macOS-triple> --output <fresh-directory>` verifies the native receipt,
 source manifest, per-file digests and Mach-O architecture before projecting the
 seven explicit plugins and their declared library dependencies. It removes SDK
@@ -118,10 +125,11 @@ and cleanup; each platform owns its binary format and loader changes. Output
 containment uses filesystem identity, and copied bytes are checked again before
 transformation so input changes cannot silently invalidate the source receipt.
 
+`prepare_built_runtime.py`, below, writes the receipts and runs this script itself.
+
 This is a development-only payload, not a signed distribution package or proof of
-audio behavior. Dynamic-only dependencies, native helper linkage, LGPL notices,
-production signing/notarization, Linux loading and security approval remain
-separate requirements. No microphone, device, plugin scanner or backend is started
+audio behavior; [Release a runtime](#release-a-runtime) says how to seal one that is
+to be released. No microphone, device, plugin scanner or backend is started
 by projection. Run its native relocation tests on macOS with Python 3.12 or newer.
 
 ## Private GNU Linux runtime preparation
@@ -141,16 +149,53 @@ dependency closure, helper loading policy or working voice.
 
 ## Prepare a native build's output
 
-`prepare_built_runtime.py --prefix <prefix-archive> --build-receipt <built.json>
---status <status-file> --target <triple> --output <fresh-directory>` prepares a
-tar archive of a completed `build_native.py` prefix using the platform inspection
-and preparation code above. The status file holds one line,
+```sh
+tar -C <BUILD_DIR>/prefix -cf <PREFIX_TAR> .
+echo "STABLE_GIT_COMMIT $(git rev-parse HEAD)" > <STATUS_FILE>
+python3 third_party/voice/prepare_built_runtime.py \
+  --prefix <PREFIX_TAR> --build-receipt <BUILD_DIR>/built.json \
+  --status <STATUS_FILE> --target <TARGET> \
+  --output <RUNTIME_DIR> --sdk-output <SDK_DIR>
+```
+
+`prepare_built_runtime.py` prepares a tar archive of a completed `build_native.py`
+prefix using the platform inspection and preparation code above. The status file holds one line,
 `STABLE_GIT_COMMIT <40-hex-commit>`, naming the build commit. The script checks
 the completed build receipt, inspects the physical libraries, and prepares
-verified copies. With `--sdk-output <fresh-directory>` it also exports the
+verified copies. With `--sdk-output` it also exports the
 development SDK from that same inspected build. These receipts describe build
 inputs and inspection; they are not signatures or release approval.
 
 It requires the same host inspection/signing tools as the platform preparer. It
-does not link Rust, assemble a CLI package, or enable voice. The prepared runtime
-is the input to those later steps.
+does not link Rust or assemble a CLI package: those are the next steps.
+
+## Link the helper and assemble the package
+
+Link the helper against the SDK, with a run path that leads to the packaged `lib`
+directory. On Linux:
+
+```sh
+cd codex-rs
+PKG_CONFIG_PATH=<SDK_DIR>/lib/pkgconfig STABLE_GIT_COMMIT=$(git rev-parse HEAD) \
+  RUSTFLAGS='-C link-arg=-Wl,-rpath,$ORIGIN/../lib' \
+  cargo build --release -p codex-voice-host
+```
+
+On macOS the run path is `@loader_path/../lib`, and the helper has to name the
+libraries as `@rpath/<NAME>`, as they are named in `<RUNTIME_DIR>`; `otool -L` shows
+the names.
+
+`assemble_package.py` then adds the helper and `<RUNTIME_DIR>` to a package: see
+[its README](../../codex-rs/voice-host/README.md#package-layout).
+
+## Release a runtime
+
+Work on a copy, sign its libraries, and seal it:
+
+```sh
+python3 third_party/voice/release_runtime.py stage --target <TARGET> --source <RUNTIME_DIR> --output <RELEASE_DIR>
+python3 third_party/voice/release_runtime.py seal --target <TARGET> --output <RELEASE_DIR>
+```
+
+`seal` records the hashes of the signed files and marks `runtime.json` as a public
+release. [`NOTICE.md`](NOTICE.md) lists the licences that go with the libraries.

@@ -45,12 +45,12 @@ let client = HttpClientBuilder::new()
 
 ## Proxy policy
 
-The factory holds an `OutboundProxyPolicy`, chosen from the `respect_system_proxy` feature. Call
-sites never read the feature or pick a policy themselves.
+The factory holds an `OutboundProxyPolicy`, chosen from the `respect_system_proxy` feature, which
+is off by default. Call sites never read the feature or pick a policy themselves.
 
 | Policy | Route |
 | --- | --- |
-| `RespectSystemProxy` | Resolved for each complete request URL: system settings and PAC/WPAD, then the proxy environment variables, then a direct connection. |
+| `RespectSystemProxy` | Resolved for each complete request URL: the system settings and PAC/WPAD (macOS only), then the proxy environment variables, then a direct connection. |
 | `ReqwestDefault` | reqwest's built-in proxy behaviour, for when the feature is off. |
 
 ## Several URLs or redirects
@@ -67,8 +67,8 @@ let client_pool =
 let response = client_pool.get(request_url).send().await?;
 ```
 
-The pool resolves the route of every request URL and keeps up to 16 clients, one per route. Under
-`RespectSystemProxy` it follows redirects itself, resolves the route of every hop, and drops
+Under `RespectSystemProxy` the pool resolves the route of every request URL and keeps up to 16
+clients, one per route. It follows redirects itself, resolves the route of every hop, and drops
 sensitive headers when the origin changes.
 
 Keep the client or pool on the component that owns the traffic. A new `HttpClient`,

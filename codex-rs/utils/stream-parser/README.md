@@ -44,7 +44,6 @@ assert!(tail.extracted.is_empty());
 use codex_utils_stream_parser::CitationStreamParser;
 use codex_utils_stream_parser::Utf8StreamParser;
 
-# fn demo() -> Result<(), codex_utils_stream_parser::Utf8StreamParserError> {
 let mut parser = Utf8StreamParser::new(CitationStreamParser::new());
 
 // "é" split across chunks: 0xC3 + 0xA9
@@ -56,8 +55,6 @@ assert_eq!(second.visible_text, "é!");
 
 let tail = parser.finish()?;
 assert!(tail.visible_text.is_empty());
-# Ok(())
-# }
 ```
 
 ## Example: custom hidden tags

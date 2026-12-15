@@ -14,11 +14,13 @@ and exits. Any other argument exits with status 2.
   `opusic-sys`).
 - On Linux, the ALSA development files where pkg-config finds them
   (`libasound2-dev` on Debian and Ubuntu). macOS uses CoreAudio.
+- The GStreamer 1.28 libraries of [`third_party/voice`](../../third_party/voice/README.md), which says
+  how to build them and link the helper against them.
 - Set `STABLE_GIT_COMMIT` to the commit when building. Without it the helper
   reports `dev`, and the packaging script below refuses it.
 
-Audio devices exist on macOS and on Linux with glibc. On other targets the
-helper negotiates transport only.
+Audio devices exist on macOS and on Linux with glibc. On Linux with musl the
+helper negotiates transport only, and needs none of these libraries.
 
 ## Protocol
 

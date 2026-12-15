@@ -158,6 +158,7 @@ pub(crate) async fn load_project_instructions(
 }
 
 /// Loads project instructions for one environment, returning an empty collection if none are found.
+#[allow(clippy::too_many_arguments)]
 #[tracing::instrument(name = "agents_md.load", skip_all, fields(max_total = max_total))]
 async fn read_agents_md(
     config: &Config,

@@ -113,7 +113,8 @@ jjcn exec "Check the README for broken internal links." \
 ### Events as JSON Lines: `--json`
 
 With `--json`, standard output is one JSON object per line, written as things happen. The final
-message is the last `agent_message` item.
+message is the last `agent_message` item. An interrupted run ends without `turn.completed` or
+`turn.failed`.
 
 | `type` | When | Other fields |
 | --- | --- | --- |
@@ -122,7 +123,7 @@ message is the last `agent_message` item.
 | `item.started` | A command, tool call, file change, web search or plan began | `item` |
 | `item.updated` | A plan changed | `item` |
 | `item.completed` | An item ended | `item` |
-| `turn.completed` | The run ended well | `usage`: `input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens` |
+| `turn.completed` | The run ended well | `usage`: `input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`: the session's totals so far |
 | `turn.failed` | The run failed | `error` with `message` |
 | `error` | An error from the service | `message` |
 
@@ -130,13 +131,13 @@ An `item` has an `id` (`item_0`, `item_1`, ...), a `type` and the fields of that
 
 | Item `type` | Fields |
 | --- | --- |
-| `agent_message` | `text` |
+| `agent_message` | `text`, and `phase` when the model gives one |
 | `reasoning` | `text`, a summary of the model's reasoning |
 | `command_execution` | `command`, `aggregated_output`, `exit_code` (`null` while it runs), `status`: `in_progress`, `completed`, `failed` or `declined` |
 | `file_change` | `changes`, a list of `path` and `kind` (`add`, `delete`, `update`); `status`: `in_progress`, `completed` or `failed` |
 | `mcp_tool_call` | `server`, `tool`, `arguments`, `result`, `error`, `status`: `in_progress`, `completed` or `failed` |
 | `collab_tool_call` | A subagent tool: `tool`, `sender_thread_id`, `receiver_thread_ids`, `prompt`, `agents_states`, `status` |
-| `web_search` | `id`, `query`, `action`, and `results` when there are any |
+| `web_search` | `call_id`, `query`, `action`, and `results` when there are any |
 | `todo_list` | `items`, a list of `text` and `completed` |
 | `error` | `message`, a problem that did not end the run |
 
@@ -158,11 +159,14 @@ jjcn exec fork <SESSION_ID> "<PROMPT>"
 
 - `<SESSION_ID>` is the id or the session's name. `resume` finds a name, and `--last` the most
   recent session, among the sessions of the working directory; `--all` looks in every directory.
-- `resume` starts a new session when none matches. It keeps the session's saved approval policy
-  and sandbox unless the command line sets them again.
-- `fork` copies the session into a new one and leaves the old one as it was. Without a prompt it
-  only makes the copy.
-- The prompt may be `-` or piped text; piped text is not added to an argument here.
+  When none matches, it starts a new session; an unknown id is an error.
+- `resume` keeps the session's saved approval policy and sandbox unless the command line sets
+  them again.
+- `fork` copies a session of any directory into a new one and leaves the old one as it was. It
+  keeps only the approval policy: the sandbox is the one a new run would get. Without a prompt it
+  only makes the copy, and takes no images, `-o`, `--output-schema` or `--ephemeral`.
+- Piped text is the prompt of `resume` when there is no argument, and of `fork` only for `-`. It is
+  not added to an argument here.
 
 ## Reviewing code: `jjcn exec review`
 
@@ -239,7 +243,7 @@ the others may stand anywhere. An option without a value is off by default.
 | `--worktree` | | Run in a new Git worktree that jjcn manages. Not with `resume`, `review`, `--ephemeral` or `--ignore-user-config` |
 | `--remote <ADDRESS>` | | Send the prompt to a running app server. Only a prompt, `resume <SESSION_ID>` by id, `-m`, `-c model_reasoning_effort=<EFFORT>`, `--json`, `-o` and `--color` work with it |
 | `--remote-auth-token-env <VARIABLE>` | | The environment variable that holds the bearer token for `--remote` |
-| `--cloud` | | Run the session on Codex Cloud. `--env <ENV_ID>` names a saved Cloud environment |
+| `--cloud` | | Run the session on Codex Cloud. `--env <ENV_ID>` names a saved Cloud environment. Needs a ChatGPT login. Not with `fork`, `review`, `--output-schema`, `--ephemeral`, `--trust`, `--ignore-rules`, `--thread-source`, `--cyber-access-program`, `--remote`, or the options for approvals, the sandbox, profiles, local models and worktrees |
 | `--thread-source <SOURCE>` | `user` | A label saved with a new or forked session that says what started it |
 | `--cyber-access-program <PROGRAM>` | | Experimental, OpenAI's provider only: `standard`, `daybreak_blue` or `daybreak_red`. Not with `review` |
 | `resume --last` | | Take the most recent session |

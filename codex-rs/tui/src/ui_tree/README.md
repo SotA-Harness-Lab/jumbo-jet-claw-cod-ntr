@@ -3,7 +3,7 @@
 ## Fixture format
 
 Each [fixture][fixtures] is a Markdown file, found by the Rust test and named
-by its filename.
+by its filename (lowercase letters and digits, joined by hyphens).
 
 | Section | Content |
 | --- | --- |

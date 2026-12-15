@@ -27,11 +27,10 @@ use codex_utils_pty::combine_output_receivers;
 use codex_utils_pty::spawn_pty_process;
 use codex_utils_pty::TerminalSize;
 
-# tokio_test::block_on(async {
 let env_map: HashMap<String, String> = std::env::vars().collect();
 let spawned = spawn_pty_process(
     "bash",
-    &["-lc".into(), "echo hello".into()],
+    &["-c".into(), "read -r name; echo \"hello $name\"".into()],
     Path::new("."),
     &env_map,
     &None,
@@ -40,18 +39,15 @@ let spawned = spawn_pty_process(
 ).await?;
 
 let writer = spawned.session.writer_sender();
-writer.send(b"exit\n".to_vec()).await?;
+writer.send(b"world\n".to_vec()).await?;
 
 // Collect output until the process exits.
 let mut output_rx = combine_output_receivers(spawned.stdout_rx, spawned.stderr_rx);
 let mut collected = Vec::new();
-while let Ok(chunk) = output_rx.try_recv() {
+while let Ok(chunk) = output_rx.recv().await {
     collected.extend_from_slice(&chunk);
 }
 let exit_code = spawned.exit_rx.await.unwrap_or(-1);
-# let _ = (collected, exit_code);
-# anyhow::Ok(())
-# });
 ```
 
 Use `spawn_pipe_process` for a subprocess without a TTY.
