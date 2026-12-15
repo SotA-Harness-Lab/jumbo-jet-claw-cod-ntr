@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks
+// Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks;
+// run the hooks of skills and subagents
 
 use crate::engine::ClaudeHooksEngine;
 use crate::engine::CommandShell;
 use crate::engine::ConfiguredHandler;
 use crate::engine::HookListEntry;
+use crate::engine::claude_settings::ClaudeHookSettings;
 use crate::engine::claude_settings::ClaudeSettingsStamp;
 use crate::engine::command_runner::CommandHookRuntime;
 use crate::events::claude_only::ClaudeOnlyEvent;
@@ -40,6 +42,8 @@ use crate::events::stop::StopRequest;
 use crate::events::user_prompt_submit::UserPromptSubmitOutcome;
 use crate::events::user_prompt_submit::UserPromptSubmitRequest;
 use crate::mcp::HookMcpExecutor;
+use crate::scoped::FrontmatterHooks;
+use crate::scoped::RegistrationContext;
 use crate::types::Hook;
 use crate::types::HookEvent;
 use crate::types::HookPayload;
@@ -53,6 +57,7 @@ use codex_protocol::protocol::HookCompletedEvent;
 use codex_protocol::protocol::HookEventName;
 use codex_protocol::protocol::HookExecutionMode;
 use codex_protocol::shell_environment::scrub_non_inheritable_env_vars;
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::future::Future;
 use std::sync::Arc;
@@ -90,6 +95,11 @@ pub struct Hooks {
     plugin_hook_load_warnings: Arc<[String]>,
     /// Claude Code's settings files as they were when the hooks were read from them.
     claude_settings_stamp: Option<Arc<ClaudeSettingsStamp>>,
+    /// Where Claude Code's settings files are, for the hooks skills and subagents register.
+    claude_settings: Option<Arc<ClaudeHookSettings>>,
+    /// Whether skills and subagents may register hooks: hooks are on, and the managed
+    /// requirements do not allow managed hooks only.
+    admits_frontmatter_hooks: bool,
 }
 
 impl Hooks {
@@ -111,14 +121,53 @@ impl Hooks {
         Ok((hooks, result_receiver))
     }
 
-    /// Preserve in-flight background hooks while applying a refreshed configuration.
+    /// Preserve in-flight background hooks while applying a refreshed configuration. The
+    /// hooks skills and subagents registered stay.
     pub fn reconfigured(&self, config: HooksConfig) -> Self {
-        Self::from_config(
+        let mut hooks = Self::from_config(
             config,
             Arc::clone(&self.engine.mcp_executor),
             Arc::clone(&self.environment),
             |shell| self.engine.command_runtime.reconfigured(shell),
+        );
+        hooks.engine.scoped = Arc::clone(&self.engine.scoped);
+        hooks
+    }
+
+    /// Registers the hooks of a skill's or a subagent's frontmatter for the rest of the
+    /// session, in place of those the same file registered before, and returns what was left
+    /// out, as warnings. They run after the settings files' hooks, in every copy of these
+    /// hooks, and as the settings files' hooks run: without Codex's per-hook trust, which the
+    /// caller stands in for. Nothing is registered when hooks are off, a settings file sets
+    /// `disableAllHooks`, or managed requirements allow managed hooks only.
+    pub fn register_frontmatter_hooks(&self, declaration: FrontmatterHooks) -> Vec<String> {
+        if !self.admits_frontmatter_hooks {
+            return Vec::new();
+        }
+        let (env, http_policy) = match self.claude_settings.as_deref() {
+            Some(settings) => {
+                if crate::engine::claude_settings::disables_all_hooks(settings) {
+                    return Vec::new();
+                }
+                (
+                    crate::engine::discovery::claude_hook_env(settings),
+                    crate::engine::claude_settings::settings_http_hook_policy(settings),
+                )
+            }
+            None => Default::default(),
+        };
+        self.engine.scoped.register(
+            declaration,
+            RegistrationContext {
+                env,
+                http_policy: &http_policy,
+            },
         )
+    }
+
+    /// The engine with the hooks skills and subagents registered.
+    fn engine(&self) -> Cow<'_, ClaudeHooksEngine> {
+        self.engine.with_scoped_hooks()
     }
 
     pub fn matches_plugin_hooks<'a>(
@@ -188,8 +237,10 @@ impl Hooks {
         let mut hooks = self.with_executor_hooks(executor_hooks);
         Arc::make_mut(&mut hooks.engine.handlers)
             .retain(ConfiguredHandler::runs_for_memory_consolidation);
-        // Claude Code's settings hooks are the user's or a project's, never internal work's.
+        // Claude Code's settings hooks are the user's or a project's, never internal work's,
+        // and so are the hooks of skills and subagents.
         hooks.engine.claude_only_handlers = Arc::default();
+        hooks.engine.scoped = Arc::default();
         hooks
     }
 
@@ -215,6 +266,14 @@ impl Hooks {
             .claude_settings
             .as_ref()
             .map(|settings| Arc::new(ClaudeSettingsStamp::of(settings)));
+        let admits_frontmatter_hooks = config.feature_enabled
+            && !config.config_layer_stack.as_ref().is_some_and(|stack| {
+                stack
+                    .requirements()
+                    .allow_managed_hooks_only
+                    .as_ref()
+                    .is_some_and(|requirement| requirement.value)
+            });
         let engine = ClaudeHooksEngine::new_with_claude_settings(
             config.feature_enabled,
             config.bypass_hook_trust,
@@ -232,6 +291,8 @@ impl Hooks {
             plugin_hook_sources: config.plugin_hook_sources.into(),
             plugin_hook_load_warnings: config.plugin_hook_load_warnings.into(),
             claude_settings_stamp,
+            claude_settings: config.claude_settings.map(Arc::new),
+            admits_frontmatter_hooks,
         }
     }
 
@@ -283,35 +344,35 @@ impl Hooks {
         &self,
         request: &SessionStartRequest,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        self.engine.preview_session_start(request)
+        self.engine().preview_session_start(request)
     }
 
     pub fn preview_pre_tool_use(
         &self,
         request: &PreToolUseRequest,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        self.engine.preview_pre_tool_use(request)
+        self.engine().preview_pre_tool_use(request)
     }
 
     pub fn preview_permission_request(
         &self,
         request: &PermissionRequestRequest,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        self.engine.preview_permission_request(request)
+        self.engine().preview_permission_request(request)
     }
 
     /// Maximum configured timeout among PermissionRequest hooks.
     ///
     /// Matching handlers run concurrently, so their aggregate timeout is bounded by this maximum.
     pub fn max_permission_request_timeout(&self) -> Duration {
-        self.engine.max_permission_request_timeout()
+        self.engine().max_permission_request_timeout()
     }
 
     /// Check the same names used by PostToolUse before preparing a large tool response.
     pub fn has_post_tool_use_match(&self, name: &str, aliases: &[String]) -> bool {
         let inputs = crate::events::common::matcher_inputs(name, aliases);
         crate::engine::dispatcher::matching_handlers(
-            &self.engine.handlers,
+            &self.engine().handlers,
             HookEventName::PostToolUse,
             &inputs,
         )
@@ -322,7 +383,7 @@ impl Hooks {
     /// Whether any matching PreToolUse handler can block or rewrite a call.
     pub fn has_blocking_pre_tool_use(&self, names: &[&str]) -> bool {
         crate::engine::dispatcher::matching_handlers(
-            &self.engine.handlers,
+            &self.engine().handlers,
             HookEventName::PreToolUse,
             names,
         )
@@ -333,7 +394,7 @@ impl Hooks {
         &self,
         request: &PostToolUseRequest,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        self.engine.preview_post_tool_use(request)
+        self.engine().preview_post_tool_use(request)
     }
 
     pub async fn run_session_start(
@@ -341,102 +402,102 @@ impl Hooks {
         request: SessionStartRequest,
         turn_id: Option<String>,
     ) -> SessionStartOutcome {
-        self.engine.run_session_start(request, turn_id).await
+        self.engine().run_session_start(request, turn_id).await
     }
 
     pub async fn run_pre_tool_use(&self, request: PreToolUseRequest) -> PreToolUseOutcome {
-        self.engine.run_pre_tool_use(request).await
+        self.engine().run_pre_tool_use(request).await
     }
 
     pub async fn run_permission_request(
         &self,
         request: PermissionRequestRequest,
     ) -> PermissionRequestOutcome {
-        self.engine.run_permission_request(request).await
+        self.engine().run_permission_request(request).await
     }
 
     pub async fn run_post_tool_use(&self, request: PostToolUseRequest) -> PostToolUseOutcome {
-        self.engine.run_post_tool_use(request).await
+        self.engine().run_post_tool_use(request).await
     }
 
     pub fn preview_pre_compact(
         &self,
         request: &PreCompactRequest,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        self.engine.preview_pre_compact(request)
+        self.engine().preview_pre_compact(request)
     }
 
     pub async fn run_pre_compact(&self, request: PreCompactRequest) -> PreCompactOutcome {
-        self.engine.run_pre_compact(request).await
+        self.engine().run_pre_compact(request).await
     }
 
     pub fn preview_post_compact(
         &self,
         request: &PostCompactRequest,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        self.engine.preview_post_compact(request)
+        self.engine().preview_post_compact(request)
     }
 
     pub async fn run_post_compact(&self, request: PostCompactRequest) -> StatelessHookOutcome {
-        self.engine.run_post_compact(request).await
+        self.engine().run_post_compact(request).await
     }
 
     pub fn preview_user_prompt_submit(
         &self,
         request: &UserPromptSubmitRequest,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        self.engine.preview_user_prompt_submit(request)
+        self.engine().preview_user_prompt_submit(request)
     }
 
     pub async fn run_user_prompt_submit(
         &self,
         request: UserPromptSubmitRequest,
     ) -> UserPromptSubmitOutcome {
-        self.engine.run_user_prompt_submit(request).await
+        self.engine().run_user_prompt_submit(request).await
     }
 
     pub fn preview_stop(
         &self,
         request: &StopRequest,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        self.engine.preview_stop(request)
+        self.engine().preview_stop(request)
     }
 
     pub async fn run_stop(&self, request: StopRequest) -> StopOutcome {
-        self.engine.run_stop(request).await
+        self.engine().run_stop(request).await
     }
 
     pub fn preview_session_end(&self) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        self.engine.preview_session_end()
+        self.engine().preview_session_end()
     }
 
     pub async fn run_session_end(&self, request: SessionEndRequest) -> SessionEndOutcome {
-        self.engine.run_session_end(request).await
+        self.engine().run_session_end(request).await
     }
 
     pub fn preview_interrupt(&self) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        self.engine.preview_interrupt()
+        self.engine().preview_interrupt()
     }
 
     pub async fn run_interrupt(&self, request: InterruptRequest) -> InterruptOutcome {
-        self.engine.run_interrupt(request).await
+        self.engine().run_interrupt(request).await
     }
 
     /// Whether Claude Code's settings declare `Notification` hooks.
     pub fn has_notification_hooks(&self) -> bool {
-        self.engine
+        self.engine()
             .has_claude_only_handlers(ClaudeOnlyEvent::Notification)
     }
 
     /// Starts Claude Code's `Notification` hooks in the background while Codex waits for
     /// the user.
     pub fn spawn_notification(&self, request: NotificationRequest) {
-        self.engine.spawn_notification(request);
+        self.engine().spawn_notification(request);
     }
 
     /// Whether Claude Code's settings declare `PostToolUseFailure` hooks.
     pub fn has_post_tool_use_failure_hooks(&self) -> bool {
-        self.engine
+        self.engine()
             .has_claude_only_handlers(ClaudeOnlyEvent::PostToolUseFailure)
     }
 
@@ -445,50 +506,50 @@ impl Hooks {
         &self,
         request: PostToolUseFailureRequest,
     ) -> PostToolUseFailureOutcome {
-        self.engine.run_post_tool_use_failure(request).await
+        self.engine().run_post_tool_use_failure(request).await
     }
 
     /// Whether Claude Code's settings declare `StopFailure` hooks.
     pub fn has_stop_failure_hooks(&self) -> bool {
-        self.engine
+        self.engine()
             .has_claude_only_handlers(ClaudeOnlyEvent::StopFailure)
     }
 
     /// Starts Claude Code's `StopFailure` hooks in the background after a turn ended on an
     /// error.
     pub fn spawn_stop_failure(&self, request: StopFailureRequest) {
-        self.engine.spawn_stop_failure(request);
+        self.engine().spawn_stop_failure(request);
     }
 
     /// Whether Claude Code's settings declare `CwdChanged` hooks.
     pub fn has_cwd_changed_hooks(&self) -> bool {
-        self.engine
+        self.engine()
             .has_claude_only_handlers(ClaudeOnlyEvent::CwdChanged)
     }
 
     /// Runs Claude Code's `CwdChanged` hooks after a command changed the session's directory.
     pub async fn run_cwd_changed(&self, request: CwdChangedRequest) {
-        self.engine.run_cwd_changed(request).await;
+        self.engine().run_cwd_changed(request).await;
     }
 
     /// Whether Claude Code's settings declare `ConfigChange` hooks.
     pub fn has_config_change_hooks(&self) -> bool {
-        self.engine
+        self.engine()
             .has_claude_only_handlers(ClaudeOnlyEvent::ConfigChange)
     }
 
     /// Runs Claude Code's `ConfigChange` hooks for a changed settings file; `true` when one
     /// blocks the change.
     pub async fn run_config_change(&self, request: ConfigChangeRequest) -> bool {
-        self.engine.run_config_change(request).await
+        self.engine().run_config_change(request).await
     }
 
     /// Whether Claude Code's settings declare `Elicitation` or `ElicitationResult` hooks.
     pub fn has_elicitation_hooks(&self) -> bool {
-        self.engine
+        self.engine()
             .has_claude_only_handlers(ClaudeOnlyEvent::Elicitation)
             || self
-                .engine
+                .engine()
                 .has_claude_only_handlers(ClaudeOnlyEvent::ElicitationResult)
     }
 
@@ -497,7 +558,7 @@ impl Hooks {
         &self,
         request: ElicitationHookRequest,
     ) -> Option<ElicitationAnswer> {
-        self.engine.run_elicitation(request).await
+        self.engine().run_elicitation(request).await
     }
 
     /// Runs Claude Code's `ElicitationResult` hooks on the user's answer.
@@ -505,12 +566,12 @@ impl Hooks {
         &self,
         request: ElicitationResultRequest,
     ) -> Option<ElicitationAnswer> {
-        self.engine.run_elicitation_result(request).await
+        self.engine().run_elicitation_result(request).await
     }
 
     /// None if unconfigured; Sync if any handler must finish before continuing.
     pub fn execution_mode_for_event(&self, event: HookEventName) -> Option<HookExecutionMode> {
-        self.engine
+        self.engine()
             .handlers
             .iter()
             .filter(|handler| handler.event_name == event)
@@ -527,7 +588,7 @@ impl Hooks {
         &self,
         request: &crate::ModelRequestHookInput,
     ) -> Vec<codex_protocol::protocol::HookRunSummary> {
-        crate::events::model_request::preview(&self.engine.handlers, request)
+        crate::events::model_request::preview(&self.engine().handlers, request)
     }
 
     pub async fn run_model_request(
@@ -538,7 +599,7 @@ impl Hooks {
         Vec<codex_protocol::protocol::HookCompletedEvent>,
         crate::ModelRequestHookOutcome,
     ) {
-        crate::events::model_request::run(&self.engine, request, on_completed).await
+        crate::events::model_request::run(&self.engine(), request, on_completed).await
     }
 }
 

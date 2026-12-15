@@ -568,6 +568,7 @@ async fn schedule(runtime: &CommandHookRuntime, handler: ConfiguredHandler, cwd:
         required_load_errors: Arc::default(),
         command_runtime: runtime.clone(),
         mcp_executor: mcp_executor(),
+        scoped: Arc::default(),
     };
     engine
         .run_user_prompt_submit(UserPromptSubmitRequest {

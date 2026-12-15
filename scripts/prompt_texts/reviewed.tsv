@@ -120,6 +120,7 @@ codex-rs/external-agent-migration/src/service_tests/plugins/basics.rs	ee4ab037a1
 codex-rs/features/src/lib.rs	31a11f8d85f93917
 codex-rs/features/src/lib.rs	5e53b2acc73787b2
 codex-rs/features/src/lib.rs	a6f37dc5af2596d4
+codex-rs/hooks/src/scoped.rs	fe0ea93d7b4c3b96
 codex-rs/login/src/device_code_auth.rs	5af0e15893a90afb
 codex-rs/login/src/oauth_session_token.rs	e88f683445a41e8d
 codex-rs/message-board-mcp/src/persisted.rs	d05fdb062a578488

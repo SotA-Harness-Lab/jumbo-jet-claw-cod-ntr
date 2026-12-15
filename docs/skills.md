@@ -151,9 +151,14 @@ Every field works in a skill of either kind. The tools they name are those of th
 | `agent` | The subagent type of a `context: fork` skill; `general-purpose` when left out. |
 | `model` | For a `context: fork` skill: a Claude model name, mapped to a Codex model by `[hooks.models]` of `ccn-config.toml`. Left out without an entry, and for `inherit`. |
 | `effort` | For a `context: fork` skill: `low`, `medium`, `high`, `xhigh` or `max`. |
+| `hooks` | Hooks in the shape of a settings file's `hooks`, which run from the skill's invocation to the end of the session, the skill's folder as `CLAUDE_PLUGIN_ROOT`. A handler with `once: true` runs until its first success. A project's skill brings them once the project is trusted. A `context: fork` skill the `Skill` tool runs in a subagent brings none. |
 
-`hooks`, `shell`, `version` and `background` have no effect
+`shell`, `version` and `background` have no effect
 ([Not yet implemented](./claude-compat.md#skills-and-slash-commands-1)).
+
+The skills of one source (the project's, yours, one plugin's) bring at most 1,024 hooks in a
+session, whose matchers total at most 16,384 characters, a matcher counted once for each hook
+under it. A skill past either limit brings none of its hooks, with a warning.
 
 ### agents/openai.yaml
 

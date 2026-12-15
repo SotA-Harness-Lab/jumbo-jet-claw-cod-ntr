@@ -1929,7 +1929,14 @@ impl Session {
                 hook_mcp_executor.clone(),
             )?;
             let async_hook_rewakes = hooks.async_rewakes();
-            for warning in hooks.startup_warnings() {
+            // A Claude Code subagent's own hooks run in its session, for as long as it lives.
+            let subagent_hook_warnings = crate::tools::claude::subagent_frontmatter_hooks(
+                &config,
+                &session_configuration.session_source,
+            )
+            .map(|declaration| hooks.register_frontmatter_hooks(declaration))
+            .unwrap_or_default();
+            for warning in hooks.startup_warnings().iter().chain(&subagent_hook_warnings) {
                 post_session_configured_events.push(Event {
                     id: INITIAL_SUBMIT_ID.to_owned(),
                     msg: EventMsg::Warning(WarningEvent {

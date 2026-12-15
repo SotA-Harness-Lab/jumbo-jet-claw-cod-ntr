@@ -19,6 +19,7 @@ use super::apply_subagent_permission_mode;
 use super::restrict;
 use super::role_locked_settings;
 use super::role_tool_list;
+use super::subagent_frontmatter_hooks;
 use crate::config::AgentRoleConfig;
 use crate::tools::handlers::ApplyPatchHandler;
 use crate::tools::handlers::PlanHandler;
@@ -261,4 +262,66 @@ async fn a_subagents_inline_mcp_servers_wait_for_the_project_to_be_trusted() {
     expected.push("playwright".to_string());
     expected.sort();
     assert_eq!(servers(&config), expected);
+}
+
+#[tokio::test]
+async fn a_subagents_hooks_wait_for_the_project_to_be_trusted() {
+    use codex_config::config_toml::ProjectConfig;
+    use codex_protocol::ThreadId;
+    use codex_protocol::config_types::TrustLevel;
+    use codex_protocol::protocol::SessionSource;
+    use codex_protocol::protocol::SubAgentSource;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("checker.md");
+    std::fs::write(
+        &file,
+        "---\nname: checker\ndescription: d\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: echo done\n---\nCheck.\n",
+    )
+    .expect("write subagent");
+    let mut config = crate::config::test_config().await;
+    config.bypass_hook_trust = false;
+    config.agent_roles.insert(
+        "checker".to_string(),
+        AgentRoleConfig {
+            description: None,
+            config_file: Some(file.clone()),
+            nickname_candidates: None,
+        },
+    );
+    let source = |role: &str| {
+        SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+            parent_thread_id: ThreadId::new(),
+            depth: 1,
+            agent_path: None,
+            agent_nickname: None,
+            agent_role: Some(role.to_string()),
+        })
+    };
+
+    config.active_project = ProjectConfig {
+        trust_level: Some(TrustLevel::Untrusted),
+    };
+    assert_eq!(
+        subagent_frontmatter_hooks(&config, &source("checker")),
+        None
+    );
+
+    config.active_project = ProjectConfig {
+        trust_level: Some(TrustLevel::Trusted),
+    };
+    let hooks = subagent_frontmatter_hooks(&config, &source("checker")).expect("its hooks");
+    assert_eq!(hooks.name, "checker");
+    assert_eq!(hooks.owner, codex_hooks::FrontmatterHookOwner::Subagent);
+    assert_eq!(
+        hooks.hooks,
+        serde_json::json!({
+            "Stop": [{ "hooks": [{ "type": "command", "command": "echo done" }] }],
+        })
+    );
+    assert_eq!(subagent_frontmatter_hooks(&config, &source("other")), None);
+    assert_eq!(
+        subagent_frontmatter_hooks(&config, &SessionSource::Exec),
+        None
+    );
 }

@@ -378,8 +378,65 @@ pub(crate) fn discover_handlers_with_claude_settings(
     }
 }
 
+/// The handlers of the hooks a skill's or a subagent's frontmatter declares, read as a
+/// settings file's of `source` are. They are admitted without Codex's per-hook trust: the
+/// caller registers them only where Claude Code would run them. Their display order counts
+/// on from `display_order`.
+pub(crate) fn discover_frontmatter_handlers(
+    hooks: super::claude_settings::ClaudeSettingsHooks,
+    source: HookSource,
+    env: HashMap<String, String>,
+    display_order: &mut i64,
+    warnings: &mut Vec<String>,
+) -> (Vec<ConfiguredHandler>, Vec<ClaudeOnlyHandler>) {
+    let mut handlers = Vec::new();
+    let mut claude_only_handlers = Vec::new();
+    append_claude_only_handlers(
+        &mut claude_only_handlers,
+        warnings,
+        display_order,
+        ClaudeOnlyHooks {
+            path: &hooks.path,
+            source,
+            groups: &hooks.claude_only,
+            extras: &hooks.extras,
+        },
+        &env,
+    );
+    let hook_states = HashMap::new();
+    append_hook_events(
+        &mut handlers,
+        &mut Vec::new(),
+        warnings,
+        display_order,
+        HookHandlerSource {
+            path: &hooks.path,
+            key_source: hooks.path.display().to_string(),
+            source,
+            is_managed: false,
+            requirement: HookRequirement::Optional,
+            bypass_hook_trust: true,
+            hook_states: &hook_states,
+            env,
+            plugin_id: None,
+            plugin_content_hash: None,
+            config_layer_stack: None,
+            plugin_root: None,
+            claude: Some(&hooks.extras),
+        },
+        hooks.events,
+        HookDiscoveryPolicy {
+            config_layer_stack: None,
+            allow_managed_hooks_only: false,
+            bypass_hook_trust: true,
+            mode: DiscoveryMode::Runtime,
+        },
+    );
+    (handlers, claude_only_handlers)
+}
+
 /// What hooks of Claude Code's settings and plugins see besides their own variables.
-fn claude_hook_env(
+pub(crate) fn claude_hook_env(
     claude_settings: &super::claude_settings::ClaudeHookSettings,
 ) -> HashMap<String, String> {
     let mut env = HashMap::new();

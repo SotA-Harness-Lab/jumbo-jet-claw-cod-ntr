@@ -1796,6 +1796,21 @@ async fn build_skills_and_plugins(
     for contents in &claude_skill_texts {
         codex_skills_extension::deny_skill_tools(&turn_context.extension_data, contents);
     }
+    // A skill invoked by name registers the hooks of its frontmatter for the session.
+    for (skill, contents) in injected_host_skills.iter().zip(&claude_skill_texts) {
+        if let Ok(path) = skill.path_to_skills_md.to_abs_path() {
+            crate::tools::claude::register_skill_hooks(
+                sess,
+                turn_context,
+                &skill.name,
+                &path,
+                skill.scope,
+                skill.plugin_id.as_deref(),
+                contents,
+            )
+            .await;
+        }
+    }
     let skill_items = fragments
         .into_iter()
         .map(ContextualUserFragment::into_boxed_response_item)

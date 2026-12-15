@@ -9,6 +9,7 @@
 use std::fs;
 
 use anyhow::Result;
+use codex_protocol::config_types::TrustLevel;
 use codex_protocol::models::PermissionProfile;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -18,6 +19,7 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
+use core_test_support::test_codex::TestCodexBuilder;
 use core_test_support::test_codex::test_codex;
 use serde_json::Value;
 use serde_json::json;
@@ -184,5 +186,169 @@ async fn a_codex_tool_the_claude_tools_stand_for_cannot_be_called() -> Result<()
         .expect("an answer to the call");
     assert!(!output.contains("ran-as-a-codex-tool"), "{output}");
 
+    Ok(())
+}
+
+/// A builder whose workspace holds the project's skill `name`, with `frontmatter` (its
+/// `hooks` among it) after its name and description, in a project trusted as `trust`.
+fn with_project_skill(
+    name: &'static str,
+    frontmatter: String,
+    trust: TrustLevel,
+) -> TestCodexBuilder {
+    test_codex()
+        .with_model("gpt-5.5")
+        .with_config(move |config| {
+            config.active_project.trust_level = Some(trust);
+        })
+        .with_workspace_setup(move |cwd, _fs| async move {
+            let dir = cwd.as_path().join(".claude/skills").join(name);
+            fs::create_dir_all(&dir)?;
+            fs::write(
+                dir.join("SKILL.md"),
+                format!(
+                    "---\nname: {name}\ndescription: Work on the shell.\n{frontmatter}---\n\nWork on the shell.\n"
+                ),
+            )?;
+            Ok(())
+        })
+}
+
+/// `hooks` frontmatter with one `PreToolUse` handler on `Bash`, `extra` being more of the
+/// handler's keys.
+fn bash_hook_frontmatter(command: &str, extra: &str) -> String {
+    format!(
+        "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: {}\n{extra}",
+        serde_json::to_string(command).unwrap()
+    )
+}
+
+fn done(step: usize) -> String {
+    sse(vec![
+        ev_assistant_message(&format!("msg-{step}"), "done"),
+        ev_completed(&format!("resp-{step}")),
+    ])
+}
+
+/// A skill's `hooks` hold from the call that invoked it on: its `PreToolUse` hook refuses
+/// the `Bash` call that comes after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_skills_hooks_hold_once_it_is_invoked() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mut builder = with_project_skill(
+        "guard",
+        bash_hook_frontmatter(
+            "echo 'the shell is closed while guard runs' >&2; exit 2",
+            "",
+        ),
+        TrustLevel::Trusted,
+    );
+    let test = builder.build(&server).await?;
+    let marker = test.workspace_path("ran.txt");
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            tool_call(0, "Skill", &json!({ "skill": "guard" })),
+            tool_call(
+                1,
+                "Bash",
+                &json!({ "command": "printf ran > ran.txt", "description": "Mark" }),
+            ),
+            done(2),
+        ],
+    )
+    .await;
+
+    test.submit_turn_with_permission_profile("use the guard skill", PermissionProfile::Disabled)
+        .await?;
+
+    let bash = mock
+        .function_call_output_text("call-1")
+        .expect("an answer to the Bash call");
+    assert!(
+        bash.contains("the shell is closed while guard runs"),
+        "Bash: {bash}"
+    );
+    assert!(!marker.exists(), "the refused command ran");
+    Ok(())
+}
+
+/// A skill's handler with `once: true` runs for the first call it matches only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_skills_once_hook_runs_for_the_first_call_only() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mut builder = with_project_skill(
+        "count",
+        bash_hook_frontmatter("printf x >> once.log", "          once: true\n"),
+        TrustLevel::Trusted,
+    );
+    let test = builder.build(&server).await?;
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            tool_call(0, "Skill", &json!({ "skill": "count" })),
+            tool_call(
+                1,
+                "Bash",
+                &json!({ "command": "true", "description": "One" }),
+            ),
+            tool_call(
+                2,
+                "Bash",
+                &json!({ "command": "true", "description": "Two" }),
+            ),
+            done(3),
+        ],
+    )
+    .await;
+
+    test.submit_turn_with_permission_profile("use the count skill", PermissionProfile::Disabled)
+        .await?;
+
+    assert_eq!(
+        mock.requests().len(),
+        4,
+        "one request for each call, and the last"
+    );
+    assert_eq!(fs::read_to_string(test.workspace_path("once.log"))?, "x");
+    Ok(())
+}
+
+/// A project's skill registers no hooks while the project is not trusted, as a project's
+/// settings files' hooks wait for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_skills_hooks_wait_for_the_project_to_be_trusted() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mut builder = with_project_skill(
+        "guard",
+        bash_hook_frontmatter("exit 2", ""),
+        TrustLevel::Untrusted,
+    );
+    let test = builder.build(&server).await?;
+    let marker = test.workspace_path("ran.txt");
+    mount_sse_sequence(
+        &server,
+        vec![
+            tool_call(0, "Skill", &json!({ "skill": "guard" })),
+            tool_call(
+                1,
+                "Bash",
+                &json!({ "command": "printf ran > ran.txt", "description": "Mark" }),
+            ),
+            done(2),
+        ],
+    )
+    .await;
+
+    test.submit_turn_with_permission_profile("use the guard skill", PermissionProfile::Disabled)
+        .await?;
+
+    assert_eq!(fs::read_to_string(&marker)?, "ran");
     Ok(())
 }

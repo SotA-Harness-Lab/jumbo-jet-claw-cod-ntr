@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks; load Claude Code plugins;
-// follow more of Claude Code's behaviour
+// follow more of Claude Code's behaviour; run the hooks of skills and subagents
 
 mod config_rules;
 mod context;
@@ -19,6 +19,7 @@ pub use environment::HookJudgeRequest;
 mod output_spill;
 mod registry;
 mod schema;
+mod scoped;
 mod types;
 
 use codex_protocol::protocol::HookEventName;
@@ -118,6 +119,10 @@ pub use registry::Hooks;
 pub use registry::HooksConfig;
 pub use registry::list_hooks;
 pub use schema::write_schema_fixtures;
+pub use scoped::FrontmatterHookOwner;
+pub use scoped::FrontmatterHooks;
+pub use scoped::MAX_SOURCE_HOOKS;
+pub use scoped::MAX_SOURCE_MATCHER_CHARS;
 pub use types::Hook;
 pub use types::HookEvent;
 pub use types::HookEventAfterAgent;

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks;
-// follow more of Claude Code's behaviour
+// follow more of Claude Code's behaviour; run the hooks of skills and subagents
 
 pub(crate) mod claude_settings;
 pub(crate) mod command_runner;
@@ -313,6 +313,17 @@ impl ConfiguredHandler {
             })
     }
 
+    /// Whether a skill's or a subagent's frontmatter registered the handler.
+    pub(crate) fn is_scoped(&self) -> bool {
+        self.display_order >= crate::scoped::SKILL_DISPLAY_ORDER_BASE
+    }
+
+    /// Whether a skill's frontmatter registered the handler.
+    pub(crate) fn is_skill_scoped(&self) -> bool {
+        (crate::scoped::SKILL_DISPLAY_ORDER_BASE..crate::scoped::SUBAGENT_DISPLAY_ORDER_BASE)
+            .contains(&self.display_order)
+    }
+
     pub fn run_id(&self) -> String {
         format!(
             "{}:{}:{}",
@@ -397,6 +408,8 @@ pub(crate) struct ClaudeHooksEngine {
     required_load_errors: Arc<[String]>,
     pub(crate) command_runtime: CommandHookRuntime,
     pub(crate) mcp_executor: Arc<dyn HookMcpExecutor>,
+    /// The hooks skills and subagents registered, shared by every copy of the engine.
+    pub(crate) scoped: Arc<crate::scoped::ScopedHooks>,
 }
 
 impl ClaudeHooksEngine {
@@ -448,6 +461,7 @@ impl ClaudeHooksEngine {
                 required_load_errors: Arc::default(),
                 command_runtime,
                 mcp_executor,
+                scoped: Arc::default(),
             };
         }
 
@@ -478,7 +492,27 @@ impl ClaudeHooksEngine {
             required_load_errors: discovered.required_load_errors.into(),
             command_runtime,
             mcp_executor,
+            scoped: Arc::default(),
         }
+    }
+
+    /// The engine with the handlers skills and subagents registered so far added after the
+    /// others; the engine itself when there are none.
+    pub(crate) fn with_scoped_hooks(&self) -> Cow<'_, Self> {
+        if !self.enabled {
+            return Cow::Borrowed(self);
+        }
+        let Some((handlers, claude_only)) = self.scoped.snapshot() else {
+            return Cow::Borrowed(self);
+        };
+        let mut engine = self.clone();
+        if !handlers.is_empty() {
+            Arc::make_mut(&mut engine.handlers).extend(handlers);
+        }
+        if !claude_only.is_empty() {
+            Arc::make_mut(&mut engine.claude_only_handlers).extend(claude_only);
+        }
+        Cow::Owned(engine)
     }
 
     pub(crate) fn warnings(&self) -> &[String] {
@@ -639,22 +673,28 @@ impl ClaudeHooksEngine {
     }
 
     /// The handlers `PostToolUse` selects from: all of them, or, when `skip_claude_settings`,
-    /// those not declared in Claude Code's settings files.
+    /// those not declared in Claude Code's settings files or in a skill's or a subagent's
+    /// frontmatter.
     pub(crate) fn post_tool_use_handlers(
         &self,
         skip_claude_settings: bool,
     ) -> Cow<'_, [ConfiguredHandler]> {
-        if !skip_claude_settings || self.claude_settings_paths.is_empty() {
+        if !skip_claude_settings
+            || (self.claude_settings_paths.is_empty()
+                && !self.handlers.iter().any(ConfiguredHandler::is_scoped))
+        {
             return Cow::Borrowed(self.handlers.as_slice());
         }
         Cow::Owned(
             self.handlers
                 .iter()
                 .filter(|handler| {
-                    !matches!(
-                        &handler.source_path,
-                        HandlerSourcePath::Local(path) if self.claude_settings_paths.contains(path)
-                    )
+                    !handler.is_scoped()
+                        && !matches!(
+                            &handler.source_path,
+                            HandlerSourcePath::Local(path)
+                                if self.claude_settings_paths.contains(path)
+                        )
                 })
                 .cloned()
                 .collect(),

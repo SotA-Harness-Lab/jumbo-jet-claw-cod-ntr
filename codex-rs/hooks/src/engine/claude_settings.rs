@@ -229,6 +229,39 @@ pub(crate) fn load(
     loaded
 }
 
+/// The hooks a skill's or a subagent's frontmatter declares under `hooks` (the file at
+/// `path`), read as those of a settings file: a handler of a type Codex does not run and an
+/// entry Codex cannot read are left out with a warning. `None` when nothing is left.
+pub(crate) fn frontmatter_hooks(
+    hooks: Value,
+    path: &AbsolutePathBuf,
+    http_policy: &HttpHookPolicy,
+    warnings: &mut Vec<String>,
+) -> Option<ClaudeSettingsHooks> {
+    let hooks = supported_handlers(hooks, path, warnings);
+    let mut hooks = drop_malformed(hooks, path, warnings);
+    let extras = handler_extras(&hooks, http_policy);
+    stand_in_for_http(&mut hooks);
+    let claude_only = claude_only_groups(&hooks, path, warnings);
+    match serde_json::from_value::<HookEventsToml>(hooks) {
+        Ok(events) if !events.is_empty() || !claude_only.is_empty() => Some(ClaudeSettingsHooks {
+            path: path.clone(),
+            is_user: false,
+            events,
+            claude_only,
+            extras,
+        }),
+        Ok(_) => None,
+        Err(err) => {
+            warnings.push(format!(
+                "failed to parse the hooks of {}: {err}",
+                path.display()
+            ));
+            None
+        }
+    }
+}
+
 /// `allowedHttpHookUrls` and `httpHookAllowedEnvVars` of the settings files together: a
 /// list set in several files is their concatenation, and one set nowhere restricts nothing.
 fn http_hook_policy<'a>(settings: impl Iterator<Item = &'a Value> + Clone) -> HttpHookPolicy {

@@ -18,10 +18,15 @@ use codex_claude_compat::SkillFrontmatter;
 use codex_claude_compat::tools::AGENT;
 use codex_claude_compat::tools::SKILL;
 use codex_claude_compat::tools::skill;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::HookSource;
+use codex_protocol::protocol::SkillScope;
+use codex_protocol::protocol::WarningEvent;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::Deserialize;
 use serde_json::Map;
 use serde_json::Value;
@@ -35,6 +40,8 @@ use super::output::ClaudeToolOutput;
 use super::parse_claude_arguments;
 use super::rejected;
 use crate::function_tool::FunctionCallError;
+use crate::session::session::Session;
+use crate::session::turn_context::TurnContext;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -255,6 +262,16 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
     {
         return run_forked(&invocation, agent, &name, &expanded, &frontmatter).await;
     }
+    register_skill_hooks(
+        &invocation.session,
+        &invocation.turn,
+        &found.name,
+        &path,
+        found.scope,
+        found.plugin_id.as_deref(),
+        &contents,
+    )
+    .await;
     // The skill's `allowed-tools` run without asking for the rest of this turn, and its
     // `disallowed-tools` are taken away from the next request on.
     codex_skills_extension::deny_skill_tools(&invocation.turn.extension_data, &contents);
@@ -273,6 +290,61 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
         )
         .with_invoked_skill(&name),
     ))
+}
+
+/// Registers the hooks the frontmatter of the skill `name` (its `SKILL.md` at `path`, holding
+/// `contents`) declares, for the rest of the session, as Claude Code registers them when the
+/// skill is invoked; the caller leaves out a `context: fork` skill, which registers none. A
+/// project's skill registers them only once the project is trusted, as a project's settings
+/// files' hooks wait for it. What is left out is told as a warning.
+pub(crate) async fn register_skill_hooks(
+    session: &Session,
+    turn_context: &TurnContext,
+    name: &str,
+    path: &AbsolutePathBuf,
+    scope: SkillScope,
+    plugin_id: Option<&str>,
+    contents: &str,
+) {
+    let Some(hooks) = codex_claude_compat::frontmatter_hooks(contents) else {
+        return;
+    };
+    let (source, limit_source) = match (plugin_id, scope) {
+        (Some(plugin_id), _) => (HookSource::Plugin, format!("plugin:{plugin_id}")),
+        (None, SkillScope::User) => (HookSource::User, "user".to_string()),
+        (None, SkillScope::Repo) => (HookSource::Project, "project".to_string()),
+        (None, SkillScope::System | SkillScope::Admin) => {
+            (HookSource::System, "system".to_string())
+        }
+    };
+    let config = &turn_context.config;
+    let warnings = if source == HookSource::Project
+        && !config.active_project.is_trusted()
+        && !config.bypass_hook_trust
+    {
+        vec![format!(
+            "the hooks of skill {name} wait for the project to be trusted: {}",
+            path.display()
+        )]
+    } else {
+        let Some(dir) = path.parent() else {
+            return;
+        };
+        session
+            .hooks()
+            .register_frontmatter_hooks(codex_hooks::FrontmatterHooks {
+                name: name.to_string(),
+                path: path.clone(),
+                hooks,
+                owner: codex_hooks::FrontmatterHookOwner::Skill { dir, limit_source },
+                source,
+            })
+    };
+    for message in warnings {
+        session
+            .send_event(turn_context, EventMsg::Warning(WarningEvent { message }))
+            .await;
+    }
 }
 
 /// Runs a `context: fork` skill as Claude Code runs it: its expanded text is the prompt of

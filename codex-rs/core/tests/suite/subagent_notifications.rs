@@ -30,6 +30,7 @@ use codex_history::RolloutItem;
 use codex_models_manager::bundled_models_response;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ReasoningSummary;
+use codex_protocol::config_types::TrustLevel;
 use codex_protocol::items::SubAgentActivityItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::PermissionProfile;
@@ -818,6 +819,96 @@ async fn hosted_child_runs_subagent_start_and_stop_hooks() -> Result<()> {
         start[0]["transcript_path"]
     );
     assert_eq!(stop[0]["transcript_path"], Value::Null);
+    Ok(())
+}
+
+/// The hooks of a Claude Code subagent's frontmatter run in its own session: its `Stop`
+/// hooks run as `SubagentStop` when it finishes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagents_frontmatter_stop_hooks_run_when_it_finishes() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let mut spawn_args = background_agent_args("child", CHILD_PROMPT);
+    spawn_args["subagent_type"] = json!("checker");
+    mount_sse_once_match(
+        &server,
+        |req: &wiremock::Request| body_contains(req, TURN_1_PROMPT),
+        sse(vec![
+            ev_response_created("resp-turn1-1"),
+            ev_claude_tool_call(SPAWN_CALL_ID, "Agent", &spawn_args),
+            ev_completed("resp-turn1-1"),
+        ]),
+    )
+    .await;
+    let child_request = mount_sse_once_match(
+        &server,
+        |req: &wiremock::Request| {
+            body_contains(req, CHILD_PROMPT) && !body_contains(req, SPAWN_CALL_ID)
+        },
+        sse(vec![
+            ev_response_created("resp-child-1"),
+            ev_assistant_message("msg-child-1", "checked"),
+            ev_completed("resp-child-1"),
+        ]),
+    )
+    .await;
+    mount_sse_once_match(
+        &server,
+        |req: &wiremock::Request| body_contains(req, SPAWN_CALL_ID),
+        sse(vec![
+            ev_response_created("resp-turn1-2"),
+            ev_assistant_message("msg-turn1-2", "parent done"),
+            ev_completed("resp-turn1-2"),
+        ]),
+    )
+    .await;
+
+    let test = test_codex()
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::Collab)
+                .expect("test config should allow feature update");
+            config.active_project.trust_level = Some(TrustLevel::Trusted);
+            let log = config.codex_home.join("agent_stop_hook_log.jsonl");
+            let command = format!("cat >> '{0}' && echo >> '{0}'", log.display());
+            let role_path = config.codex_home.join("checker.md");
+            fs::write(
+                &role_path,
+                format!(
+                    "---\nname: checker\ndescription: Checks the work.\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: {}\n---\nCheck the work.\n",
+                    serde_json::to_string(&command).expect("quote the command")
+                ),
+            )
+            .expect("write the subagent file");
+            config.agent_roles.insert(
+                "checker".to_string(),
+                AgentRoleConfig {
+                    description: Some("Checks the work.".to_string()),
+                    config_file: Some(role_path.to_path_buf()),
+                    nickname_candidates: None,
+                },
+            );
+        })
+        .build(&server)
+        .await?;
+
+    test.submit_turn(TURN_1_PROMPT).await?;
+    wait_for_child_request(&child_request).await?;
+
+    let inputs = wait_for_hook_log(
+        test.codex_home_path(),
+        "agent_stop_hook_log.jsonl",
+        /*expected_len*/ 1,
+    )
+    .await?;
+    assert_eq!(inputs[0]["hook_event_name"].as_str(), Some("SubagentStop"));
+    assert_eq!(inputs[0]["agent_type"].as_str(), Some("checker"));
+    assert_eq!(
+        inputs[0]["last_assistant_message"].as_str(),
+        Some("checked")
+    );
     Ok(())
 }
 

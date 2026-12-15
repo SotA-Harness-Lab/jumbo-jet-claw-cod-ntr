@@ -12,7 +12,10 @@ use codex_claude_compat::tools::agent::LockedSettings;
 use codex_claude_compat::tools::agent::ToolList;
 use codex_claude_compat::tools::agent::owner_of;
 use codex_protocol::protocol::AskForApproval;
+use codex_protocol::protocol::HookSource;
+use codex_protocol::protocol::SessionSource;
 use codex_tools::ToolName;
+use codex_utils_absolute_path::AbsolutePathBuf;
 
 use crate::config::AgentRoleConfig;
 use crate::config::Config;
@@ -108,6 +111,45 @@ pub(crate) fn role_subagent(role: &AgentRoleConfig) -> Option<Subagent> {
         })
         .ok()?;
     codex_claude_compat::parse_subagent_at(&contents, path)
+}
+
+/// The hooks the frontmatter of the Claude Code subagent definition of `session_source`'s
+/// agent declares, which run in that agent's session for as long as it lives. As in Claude
+/// Code, a plugin's agent has none, and a project's agent file brings them only once the
+/// project is trusted, while the user's own (`~/.claude/agents`) always does. `None` for an
+/// agent of another role, or one whose definition declares no hooks.
+pub(crate) fn subagent_frontmatter_hooks(
+    config: &Config,
+    session_source: &SessionSource,
+) -> Option<codex_hooks::FrontmatterHooks> {
+    let role_name = session_source.get_agent_role()?;
+    let path = crate::agent::role::resolve_role_config(config, &role_name)?
+        .config_file
+        .as_ref()
+        .filter(|path| path.extension().is_some_and(|extension| extension == "md"))?;
+    let contents = std::fs::read_to_string(path).ok()?;
+    let hooks = codex_claude_compat::subagent_frontmatter_hooks(&contents, path)?;
+    let users_agent = codex_claude_compat::user_config_dir()
+        .is_some_and(|dir| path.starts_with(dir.join("agents")));
+    if !users_agent && !config.active_project.is_trusted() && !config.bypass_hook_trust {
+        tracing::warn!(
+            "agent {role_name}: the hooks of {} wait for the project to be trusted",
+            path.display()
+        );
+        return None;
+    }
+    let path = AbsolutePathBuf::from_absolute_path(path).ok()?;
+    Some(codex_hooks::FrontmatterHooks {
+        name: role_name,
+        path,
+        hooks,
+        owner: codex_hooks::FrontmatterHookOwner::Subagent,
+        source: if users_agent {
+            HookSource::User
+        } else {
+            HookSource::Project
+        },
+    })
 }
 
 /// `maxTurns` of the Claude Code subagent definition the turn's agent was started from: how

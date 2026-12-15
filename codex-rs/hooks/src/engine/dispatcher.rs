@@ -156,8 +156,9 @@ pub(crate) fn matching_handlers<'a>(
 }
 
 /// Claude Code runs a hook once when several of its sources name the same one: the same
-/// command (and `if`), the same prompt or the same URL, within the settings files or within
-/// one plugin. The last of them is kept. Codex's own hooks are left as they are.
+/// command (and `if`), the same prompt or the same URL, within the settings files and the
+/// subagents' frontmatter, within one plugin or within one skill. The last of them is kept.
+/// Codex's own hooks are left as they are.
 fn dedup_claude_handlers(handlers: Vec<ConfiguredHandler>) -> Vec<ConfiguredHandler> {
     let key = |handler: &ConfiguredHandler| {
         let what = match &handler.kind {
@@ -174,9 +175,13 @@ fn dedup_claude_handlers(handlers: Vec<ConfiguredHandler>) -> Vec<ConfiguredHand
                 return None;
             }
         };
-        let context = match handler.source {
-            HookSource::Plugin => format!("{:?}", handler.source_path),
-            _ => String::new(),
+        let context = if handler.is_skill_scoped() {
+            format!("skill\0{}", handler.source_path)
+        } else {
+            match handler.source {
+                HookSource::Plugin => format!("{:?}", handler.source_path),
+                _ => String::new(),
+            }
         };
         let condition = handler
             .matcher
@@ -373,7 +378,9 @@ pub(crate) async fn execute_handler(
 ) -> HandlerRunResult {
     let result = execute_handler_once(engine, handler, event_input, cwd, metadata).await;
     send_async_rewake(engine, handler, event_input, &result);
-    apply_on_failure(handler, event_input, result)
+    let result = apply_on_failure(handler, event_input, result);
+    engine.scoped.after_run(handler, &result);
+    result
 }
 
 /// An `asyncRewake` handler that exited with code 2 tells the model what it wrote, its
