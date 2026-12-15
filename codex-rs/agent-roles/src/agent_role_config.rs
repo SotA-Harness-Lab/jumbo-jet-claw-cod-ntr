@@ -67,10 +67,10 @@ pub fn parse_agent_role_file_contents(
 ) -> std::io::Result<ResolvedAgentRoleFile> {
     // A Claude Code subagent (`.md`) is read as the role file it amounts to.
     let converted;
-    let contents = if role_file_label
+    let is_subagent = role_file_label
         .extension()
-        .is_some_and(|extension| extension == "md")
-    {
+        .is_some_and(|extension| extension == "md");
+    let contents = if is_subagent {
         converted = claude_subagent_role_toml(contents, role_file_label).ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -110,7 +110,8 @@ pub fn parse_agent_role_file_contents(
     validate_agent_role_file_developer_instructions(
         role_file_label,
         parsed.config.developer_instructions.as_deref(),
-        role_name_hint.is_none(),
+        // A subagent with an empty body has no instructions of its own.
+        role_name_hint.is_none() && !is_subagent,
     )?;
 
     let role_name = parsed
@@ -251,8 +252,8 @@ pub(crate) fn normalize_agent_role_nickname_candidates(
     Ok(Some(normalized_candidates))
 }
 
-/// The role file a Claude Code subagent amounts to: its name and description, its body as
-/// developer instructions, its `effort` as the reasoning effort and its `autoCompactWindow` as
+/// The role file a Claude Code subagent amounts to: its name and description, its body (when
+/// it has one) as developer instructions, its `effort` as the reasoning effort and its `autoCompactWindow` as
 /// the auto-compaction limit. Model and the other
 /// Claude Code fields have no Codex counterpart and are left out. `tools` and
 /// `disallowedTools` are not part of the role: with the Claude tool set on, the Claude tool layer
@@ -265,10 +266,12 @@ fn claude_subagent_role_toml(contents: &str, path: &Path) -> Option<String> {
         "description".to_string(),
         TomlValue::String(subagent.description),
     );
-    table.insert(
-        "developer_instructions".to_string(),
-        TomlValue::String(subagent.prompt),
-    );
+    if !subagent.prompt.is_empty() {
+        table.insert(
+            "developer_instructions".to_string(),
+            TomlValue::String(subagent.prompt),
+        );
+    }
     let effort = match subagent.effort.as_deref() {
         Some(effort @ ("low" | "medium" | "high" | "xhigh")) => Some(effort),
         Some("max") => Some("xhigh"),

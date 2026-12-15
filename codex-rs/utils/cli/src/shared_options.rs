@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: add Claude Code's --agent and --agents.
+
 //! Shared command-line flags used by both interactive and non-interactive Codex entry points.
 
 use crate::CliConfigOverrides;
@@ -78,6 +83,16 @@ pub struct SharedCliOptions {
     /// Additional directories that should be writable alongside the primary workspace.
     #[arg(long = "add-dir", value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
     pub add_dir: Vec<PathBuf>,
+
+    /// Run the session as the named Claude Code subagent: its prompt, tools and model.
+    #[arg(long = "agent", value_name = "NAME")]
+    pub claude_agent: Option<String>,
+
+    /// Claude Code subagents for this session, as a JSON object of names to definitions
+    /// (`{"reviewer": {"description": "...", "prompt": "..."}}`); with `exec`, also the path
+    /// of a file holding one.
+    #[arg(long = "agents", value_name = "JSON")]
+    pub claude_agents: Option<String>,
 }
 
 impl SharedCliOptions {
@@ -115,6 +130,8 @@ impl SharedCliOptions {
             cwd,
             worktree,
             add_dir,
+            claude_agent,
+            claude_agents,
         } = self;
         let Self {
             override_usage: _,
@@ -130,6 +147,8 @@ impl SharedCliOptions {
             cwd: root_cwd,
             worktree: root_worktree,
             add_dir: root_add_dir,
+            claude_agent: root_claude_agent,
+            claude_agents: root_claude_agents,
         } = root;
 
         if model.is_none() {
@@ -157,6 +176,12 @@ impl SharedCliOptions {
             cwd.clone_from(root_cwd);
         }
         *worktree |= *root_worktree;
+        if claude_agent.is_none() {
+            claude_agent.clone_from(root_claude_agent);
+        }
+        if claude_agents.is_none() {
+            claude_agents.clone_from(root_claude_agents);
+        }
         if !root_images.is_empty() {
             let mut merged_images = root_images.clone();
             merged_images.append(images);
@@ -187,6 +212,8 @@ impl SharedCliOptions {
             cwd,
             worktree,
             add_dir,
+            claude_agent,
+            claude_agents,
         } = subcommand;
 
         if let Some(model) = model {
@@ -214,6 +241,12 @@ impl SharedCliOptions {
             self.cwd = Some(cwd);
         }
         self.worktree |= worktree;
+        if let Some(claude_agent) = claude_agent {
+            self.claude_agent = Some(claude_agent);
+        }
+        if let Some(claude_agents) = claude_agents {
+            self.claude_agents = Some(claude_agents);
+        }
         if !images.is_empty() {
             self.images = images;
         }

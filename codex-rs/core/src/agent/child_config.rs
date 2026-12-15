@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: apply a Claude Code subagent's permissionMode and
-// mcpServers
+// Modified by Tianyu (Sky) Lu in 2026: apply a Claude Code subagent's permissionMode,
+// mcpServers and memory, and leave the subagent a session runs as to its forks
 
 //! Prepares child configuration from captured step settings and requested overrides.
 //!
@@ -70,6 +70,13 @@ pub(crate) async fn prepare_agent_spawn_config(
     let turn = step_context.turn.as_ref();
     let mut config =
         build_agent_spawn_config(&session.get_base_instructions().await, step_context)?;
+    // Only a fork goes on as the Claude Code subagent the session runs as; another agent
+    // starts from the instructions the session had before it.
+    if !options.full_history_fork
+        && let Some(session_agent) = config.claude_session_agent.take()
+    {
+        config.developer_instructions = session_agent.instructions_before;
+    }
     if options.version == SpawnConfigVersion::V1 && options.full_history_fork {
         reject_full_fork_agent_type_override(options.role_name)?;
     }
@@ -116,6 +123,7 @@ pub(crate) async fn prepare_agent_spawn_config(
     apply_spawn_agent_runtime_overrides(&mut config, turn)?;
     crate::tools::claude::apply_subagent_permission_mode(&mut config, options.role_name);
     crate::tools::claude::apply_subagent_mcp_servers(&mut config, options.role_name);
+    crate::tools::claude::apply_subagent_memory(&mut config, options.role_name).await;
 
     // Remember an applied configured default so cold reload reapplies its restrictions.
     let role_name = options

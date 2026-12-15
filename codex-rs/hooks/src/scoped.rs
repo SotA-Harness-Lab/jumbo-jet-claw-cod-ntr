@@ -4,8 +4,9 @@
 //! Hooks registered for a scope, beside those of the settings files and plugins: the hooks of
 //! a skill's frontmatter, registered when the skill is invoked and kept for the rest of the
 //! session, and those of a subagent's frontmatter, registered for the session the subagent
-//! runs in, which ends with it. They run as the settings files' hooks do, after them, and
-//! survive a reread of the settings files.
+//! runs in, which ends with it, or for the whole session when the session runs as that
+//! subagent (`--agent`). They run as the settings files' hooks do, after them, and survive a
+//! reread of the settings files.
 //!
 //! As in Claude Code, a skill's handler with `once: true` is taken away after its first
 //! successful run (one that exits 0 without an error), a subagent's `Stop` hooks run as
@@ -56,6 +57,10 @@ pub enum FrontmatterHookOwner {
     /// A subagent, whose hooks run in the session it runs in: `Stop` hooks run as
     /// `SubagentStop`, and `once` is ignored.
     Subagent,
+    /// The subagent a whole session runs as (`--agent`, the `agent` setting), whose hooks run
+    /// beside the settings files' for the session, under the events they name, `Stop`
+    /// included; `once` is ignored.
+    SessionAgent,
 }
 
 /// The hooks one skill's or subagent's frontmatter declares, to be registered.
@@ -166,6 +171,7 @@ impl ScopedHooks {
                 (hooks, Some(limit_source))
             }
             FrontmatterHookOwner::Subagent => (for_subagent_session(hooks), None),
+            FrontmatterHookOwner::SessionAgent => (hooks, None),
         };
         let (hook_count, matcher_chars) = hook_totals(&hooks);
         let (lasting, once) = match limit_source {

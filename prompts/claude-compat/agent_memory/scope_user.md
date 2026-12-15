@@ -1,0 +1,1 @@
+- Since this memory is user-scope, keep learnings general since they apply across all projects

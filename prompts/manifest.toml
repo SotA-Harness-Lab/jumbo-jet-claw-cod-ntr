@@ -9,6 +9,48 @@ item = "continue_daemon_turn"
 synced = "33a086d940e7898c"
 
 [[text]]
+path = "claude-compat/agent_memory/empty_index.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/agent_memory.rs"
+item = "EMPTY_INDEX"
+synced = "9090c97364c9f74d"
+
+[[text]]
+path = "claude-compat/agent_memory/heading.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/agent_memory.rs"
+item = "HEADING"
+synced = "8de86a36a2fa145f"
+
+[[text]]
+path = "claude-compat/agent_memory/index_heading.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/agent_memory.rs"
+item = "INDEX_HEADING"
+synced = "c0ce04b5c2de4184"
+
+[[text]]
+path = "claude-compat/agent_memory/scope_local.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/agent_memory.rs"
+item = "SCOPE_LOCAL"
+synced = "b26f4e7066bda617"
+
+[[text]]
+path = "claude-compat/agent_memory/scope_project.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/agent_memory.rs"
+item = "SCOPE_PROJECT"
+synced = "32358c8d2d75b227"
+
+[[text]]
+path = "claude-compat/agent_memory/scope_user.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/agent_memory.rs"
+item = "SCOPE_USER"
+synced = "4a8922e1a34edeed"
+
+[[text]]
 path = "claude-compat/builtin_agents/explore_description.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/builtin_agents.rs"

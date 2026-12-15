@@ -401,3 +401,20 @@ fn fork_mode_is_on_unless_the_variable_says_false() {
     assert!(!fork_mode_enabled(Some(" False ")));
     assert!(!fork_mode_enabled(Some("off")));
 }
+
+#[test]
+fn a_memory_adds_the_file_tools_to_a_tools_list() {
+    let tools = tool_list(Some("Grep, Read"), Some("Edit")).with_memory_tools();
+    assert_eq!(
+        tools.allowed,
+        Some(vec![
+            "Grep".to_string(),
+            "Read".to_string(),
+            "Write".to_string(),
+            "Edit".to_string(),
+        ])
+    );
+    assert!(!tools.permits("Edit", None));
+    assert!(tools.permits("Write", None));
+    assert_eq!(tool_list(None, None).with_memory_tools().allowed, None);
+}

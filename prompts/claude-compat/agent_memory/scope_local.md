@@ -1,0 +1,1 @@
+- Since this memory is local-scope (not checked into version control), tailor your memories to this project and machine

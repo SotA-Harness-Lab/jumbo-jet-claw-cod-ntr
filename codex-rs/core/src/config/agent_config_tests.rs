@@ -1596,3 +1596,26 @@ async fn other_markdown_files_beside_claude_code_subagents_raise_no_warning() ->
     assert_eq!(warnings, Vec::<String>::new());
     Ok(())
 }
+
+#[tokio::test]
+async fn a_claude_code_subagent_with_an_empty_body_is_loaded() -> std::io::Result<()> {
+    let agents = tempdir()?;
+    tokio::fs::write(
+        agents.path().join("bare.md"),
+        "---\nname: bare\ndescription: Uses only the default instructions.\n---\n",
+    )
+    .await?;
+    let agents_dir = AbsolutePathBuf::from_absolute_path(agents.path())?;
+    let mut warnings = Vec::new();
+
+    let roles = codex_agent_roles::load_claude_code_agent_roles(
+        LOCAL_FS.as_ref(),
+        &agents_dir,
+        &mut warnings,
+    )
+    .await?;
+
+    assert_eq!(roles.keys().collect::<Vec<_>>(), vec!["bare"]);
+    assert_eq!(warnings, Vec::<String>::new());
+    Ok(())
+}

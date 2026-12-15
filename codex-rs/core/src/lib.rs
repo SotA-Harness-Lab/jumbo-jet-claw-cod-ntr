@@ -110,6 +110,7 @@ mod claude_instructions_loaded;
 mod claude_memory;
 mod claude_nested_skills;
 mod claude_rules;
+pub mod claude_session_agent;
 mod claude_skill_paths;
 mod claude_transcript;
 mod code_mode_host;

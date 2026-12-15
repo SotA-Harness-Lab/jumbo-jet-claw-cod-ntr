@@ -76,11 +76,15 @@ pub(crate) use permissions::rule_allows;
 pub(crate) use shell_cwd::take_cwd_report;
 pub(crate) use skill::register_skill_hooks;
 pub(crate) use subagent_tools::apply_subagent_mcp_servers;
+pub(crate) use subagent_tools::apply_subagent_memory;
 pub(crate) use subagent_tools::apply_subagent_permission_mode;
+pub(crate) use subagent_tools::make_memory_writable;
 pub(crate) use subagent_tools::refuse_skill_denied_tool;
 pub(crate) use subagent_tools::restrict_to_subagent_tools;
+pub(crate) use subagent_tools::role_subagent;
 pub(crate) use subagent_tools::subagent_frontmatter_hooks;
 pub(crate) use subagent_tools::subagent_max_turns;
+pub(crate) use subagent_tools::subagent_memory;
 pub(crate) use tool_text::forget_tool_text;
 pub(crate) use tool_text::keep_tool_text;
 

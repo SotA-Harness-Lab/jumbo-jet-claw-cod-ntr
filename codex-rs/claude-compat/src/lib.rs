@@ -9,6 +9,7 @@
 //! through [`FileSource`], so that the same code serves the user's home directory and a
 //! project on an executor.
 
+mod agent_memory;
 mod builtin_agents;
 mod config_dir;
 mod env_file;
@@ -37,6 +38,9 @@ mod source;
 mod subagents;
 pub mod tools;
 
+pub use agent_memory::AgentMemoryScope;
+pub use agent_memory::agent_memory_dir;
+pub use agent_memory::agent_memory_instructions;
 pub use builtin_agents::builtin_agent_files;
 pub use config_dir::user_config_dir;
 pub use config_dir::user_config_dir_for;

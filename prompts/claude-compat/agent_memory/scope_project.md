@@ -1,0 +1,1 @@
+- Since this memory is project-scope and shared with your team via version control, tailor your memories to this project

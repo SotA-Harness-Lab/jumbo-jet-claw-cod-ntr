@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: stop waiting on an idle stdin when a prompt was given; keep only
-// text styling of what is printed to a terminal; --dangerously-approve-everything
+// text styling of what is printed to a terminal; --dangerously-approve-everything; Claude Code's
+// --agent and --agents
 
 // - In the default output mode, it is paramount that the only thing written to
 //   stdout is the final message (if any).
@@ -371,7 +372,16 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         cwd,
         mut add_dir,
         worktree,
+        claude_agent,
+        claude_agents,
     } = shared;
+    // Claude Code's `--agents`, here also from a file, and `--agent`, for every session.
+    let _claude_cli_agents = codex_core::config::start_claude_cli_agents(
+        claude_agent,
+        claude_agents.as_deref(),
+        /*allow_file*/ true,
+    )
+    .map_err(anyhow::Error::msg)?;
     // Approving everything is Full Access with a yes where the user's own rules still ask.
     let dangerously_bypass_approvals_and_sandbox =
         dangerously_bypass_approvals_and_sandbox || dangerously_approve_everything;

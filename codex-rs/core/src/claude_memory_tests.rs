@@ -12,6 +12,7 @@ use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 
+use super::claude_agent_memory_for;
 use super::claude_auto_memory;
 use super::claude_auto_memory_for;
 use super::profile_with_writable_memory_dir;
@@ -271,4 +272,67 @@ fn a_profile_chosen_later_gets_the_memory_directory_too() {
         profile_with_writable_memory_dir(&granted, &cwd, &memory_dir),
         None
     );
+}
+
+#[tokio::test]
+async fn a_subagent_memory_is_made_and_shown_with_its_index() {
+    let (_tmp, home, repo) = fixture();
+    let cwd = repo.join("src");
+    let memory = claude_agent_memory_for(
+        &LocalFiles,
+        &cwd,
+        Some(&home),
+        &no_env,
+        /*project_trusted*/ true,
+        "reviewer",
+        codex_claude_compat::AgentMemoryScope::User,
+    )
+    .await
+    .expect("agent memory");
+    let dir = home.join(".claude/agent-memory/reviewer");
+    assert_eq!(memory.dir, dir);
+    assert!(dir.is_dir());
+    assert!(
+        memory.instructions.ends_with(
+            "Your MEMORY.md is currently empty. When you save new memories, they will appear here."
+        ),
+        "{}",
+        memory.instructions
+    );
+
+    fs::write(dir.join("MEMORY.md"), "- [Style](style.md) — house style\n").unwrap();
+    let memory = claude_agent_memory_for(
+        &LocalFiles,
+        &cwd,
+        Some(&home),
+        &no_env,
+        true,
+        "reviewer",
+        codex_claude_compat::AgentMemoryScope::Project,
+    )
+    .await
+    .expect("agent memory");
+    assert_eq!(memory.dir, cwd.join(".claude/agent-memory/reviewer"));
+    assert!(!memory.instructions.contains("house style"));
+}
+
+#[tokio::test]
+async fn no_subagent_memory_while_auto_memory_is_off() {
+    let (_tmp, home, repo) = fixture();
+    fs::write(
+        home.join(".claude/settings.json"),
+        r#"{"autoMemoryEnabled": false}"#,
+    )
+    .unwrap();
+    let memory = claude_agent_memory_for(
+        &LocalFiles,
+        &repo,
+        Some(&home),
+        &no_env,
+        true,
+        "reviewer",
+        codex_claude_compat::AgentMemoryScope::Local,
+    )
+    .await;
+    assert_eq!(memory, None);
 }

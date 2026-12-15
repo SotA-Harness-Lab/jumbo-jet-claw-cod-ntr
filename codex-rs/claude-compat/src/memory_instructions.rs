@@ -102,12 +102,17 @@ pub fn auto_memory_instructions(memory_dir: &Path, env: &dyn Fn(&str) -> Option<
     if !dir.ends_with(MAIN_SEPARATOR) {
         dir.push(MAIN_SEPARATOR);
     }
-    let mut text = INSTRUCTIONS_TEMPLATE.replacen(MEMORY_DIR_PLACEHOLDER, &dir, 1);
+    let mut text = auto_memory_instructions_text(&dir);
     if let Some(extra) = env(EXTRA_GUIDELINES_ENV).filter(|extra| !extra.trim().is_empty()) {
         text.push_str("\n\n");
         text.push_str(&extra);
     }
     text
+}
+
+/// The template of the auto memory instructions with `dir`, as shown, filled in.
+pub(crate) fn auto_memory_instructions_text(dir: &str) -> String {
+    INSTRUCTIONS_TEMPLATE.replacen(MEMORY_DIR_PLACEHOLDER, dir, 1)
 }
 
 /// The instructions of [`auto_memory_instructions`] for a model given Claude Code's tool set:

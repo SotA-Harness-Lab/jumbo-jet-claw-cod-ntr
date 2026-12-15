@@ -17,8 +17,10 @@ use codex_protocol::protocol::SessionSource;
 use codex_tools::ToolName;
 use codex_utils_absolute_path::AbsolutePathBuf;
 
+use crate::claude_memory::ClaudeAutoMemory;
 use crate::config::AgentRoleConfig;
 use crate::config::Config;
+use crate::config::PermissionProfileSnapshot;
 use crate::function_tool::FunctionCallError;
 use crate::session::turn_context::TurnContext;
 use crate::tools::context::ToolInvocation;
@@ -27,14 +29,34 @@ use crate::tools::registry::ToolRegistry;
 /// Removes from the registry the tools the turn's Claude subagent definition does not give
 /// its agent. Nothing changes for an agent of another role.
 pub(crate) fn restrict_to_subagent_tools(turn_context: &TurnContext, registry: &mut ToolRegistry) {
-    let Some(role_name) = turn_context.session_source.get_agent_role() else {
+    // An agent started from a subagent definition, else a root session that runs as one.
+    let config = &turn_context.config;
+    let source = &turn_context.session_source;
+    let role_name = source.get_agent_role().or_else(|| {
+        config
+            .claude_session_agent
+            .as_ref()
+            .filter(|_| !source.is_non_root_agent())
+            .map(|agent| agent.name.clone())
+    });
+    let Some(role_name) = role_name else {
         return;
     };
-    let Some(role) = crate::agent::role::resolve_role_config(&turn_context.config, &role_name)
+    let Some(subagent) =
+        crate::agent::role::resolve_role_config(config, &role_name).and_then(role_subagent)
     else {
         return;
     };
-    if let Some(tools) = role_tool_list(role).filter(|tools| !tools.is_unrestricted()) {
+    let mut tools = subagent.tools;
+    if subagent.memory.is_some()
+        && crate::claude_memory::local_auto_memory_enabled(
+            config.cwd.as_path(),
+            config.active_project.is_trusted(),
+        )
+    {
+        tools = tools.with_memory_tools();
+    }
+    if !tools.is_unrestricted() {
         restrict(registry, &tools);
     }
 }
@@ -114,15 +136,28 @@ pub(crate) fn role_subagent(role: &AgentRoleConfig) -> Option<Subagent> {
 }
 
 /// The hooks the frontmatter of the Claude Code subagent definition of `session_source`'s
-/// agent declares, which run in that agent's session for as long as it lives. As in Claude
-/// Code, a plugin's agent has none, and a project's agent file brings them only once the
-/// project is trusted, while the user's own (`~/.claude/agents`) always does. `None` for an
-/// agent of another role, or one whose definition declares no hooks.
+/// agent declares, which run in that agent's session for as long as it lives, or, in a root
+/// session that runs as a subagent (`--agent`, the `agent` setting), the hooks of that
+/// subagent, which run beside the settings files' for the whole session. As in Claude Code, a
+/// plugin's agent has none, and a project's agent file brings them only once the project is
+/// trusted, while the user's own (`~/.claude/agents`) and those of `--agents` always do.
+/// `None` for an agent of another role, or one whose definition declares no hooks.
 pub(crate) fn subagent_frontmatter_hooks(
     config: &Config,
     session_source: &SessionSource,
 ) -> Option<codex_hooks::FrontmatterHooks> {
-    let role_name = session_source.get_agent_role()?;
+    let (role_name, owner) = match session_source.get_agent_role() {
+        Some(role_name) => (role_name, codex_hooks::FrontmatterHookOwner::Subagent),
+        None => (
+            config
+                .claude_session_agent
+                .as_ref()
+                .filter(|_| !session_source.is_non_root_agent())?
+                .name
+                .clone(),
+            codex_hooks::FrontmatterHookOwner::SessionAgent,
+        ),
+    };
     let path = crate::agent::role::resolve_role_config(config, &role_name)?
         .config_file
         .as_ref()
@@ -130,7 +165,8 @@ pub(crate) fn subagent_frontmatter_hooks(
     let contents = std::fs::read_to_string(path).ok()?;
     let hooks = codex_claude_compat::subagent_frontmatter_hooks(&contents, path)?;
     let users_agent = codex_claude_compat::user_config_dir()
-        .is_some_and(|dir| path.starts_with(dir.join("agents")));
+        .is_some_and(|dir| path.starts_with(dir.join("agents")))
+        || crate::claude_session_agent::is_cli_agent_file(path);
     if !users_agent && !config.active_project.is_trusted() && !config.bypass_hook_trust {
         tracing::warn!(
             "agent {role_name}: the hooks of {} wait for the project to be trusted",
@@ -143,7 +179,7 @@ pub(crate) fn subagent_frontmatter_hooks(
         name: role_name,
         path,
         hooks,
-        owner: codex_hooks::FrontmatterHookOwner::Subagent,
+        owner,
         source: if users_agent {
             HookSource::User
         } else {
@@ -158,6 +194,90 @@ pub(crate) fn subagent_max_turns(turn_context: &TurnContext) -> Option<u32> {
     let role_name = turn_context.session_source.get_agent_role()?;
     let role = crate::agent::role::resolve_role_config(&turn_context.config, &role_name)?;
     role_subagent(role)?.max_turns
+}
+
+/// Gives an agent about to start the memory of the Claude Code subagent definition of
+/// `role_name` (`memory: user`, `project` or `local`): its instructions after the agent's own
+/// and its directory writable, as Claude Code does while auto memory is on.
+pub(crate) async fn apply_subagent_memory(config: &mut Config, role_name: Option<&str>) {
+    let Some((role_name, subagent)) = role_name.and_then(|role_name| {
+        let role = crate::agent::role::resolve_role_config(config, role_name)?;
+        Some((role_name, role_subagent(role)?))
+    }) else {
+        return;
+    };
+    let Some(memory) = subagent_memory(config, role_name, &subagent).await else {
+        return;
+    };
+    add_subagent_memory(config, &memory);
+}
+
+/// Adds a subagent's memory to the configuration of the agent about to start.
+fn add_subagent_memory(config: &mut Config, memory: &ClaudeAutoMemory) {
+    config.developer_instructions = Some(match config.developer_instructions.take() {
+        Some(instructions) if !instructions.is_empty() => {
+            format!("{instructions}\n\n{}", memory.instructions)
+        }
+        _ => memory.instructions.clone(),
+    });
+    make_memory_writable(config, &memory.dir);
+}
+
+/// The memory the subagent `agent_type` keeps, its directory created; `None` without a
+/// `memory`, or with auto memory off.
+pub(crate) async fn subagent_memory(
+    config: &Config,
+    agent_type: &str,
+    subagent: &Subagent,
+) -> Option<ClaudeAutoMemory> {
+    let scope = subagent.memory?;
+    // Unit tests never read the real home directory's Claude Code settings.
+    if cfg!(test) || !codex_claude_compat::enabled() {
+        return None;
+    }
+    let home_dir = dirs::home_dir();
+    crate::claude_memory::claude_agent_memory_for(
+        &codex_claude_compat::LocalFiles,
+        config.cwd.as_path(),
+        home_dir.as_deref(),
+        &crate::claude_memory::process_env,
+        config.active_project.is_trusted(),
+        agent_type,
+        scope,
+    )
+    .await
+}
+
+/// Lets the sandbox write `dir` too, where the session may write its workspace but `dir`
+/// lies outside it, as for auto memory.
+pub(crate) fn make_memory_writable(config: &mut Config, dir: &std::path::Path) {
+    let Ok(dir) = AbsolutePathBuf::from_absolute_path_checked(dir) else {
+        return;
+    };
+    let Some(profile) = crate::claude_memory::profile_with_writable_memory_dir(
+        config.permissions.permission_profile(),
+        config.cwd.as_path(),
+        &dir,
+    ) else {
+        return;
+    };
+    let snapshot = match config.permissions.active_permission_profile() {
+        Some(active) => PermissionProfileSnapshot::active_with_profile_workspace_roots(
+            profile,
+            active,
+            config.permissions.profile_workspace_roots().to_vec(),
+        ),
+        None => PermissionProfileSnapshot::legacy(profile),
+    };
+    if let Err(err) = config
+        .permissions
+        .set_permission_profile_from_session_snapshot(snapshot)
+    {
+        tracing::debug!(
+            "the agent memory {} stays read-only: {err}",
+            dir.as_path().display()
+        );
+    }
 }
 
 /// Applies the `permissionMode` of the Claude Code subagent definition of `role_name` to the
@@ -205,7 +325,8 @@ pub(crate) fn apply_subagent_mcp_servers(config: &mut Config, role_name: Option<
         return;
     };
     let users_agent = codex_claude_compat::user_config_dir()
-        .is_some_and(|dir| path.starts_with(dir.join("agents")));
+        .is_some_and(|dir| path.starts_with(dir.join("agents")))
+        || crate::claude_session_agent::is_cli_agent_file(&path);
     if !users_agent && !config.active_project.is_trusted() {
         tracing::warn!(
             "agent {}: the MCP servers of {} wait for the project to be trusted",

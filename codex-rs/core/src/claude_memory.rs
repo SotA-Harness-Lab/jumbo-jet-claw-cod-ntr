@@ -45,56 +45,16 @@ pub(crate) async fn claude_auto_memory_for(
     process_env: &(dyn Fn(&str) -> Option<String> + Sync),
     project_trusted: bool,
 ) -> Option<ClaudeAutoMemory> {
-    let config_dir = process_env(codex_claude_compat::CLAUDE_CONFIG_DIR_ENV);
-    let claude_home = codex_claude_compat::user_config_dir_for(
-        home_dir,
-        config_dir.as_deref().map(std::ffi::OsStr::new),
-    )?;
-    let user = read_settings(&claude_home.join("settings.json"));
-    let dot_claude = cwd.join(CLAUDE_DIR);
-    // In the home directory, `.claude` is the user's own configuration.
-    // The local files are the one in `cwd` and the one at the repository's root.
-    let (project, local) = if dot_claude == claude_home || home_dir == Some(cwd) {
-        (None, Vec::new())
-    } else {
-        (
-            read_settings(&dot_claude.join("settings.json")),
-            codex_claude_compat::local_settings_paths(cwd, home_dir)
-                .into_iter()
-                .filter_map(|path| read_settings(&path))
-                .collect::<Vec<Value>>(),
-        )
-    };
-    let settings = user
-        .iter()
-        .chain(&project)
-        .chain(&local)
-        .collect::<Vec<&Value>>();
-    let mut settings_env = HashMap::new();
-    let env_settings = if project_trusted {
-        settings.clone()
-    } else {
-        user.iter().collect()
-    };
-    for settings in env_settings {
-        settings_env.extend(codex_claude_compat::settings_env(settings));
-    }
-    let env = |name: &str| {
-        settings_env
-            .get(name)
-            .cloned()
-            .or_else(|| process_env(name))
-    };
-    if !codex_claude_compat::auto_memory_enabled(&settings, &env) {
-        return None;
-    }
+    let settings = MemorySettings::read(cwd, home_dir, process_env, project_trusted)?;
+    let env = |name: &str| settings.env(process_env, name);
     // A project's shared settings never move the memory: a repository could otherwise
     // have Codex write wherever it names.
     let no_settings: &[Value] = &[];
-    let trusted_settings = user
+    let trusted_settings = settings
+        .user
         .iter()
         .chain(if project_trusted {
-            local.as_slice()
+            settings.local.as_slice()
         } else {
             no_settings
         })
@@ -103,8 +63,10 @@ pub(crate) async fn claude_auto_memory_for(
     {
         Some(dir) => dir,
         None => {
-            let base_dir = codex_claude_compat::auto_memory_base_dir(&claude_home, &env);
-            let name = config_dir
+            let base_dir = codex_claude_compat::auto_memory_base_dir(&settings.claude_home, &env);
+            let name = settings
+                .config_dir
+                .as_ref()
                 .filter(|dir| !dir.is_empty())
                 .and_then(|_| process_env("CLAUDE_CODE_PROJECT_DIR_NAME"));
             match name.and_then(|name| codex_claude_compat::named_auto_memory_dir(&base_dir, &name))
@@ -121,6 +83,128 @@ pub(crate) async fn claude_auto_memory_for(
     };
     let instructions = codex_claude_compat::auto_memory_instructions(&dir, &env);
     Some(ClaudeAutoMemory { dir, instructions })
+}
+
+/// The memory a Claude Code subagent `agent_type` keeps in `scope` (`memory:` of its
+/// definition), for a session in `cwd`: its directory, created if missing, and what its
+/// instructions gain, its `MEMORY.md` included. `None` when Claude Code has auto memory
+/// turned off, as it then gives no agent a memory.
+pub(crate) async fn claude_agent_memory_for(
+    source: &dyn FileSource,
+    cwd: &Path,
+    home_dir: Option<&Path>,
+    process_env: &(dyn Fn(&str) -> Option<String> + Sync),
+    project_trusted: bool,
+    agent_type: &str,
+    scope: codex_claude_compat::AgentMemoryScope,
+) -> Option<ClaudeAutoMemory> {
+    let settings = MemorySettings::read(cwd, home_dir, process_env, project_trusted)?;
+    let env = |name: &str| settings.env(process_env, name);
+    let project_root = codex_claude_compat::auto_memory_project_root(source, cwd)
+        .await
+        .unwrap_or_else(|_| cwd.to_path_buf());
+    let dir = codex_claude_compat::agent_memory_dir(
+        scope,
+        agent_type,
+        &settings.claude_home,
+        cwd,
+        &project_root,
+        &env,
+    )?;
+    if let Err(err) = tokio::fs::create_dir_all(&dir).await {
+        // The model's own write will show the real error.
+        tracing::debug!(
+            "failed to create the memory directory {} of agent {agent_type}: {err}",
+            dir.display()
+        );
+    }
+    let index = source.read(&dir.join("MEMORY.md")).await.ok().flatten();
+    let instructions =
+        codex_claude_compat::agent_memory_instructions(scope, &dir, index.as_deref(), &env);
+    Some(ClaudeAutoMemory { dir, instructions })
+}
+
+/// The Claude Code settings that decide a memory: whether it is on, where its default
+/// directories are and the `env` the settings give.
+struct MemorySettings {
+    claude_home: PathBuf,
+    /// `CLAUDE_CONFIG_DIR` as the process has it.
+    config_dir: Option<String>,
+    user: Option<Value>,
+    local: Vec<Value>,
+    /// The `env` of the settings taken (the user's only, in a project that is not trusted).
+    env: HashMap<String, String>,
+}
+
+impl MemorySettings {
+    /// `None` when Claude Code has auto memory turned off, or when no Claude Code
+    /// configuration directory can be found.
+    fn read(
+        cwd: &Path,
+        home_dir: Option<&Path>,
+        process_env: &(dyn Fn(&str) -> Option<String> + Sync),
+        project_trusted: bool,
+    ) -> Option<Self> {
+        let config_dir = process_env(codex_claude_compat::CLAUDE_CONFIG_DIR_ENV);
+        let claude_home = codex_claude_compat::user_config_dir_for(
+            home_dir,
+            config_dir.as_deref().map(std::ffi::OsStr::new),
+        )?;
+        let user = read_settings(&claude_home.join("settings.json"));
+        let dot_claude = cwd.join(CLAUDE_DIR);
+        // In the home directory, `.claude` is the user's own configuration.
+        // The local files are the one in `cwd` and the one at the repository's root.
+        let (project, local) = if dot_claude == claude_home || home_dir == Some(cwd) {
+            (None, Vec::new())
+        } else {
+            (
+                read_settings(&dot_claude.join("settings.json")),
+                codex_claude_compat::local_settings_paths(cwd, home_dir)
+                    .into_iter()
+                    .filter_map(|path| read_settings(&path))
+                    .collect::<Vec<Value>>(),
+            )
+        };
+        let settings = user
+            .iter()
+            .chain(&project)
+            .chain(&local)
+            .collect::<Vec<&Value>>();
+        let mut settings_env = HashMap::new();
+        let env_settings = if project_trusted {
+            settings.clone()
+        } else {
+            user.iter().collect()
+        };
+        for settings in env_settings {
+            settings_env.extend(codex_claude_compat::settings_env(settings));
+        }
+        let env = |name: &str| {
+            settings_env
+                .get(name)
+                .cloned()
+                .or_else(|| process_env(name))
+        };
+        if !codex_claude_compat::auto_memory_enabled(&settings, &env) {
+            return None;
+        }
+        Some(Self {
+            claude_home,
+            config_dir,
+            user,
+            local,
+            env: settings_env,
+        })
+    }
+
+    /// A variable as Claude Code sees it: the settings' `env` over `process_env`.
+    fn env(
+        &self,
+        process_env: &(dyn Fn(&str) -> Option<String> + Sync),
+        name: &str,
+    ) -> Option<String> {
+        self.env.get(name).cloned().or_else(|| process_env(name))
+    }
 }
 
 /// [`claude_auto_memory_for`] in a trusted project.
@@ -157,6 +241,18 @@ pub(crate) async fn local_auto_memory_dir(
         known.insert(cwd.to_path_buf(), dir.clone());
     }
     dir
+}
+
+/// Whether Claude Code keeps auto memory for a local session in `cwd`, which decides too
+/// whether its subagents have a memory of their own. `false` when Claude Code compatibility
+/// is off, and in unit tests.
+pub(crate) fn local_auto_memory_enabled(cwd: &Path, project_trusted: bool) -> bool {
+    // Unit tests never read the real home directory's Claude Code settings.
+    if cfg!(test) || !codex_claude_compat::enabled() {
+        return false;
+    }
+    let home_dir = dirs::home_dir();
+    MemorySettings::read(cwd, home_dir.as_deref(), &process_env, project_trusted).is_some()
 }
 
 /// The auto memory directory last found for each working directory, so that a permission

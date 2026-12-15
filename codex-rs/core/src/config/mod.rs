@@ -5,6 +5,8 @@
 // follow more of Claude Code's behaviour; the user's text for sections of a model's instructions; no Windows code in
 // the default permission profile
 
+pub use crate::claude_session_agent::ClaudeCliAgents;
+pub use crate::claude_session_agent::start_claude_cli_agents;
 use crate::config::edit::ConfigEdit;
 use crate::config::edit::ConfigEditsBuilder;
 use crate::context::world_state::validate_managed_developer_instructions;
@@ -1077,6 +1079,9 @@ pub struct Config {
     /// [`codex_claude_compat::applicable_plugins`]); handed to Codex's plugin loader at their
     /// own install paths.
     pub claude_plugins: Vec<codex_claude_compat::ClaudePlugin>,
+
+    /// The Claude Code subagent the session runs as (`--agent`, else the `agent` setting).
+    pub claude_session_agent: Option<crate::claude_session_agent::ClaudeSessionAgent>,
 
     /// Maximum token budget allowed for a goal and default budget for new goals.
     pub max_goal_token_budget: Option<i64>,
@@ -3769,6 +3774,8 @@ impl Config {
             workspace_roots: workspace_roots_override,
         } = overrides;
         let bypass_hook_trust = bypass_hook_trust.unwrap_or_default();
+        // A subagent the session runs as gives its model only when none is given here.
+        let claude_model_given = model.is_some();
 
         if bypass_hook_trust {
             startup_warnings.push(
@@ -4341,9 +4348,9 @@ impl Config {
 
         let mut agent_roles =
             load_agent_roles(fs, &cfg, &config_layer_stack, &mut startup_warnings).await?;
-        // Claude Code subagents: the managed ones over the project's, the project's over those
-        // of added directories and the user's, and the nearest project directory's over those
-        // above it; Codex's own roles win.
+        // Claude Code subagents: the managed ones over those of `--agents`, those over the
+        // project's, the project's over those of added directories and the user's, and the
+        // nearest project directory's over those above it; Codex's own roles win.
         if !cfg!(test) && codex_claude_compat::enabled() {
             let mut agents_dirs = claude_code_agents_dirs(
                 dirs::home_dir(),
@@ -4359,6 +4366,12 @@ impl Config {
             // Right after the user's directory, which comes first when there is one.
             let after_user = usize::from(!agents_dirs.is_empty());
             agents_dirs.splice(after_user..after_user, added_dirs);
+            // Those of `--agents` come right under the managed ones.
+            if let Some(cli_agents) = crate::claude_session_agent::cli_agents_dir()
+                .and_then(|dir| AbsolutePathBuf::from_absolute_path_checked(dir).ok())
+            {
+                agents_dirs.push(cli_agents);
+            }
             if let Ok(managed) = AbsolutePathBuf::from_absolute_path_checked(
                 codex_claude_compat::managed_dir()
                     .join(codex_claude_compat::CLAUDE_DIR)
@@ -5187,6 +5200,7 @@ impl Config {
             mod_config,
             instruction_overrides,
             claude_plugins,
+            claude_session_agent: None,
             max_goal_token_budget: cfg
                 .goals
                 .as_ref()
@@ -5424,6 +5438,25 @@ impl Config {
         if let Some(message) = config.credential_masking_warning(config.permissions.permission_profile()) {
             tracing::warn!("{message}");
             config.startup_warnings.push(message.to_string());
+        }
+        // Claude Code's `--agent`, else its `agent` setting: the session runs as that subagent.
+        if !cfg!(test) && codex_claude_compat::enabled() {
+            let session_agent = crate::claude_session_agent::cli_agent()
+                .map(str::to_string)
+                .or_else(|| {
+                    claude_code_setting(&config.cwd, config.active_project.is_trusted(), |settings| {
+                        settings
+                            .get("agent")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::trim)
+                            .filter(|agent| !agent.is_empty())
+                            .map(str::to_string)
+                    })
+                });
+            if let Some(name) = session_agent {
+                crate::claude_session_agent::apply_session_agent(&mut config, &name, claude_model_given)
+                    .await;
+            }
         }
         Ok(config)
         }

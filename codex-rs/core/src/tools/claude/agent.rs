@@ -95,7 +95,11 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
     let Some(spawn_agent) = swap.take_named(spawn_agent) else {
         return;
     };
-    let (agent_types, roles) = agent_types(&turn_context.config);
+    let (mut agent_types, roles) = agent_types(&turn_context.config);
+    // A session run as a Claude Code subagent offers only the types its `Agent(...)` names.
+    if let Some(allowed) = crate::claude_session_agent::turn_allowed_agent_types(turn_context) {
+        agent_types.retain(|agent_type| allowed.contains(&agent_type.name));
+    }
     let multi_agent_v2 = &turn_context.config.multi_agent_v2;
     let model_overrides =
         version != MultiAgentVersion::V2 || multi_agent_v2.expose_spawn_agent_model_overrides;
@@ -359,6 +363,23 @@ impl AgentHandler {
         // A fork is the caller over again: it takes no role, as Codex's full-history fork
         // inherits the caller's agent type.
         let fork = self.is_fork(args.subagent_type.as_deref());
+        if !fork
+            && let Some(allowed) =
+                crate::claude_session_agent::turn_allowed_agent_types(&invocation.turn)
+        {
+            let requested = args
+                .subagent_type
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(agent::GENERAL_PURPOSE);
+            if !allowed.iter().any(|name| name == requested) {
+                return Err(failed(agent::unknown_agent_type_message(
+                    requested,
+                    &self.agent_types,
+                )));
+            }
+        }
         let role = if fork {
             None
         } else {

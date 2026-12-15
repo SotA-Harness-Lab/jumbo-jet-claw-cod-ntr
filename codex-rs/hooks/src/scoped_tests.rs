@@ -301,6 +301,29 @@ fn a_subagents_stop_hooks_run_when_it_finishes() {
 }
 
 #[test]
+fn the_hooks_of_the_agent_a_session_runs_as_keep_their_events() {
+    let temp = tempdir().expect("tempdir");
+    let hooks = hooks(/*feature_enabled*/ true);
+    let path = temp.path().join("reviewer.md");
+    std::fs::write(&path, "---\nname: reviewer\n---\n").expect("agent file");
+    hooks.register_frontmatter_hooks(FrontmatterHooks {
+        name: "reviewer".to_string(),
+        path: absolute(&path),
+        hooks: json!({ "Stop": [{ "hooks": [command("echo stop")] }] }),
+        owner: FrontmatterHookOwner::SessionAgent,
+        source: HookSource::User,
+    });
+
+    assert_eq!(hooks.preview_stop(&stop(StopHookTarget::Stop)).len(), 1);
+    let subagent_stop = StopHookTarget::SubagentStop {
+        agent_id: "agent-1".to_string(),
+        agent_type: "reviewer".to_string(),
+        agent_transcript_path: None,
+    };
+    assert!(hooks.preview_stop(&stop(subagent_stop)).is_empty());
+}
+
+#[test]
 fn a_subagents_session_has_subagent_stop_for_stop_and_no_subagent_start() {
     assert_eq!(
         for_subagent_session(json!({

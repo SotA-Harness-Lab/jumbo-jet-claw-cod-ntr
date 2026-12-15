@@ -137,6 +137,19 @@ impl ToolList {
         self.allowed.is_none() && self.disallowed.is_empty()
     }
 
+    /// The list of an agent with a memory of its own: as Claude Code does, a `tools` list
+    /// gains `Write`, `Edit` and `Read`, which `disallowedTools` can still take away.
+    pub fn with_memory_tools(mut self) -> Self {
+        if let Some(allowed) = &mut self.allowed {
+            for tool in [super::WRITE, super::EDIT, READ] {
+                if !allowed.iter().any(|name| name == tool) {
+                    allowed.push(tool.to_string());
+                }
+            }
+        }
+        self
+    }
+
     /// Whether the agent keeps the tool the model knows as `name`. A Codex tool that only
     /// serves a Claude tool (`write_stdin` for `Bash`) names that tool as `owner`, and is kept
     /// with it unless it is denied itself.

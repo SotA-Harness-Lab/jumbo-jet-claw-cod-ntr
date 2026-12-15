@@ -14,6 +14,7 @@ use super::super::environment::EnvironmentSelector;
 use super::super::read;
 use super::super::todo_write;
 use super::super::write;
+use super::add_subagent_memory;
 use super::apply_subagent_mcp_servers;
 use super::apply_subagent_permission_mode;
 use super::restrict;
@@ -323,5 +324,45 @@ async fn a_subagents_hooks_wait_for_the_project_to_be_trusted() {
     assert_eq!(
         subagent_frontmatter_hooks(&config, &SessionSource::Exec),
         None
+    );
+
+    // A session that runs as the agent (`--agent`) registers its hooks as they are, `Stop`
+    // included; an agent it starts does not inherit them.
+    config.claude_session_agent = Some(crate::claude_session_agent::ClaudeSessionAgent {
+        name: "checker".to_string(),
+        instructions_before: None,
+    });
+    let hooks = subagent_frontmatter_hooks(&config, &SessionSource::Exec).expect("its hooks");
+    assert_eq!(hooks.owner, codex_hooks::FrontmatterHookOwner::SessionAgent);
+    let unnamed_child = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+        parent_thread_id: ThreadId::new(),
+        depth: 1,
+        agent_path: None,
+        agent_nickname: None,
+        agent_role: None,
+    });
+    assert_eq!(subagent_frontmatter_hooks(&config, &unnamed_child), None);
+}
+
+#[tokio::test]
+async fn a_subagent_memory_follows_the_agent_instructions() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut config = crate::config::test_config().await;
+    config.developer_instructions = Some("You review code.".to_string());
+    let memory = crate::claude_memory::ClaudeAutoMemory {
+        dir: dir.path().join("agent-memory").join("reviewer"),
+        instructions: "# Persistent Agent Memory".to_string(),
+    };
+    add_subagent_memory(&mut config, &memory);
+    assert_eq!(
+        config.developer_instructions.as_deref(),
+        Some("You review code.\n\n# Persistent Agent Memory")
+    );
+
+    config.developer_instructions = None;
+    add_subagent_memory(&mut config, &memory);
+    assert_eq!(
+        config.developer_instructions.as_deref(),
+        Some("# Persistent Agent Memory")
     );
 }

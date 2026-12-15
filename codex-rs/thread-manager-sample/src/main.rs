@@ -252,6 +252,7 @@ async fn new_config(
         mod_config: Default::default(),
         instruction_overrides: Default::default(),
         claude_plugins: Vec::new(),
+        claude_session_agent: None,
         startup_warnings: Vec::new(),
         bypass_hook_trust: false,
         model,

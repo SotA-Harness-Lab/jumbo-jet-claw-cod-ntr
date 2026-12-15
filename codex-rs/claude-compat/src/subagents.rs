@@ -12,6 +12,7 @@ use std::path::Path;
 
 use serde_yaml::Value;
 
+use crate::agent_memory::AgentMemoryScope;
 use crate::markdown::frontmatter_string;
 use crate::markdown::parse_document;
 use crate::markdown::parse_frontmatter;
@@ -49,6 +50,12 @@ pub struct Subagent {
     pub mcp_servers: Vec<(String, serde_json::Value)>,
     /// `tools` and `disallowedTools`, applied when Codex offers Claude Code's tools.
     pub tools: ToolList,
+    /// `memory`: where the agent keeps a memory of its own; a value Claude Code does not
+    /// know is left out.
+    pub memory: Option<AgentMemoryScope>,
+    /// The agent types an `Agent(<type>, ...)` entry of `tools` lets the agent start, which
+    /// counts only for an agent a whole session runs as (`--agent`); `None` without one.
+    pub allowed_agent_types: Option<Vec<String>>,
 }
 
 /// The longest name Claude Code takes for an agent.
@@ -182,7 +189,39 @@ fn parse_with(contents: &str, plugin_agent: Option<&PluginAgent>) -> Option<Suba
             frontmatter.get("tools"),
             frontmatter.get("disallowedTools"),
         ),
+        memory: field("memory").and_then(|memory| {
+            let scope = AgentMemoryScope::parse(&memory);
+            if scope.is_none() {
+                tracing::warn!(
+                    "subagent memory {memory:?} ignored: valid options are user, project, local"
+                );
+            }
+            scope
+        }),
+        allowed_agent_types: frontmatter.get("tools").and_then(allowed_agent_types),
     })
+}
+
+/// The agent types an `Agent(<type>, ...)` (or `Task(...)`) entry of a `tools` value names,
+/// the last such entry winning, as in Claude Code.
+fn allowed_agent_types(tools: &Value) -> Option<Vec<String>> {
+    crate::tools::agent::tool_list_entries(tools)
+        .iter()
+        .filter_map(|entry| {
+            let (name, rest) = entry.split_once('(')?;
+            let name = name.trim();
+            if name != crate::tools::AGENT && name != crate::tools::agent::LEGACY_AGENT {
+                return None;
+            }
+            let content = rest.strip_suffix(')')?.trim();
+            (!content.is_empty()).then(|| {
+                content
+                    .split(',')
+                    .map(|agent_type| agent_type.trim().to_string())
+                    .collect()
+            })
+        })
+        .next_back()
 }
 
 /// The servers an `mcpServers` value defines inline: each entry of its list that maps a
@@ -224,6 +263,7 @@ fn skill_names(value: &Value) -> Vec<String> {
 mod tests {
     use super::Subagent;
     use super::parse_subagent;
+    use crate::agent_memory::AgentMemoryScope;
     use crate::tools::agent::ToolList;
     use pretty_assertions::assert_eq;
 
@@ -248,6 +288,8 @@ mod tests {
                     allowed: Some(vec!["Read".to_string()]),
                     disallowed: Vec::new(),
                 },
+                memory: None,
+                allowed_agent_types: None,
             })
         );
         assert_eq!(parse_subagent("---\nname: w\n---\nDo x."), None);
@@ -263,6 +305,48 @@ mod tests {
         assert_eq!(
             parse_subagent(&format!("---\nname: {long}\ndescription: d\n---\nDo.\n")),
             None
+        );
+    }
+
+    #[test]
+    fn memory_takes_the_three_scopes_only() {
+        let memory = |value: &str| {
+            parse_subagent(&format!(
+                "---\nname: w\ndescription: d\nmemory: {value}\n---\nDo.\n"
+            ))
+            .and_then(|agent| agent.memory)
+        };
+        assert_eq!(memory("user"), Some(AgentMemoryScope::User));
+        assert_eq!(memory("project"), Some(AgentMemoryScope::Project));
+        assert_eq!(memory("local"), Some(AgentMemoryScope::Local));
+        assert_eq!(memory("global"), None);
+        assert_eq!(
+            parse_subagent("---\nname: w\ndescription: d\n---\nDo.\n").and_then(|a| a.memory),
+            None
+        );
+    }
+
+    #[test]
+    fn an_agent_entry_of_tools_names_the_agent_types_it_may_start() {
+        let types = |tools: &str| {
+            parse_subagent(&format!(
+                "---\nname: w\ndescription: d\ntools: {tools}\n---\nDo.\n"
+            ))
+            .and_then(|agent| agent.allowed_agent_types)
+        };
+        assert_eq!(
+            types("Read, Agent(worker, researcher)"),
+            Some(vec!["worker".to_string(), "researcher".to_string()])
+        );
+        assert_eq!(types("Task(worker)"), Some(vec!["worker".to_string()]));
+        assert_eq!(types("Read, Agent"), None);
+        assert_eq!(types("Read"), None);
+        let agent =
+            parse_subagent("---\nname: w\ndescription: d\ntools: Read, Agent(worker)\n---\nDo.\n")
+                .expect("parsed");
+        assert_eq!(
+            agent.tools.allowed,
+            Some(vec!["Read".to_string(), "Agent".to_string()])
         );
     }
 

@@ -172,6 +172,8 @@ Options go before the request or the command name, as in `jjcn -m <MODEL> "<PROM
 | `-c`, `--config <KEY>=<VALUE>` | Set one `config.toml` key for this run |
 | `--enable <FEATURE>`, `--disable <FEATURE>` | Turn a feature flag on or off for this run |
 | `--worktree` | Run the session in a new Git worktree that jjcn manages |
+| `--agent <NAME>` | Run the session as that Claude Code subagent: its prompt, model, tools, memory and hooks. Without it, the `agent` setting of Claude Code's settings files |
+| `--agents <JSON>` | More Claude Code subagents for this run, as a JSON object of names to definitions (`{"reviewer": {"description": "...", "prompt": "..."}}`) |
 | `--oss`, `--local-provider <PROVIDER>` | Use a local model through `lmstudio` or `ollama` |
 | `--no-alt-screen` | Draw inline, so that the terminal keeps its scrollback |
 | `--daemon` | Run the session in the shared background server |
