@@ -41,8 +41,8 @@ async fn v1_session_ownership() -> Result<()> {
     let manager = &test.thread_manager;
     let call = async |tool: &str, args: Value| -> Result<String> {
         let id = ThreadId::new().to_string();
-        // `Agent` stands for `spawn_agent` outside the collaboration namespace.
-        let event = if tool == "Agent" {
+        // `Agent` and `SendMessage` stand for Codex's tools outside their namespace.
+        let event = if matches!(tool, "Agent" | "SendMessage") {
             ev_claude_tool_call(&id, tool, &args)
         } else {
             ev_function_call_with_namespace(&id, "multi_agent_v1", tool, &args.to_string())
@@ -89,8 +89,9 @@ async fn v1_session_ownership() -> Result<()> {
     foreign.thread.ensure_rollout_materialized().await;
     foreign.thread.flush_rollout().await?;
     let denied = format!("agent with id {id} not found");
-    let interrupt = json!({"target": id, "message": "hello", "interrupt": true});
-    assert_eq!(call("send_input", interrupt).await?, denied);
+    // `SendMessage` hands a message for a live agent to `send_input`, which refuses it.
+    let message = json!({"to": id, "message": "hello"});
+    assert_eq!(call("SendMessage", message.clone()).await?, denied);
     assert_eq!(call("close_agent", json!({"target": id})).await?, denied);
 
     let path = foreign.thread.rollout_path().expect("saved rollout");
@@ -105,7 +106,15 @@ async fn v1_session_ownership() -> Result<()> {
 
     foreign.thread.shutdown_and_wait().await?;
     manager.remove_thread(&id).await;
-    assert_eq!(call("resume_agent", json!({"id": id})).await?, denied);
+    // For a closed one it asks `resume_agent` first, which refuses it.
+    assert_eq!(
+        call("SendMessage", message).await?,
+        codex_claude_compat::tools::send_message::resume_failed_text(
+            &id.to_string(),
+            "completed",
+            &denied
+        )
+    );
 
     let external = tempfile::tempdir()?;
     let path = external.path().join(path.file_name().unwrap());

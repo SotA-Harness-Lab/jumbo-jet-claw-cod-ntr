@@ -123,7 +123,6 @@ use wiremock::matchers::path;
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const TEST_ORIGINATOR: &str = "codex_vscode";
 const INVALID_REQUEST_ERROR_CODE: i64 = -32600;
-const MULTI_AGENT_V2_NAMESPACE: &str = "collaboration";
 pub(super) const TINY_PNG_BYTES: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
     0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 96, 0, 2, 0, 0, 5, 0, 1,
@@ -4417,11 +4416,11 @@ async fn direct_input_to_multi_agent_v2_subagent_is_rejected(
         &server,
         |req: &wiremock::Request| body_contains(req, "Resume the child."),
         responses::sse(vec![
-            responses::ev_function_call_with_namespace(
+            // `SendMessage` stands for `followup_task`.
+            responses::ev_function_call(
                 "followup-child",
-                MULTI_AGENT_V2_NAMESPACE,
-                "followup_task",
-                r#"{"target":"/root/worker","message":"Read your queued notification."}"#,
+                "SendMessage",
+                r#"{"to":"/root/worker","message":"Read your queued notification."}"#,
             ),
             responses::ev_completed("resp-followup-child"),
         ]),

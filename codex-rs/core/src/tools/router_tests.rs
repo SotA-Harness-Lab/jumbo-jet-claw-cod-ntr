@@ -71,18 +71,19 @@ async fn build_tool_call_retains_native_evidence_only_for_reviewed_mav2_tools() 
             }
             let step = StepContext::for_test(Arc::new(turn));
             let router = test_tool_router(&step, Vec::new(), Vec::new(), &[]);
-            for (name, mutating) in [
-                ("send_message", true),
-                ("followup_task", true),
-                ("interrupt_agent", true),
-                ("list_agents", false),
-                ("wait_agent", false),
+            // `SendMessage` stands for `followup_task`, outside the namespace.
+            for (item_namespace, name, mutating) in [
+                (namespace, "send_message", true),
+                (None, "SendMessage", true),
+                (namespace, "interrupt_agent", true),
+                (namespace, "list_agents", false),
+                (namespace, "wait_agent", false),
             ] {
                 let item: ResponseItem = serde_json::from_value(json!({
                     "type": "function_call",
                     "id": "fc_review",
                     "call_id": "call-review",
-                    "namespace": namespace,
+                    "namespace": item_namespace,
                     "name": name,
                     "arguments": r#"{"message":"opaque-message"}"#,
                     "encrypted_content": "opaque-replay",

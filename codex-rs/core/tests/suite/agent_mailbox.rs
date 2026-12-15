@@ -608,8 +608,8 @@ async fn idle_mail_survives_eviction_and_preserves_followup_order() -> Result<()
         &server,
         "drain the note",
         "followup",
-        "followup_task",
-        json!({ "target": FIRST_AGENT, "message": FOLLOWUP }),
+        SEND_MESSAGE_TOOL_NAME,
+        json!({ "to": FIRST_AGENT, "message": FOLLOWUP }),
     )
     .await;
     let (at_sampling, pending_at_sampling) = mpsc::channel();

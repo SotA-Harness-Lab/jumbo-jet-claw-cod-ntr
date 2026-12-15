@@ -6,7 +6,7 @@ Scenario: One approval changes both settings for this turn and later turns in th
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=f6f16eae148e89f7):
+00:additional_tools/developer (3; hash=4aeef2617cb66339):
         - namespace/functions; hash=3451055f09bb3b5c
           - custom/exec
           - function/wait
@@ -17,8 +17,7 @@ Scenario: One approval changes both settings for this turn and later turns in th
           - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
-          - function/followup_task
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
           - function/interrupt_agent
           - function/list_agents
           - function/send_message

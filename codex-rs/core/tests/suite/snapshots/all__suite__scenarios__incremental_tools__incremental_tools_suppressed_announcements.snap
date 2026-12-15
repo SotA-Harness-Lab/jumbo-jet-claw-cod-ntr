@@ -104,7 +104,7 @@ Settings: relative to window 1
     ## The tools of this harness
 
     The tools you can call are the ones offered with this turn. Where these instructions, or a file you read... among them, use the offered tool that does its work: [hash=eaa6d7ec10a63e2a]
-    <OMITTED 12 LINES; ~134 TOKENS; hash=10f5b94b32165e88>
+    <OMITTED 13 LINES; ~150 TOKENS; hash=f6d4f877edf6bbde>
     To keep the context small, this harness takes long texts out of it and leaves a reference where they sto... it back; whether you need it back is yours to judge. [hash=b2697da50d966117]
 
     - `SKILL "<name>"` stands for the text of the skill `<name>`, which was invoked earlier in this session....read the text again; for other work, leave it unread. [hash=c913f5104ae5fafb]

@@ -22,6 +22,7 @@ pub const NOTEBOOK_EDIT: &str = "NotebookEdit";
 pub const TODO_WRITE: &str = "TodoWrite";
 pub const ASK_USER_QUESTION: &str = "AskUserQuestion";
 pub const AGENT: &str = "Agent";
+pub const SEND_MESSAGE: &str = "SendMessage";
 pub const LIST_MCP_RESOURCES: &str = "ListMcpResourcesTool";
 pub const READ_MCP_RESOURCE: &str = "ReadMcpResourceTool";
 
@@ -40,6 +41,15 @@ const STANDS_FOR: &[(&str, &str)] = &[
     (AGENT, "spawn_agent"),
     (LIST_MCP_RESOURCES, "list_mcp_resources"),
     (READ_MCP_RESOURCE, "read_mcp_resource"),
+];
+
+/// Claude Code tools whose work Codex tools share by the turn's multi-agent version, with
+/// each of those tools: `SendMessage` goes through `send_input` and `resume_agent` under
+/// v1, through `followup_task` under v2. They count as one tool for a tool policy only.
+const DELEGATES_TO: &[(&str, &str)] = &[
+    (SEND_MESSAGE, "send_input"),
+    (SEND_MESSAGE, "resume_agent"),
+    (SEND_MESSAGE, "followup_task"),
 ];
 
 /// The Codex tool the Claude Code tool `claude_tool` stands for.
@@ -67,7 +77,7 @@ pub fn codex_name(tool: &ToolName) -> &str {
 }
 
 /// Whether two tool names are the same tool for a tool policy: the same name, or a Claude
-/// Code tool and the Codex tool it stands for. A policy written with either name covers
+/// Code tool and a Codex tool that does its work. A policy written with either name covers
 /// both, since the model is offered the one and the other does its work.
 pub fn same_tool(left: &ToolName, right: &ToolName) -> bool {
     let namespaces_match = left.namespace == right.namespace
@@ -78,12 +88,17 @@ pub fn same_tool(left: &ToolName, right: &ToolName) -> bool {
     stands_for(left, right) || stands_for(right, left)
 }
 
-/// Whether `claude` is a Claude Code tool that stands for the Codex tool `codex`. Codex's
-/// multi-agent tools live in a namespace of their own, so the Codex side may be in any
-/// namespace that is not an MCP server's.
+/// Whether `claude` is a Claude Code tool that stands for the Codex tool `codex`, or hands
+/// it part of its work. Codex's multi-agent tools live in a namespace of their own, so the
+/// Codex side may be in any namespace that is not an MCP server's.
 fn stands_for(claude: &ToolName, codex: &ToolName) -> bool {
     claude.is_default_namespace()
-        && codex_tool_for(&claude.name) == Some(codex.name.as_str())
+        && STANDS_FOR
+            .iter()
+            .chain(DELEGATES_TO)
+            .any(|(claude_tool, codex_tool)| {
+                *claude_tool == claude.name && *codex_tool == codex.name
+            })
         && !codex
             .namespace
             .as_deref()

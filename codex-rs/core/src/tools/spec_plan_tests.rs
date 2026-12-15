@@ -507,6 +507,22 @@ fn assert_agent_tool_replaces_spawn_agent(plan: &ToolPlanProbe, namespace: &str)
     }
 }
 
+/// `SendMessage` is offered in place of the Codex tools `replaced` of `namespace`.
+fn assert_send_message_replaces(plan: &ToolPlanProbe, namespace: &str, replaced: &[&str]) {
+    plan.assert_visible_contains(&["SendMessage"]);
+    plan.assert_registered_contains(&["SendMessage"]);
+    for name in replaced {
+        plan.assert_registered_lacks(&[&ToolName::namespaced(namespace, *name).to_string()]);
+        assert!(
+            !plan
+                .namespace_function_names(namespace)
+                .iter()
+                .any(|tool| tool == name),
+            "expected {name} to be absent from {namespace}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
     use crate::tools::registry::ToolRegistry;
@@ -1129,6 +1145,58 @@ async fn request_permissions_stays_visible_without_native_search(
             plan.visible_spec("tool_search"),
             ToolSpec::Function(_)
         ));
+    }
+}
+
+#[tokio::test]
+async fn a_tool_policy_covers_send_message_under_either_name() {
+    let followup_task = ToolName::namespaced(MULTI_AGENT_V2_NAMESPACE, "followup_task");
+    let spawn_agent = ToolName::namespaced(MULTI_AGENT_V2_NAMESPACE, "spawn_agent");
+    // Which tools are allowed, and whether `SendMessage` and `followup_task` are offered.
+    for (allowed, send_message, followup) in [
+        (
+            vec![spawn_agent.clone(), followup_task.clone()],
+            true,
+            false,
+        ),
+        (
+            vec![ToolName::plain("Agent"), ToolName::plain("SendMessage")],
+            true,
+            false,
+        ),
+        (vec![spawn_agent.clone()], false, false),
+        // Without `Agent` there is no `SendMessage`, and `followup_task` stays.
+        (vec![followup_task.clone()], false, true),
+    ] {
+        let (mut session, mut turn) = make_session_and_context().await;
+        session.tool_policy = Arc::new(codex_extension_api::ToolPolicy {
+            allowed_tools: Some(allowed.clone()),
+            ..Default::default()
+        });
+        set_feature(&mut turn, Feature::MultiAgentV2, /*enabled*/ true);
+        let step = StepContext::for_test(Arc::new(turn));
+        let router = super::build_tool_router(
+            &session,
+            &step.turn,
+            &step.settings.model_info,
+            &step.environments,
+            &step.mcp,
+            /*apps_enabled*/ false,
+            &step.turn.extension_data,
+            /*tool_suggest_candidates*/ None,
+            /*dynamic_tools*/ &[],
+        )
+        .expect("build tool router");
+        let plan = ToolPlanProbe::from_router(router);
+        let registered = |tool: &str| plan.registered_names.iter().any(|name| name == tool);
+        assert_eq!(
+            (
+                registered("SendMessage"),
+                registered(&followup_task.to_string())
+            ),
+            (send_message, followup),
+            "{allowed:?}"
+        );
     }
 }
 
@@ -3112,14 +3180,14 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
     ]);
     assert_eq!(
         v1.namespace_function_names(MULTI_AGENT_V1_NAMESPACE),
-        &[
-            "close_agent".to_string(),
-            "resume_agent".to_string(),
-            "send_input".to_string(),
-            "wait_agent".to_string(),
-        ]
+        &["close_agent".to_string(), "wait_agent".to_string()]
     );
     assert_agent_tool_replaces_spawn_agent(&v1, MULTI_AGENT_V1_NAMESPACE);
+    assert_send_message_replaces(
+        &v1,
+        MULTI_AGENT_V1_NAMESPACE,
+        &["send_input", "resume_agent"],
+    );
     assert!(!has_parameter(v1.visible_spec("Agent"), "service_tier"));
 
     let v2 = probe(|turn| {
@@ -3143,7 +3211,6 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
     assert_eq!(
         v2.namespace_function_names(MULTI_AGENT_V2_NAMESPACE),
         &[
-            "followup_task".to_string(),
             "interrupt_agent".to_string(),
             "list_agents".to_string(),
             "send_message".to_string(),
@@ -3151,6 +3218,7 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
         ]
     );
     assert_agent_tool_replaces_spawn_agent(&v2, MULTI_AGENT_V2_NAMESPACE);
+    assert_send_message_replaces(&v2, MULTI_AGENT_V2_NAMESPACE, &["followup_task"]);
     assert!(!has_parameter(v2.visible_spec("Agent"), "service_tier"));
 
     let direct_model_only = probe(|turn| {
@@ -3185,27 +3253,26 @@ async fn multi_agent_v2_message_schemas_are_encrypted() {
     let ToolSpec::Namespace(namespace) = plan.visible_spec(MULTI_AGENT_V2_NAMESPACE) else {
         panic!("expected {MULTI_AGENT_V2_NAMESPACE} namespace");
     };
-    for tool_name in ["send_message", "followup_task"] {
-        let Some(ResponsesApiNamespaceTool::Function(tool)) = namespace.tools.iter().find(|tool| {
-            matches!(
-                tool,
-                ResponsesApiNamespaceTool::Function(tool) if tool.name == tool_name
-            )
-        }) else {
-            panic!("expected {tool_name} in {MULTI_AGENT_V2_NAMESPACE} namespace");
-        };
-        let properties = tool
-            .parameters
-            .properties
-            .as_ref()
-            .expect("tool should use object params");
-        assert_eq!(
-            properties
-                .get("message")
-                .and_then(|schema| schema.encrypted),
-            Some(true)
-        );
-    }
+    // `followup_task` is not offered beside `SendMessage`, which stands for it.
+    let Some(ResponsesApiNamespaceTool::Function(tool)) = namespace.tools.iter().find(|tool| {
+        matches!(
+            tool,
+            ResponsesApiNamespaceTool::Function(tool) if tool.name == "send_message"
+        )
+    }) else {
+        panic!("expected send_message in {MULTI_AGENT_V2_NAMESPACE} namespace");
+    };
+    let properties = tool
+        .parameters
+        .properties
+        .as_ref()
+        .expect("tool should use object params");
+    assert_eq!(
+        properties
+            .get("message")
+            .and_then(|schema| schema.encrypted),
+        Some(true)
+    );
 }
 
 #[tokio::test]
@@ -3221,7 +3288,6 @@ async fn multi_agent_v2_can_disable_wait_agent() {
     assert_eq!(
         plan.namespace_function_names(MULTI_AGENT_V2_NAMESPACE),
         &[
-            "followup_task".to_string(),
             "interrupt_agent".to_string(),
             "list_agents".to_string(),
             "send_message".to_string(),
@@ -3272,7 +3338,7 @@ async fn v1_multi_agent_tools_defer_when_tool_search_available() {
         "close_agent",
         "interrupt_agent",
     ]);
-    for tool_name in ["send_input", "resume_agent", "wait_agent", "close_agent"] {
+    for tool_name in ["wait_agent", "close_agent"] {
         let namespaced_tool_name = ToolName::namespaced(MULTI_AGENT_V1_NAMESPACE, tool_name);
         let namespaced_tool_name = namespaced_tool_name.to_string();
         assert!(
@@ -3291,9 +3357,16 @@ async fn v1_multi_agent_tools_defer_when_tool_search_available() {
         panic!("expected visible tool_search spec");
     };
     assert!(description.contains("- Multi-agent tools: Spawn and manage sub-agents."));
-    // `Agent` is offered at once; only the tools that manage running agents are deferred.
-    plan.assert_visible_contains(&["Agent"]);
+    // `Agent` and `SendMessage` are offered at once; only the tools that manage running
+    // agents are deferred.
+    plan.assert_visible_contains(&["Agent", "SendMessage"]);
     assert_eq!(plan.exposure("Agent"), ToolExposure::Direct);
+    assert_eq!(plan.exposure("SendMessage"), ToolExposure::Direct);
+    assert_send_message_replaces(
+        &plan,
+        MULTI_AGENT_V1_NAMESPACE,
+        &["send_input", "resume_agent"],
+    );
 }
 
 #[tokio::test]
@@ -3335,9 +3408,9 @@ async fn multi_agent_v2_can_use_configured_tool_namespace() {
         "expected assign_task to be absent from agents namespace"
     );
     assert_agent_tool_replaces_spawn_agent(&namespaced, "agents");
+    assert_send_message_replaces(&namespaced, "agents", &["followup_task"]);
     for tool_name in [
         "send_message",
-        "followup_task",
         "wait_agent",
         "interrupt_agent",
         "list_agents",
@@ -3428,12 +3501,14 @@ async fn multi_agent_v2_bedrock_workers_only_delegate_when_model_supports_v2() {
 
         let followup_task_name = ToolName::namespaced("agents", "followup_task").to_string();
         assert_eq!(plan.can_manage_children, supports_delegation);
+        // `SendMessage` stands for `followup_task` wherever the turn delegates.
+        plan.assert_registered_lacks(&[&followup_task_name]);
         if supports_delegation {
-            plan.assert_visible_contains(&["agents", "Agent"]);
-            plan.assert_registered_contains(&["Agent", &followup_task_name]);
+            plan.assert_visible_contains(&["agents", "Agent", "SendMessage"]);
+            plan.assert_registered_contains(&["Agent", "SendMessage"]);
         } else {
-            plan.assert_visible_lacks(&["agents", "Agent"]);
-            plan.assert_registered_lacks(&["Agent", &followup_task_name]);
+            plan.assert_visible_lacks(&["agents", "Agent", "SendMessage"]);
+            plan.assert_registered_lacks(&["Agent", "SendMessage"]);
         }
     }
 }
@@ -3462,7 +3537,6 @@ async fn multi_agent_catalog_code_mode_follows_tool_mode_and_preserves_runtime_f
             .await;
             for name in [
                 "send_message",
-                "followup_task",
                 "wait_agent",
                 "interrupt_agent",
                 "list_agents",
@@ -3529,7 +3603,6 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
     );
     for tool_name in [
         "send_message",
-        "followup_task",
         "wait_agent",
         "interrupt_agent",
         "list_agents",

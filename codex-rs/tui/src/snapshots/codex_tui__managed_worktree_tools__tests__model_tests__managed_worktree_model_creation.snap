@@ -38,7 +38,7 @@ Settings:
     - Communicate with the user by streaming thinking & responses, and by making & updating plans.
     - Emit function calls to run terminal commands and apply patches. Depending on how this specific run is ... More on this in the "Sandbox and approvals" section. [hash=31cf026fa7b25d6d]
 
-    <OMITTED 201 LINES; ~4265 TOKENS; hash=221e18e0b1cb58ff>
+    <OMITTED 202 LINES; ~4281 TOKENS; hash=9b3b5fdc87a2b793>
 
     To keep the context small, this harness takes long texts out of it and leaves a reference where they sto... it back; whether you need it back is yours to judge. [hash=b2697da50d966117]
 

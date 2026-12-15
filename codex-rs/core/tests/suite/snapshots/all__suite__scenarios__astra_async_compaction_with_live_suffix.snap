@@ -6,7 +6,7 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
 
 ## Window 1
 -- request 1 (request) --
-00:additional_tools/developer (3; hash=f6f16eae148e89f7):
+00:additional_tools/developer (3; hash=4aeef2617cb66339):
         - namespace/functions; hash=3451055f09bb3b5c
           - custom/exec
           - function/wait
@@ -17,8 +17,7 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
           - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
-          - function/followup_task
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
@@ -46,7 +45,7 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
 
 ## Window 2 (after request 2: input diverged at item 10)
 -- request 3 (request) --
-00:additional_tools/developer (3; hash=f6f16eae148e89f7):
+00:additional_tools/developer (3; hash=4aeef2617cb66339):
         - namespace/functions; hash=3451055f09bb3b5c
           - custom/exec
           - function/wait
@@ -57,8 +56,7 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
           - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
-          - function/followup_task
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
@@ -90,7 +88,7 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
 
 ## Window 3 (after request 3: input diverged at item 02)
 -- request 4 (request) --
-00:additional_tools/developer (3; hash=f6f16eae148e89f7):
+00:additional_tools/developer (3; hash=4aeef2617cb66339):
         - namespace/functions; hash=3451055f09bb3b5c
           - custom/exec
           - function/wait
@@ -101,8 +99,7 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
           - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
-          - function/followup_task
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
           - function/interrupt_agent
           - function/list_agents
           - function/send_message

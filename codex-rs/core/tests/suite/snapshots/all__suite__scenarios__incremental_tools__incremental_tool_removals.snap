@@ -16,7 +16,7 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=8d9ae546872f901f):
+00:additional_tools/developer (3; hash=14c49bcf77ce470d):
         - namespace/functions; hash=c9554ad8118008de
           - function/Bash
           - function/write_stdin
@@ -36,10 +36,8 @@ Settings:
           - function/Agent
           - function/SendMessage
           - function/Skill
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=ace8f77c42fa1a72
           - function/close_agent
-          - function/resume_agent
-          - function/send_input
           - function/wait_agent
         - namespace/mcp__echo_service: Echo service instructions.; hash=a5144e5d70d01799
           - function/cwd

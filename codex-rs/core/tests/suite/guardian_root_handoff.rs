@@ -52,8 +52,9 @@ async fn handoff(
                 && !has_call_output(request, call_id)
         },
         sse(vec![
-            // `Agent` is a plain tool; the other handoff tools are namespaced.
-            if tool == "Agent" {
+            // `Agent` and `SendMessage` are plain tools; the other handoff tools are
+            // namespaced.
+            if matches!(tool, "Agent" | "SendMessage") {
                 ev_function_call(call_id, tool, &arguments.to_string())
             } else {
                 ev_function_call_with_namespace(
@@ -300,8 +301,8 @@ pub(crate) async fn handoff_scenario(native_history: bool) -> Result<Vec<Respons
         &server,
         "Check the deployment status.",
         "followup-alpha",
-        "followup_task",
-        json!({"target":"alpha", "message":"Check."}),
+        "SendMessage",
+        json!({"to":"alpha", "message":"Check."}),
     )
     .await?;
     wait_for_event(&alpha, |event| matches!(event, EventMsg::TurnComplete(_))).await;

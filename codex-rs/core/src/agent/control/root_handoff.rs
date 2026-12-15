@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: recognise a handoff made through the Agent tool
+// Modified by Tianyu (Sky) Lu in 2026: recognise a handoff made through the Agent and SendMessage tools
 
 //! Best-effort handoff windows plus recent root context.
 //! History position approximates dispatch order; absent calls leave the existing context unchanged.
@@ -11,6 +11,7 @@ use crate::agent::host::GuardianMcpHandoffRecipient;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use codex_claude_compat::tools::AGENT;
+use codex_claude_compat::tools::SEND_MESSAGE;
 use codex_claude_compat::tools::agent::chosen_task_name;
 use codex_claude_compat::tools::agent::task_name;
 use codex_history::GuardianMcpHandoff;
@@ -153,16 +154,18 @@ pub(super) fn handoff_boundaries(
         .collect()
 }
 
-/// The agent a handoff call reached, the `Agent` tool's included.
+/// The agent a handoff call reached, the `Agent` and `SendMessage` tools' included.
 fn handoff_recipient(
     name: &str,
     call_id: Option<&str>,
     args: &serde_json::Value,
 ) -> Option<HandoffRecipient> {
-    if native_handoff_name(name) == AGENT {
-        return agent_recipient(call_id, args);
+    match native_handoff_name(name) {
+        AGENT => agent_recipient(call_id, args),
+        // `to` names the agent as `followup_task`'s `target` does.
+        SEND_MESSAGE => agent_path(&args["to"]).map(HandoffRecipient::Path),
+        _ => recipient(name, args).map(HandoffRecipient::Path),
     }
-    recipient(name, args).map(HandoffRecipient::Path)
 }
 
 #[cfg(test)]
@@ -221,8 +224,12 @@ fn native_handoff_name(name: &str) -> &str {
 }
 
 fn exact_recipient(name: &str, args: &serde_json::Value) -> Option<AgentPath> {
-    let field = handoff_argument(name)?;
-    args[field]
+    agent_path(&args[handoff_argument(name)?])
+}
+
+/// The agent a call's target argument names, other than the root.
+fn agent_path(target: &serde_json::Value) -> Option<AgentPath> {
+    target
         .as_str()
         .and_then(|target| AgentPath::root().resolve(target).ok())
         .filter(|path| !path.is_root())

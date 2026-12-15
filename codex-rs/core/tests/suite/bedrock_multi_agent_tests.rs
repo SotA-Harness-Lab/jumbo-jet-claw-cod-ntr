@@ -86,20 +86,31 @@ async fn bedrock_catalog_selects_v2_and_rejects_unadvertised_flex(
             .any(|item| responses::namespace_child_tool(item, "functions", "Agent").is_some()),
         "default Bedrock catalog should expose functions.Agent",
     );
-    for tool in ["wait_agent", "followup_task"] {
+    assert!(
+        declarations
+            .iter()
+            .any(
+                |item| responses::namespace_child_tool(item, "functions", "SendMessage").is_some()
+            ),
+        "default Bedrock catalog should expose functions.SendMessage",
+    );
+    assert!(
+        declarations
+            .iter()
+            .any(
+                |item| responses::namespace_child_tool(item, "collaboration", "wait_agent")
+                    .is_some()
+            ),
+        "default Bedrock catalog should expose collaboration.wait_agent",
+    );
+    for (tool, claude_tool) in [("spawn_agent", "Agent"), ("followup_task", "SendMessage")] {
         assert!(
-            declarations
-                .iter()
-                .any(|item| responses::namespace_child_tool(item, "collaboration", tool).is_some()),
-            "default Bedrock catalog should expose collaboration.{tool}",
+            !declarations.iter().any(|item| {
+                responses::namespace_child_tool(item, "collaboration", tool).is_some()
+            }),
+            "{claude_tool} should stand for collaboration.{tool}",
         );
     }
-    assert!(
-        !declarations.iter().any(|item| {
-            responses::namespace_child_tool(item, "collaboration", "spawn_agent").is_some()
-        }),
-        "Agent should stand for collaboration.spawn_agent",
-    );
     let (output, _) = requests[1]
         .function_call_output_content_and_success(CALL_ID)
         .expect("Agent error output");

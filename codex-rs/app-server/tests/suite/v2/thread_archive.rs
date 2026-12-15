@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting
+// Modified by Tianyu (Sky) Lu in 2026: removed the usage-data reporting; test through Claude Code's
+// tool set
 
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
@@ -131,6 +132,7 @@ async fn thread_archive_rejects_owned_unmaterialized_paginated_descendant() -> R
 async fn thread_archive_shuts_down_resumed_archived_descendant() -> Result<()> {
     const RESUME_PROMPT: &str = "resume the child";
     const RESUME_CALL_ID: &str = "resume-call-1";
+    const CHILD_MESSAGE: &str = "pick up where you left off";
 
     let server = responses::start_mock_server().await;
     let codex_home = TempDir::new()?;
@@ -199,7 +201,8 @@ async fn thread_archive_shuts_down_resumed_archived_descendant() -> Result<()> {
         })
         .await?;
 
-    let resume_args = serde_json::to_string(&json!({ "id": child_thread_id }))?;
+    // `SendMessage` reopens the closed child with a message, standing for `resume_agent`.
+    let resume_args = json!({ "to": child_thread_id, "message": CHILD_MESSAGE });
     let _parent_resume = responses::mount_sse_once_match(
         &server,
         |request: &wiremock::Request| {
@@ -207,12 +210,7 @@ async fn thread_archive_shuts_down_resumed_archived_descendant() -> Result<()> {
         },
         responses::sse(vec![
             responses::ev_response_created("resp-parent-resume"),
-            responses::ev_function_call_with_namespace(
-                RESUME_CALL_ID,
-                "multi_agent_v1",
-                "resume_agent",
-                &resume_args,
-            ),
+            responses::ev_claude_tool_call(RESUME_CALL_ID, "SendMessage", &resume_args),
             responses::ev_completed("resp-parent-resume"),
         ]),
     )
@@ -225,6 +223,17 @@ async fn thread_archive_shuts_down_resumed_archived_descendant() -> Result<()> {
             responses::ev_assistant_message("msg-parent-resume", "parent done"),
             responses::ev_completed("resp-parent-resume-follow-up"),
         ]),
+    )
+    .await;
+    // The child's turn is held back, so that the child is still loaded when the parent is
+    // archived: a reopened agent is closed once its turn has ended.
+    responses::mount_response_once_match(
+        &server,
+        |request: &wiremock::Request| {
+            body_contains(request, CHILD_MESSAGE) && !body_contains(request, RESUME_CALL_ID)
+        },
+        responses::sse_response(responses::sse(vec![responses::ev_completed("resp-child")]))
+            .set_delay(std::time::Duration::from_secs(60)),
     )
     .await;
 

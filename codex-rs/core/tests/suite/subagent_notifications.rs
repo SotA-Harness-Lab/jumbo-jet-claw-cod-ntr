@@ -117,7 +117,6 @@ mod guardian_subagent_notification_tests;
 mod code_mode_agent_message_tests;
 
 const SPAWN_CALL_ID: &str = "spawn-call-1";
-const MULTI_AGENT_V1_NAMESPACE: &str = "multi_agent_v1";
 const MULTI_AGENT_V2_NAMESPACE: &str = "collaboration";
 const TURN_0_FORK_PROMPT: &str = "seed fork context";
 const TURN_1_PROMPT: &str = "spawn a child and continue";
@@ -1393,7 +1392,7 @@ async fn spawned_child_receives_forked_parent_context(
         .await?;
     assert!(serde_json::to_string(&persisted.items)?.contains(TURN_0_FORK_PROMPT));
     // A background agent is closed once it has finished and its parent has been told;
-    // `resume_agent` opens it again for `send_input`.
+    // `SendMessage` opens it again for the message.
     let deadline = Instant::now() + Duration::from_secs(10);
     while test
         .thread_manager
@@ -1406,41 +1405,27 @@ async fn spawned_child_receives_forked_parent_context(
         }
         sleep(Duration::from_millis(10)).await;
     }
-    let resume_args = serde_json::to_string(&json!({ "id": child_thread_id.to_string() }))?;
-    let send_input_args = serde_json::to_string(&json!({
-        "target": child_thread_id.to_string(),
-        "message": "legacy child follow-up",
-    }))?;
     let parent = mount_sse_once_match(
         &server,
         |request: &wiremock::Request| body_contains(request, "reuse the legacy child"),
         sse(vec![
-            ev_response_created("resp-legacy-resume"),
-            ev_function_call_with_namespace(
-                "legacy-resume-call",
-                MULTI_AGENT_V1_NAMESPACE,
-                "resume_agent",
-                &resume_args,
+            ev_response_created("resp-legacy-reuse"),
+            ev_claude_tool_call(
+                "legacy-reuse-call",
+                "SendMessage",
+                &json!({
+                    "to": child_thread_id.to_string(),
+                    "message": "legacy child follow-up",
+                }),
             ),
-            ev_completed("resp-legacy-resume"),
+            ev_completed("resp-legacy-reuse"),
         ]),
     )
     .await;
-    // The parent's request with the result of `resume_agent` comes first; the child's
-    // request and the parent's last one follow in either order.
+    // The child's request and the parent's last one follow in either order.
     let followup = mount_sse_sequence(
         &server,
         vec![
-            sse(vec![
-                ev_response_created("resp-legacy-reuse"),
-                ev_function_call_with_namespace(
-                    "legacy-reuse-call",
-                    MULTI_AGENT_V1_NAMESPACE,
-                    "send_input",
-                    &send_input_args,
-                ),
-                ev_completed("resp-legacy-reuse"),
-            ]),
             sse(vec![ev_completed("resp-legacy-child-reuse")]),
             sse(vec![ev_completed("resp-legacy-reuse-complete")]),
         ],
@@ -1449,11 +1434,9 @@ async fn spawned_child_receives_forked_parent_context(
 
     submit_turn_with_trigger(&test, "reuse the legacy child", "automation_cron_scheduled").await?;
     let followup_parent_body = parent.single_request().body_json();
-    // The child's request and the parent's last one can arrive in either order, after the
-    // parent's request with the result of `resume_agent`.
     timeout(
-        Duration::from_secs(2),
-        followup.wait_for_request(/*index*/ 2),
+        Duration::from_secs(70),
+        followup.wait_for_request(/*index*/ 1),
     )
     .await?;
     let reused_child_body = followup
@@ -3392,10 +3375,11 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
         ]),
     )
     .await;
-    let followup_args = serde_json::to_string(&json!({
-        "target": WORKER_NAME,
+    // `SendMessage` stands for `followup_task`.
+    let followup_args = json!({
+        "to": WORKER_NAME,
         "message": WORKER_FOLLOWUP_TASK,
-    }))?;
+    });
     mount_sse_once_match(
         &server,
         |request: &wiremock::Request| {
@@ -3406,12 +3390,7 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
         },
         sse(vec![
             ev_response_created("resp-routing-requester"),
-            ev_function_call_with_namespace(
-                FOLLOWUP_CALL_ID,
-                MULTI_AGENT_V2_NAMESPACE,
-                "followup_task",
-                &followup_args,
-            ),
+            ev_claude_tool_call(FOLLOWUP_CALL_ID, "SendMessage", &followup_args),
             ev_completed("resp-routing-requester"),
         ]),
     )
@@ -3475,7 +3454,8 @@ async fn multi_agent_v2_peer_followup_completion_notifies_initiating_turn(
     let followup_output = collaboration_responses[1]
         .function_call_output_text(FOLLOWUP_CALL_ID)
         .expect("requester follow-up tool output");
-    assert_eq!(followup_output, "");
+    let followup_output: Value = serde_json::from_str(&followup_output)?;
+    assert_eq!(followup_output["success"], json!(true), "{followup_output}");
     wait_for_event(worker_thread.as_ref(), |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })

@@ -146,10 +146,16 @@ impl GuardianScope {
 
     /// Classifies state-changing multi-agent calls in the configured namespace.
     /// An absent namespace accepts the default namespace spellings; callers gate this lookup.
-    /// `Agent`, which starts an agent as `spawn_agent` does, is a plain tool whatever the
-    /// configured namespace is.
+    /// `Agent`, which starts an agent as `spawn_agent` does, and `SendMessage`, which gives
+    /// one a new task as `followup_task` does, are plain tools whatever the configured
+    /// namespace is.
     pub fn for_multi_agent_tool(tool: &ToolName, namespace: Option<&str>) -> Option<Self> {
-        if tool.is_default_namespace() && tool.name == claude_tools::AGENT {
+        if tool.is_default_namespace()
+            && matches!(
+                tool.name.as_str(),
+                claude_tools::AGENT | claude_tools::SEND_MESSAGE
+            )
+        {
             return Some(Self::NativeTool);
         }
         let matches_namespace = match namespace {

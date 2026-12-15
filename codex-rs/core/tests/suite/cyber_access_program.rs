@@ -477,8 +477,6 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
         let mut created_threads = test.thread_manager.subscribe_thread_created();
         submit(&test, Some(CyberAccessProgram::DaybreakRed)).await?;
         let child_id = created_threads.recv().await?;
-        // The v1 child is closed by the time the parent's turn has ended.
-        let mut child_is_open = is_v2;
         if is_v2 {
             let child = test.thread_manager.get_thread(child_id).await?;
             wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
@@ -518,39 +516,26 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
                 true,
             ),
         ] {
-            if reload {
-                let child = test.thread_manager.get_thread(child_id).await?;
+            // A closed v1 child is reopened by `SendMessage` itself.
+            if reload && let Ok(child) = test.thread_manager.get_thread(child_id).await {
                 child.shutdown_and_wait().await?;
                 test.thread_manager.remove_thread(&child_id).await;
-                child_is_open = false;
             }
-            let mut reply_sequence = Vec::new();
-            if !child_is_open && !is_v2 {
-                reply_sequence.push(responses::sse(vec![
-                    responses::ev_function_call_with_namespace(
-                        "resume-worker",
-                        namespace,
-                        "resume_agent",
-                        &json!({"id": child_id}).to_string(),
+            responses::mount_sse_sequence(
+                &server,
+                vec![responses::sse(vec![
+                    responses::ev_claude_tool_call(
+                        "followup-worker",
+                        "SendMessage",
+                        &json!({
+                            "to": if is_v2 { "worker".to_string() } else { child_id.to_string() },
+                            "message": "inspect the tests too",
+                        }),
                     ),
-                    responses::ev_completed("resp-resume"),
-                ]));
-            }
-            child_is_open = true;
-            reply_sequence.push(responses::sse(vec![
-                responses::ev_function_call_with_namespace(
-                    "followup-worker",
-                    namespace,
-                    if is_v2 { "followup_task" } else { "send_input" },
-                    &json!({
-                        "target": if is_v2 { "worker".to_string() } else { child_id.to_string() },
-                        "message": "inspect the tests too",
-                    })
-                    .to_string(),
-                ),
-                responses::ev_completed("resp-followup"),
-            ]));
-            responses::mount_sse_sequence(&server, reply_sequence).await;
+                    responses::ev_completed("resp-followup"),
+                ])],
+            )
+            .await;
             let followup_child_request = responses::mount_sse_once_match(
                 &server,
                 header("x-openai-subagent", "collab_spawn"),
@@ -558,8 +543,16 @@ async fn cyber_access_program_is_inherited_by_child_turns() -> Result<()> {
             )
             .await;
             submit(&test, program).await?;
-            let child = test.thread_manager.get_thread(child_id).await?;
-            wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+            // A reopened v1 child is closed again once its turn has ended.
+            tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                followup_child_request.wait_for_request(/*index*/ 0),
+            )
+            .await?;
+            if is_v2 {
+                let child = test.thread_manager.get_thread(child_id).await?;
+                wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+            }
             assert_eq!(
                 child_programs(&followup_child_request),
                 vec![expected],
@@ -982,8 +975,9 @@ async fn saved_daybreak_uses_existing_websocket_requests() -> Result<()> {
     Ok(())
 }
 
-#[test_case("multi_agent_v1", true, true, Some(true), CyberAccessProgram::DaybreakBlue, CyberAccessProgram::DaybreakRed; "v1 blue to red")]
-#[test_case("multi_agent_v1", true, true, Some(true), CyberAccessProgram::DaybreakRed, CyberAccessProgram::DaybreakBlue; "v1 red to blue")]
+// Only V2: a V1 child is closed after its turn, and `SendMessage`, the one way to reopen it,
+// closes it again after the turn it starts, so the turns given to the child below could not
+// reach it. `cyber_access_program_is_inherited_by_child_turns` covers a reopened V1 child.
 #[test_case("collaboration", true, true, Some(true), CyberAccessProgram::DaybreakBlue, CyberAccessProgram::DaybreakRed; "v2 blue to red")]
 #[test_case("collaboration", true, true, Some(true), CyberAccessProgram::DaybreakRed, CyberAccessProgram::DaybreakBlue; "v2 red to blue")]
 #[test_case("collaboration", true, true, Some(false), CyberAccessProgram::DaybreakBlue, CyberAccessProgram::DaybreakRed; "turn override wins over saved off")]
@@ -1010,8 +1004,7 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
         program => program,
     };
     let is_v2 = namespace == "collaboration";
-    // A v2 agent runs in the background and stays once its turn has ended. A v1 agent is
-    // closed when it has finished: it runs in the foreground and is reopened below.
+    // A v2 agent runs in the background and stays once its turn has ended.
     let mut spawn = json!({
         "description": "worker",
         "prompt": "inspect the repository",
@@ -1169,30 +1162,6 @@ async fn saved_daybreak_follows_the_child_model_and_automatic_compaction(
     let mut created_threads = test.thread_manager.subscribe_thread_created();
     submit(&test, Some(parent_program)).await?;
     let child_id = created_threads.recv().await?;
-    if !is_v2 {
-        // The child's first turn ended before the parent's did, and closed it: the parent
-        // reopens it for the turns the user gives it below.
-        Mock::given(method("POST"))
-            .and(path("/v1/responses"))
-            .and(header(
-                "thread-id",
-                test.session_configured.thread_id.to_string(),
-            ))
-            .respond_with(responses::sse_response(responses::sse(vec![
-                responses::ev_function_call_with_namespace(
-                    "resume-worker",
-                    namespace,
-                    "resume_agent",
-                    &json!({"id": child_id}).to_string(),
-                ),
-                responses::ev_completed("parent-resume"),
-            ])))
-            .up_to_n_times(1)
-            .with_priority(1)
-            .mount(&server)
-            .await;
-        submit(&test, Some(parent_program)).await?;
-    }
     let child = test.thread_manager.get_thread(child_id).await?;
     if is_v2 {
         wait_for_successful_turn(&child).await;

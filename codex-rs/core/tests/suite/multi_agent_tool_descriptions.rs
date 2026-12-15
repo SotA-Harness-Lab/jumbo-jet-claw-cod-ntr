@@ -236,14 +236,19 @@ async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
                 .as_array()
                 .expect("namespace tools")
         };
-        // `Agent` stands for `spawn_agent` and has its own description and parameters, so
-        // the catalog's `spawn_agent` message selects nothing the model is offered.
+        // `Agent` stands for `spawn_agent` and `SendMessage` for `followup_task`, each with
+        // its own description and parameters, so the catalog's messages for those two select
+        // nothing the model is offered.
         assert!(
-            actual_tools
-                .iter()
-                .all(|tool| tool["name"] != "spawn_agent")
+            actual_tools.iter().all(|tool| !matches!(
+                tool["name"].as_str(),
+                Some("spawn_agent" | "followup_task")
+            ))
         );
-        for name in TOOL_NAMES.into_iter().filter(|name| *name != "spawn_agent") {
+        for name in TOOL_NAMES
+            .into_iter()
+            .filter(|name| !matches!(*name, "spawn_agent" | "followup_task"))
+        {
             let expected_tool = tools
                 .iter_mut()
                 .find(|tool| tool["name"] == name)

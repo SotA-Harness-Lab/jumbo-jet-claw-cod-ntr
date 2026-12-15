@@ -9,6 +9,7 @@ The tools you can call are the ones offered with this turn. Where these instruct
 - `view_image`: `Read`, which shows images too.
 - `request_user_input`: `AskUserQuestion`.
 - `spawn_agent`: `Agent`.
+- `send_input`, `resume_agent`, `followup_task`: `SendMessage`.
 
 Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
 

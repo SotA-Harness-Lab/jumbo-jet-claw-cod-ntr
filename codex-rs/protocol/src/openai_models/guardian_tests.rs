@@ -80,12 +80,14 @@ fn a_claude_tool_has_the_scope_of_the_codex_tool_it_stands_for() {
 
 #[test]
 fn agent_is_a_multi_agent_call_in_any_configured_namespace() {
-    let agent = ToolName::plain("Agent");
-    for namespace in [None, Some("collaboration")] {
-        assert_eq!(
-            GuardianScope::for_multi_agent_tool(&agent, namespace),
-            Some(GuardianScope::NativeTool)
-        );
+    for tool in ["Agent", "SendMessage"] {
+        for namespace in [None, Some("collaboration")] {
+            assert_eq!(
+                GuardianScope::for_multi_agent_tool(&ToolName::plain(tool), namespace),
+                Some(GuardianScope::NativeTool),
+                "{tool}"
+            );
+        }
     }
     assert_eq!(
         GuardianScope::for_multi_agent_tool(

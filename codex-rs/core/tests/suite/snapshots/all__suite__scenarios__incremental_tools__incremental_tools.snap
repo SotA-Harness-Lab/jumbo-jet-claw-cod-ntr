@@ -104,7 +104,7 @@ Settings: relative to window 1
 
     ## The tools of this harness
 
-    <OMITTED 13 LINES; ~180 TOKENS; hash=bf6dfe5d46bcd9b3>
+    <OMITTED 14 LINES; ~196 TOKENS; hash=2a510da37695486b>
     To keep the context small, this harness takes long texts out of it and leaves a reference where they sto... it back; whether you need it back is yours to judge. [hash=b2697da50d966117]
 
     - `SKILL "<name>"` stands for the text of the skill `<name>`, which was invoked earlier in this session....read the text again; for other work, leave it unread. [hash=c913f5104ae5fafb]

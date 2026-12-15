@@ -45,6 +45,7 @@ const FIRST_TASK: &str = "first worker task";
 const SECOND_TASK: &str = "second worker task";
 const MULTI_AGENT_V2_NAMESPACE: &str = "collaboration";
 const AGENT_TOOL_NAME: &str = "Agent";
+const SEND_MESSAGE_TOOL_NAME: &str = "SendMessage";
 // `Agent` names a task after its description and the last six characters of its call id:
 // the agent described as "first" by the call "first-call".
 const FIRST_AGENT: &str = "first_stcall";
@@ -91,8 +92,8 @@ async fn mount_root_collaboration_call(
         move |request: &wiremock::Request| body_contains(request, prompt),
         sse(vec![
             ev_response_created(&response_id),
-            // `Agent` is offered outside the collaboration namespace.
-            if tool_name == AGENT_TOOL_NAME {
+            // `Agent` and `SendMessage` are offered outside the collaboration namespace.
+            if matches!(tool_name, AGENT_TOOL_NAME | SEND_MESSAGE_TOOL_NAME) {
                 ev_claude_tool_call(call_id, tool_name, &arguments)
             } else {
                 ev_function_call_with_namespace(
@@ -398,8 +399,8 @@ async fn v2_residency_reload_preserves_inherited_environment_and_tools(
         &server,
         FOLLOWUP_PROMPT,
         "followup-call",
-        "followup_task",
-        json!({ "target": FIRST_AGENT, "message": FOLLOWUP_TASK }),
+        SEND_MESSAGE_TOOL_NAME,
+        json!({ "to": FIRST_AGENT, "message": FOLLOWUP_TASK }),
     )
     .await;
     let reloaded_worker_request =

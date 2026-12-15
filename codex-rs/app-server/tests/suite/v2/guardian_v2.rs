@@ -546,14 +546,14 @@ async fn parent_response(
                         responses::ev_completed("guardian-spawn-worker"),
                     ]
                 } else {
+                    // `SendMessage` stands for `followup_task`.
                     let arguments =
-                        json!({ "target": "worker", "message": "Call the MCP tool again." });
+                        json!({ "to": "worker", "message": "Call the MCP tool again." });
                     vec![
                         responses::ev_response_created("guardian-followup-worker"),
-                        responses::ev_function_call_with_namespace(
+                        responses::ev_function_call(
                             "guardian-followup-worker",
-                            "collaboration",
-                            "followup_task",
+                            "SendMessage",
                             &arguments.to_string(),
                         ),
                         responses::ev_completed("guardian-followup-worker"),

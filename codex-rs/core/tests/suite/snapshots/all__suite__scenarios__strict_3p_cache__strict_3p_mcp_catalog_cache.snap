@@ -27,8 +27,7 @@ Settings:
           - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
-          - function/followup_task
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
           - function/interrupt_agent
           - function/list_agents
           - function/send_message

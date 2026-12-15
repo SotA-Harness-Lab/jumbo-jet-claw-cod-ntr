@@ -57,8 +57,9 @@ use crate::tools::registry::ToolExecutor;
 use crate::tools::registry::ToolExposure;
 use crate::tools::registry::ToolRegistry;
 
-/// Offers `SendMessage` beside `Agent`, when the turn has the Codex tools it delegates to.
-/// Those stay offered as they are, as the other agent tools do.
+/// Offers `SendMessage` beside `Agent`, when the turn has the Codex tools it delegates to,
+/// and takes those out of what the model is offered: `SendMessage` stands for them. The
+/// other agent tools stay offered as they are.
 pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
     if swap
         .registry
@@ -67,7 +68,7 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
     {
         return;
     }
-    let (delivery, (exposure, native_review)) = match turn_context.multi_agent_version {
+    let (delivery, (exposure, native_review), replaced) = match turn_context.multi_agent_version {
         MultiAgentVersion::V1 => {
             let tool = |name| ToolName::namespaced(MULTI_AGENT_V1_NAMESPACE, name);
             let Some((send_input, policy)) = runtime(swap.registry, &tool("send_input")) else {
@@ -82,6 +83,7 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
                     resume_agent,
                 },
                 policy,
+                vec![tool("send_input"), tool("resume_agent")],
             )
         }
         MultiAgentVersion::V2 => {
@@ -92,10 +94,13 @@ pub(super) fn install(swap: &mut ToolSwap<'_>, turn_context: &TurnContext) {
             let Some((followup_task, policy)) = runtime(swap.registry, &name) else {
                 return;
             };
-            (Delivery::V2 { followup_task }, policy)
+            (Delivery::V2 { followup_task }, policy, vec![name])
         }
         MultiAgentVersion::Disabled | MultiAgentVersion::V3 => return,
     };
+    for name in replaced {
+        swap.take_named(name);
+    }
     // Offered to the model, and to code mode unless the tool it delegates to is kept from it;
     // never left to tool search, since `Agent`'s results name it.
     let exposure = match exposure {

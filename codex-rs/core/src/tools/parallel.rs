@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured
+// Modified by Tianyu (Sky) Lu in 2026: tool result metadata is not captured; SendMessage is an agent
+// operation
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -90,6 +91,7 @@ impl From<FunctionCallError> for ToolDispatchError {
 
 // Follow-up agent operations lack runtime capture, even when invoked from Code Mode.
 // Preserve conservative invalidation for untrusted tools that collide with built-in names.
+// `SendMessage` runs `send_input`, `resume_agent` or `followup_task` underneath.
 fn tool_path_incomplete_reason(
     tool_name: &codex_tools::ToolName,
     registered_tool: Option<&RegisteredTool>,
@@ -99,8 +101,15 @@ fn tool_path_incomplete_reason(
         PUBLIC_TOOL_NAME | WAIT_TOOL_NAME if tool_name.is_default_namespace() && !trusted => {
             Some(Unclassified)
         }
-        "send_input" | "close_agent" | "resume_agent" | "list_agents" | "followup_task"
-        | "interrupt_agent" | "stop_agent" | "send_message" => Some(if trusted {
+        "send_input"
+        | "close_agent"
+        | "resume_agent"
+        | "list_agents"
+        | "followup_task"
+        | "interrupt_agent"
+        | "stop_agent"
+        | "send_message"
+        | codex_protocol::claude_tools::SEND_MESSAGE => Some(if trusted {
             UnsupportedOperation
         } else {
             Unclassified
@@ -713,6 +722,11 @@ mod tests {
                 ToolName::namespaced("mcp__chat", "send_message"),
                 false,
                 Some(Unclassified),
+            ),
+            (
+                ToolName::plain("SendMessage"),
+                true,
+                Some(UnsupportedOperation),
             ),
             (ToolName::namespaced("mcp", "wait"), false, None),
         ] {

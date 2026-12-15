@@ -250,9 +250,9 @@ extends = "startup"
             &server,
             prompt,
             call_id,
-            "followup_task",
+            SEND_MESSAGE_TOOL_NAME,
             // The agent described as "worker" by the call "spawn-worker".
-            json!({"target": "/root/worker_worker", "message": message}),
+            json!({"to": "/root/worker_worker", "message": message}),
         )
         .await;
         mount_completed_worker(&server, message, call_id).await;
@@ -265,7 +265,13 @@ extends = "startup"
         wait_for_event(sender, |event| matches!(event, EventMsg::TurnComplete(_))).await;
         assert_eq!(
             delivery.function_call_output_text(call_id),
-            Some(String::new())
+            Some(codex_claude_compat::tools::send_message::result_text(
+                /*success*/ true,
+                &codex_claude_compat::tools::send_message::resumed_text(
+                    "/root/worker_worker",
+                    "completed"
+                ),
+            ))
         );
         let worker = initial.thread_manager.get_thread(*worker_id).await?;
         wait_for_event(&worker, |event| matches!(event, EventMsg::TurnComplete(_))).await;

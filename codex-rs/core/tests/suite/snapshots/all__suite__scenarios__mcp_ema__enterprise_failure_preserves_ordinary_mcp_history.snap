@@ -15,7 +15,7 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (23; hash=faa9a3efe12b86c1):
+  tools (23; hash=0860717bb184f8d7):
     - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, interactive, prefix_rule, run_in_background, timeout]; hash=e996592a44c8207a
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
     - function/list_mcp_resource_templates: Lists resource templates provided by MCP servers. Parameterized resource templates allow servers ...; args=[cursor, server]; hash=60f17c90ef7a4ebb
@@ -24,8 +24,7 @@ Settings:
       - function/curr_time
       - function/sleep
     - function/list_agent_models: List currently available Agent models, descriptions, supported reasoning efforts, defaults, and a...; args=[]; hash=c7800f3f5725a308
-    - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
-      - function/followup_task
+    - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
       - function/interrupt_agent
       - function/list_agents
       - function/send_message

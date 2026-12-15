@@ -17,7 +17,7 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (4; hash=84f5c59bda1ab21d):
+00:additional_tools/developer (4; hash=ed0e4225165f2783):
         - namespace/functions; hash=030b319a06d8caaf
           - function/Monitor
           - function/Bash
@@ -45,10 +45,8 @@ Settings:
           - function/parent_tool
         - namespace/permissions: Request additional filesystem or network permissions.; hash=79a67f25075ab05e
           - function/request_permissions
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=ace8f77c42fa1a72
           - function/close_agent
-          - function/resume_agent
-          - function/send_input
           - function/wait_agent
         - namespace/goals: Tools in the goals namespace.; hash=7b2c92c8c9f6e12d
           - function/create_goal
@@ -96,7 +94,7 @@ Settings:
 ## Window 2 (after request 2: input repeated)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (4; hash=84f5c59bda1ab21d):
+00:additional_tools/developer (4; hash=ed0e4225165f2783):
         - namespace/functions; hash=030b319a06d8caaf
           - function/Monitor
           - function/Bash
@@ -124,10 +122,8 @@ Settings: same as window 1
           - function/parent_tool
         - namespace/permissions: Request additional filesystem or network permissions.; hash=79a67f25075ab05e
           - function/request_permissions
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=ace8f77c42fa1a72
           - function/close_agent
-          - function/resume_agent
-          - function/send_input
           - function/wait_agent
         - namespace/goals: Tools in the goals namespace.; hash=7b2c92c8c9f6e12d
           - function/create_goal
@@ -174,7 +170,7 @@ Settings: same as window 1
 ## Window 3 (after request 3: input repeated)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (4; hash=84f5c59bda1ab21d):
+00:additional_tools/developer (4; hash=ed0e4225165f2783):
         - namespace/functions; hash=030b319a06d8caaf
           - function/Monitor
           - function/Bash
@@ -202,10 +198,8 @@ Settings: same as window 1
           - function/parent_tool
         - namespace/permissions: Request additional filesystem or network permissions.; hash=79a67f25075ab05e
           - function/request_permissions
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=ace8f77c42fa1a72
           - function/close_agent
-          - function/resume_agent
-          - function/send_input
           - function/wait_agent
         - namespace/goals: Tools in the goals namespace.; hash=7b2c92c8c9f6e12d
           - function/create_goal

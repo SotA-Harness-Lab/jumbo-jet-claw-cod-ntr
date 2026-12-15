@@ -118,3 +118,32 @@ fn an_agent_call_with_a_name_hands_off_to_the_agent_of_that_name() {
         ))
     ));
 }
+
+#[test]
+fn a_send_message_call_hands_off_to_the_agent_it_names() {
+    let worker = path("/root/worker");
+
+    for to in ["worker", "/root/worker"] {
+        let args = json!({ "to": to, "message": "Check the logs too." });
+        assert!(
+            is_handoff("SendMessage", Some("call-1"), &args, &worker),
+            "{to}"
+        );
+        assert!(
+            is_handoff("SendMessage", /*call_id*/ None, &args, &worker),
+            "{to}"
+        );
+    }
+    assert!(!is_handoff(
+        "SendMessage",
+        Some("call-2"),
+        &json!({ "to": "other", "message": "more" }),
+        &worker
+    ));
+    assert!(!is_handoff(
+        "SendMessage",
+        Some("call-3"),
+        &json!({ "target": "/root/worker", "message": "more" }),
+        &worker
+    ));
+}

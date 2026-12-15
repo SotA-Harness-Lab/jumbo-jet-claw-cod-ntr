@@ -16,7 +16,7 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (3; hash=2d41e18682e15464):
+00:additional_tools/developer (3; hash=4b102cff265c77ba):
         - namespace/functions; hash=e223f907e946e52d
           - custom/exec
           - function/wait
@@ -27,8 +27,7 @@ Settings:
           - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
-          - function/followup_task
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
@@ -42,7 +41,7 @@ Settings:
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 173 LINES; ~5279 TOKENS; hash=132074a360c3124b>
+    <OMITTED 174 LINES; ~5295 TOKENS; hash=6802767e4d8ccd37>
 
     To keep the context small, this harness takes long texts out of it and leaves a reference where they sto... it back; whether you need it back is yours to judge. [hash=b2697da50d966117]
 

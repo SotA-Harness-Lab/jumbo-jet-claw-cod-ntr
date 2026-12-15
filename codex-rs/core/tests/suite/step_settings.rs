@@ -2301,10 +2301,10 @@ async fn model_activation_uses_destination_metadata_defaults(
 async fn tool_messages_follow_mid_turn_model_changes() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
-    // `Agent` stands for `spawn_agent` and carries its own description.
-    const MULTI_AGENT_TOOLS: [&str; 5] = [
+    // `Agent` stands for `spawn_agent` and `SendMessage` for `followup_task`; both carry
+    // their own descriptions.
+    const MULTI_AGENT_TOOLS: [&str; 4] = [
         "send_message",
-        "followup_task",
         "wait_agent",
         "interrupt_agent",
         "list_agents",
@@ -2467,8 +2467,11 @@ async fn tool_messages_follow_mid_turn_model_changes() -> Result<()> {
                     }))
                 }).into_iter().collect::<serde_json::Map<String, Value>>();
                 let channel_post = namespace_child_tool(&body, "collaboration", "post").expect("post");
-                assert_eq!(namespace_child_tool(&body, "collaboration", "spawn_agent"), None);
+                for replaced in ["spawn_agent", "followup_task"] {
+                    assert_eq!(namespace_child_tool(&body, "collaboration", replaced), None);
+                }
                 tool("Agent");
+                tool("SendMessage");
                 let async_question = namespace_child_tool(&body, "message_user", "request_user_input_async")
                     .expect("async question tool");
                 json!({

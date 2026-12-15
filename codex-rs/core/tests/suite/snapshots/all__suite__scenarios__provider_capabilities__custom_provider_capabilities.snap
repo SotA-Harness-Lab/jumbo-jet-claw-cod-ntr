@@ -15,11 +15,10 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (16; hash=6ec86e9fb6a2dcbc):
+  tools (16; hash=f4c171a0ba435d76):
     - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, interactive, prefix_rule, run_in_background, timeout]; hash=e996592a44c8207a
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
-    - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
-      - function/followup_task
+    - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
       - function/interrupt_agent
       - function/list_agents
       - function/send_message

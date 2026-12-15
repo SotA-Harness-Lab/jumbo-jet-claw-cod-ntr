@@ -154,11 +154,15 @@ async fn native_child_inherits_environments_attached_during_one_tool_call() -> R
                 ),
                 responses::ev_completed("spawn_agent"),
             ]),
-            (false, 2) => tool(
-                "collaboration",
-                "followup_task",
-                json!({"target":"/root/worker","message":"Keep working"}),
-            ),
+            // `SendMessage` stands for `followup_task`.
+            (false, 2) => responses::sse(vec![
+                responses::ev_claude_tool_call(
+                    "followup_task",
+                    "SendMessage",
+                    &json!({"to":"/root/worker","message":"Keep working"}),
+                ),
+                responses::ev_completed("followup_task"),
+            ]),
             (false, 3) => responses::sse(vec![
                 responses::ev_bash_call("parent-read", "cat marker.txt"),
                 responses::ev_completed("parent-read"),

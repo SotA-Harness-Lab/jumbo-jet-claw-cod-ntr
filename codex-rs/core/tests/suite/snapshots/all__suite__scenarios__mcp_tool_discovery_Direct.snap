@@ -15,15 +15,13 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (21; hash=a8471d4ce8e9b3c5):
+  tools (21; hash=1a39083bd4f8278f):
     - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, interactive, prefix_rule, run_in_background, timeout]; hash=e996592a44c8207a
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
     - function/list_mcp_resource_templates: Lists resource templates provided by MCP servers. Parameterized resource templates allow servers ...; args=[cursor, server]; hash=60f17c90ef7a4ebb
     - function/list_agent_models: List currently available Agent models, descriptions, supported reasoning efforts, defaults, and a...; args=[]; hash=c7800f3f5725a308
-    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
+    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=ace8f77c42fa1a72
       - function/close_agent
-      - function/resume_agent
-      - function/send_input
       - function/wait_agent
     - function/Read: Reads a file from the local filesystem. You can access any file directly by using this tool. Assu...; args=[allow_large, file_path, limit, offset, pages]; hash=4e68f10665b5a745
     - function/Write: Writes a file to the local filesystem.  Usage: - This tool will overwrite the existing file if th...; args=[content, file_path]; hash=219d464f30529188
@@ -54,7 +52,7 @@ Settings:
 
 ## Window 2 (after request 1)
 Settings: relative to window 1
-  tools (21; hash=b0984f80a6d36251):
+  tools (21; hash=cc000b154bbde6c3):
     ~ namespace/mcp__discovery: Use these tools to exercise the rmcp test server.; hash=66db79539eaf6be3
       - function/echo
       - function/search_tools

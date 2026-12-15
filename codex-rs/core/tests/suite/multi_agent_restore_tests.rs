@@ -216,7 +216,7 @@ impl ThreadStore for GatedChildMetadataStore {
     }
 }
 
-#[test_case::test_case(MultiAgentVersion::V2, "followup_task"; "v2")]
+#[test_case::test_case(MultiAgentVersion::V2, "SendMessage"; "v2")]
 #[test_case::test_case(MultiAgentVersion::V3, "send_message"; "v3")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_order(
@@ -392,12 +392,20 @@ async fn cold_root_resume_overlaps_child_reads_and_applies_identities_in_graph_o
     assert!(resumed.thread_manager.get_thread(last).await.is_err());
     assert!(resumed.thread_manager.get_thread(failed).await.is_err());
 
+    // `SendMessage` stands for V2's `followup_task`; V3 keeps Codex's `send_message`.
+    let target_field = if version == MultiAgentVersion::V3 {
+        "target"
+    } else {
+        "to"
+    };
+    let mut followup_args = json!({ "message": "continue after resume" });
+    followup_args[target_field] = json!(first.to_string());
     mount_root_collaboration_call(
         &server,
         "continue restored child",
         "resume-child",
         followup_tool,
-        &json!({ "target": first.to_string(), "message": "continue after resume" }).to_string(),
+        &followup_args.to_string(),
     )
     .await;
     let followup = mount_sse_once_match(

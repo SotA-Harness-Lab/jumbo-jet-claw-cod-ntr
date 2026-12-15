@@ -279,12 +279,11 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
             body: if ephemeral {
                 responses::sse(vec![
                     responses::ev_response_created("followup"),
-                    responses::ev_function_call_with_namespace(
+                    // `SendMessage` stands for `followup_task`.
+                    responses::ev_claude_tool_call(
                         "followup",
-                        "collaboration",
-                        "followup_task",
-                        &json!({"target": "child", "message": "Recall your previous reply"})
-                            .to_string(),
+                        "SendMessage",
+                        &json!({"to": "child", "message": "Recall your previous reply"}),
                     ),
                     responses::ev_completed("followup"),
                 ])
@@ -452,7 +451,7 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
                 .send(())
                 .expect("parent completion is waiting");
 
-            // Exercise the parent's real followup_task call and inspect the child's next
+            // Exercise the parent's real SendMessage call and inspect the child's next
             // model request: accepting a follow-up must preserve its earlier model context.
             timeout(
                 Duration::from_secs(/*secs*/ 10),

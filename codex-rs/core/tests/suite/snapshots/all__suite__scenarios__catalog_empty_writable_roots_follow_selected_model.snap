@@ -16,7 +16,7 @@ Settings:
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (2; hash=2dc92c1154c4b499):
+00:additional_tools/developer (2; hash=334a27a872228ec3):
         - namespace/functions; hash=47dea314951b1fc4
           - function/Bash
           - function/write_stdin
@@ -33,10 +33,8 @@ Settings:
           - function/Agent
           - function/SendMessage
           - function/Skill
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=ace8f77c42fa1a72
           - function/close_agent
-          - function/resume_agent
-          - function/send_input
           - function/wait_agent
 01:message/developer:
     Help with the workspace.
@@ -73,7 +71,7 @@ Settings:
 Settings: relative to window 1
   model: "catalog-writable-roots-b"
 -- request 2 (request) --
-00:additional_tools/developer (2; hash=2dc92c1154c4b499):
+00:additional_tools/developer (2; hash=334a27a872228ec3):
         - namespace/functions; hash=47dea314951b1fc4
           - function/Bash
           - function/write_stdin
@@ -90,10 +88,8 @@ Settings: relative to window 1
           - function/Agent
           - function/SendMessage
           - function/Skill
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=8c9694c9dbce7058
+        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=ace8f77c42fa1a72
           - function/close_agent
-          - function/resume_agent
-          - function/send_input
           - function/wait_agent
 01:message/developer:
     Help with the workspace.

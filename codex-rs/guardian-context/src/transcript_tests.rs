@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: test Claude Code's agent tools in the review transcript
+
 use codex_context_fragments::AnnotatedContent;
 use codex_context_fragments::message_from_parts;
 use codex_protocol::models::ContentItem;
@@ -1077,6 +1082,34 @@ fn collect_guardian_transcript_entries_includes_recent_tool_calls_and_output() {
                 ],
                 None,
             )
+        );
+    }
+}
+
+#[test]
+fn claude_agent_tool_calls_are_native_multi_agent_messages() {
+    let mut config = transcript_config();
+    config.options.native_multi_agent_namespace = Some("collaboration".to_owned());
+    for (name, arguments) in [
+        (
+            "Agent",
+            serde_json::json!({"description": "worker", "prompt": "Inspect the deployment."}),
+        ),
+        (
+            "SendMessage",
+            serde_json::json!({"to": "worker", "message": "Check the logs too."}),
+        ),
+    ] {
+        let history: [ResponseItem; 1] = [serde_json::from_value(serde_json::json!({
+            "type": "function_call", "call_id": "call", "name": name,
+            "arguments": arguments.to_string(),
+        }))
+        .unwrap()];
+        let entries = collect_transcript(&history, &config);
+        assert!(
+            matches!(&entries[0].content, crate::TranscriptContent::NativeMessage(item)
+            if item.as_ref() == &history[0]),
+            "{name}"
         );
     }
 }

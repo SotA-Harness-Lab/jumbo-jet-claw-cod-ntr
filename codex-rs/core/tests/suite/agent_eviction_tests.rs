@@ -77,8 +77,8 @@ async fn queued_mail_and_cancelled_eviction_keep_worker_ownership() -> Result<()
         &server,
         "queue a followup",
         "queued-mail",
-        "followup_task",
-        json!({ "target": FIRST_AGENT, "message": QUEUED_TASK }),
+        SEND_MESSAGE_TOOL_NAME,
+        json!({ "to": FIRST_AGENT, "message": QUEUED_TASK }),
     )
     .await;
     let worker = mount_completed_worker(&server, QUEUED_TASK, "queued-mail").await;
@@ -142,7 +142,10 @@ async fn queued_mail_and_cancelled_eviction_keep_worker_ownership() -> Result<()
     ThreadIdle::wait(&test.codex).await;
     assert_eq!(
         delivery.function_call_output_text("queued-mail"),
-        Some(String::new()),
+        Some(codex_claude_compat::tools::send_message::result_text(
+            /*success*/ true,
+            &codex_claude_compat::tools::send_message::resumed_text(FIRST_AGENT, "completed"),
+        )),
     );
     assert_eq!(queued_message_count(), 0);
 

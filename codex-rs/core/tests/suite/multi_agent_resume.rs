@@ -62,6 +62,7 @@ const SIBLING_FOLLOWUP_PROMPT: &str = "continue the surviving worker";
 const SIBLING_FOLLOWUP_TASK: &str = "verify the surviving worker";
 const INTERRUPT_PROMPT: &str = "release the interrupted worker";
 const AGENT_TOOL_NAME: &str = "Agent";
+const SEND_MESSAGE_TOOL_NAME: &str = "SendMessage";
 // `Agent` names a task after its description and the last six characters of its call id.
 const WORKER_NAME: &str = "worker_worker";
 const SIBLING_NAME: &str = "survivor_rvivor";
@@ -126,8 +127,8 @@ async fn mount_root_collaboration_call(
         },
         sse(vec![
             ev_response_created(&first_response_id),
-            // `Agent` is offered outside the collaboration namespace.
-            if tool_name == AGENT_TOOL_NAME {
+            // `Agent` and `SendMessage` are offered outside the collaboration namespace.
+            if matches!(tool_name, AGENT_TOOL_NAME | SEND_MESSAGE_TOOL_NAME) {
                 ev_function_call(call_id, tool_name, arguments)
             } else {
                 ev_function_call_with_namespace(
@@ -407,7 +408,7 @@ async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Resu
     drop(worker_completion);
 
     let followup_args = serde_json::to_string(&json!({
-        "target": WORKER_NAME,
+        "to": WORKER_NAME,
         "message": FOLLOWUP_TASK,
     }))?;
     mount_sse_once_match(
@@ -415,12 +416,7 @@ async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Resu
         |request: &wiremock::Request| body_contains(request, FOLLOWUP_PROMPT),
         sse(vec![
             ev_response_created("resp-followup-1"),
-            ev_function_call_with_namespace(
-                FOLLOWUP_CALL_ID,
-                COLLABORATION_NAMESPACE,
-                "followup_task",
-                &followup_args,
-            ),
+            ev_function_call(FOLLOWUP_CALL_ID, SEND_MESSAGE_TOOL_NAME, &followup_args),
             ev_completed("resp-followup-1"),
         ]),
     )
@@ -694,14 +690,14 @@ openai_base_url = "{redirected_base_url}"
     );
 
     let sibling_followup_args = serde_json::to_string(&json!({
-        "target": SIBLING_NAME,
+        "to": SIBLING_NAME,
         "message": SIBLING_FOLLOWUP_TASK,
     }))?;
     mount_root_collaboration_call(
         &server,
         SIBLING_FOLLOWUP_PROMPT,
         SIBLING_FOLLOWUP_CALL_ID,
-        "followup_task",
+        SEND_MESSAGE_TOOL_NAME,
         &sibling_followup_args,
     )
     .await;

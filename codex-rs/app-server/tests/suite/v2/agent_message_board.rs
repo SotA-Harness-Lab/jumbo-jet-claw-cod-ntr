@@ -324,11 +324,11 @@ async fn board_tools_share_multi_agent_namespace(
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_function_call_with_namespace(
+                // `SendMessage` stands for `followup_task`.
+                responses::ev_function_call(
                     "consume-notification",
-                    namespace,
-                    "followup_task",
-                    r#"{"target":"/root/worker","message":"Read the notification."}"#,
+                    "SendMessage",
+                    r#"{"to":"/root/worker","message":"Read the notification."}"#,
                 ),
                 responses::ev_completed("resume-recipient"),
             ]),

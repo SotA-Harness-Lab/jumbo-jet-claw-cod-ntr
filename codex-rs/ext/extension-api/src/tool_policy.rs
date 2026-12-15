@@ -115,6 +115,11 @@ mod tests {
         assert!(shell.allows(&ToolName::plain("Bash")));
         assert!(!shell.allows(&ToolName::plain("write_stdin")));
         assert!(!allowing(&["view_image"]).allows(&ToolName::plain("Read")));
+        let send_message = ToolName::plain("SendMessage");
+        assert!(allowing(&["followup_task"]).allows(&send_message));
+        let messages = allowing(&["SendMessage"]);
+        assert!(messages.allows(&ToolName::namespaced("collaboration", "followup_task")));
+        assert!(!messages.allows(&ToolName::namespaced("collaboration", "send_message")));
         assert!(ToolPolicy::default().allows(&ToolName::plain("Bash")));
     }
 }

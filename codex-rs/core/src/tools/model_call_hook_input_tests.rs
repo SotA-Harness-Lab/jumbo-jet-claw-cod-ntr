@@ -46,6 +46,7 @@ fn the_protocol_names_the_claude_tools_as_they_are_defined() {
     assert_eq!(claude_tools::TODO_WRITE, tools::TODO_WRITE);
     assert_eq!(claude_tools::ASK_USER_QUESTION, tools::ASK_USER_QUESTION);
     assert_eq!(claude_tools::AGENT, tools::AGENT);
+    assert_eq!(claude_tools::SEND_MESSAGE, tools::SEND_MESSAGE);
     assert_eq!(
         claude_tools::LIST_MCP_RESOURCES,
         tools::mcp_resources::LIST_MCP_RESOURCES

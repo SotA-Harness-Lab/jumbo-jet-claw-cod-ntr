@@ -625,13 +625,14 @@ enabled_tools = []
             "send_message",
             json!({"target": "worker", "message": "Unread note for later"}),
         ),
+        // `SendMessage` stands for `followup_task`.
         (
-            "followup_task",
-            json!({"target": "worker", "message": "Continue the child task"}),
+            "SendMessage",
+            json!({"to": "worker", "message": "Continue the child task"}),
         ),
     ] {
         let call_id = format!("idle-eviction-{tool}");
-        let call = if tool == "Agent" {
+        let call = if matches!(tool, "Agent" | "SendMessage") {
             responses::ev_claude_tool_call(&call_id, tool, &args)
         } else {
             responses::ev_function_call_with_namespace(

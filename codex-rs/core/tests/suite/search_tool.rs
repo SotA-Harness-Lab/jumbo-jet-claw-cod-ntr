@@ -885,12 +885,15 @@ async fn tool_search_returns_deferred_v1_multi_agent_tools() -> Result<()> {
             .any(|name| name == TOOL_SEARCH_TOOL_NAME),
         "first request should advertise tool_search: {first_request_tools:?}"
     );
-    // `Agent` stands for `spawn_agent` and is offered directly; the other v1 multi-agent
-    // tools are found through search.
-    assert!(
-        first_request_tools.iter().any(|name| name == "Agent"),
-        "first request should advertise Agent: {first_request_tools:?}"
-    );
+    // `Agent` stands for `spawn_agent` and `SendMessage` for `send_input` and
+    // `resume_agent`; both are offered directly, and the other v1 multi-agent tools are
+    // found through search.
+    for tool_name in ["Agent", "SendMessage"] {
+        assert!(
+            first_request_tools.iter().any(|name| name == tool_name),
+            "first request should advertise {tool_name}: {first_request_tools:?}"
+        );
+    }
     for tool_name in [
         "spawn_agent",
         "send_input",

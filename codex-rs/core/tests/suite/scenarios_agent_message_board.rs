@@ -896,18 +896,25 @@ async fn board_unsubscribe_survives_post_and_resume_until_resubscribed(
     let requests = streaming.requests().await;
     for body in &requests {
         let request: Value = serde_json::from_slice(body)?;
-        for name in ["send_message", "followup_task"] {
-            assert_eq!(
-                responses::namespace_child_tool(&request, "collaboration", name).is_some(),
-                !disable_direct_message,
-                "{name}",
-            );
-        }
+        assert_eq!(
+            responses::namespace_child_tool(&request, "collaboration", "send_message").is_some(),
+            !disable_direct_message,
+            "send_message",
+        );
+        // `SendMessage` stands for `followup_task`, which it needs.
         assert!(
+            responses::namespace_child_tool(&request, "collaboration", "followup_task").is_none()
+        );
+        let plain_tool = |name: &str| {
             request["tools"]
                 .as_array()
-                .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == "Agent")),
-            "Agent"
+                .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name))
+        };
+        assert!(plain_tool("Agent"), "Agent");
+        assert_eq!(
+            plain_tool("SendMessage"),
+            !disable_direct_message,
+            "SendMessage"
         );
         for name in ["wait_agent", "interrupt_agent", "list_agents", "post"] {
             assert!(

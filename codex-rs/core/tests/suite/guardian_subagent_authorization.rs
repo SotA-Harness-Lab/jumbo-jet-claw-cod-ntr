@@ -1120,13 +1120,11 @@ async fn run_guardian_subagent_review(
         ]),
     )
     .await;
-    let mut followup_call = ev_function_call_with_namespace(
+    let followup_call = ev_function_call(
         FOLLOWUP_CALL_ID,
-        "collaboration",
-        "followup_task",
-        &json!({ "target": "worker", "message": FORWARDED_AGENT_MESSAGE }).to_string(),
+        "SendMessage",
+        &json!({ "to": "worker", "message": FORWARDED_AGENT_MESSAGE }).to_string(),
     );
-    followup_call["item"]["encrypted_function_args"] = json!([]);
     mount_sse_once_match(
         &server,
         move |request: &wiremock::Request| {

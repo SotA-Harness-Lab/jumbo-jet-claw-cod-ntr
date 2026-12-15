@@ -709,7 +709,8 @@ pub(crate) fn finalize_tool_router(
             collect_tool_namespaces_info(&registry, &code_mode_tool_names, &model_visible_specs)
         })
         .filter(|info| !info.is_empty());
-    let child_management_tools = required_child_management_tool_names(turn_context, model_info);
+    let child_management_tools =
+        required_child_management_tool_names(turn_context, model_info, &registry);
 
     let router = ToolRouter::from_parts(
         registry,
@@ -992,6 +993,7 @@ fn v3_report_tool(turn_context: &TurnContext) -> &'static str {
 fn required_child_management_tool_names(
     turn_context: &TurnContext,
     model_info: &ModelInfo,
+    registry: &ToolRegistry,
 ) -> Vec<ToolName> {
     if !collab_tools_enabled(turn_context, model_info) {
         return Vec::new();
@@ -1028,6 +1030,15 @@ fn required_child_management_tool_names(
     if multi_agent_v2_enabled(turn_context) && turn_context.config.multi_agent_v2.wait_agent_enabled
     {
         tools.push(ToolName::new(namespace.map(str::to_owned), "wait_agent"));
+    }
+    // `SendMessage` takes the place of the tools it delivers through.
+    let send_message = ToolName::plain(codex_claude_compat::tools::SEND_MESSAGE);
+    if registry.registered_tool(&send_message).is_some() {
+        let before = tools.len();
+        tools.retain(|name| !codex_protocol::claude_tools::same_tool(&send_message, name));
+        if tools.len() < before {
+            tools.push(send_message);
+        }
     }
     tools
 }

@@ -24,6 +24,13 @@ use crate::tools::registry::NativeReview;
 use crate::tools::registry::ToolExposure;
 use crate::tools::registry::ToolRegistry;
 
+fn v1_tool(name: &str) -> ToolName {
+    ToolName::namespaced(
+        crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE,
+        name,
+    )
+}
+
 /// A registry with multi-agent v1's tools, `resume_agent` included or not.
 fn v1_registry(with_resume: bool) -> ToolRegistry {
     let mut registry = ToolRegistry::default();
@@ -75,15 +82,10 @@ async fn send_message_is_offered_beside_agent() {
         .collect::<Vec<_>>();
     names.sort();
     assert_eq!(names, vec!["message", "summary", "to"]);
-    // Codex's own agent tools stay.
-    assert!(
-        registry
-            .registered_tool(&ToolName::namespaced(
-                crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE,
-                "send_input"
-            ))
-            .is_some()
-    );
+    // The tools it delivers through are no longer offered; it keeps their runtimes.
+    for name in ["send_input", "resume_agent"] {
+        assert!(registry.registered_tool(&v1_tool(name)).is_none(), "{name}");
+    }
 }
 
 #[tokio::test]
@@ -99,6 +101,9 @@ async fn send_message_needs_agent_and_the_tools_it_delegates_to() {
             .registered_tool(&ToolName::plain(SEND_MESSAGE))
             .is_none()
     );
+    // Then the Codex tools stay offered.
+    assert!(registry.registered_tool(&v1_tool("send_input")).is_some());
+    assert!(registry.registered_tool(&v1_tool("resume_agent")).is_some());
 
     // Without `resume_agent` a finished agent cannot be continued.
     let mut registry = v1_registry(/*with_resume*/ false);
@@ -111,6 +116,7 @@ async fn send_message_needs_agent_and_the_tools_it_delegates_to() {
             .registered_tool(&ToolName::plain(SEND_MESSAGE))
             .is_none()
     );
+    assert!(registry.registered_tool(&v1_tool("send_input")).is_some());
 }
 
 #[test]

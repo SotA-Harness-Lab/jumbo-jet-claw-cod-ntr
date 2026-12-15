@@ -20,7 +20,7 @@ use core_test_support::submit_thread_settings;
 use pretty_assertions::assert_eq;
 use std::sync::atomic::Ordering;
 
-#[test_case::test_case(MultiAgentVersion::V2; "v2_followup_task")]
+#[test_case::test_case(MultiAgentVersion::V2; "v2_send_message_tool")]
 #[test_case::test_case(MultiAgentVersion::V3; "v3_encrypted_send_message")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn idle_eviction_preserves_worker_context_for_followup(
@@ -125,7 +125,8 @@ async fn idle_eviction_preserves_worker_context_for_followup(
         (
             "send_message",
             json!({"target": "worker", "message": "Use the new API for the migration."}),
-            "followup_task",
+            // `SendMessage` stands for V2's `followup_task`.
+            "SendMessage",
             "Continue the migration with the queued note.",
         )
     };
@@ -152,7 +153,11 @@ async fn idle_eviction_preserves_worker_context_for_followup(
         (idle_tool, idle_arguments, ""),
         (
             wake_tool,
-            json!({"target": "worker", "message": wake_message}),
+            if wake_tool == "SendMessage" {
+                json!({"to": "worker", "message": wake_message})
+            } else {
+                json!({"target": "worker", "message": wake_message})
+            },
             "I will continue with Mira using the new API.",
         ),
     ] {
@@ -161,7 +166,7 @@ async fn idle_eviction_preserves_worker_context_for_followup(
             &server,
             wiremock::matchers::header("thread-id", parent_id.clone()),
             sse(vec![
-                if tool == "Agent" {
+                if matches!(tool, "Agent" | "SendMessage") {
                     responses::ev_function_call(&call_id, tool, &arguments.to_string())
                 } else {
                     ev_function_call_with_namespace(

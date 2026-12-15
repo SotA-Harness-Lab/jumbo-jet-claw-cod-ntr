@@ -16,7 +16,7 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=850b9cd39225721f):
+00:additional_tools/developer (3; hash=c7c4b0a61cd4bba1):
         - namespace/functions; hash=8d6399a340d2e0b8
           - custom/exec
           - function/wait
@@ -27,8 +27,7 @@ Settings:
           - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
-          - function/followup_task
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
@@ -57,7 +56,7 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (3; hash=07d9bb4ad7783b3a):
+00:additional_tools/developer (3; hash=df2d70bd41332c9c):
         - namespace/functions; hash=3515bf71e7e03e41
           - custom/exec
           - function/wait
@@ -67,8 +66,7 @@ Settings: same as window 1
           - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=3a79487ab94bd62c
-          - function/followup_task
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
           - function/interrupt_agent
           - function/list_agents
           - function/send_message

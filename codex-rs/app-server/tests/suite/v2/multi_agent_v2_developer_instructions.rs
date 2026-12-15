@@ -764,12 +764,12 @@ features.shell_tool = false
         },
         responses::sse(vec![
             responses::ev_response_created("resumed-parent-followup"),
-            responses::ev_function_call_with_namespace(
+            // `SendMessage` stands for `followup_task`.
+            responses::ev_function_call(
                 FOLLOWUP_CALL_ID,
-                NAMESPACE,
-                "followup_task",
+                "SendMessage",
                 &serde_json::to_string(&json!({
-                    "target": "worker",
+                    "to": "worker",
                     "message": FOLLOWUP_TASK,
                 }))?,
             ),

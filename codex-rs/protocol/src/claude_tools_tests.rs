@@ -63,6 +63,34 @@ fn a_policy_name_covers_the_tool_under_either_name() {
 }
 
 #[test]
+fn a_policy_name_covers_send_message_and_each_tool_it_delivers_through() {
+    let send_message = ToolName::plain(SEND_MESSAGE);
+    for codex in [
+        ToolName::namespaced("multi_agent_v1", "send_input"),
+        ToolName::namespaced("multi_agent_v1", "resume_agent"),
+        ToolName::namespaced("collaboration", "followup_task"),
+        ToolName::plain("followup_task"),
+    ] {
+        assert!(same_tool(&send_message, &codex), "{codex}");
+        assert!(same_tool(&codex, &send_message), "{codex}");
+    }
+    // Only the policy treats them as one: a call is still classified by its own name.
+    assert_eq!(codex_tool_for(SEND_MESSAGE), None);
+    assert!(!same_tool(
+        &send_message,
+        &ToolName::namespaced("collaboration", "send_message")
+    ));
+    assert!(!same_tool(
+        &send_message,
+        &ToolName::namespaced("multi_agent_v1", "close_agent")
+    ));
+    assert!(!same_tool(
+        &send_message,
+        &ToolName::namespaced("mcp__chat", "send_input")
+    ));
+}
+
+#[test]
 fn a_shell_call_says_how_it_asks_to_run() {
     let bash = ToolName::plain(BASH);
     assert_eq!(

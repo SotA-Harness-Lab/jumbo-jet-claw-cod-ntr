@@ -341,8 +341,9 @@ fn collect_transcript_for_review(
                         .native_multi_agent_namespace
                         .as_deref()
                         .is_some_and(|configured| {
-                            // `Agent` starts an agent as `spawn_agent` does and is a plain
-                            // tool whatever the configured namespace is.
+                            // `Agent` starts an agent as `spawn_agent` does, `SendMessage`
+                            // gives one a task as `followup_task` does, and both are plain
+                            // tools whatever the configured namespace is.
                             (call_namespace == configured
                                 && matches!(
                                     name.as_str(),
@@ -353,7 +354,11 @@ fn collect_transcript_for_review(
                                         | "stop_agent"
                                 ))
                                 || (call_namespace == "functions"
-                                    && name == codex_protocol::claude_tools::AGENT)
+                                    && matches!(
+                                        name.as_str(),
+                                        codex_protocol::claude_tools::AGENT
+                                            | codex_protocol::claude_tools::SEND_MESSAGE
+                                    ))
                         })
                 {
                     entries.push(ConversationTranscriptEntry {

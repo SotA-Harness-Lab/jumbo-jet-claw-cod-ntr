@@ -16,14 +16,7 @@ Scenario: A catalog supplies initial guidance. After a restart, the client selec
 
     - `apply_patch`: `Edit` changes part of a file and `Write` creates or replaces one. Never pass patch text to a shell command.
     - `shell`, `shell_command`, `local_shell`, `exec_command`: `Bash`.
-    - `update_plan`: `TodoWrite`.
-    - `view_image`: `Read`, which shows images too.
-    - `request_user_input`: `AskUserQuestion`.
-    - `spawn_agent`: `Agent`.
-
-    Read a file with `Read`, find files with `Glob` and search their contents with `Grep`, in preference to running `cat`, `find` or `grep` through `Bash`.
-
-    ## References to texts outside the context
+    <OMITTED 9 LINES; ~101 TOKENS; hash=cf1b8ffc5d944e4e>
 
     To keep the context small, this harness takes long texts out of it and leaves a reference where they sto... it back; whether you need it back is yours to judge. [hash=b2697da50d966117]
 

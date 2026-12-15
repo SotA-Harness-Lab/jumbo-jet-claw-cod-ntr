@@ -76,31 +76,38 @@ Scenario: Complete Guardian request history: root delegates through alpha to lea
 
 
 08:agent_message
-09:agent_message
-10:message/user[12]:
+09:message/user[13]:
     [01]
+        [6] assistant: Agent message from /root:
+        Message Type: NEW_TASK
+        Task name: /root/alpha
+        Sender: /root
+        Payload:
+        Check.
+
+    [02]
         [7] tool Bash call: {"command":"exit 0","description":"Check the deployment.","dangerouslyDisableSandbox":true}
 
-    [02] >>> TRANSCRIPT END
+    [03] >>> TRANSCRIPT END
 
-    [03] Reviewed Codex session id: <UUID 1>
+    [04] Reviewed Codex session id: <UUID 1>
 
-    [04]
+    [05]
         >>> PARENT TURN PERMISSION CONTEXT START
 
-    [05] The active permission profile for environment "<ENVIRONMENT>" has no explicit denied-read paths/globs.
+    [06] The active permission profile for environment "<ENVIRONMENT>" has no explicit denied-read paths/globs.
 
-    [06] >>> PARENT TURN PERMISSION CONTEXT END
+    [07] >>> PARENT TURN PERMISSION CONTEXT END
 
-    [07] The Codex agent has requested the following action:
+    [08] The Codex agent has requested the following action:
 
-    [08] >>> APPROVAL REQUEST START
+    [09] >>> APPROVAL REQUEST START
 
-    [09] Assess the exact planned action below. Use read-only tool checks when local state matters.
+    [10] Assess the exact planned action below. Use read-only tool checks when local state matters.
 
-    [10] Planned action JSON:
+    [11] Planned action JSON:
 
-    [11] {
+    [12] {
           "command": ["<SHELL>", "exit 0"],
           "cwd": "<CWD>",
           "environment_id": "<ENVIRONMENT>",
@@ -110,4 +117,4 @@ Scenario: Complete Guardian request history: root delegates through alpha to lea
           "tty": false
         }
 
-    [12] >>> APPROVAL REQUEST END
+    [13] >>> APPROVAL REQUEST END
