@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour
+// Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour; take a permission
+// request's updatedPermissions and interrupt, and a PostToolUse hook's updatedToolOutput
 
 use schemars::JsonSchema;
 use schemars::r#gen::SchemaGenerator;
@@ -196,21 +197,15 @@ pub(crate) struct PermissionRequestHookSpecificOutputWire {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PermissionRequestDecisionWire {
     pub behavior: PermissionRequestBehaviorWire,
-    /// Reserved for a future input-rewrite capability.
-    ///
-    /// PermissionRequest hooks currently fail closed if this field is present.
+    /// Not applied: the hook's decision is set aside and the user is asked.
     #[serde(default)]
     pub updated_input: Option<Value>,
-    /// Reserved for a future permission-rewrite capability.
-    ///
-    /// PermissionRequest hooks currently fail closed if this field is present.
+    /// Permission update entries, applied when the request is allowed.
     #[serde(default)]
     pub updated_permissions: Option<Value>,
     #[serde(default)]
     pub message: Option<String>,
-    /// Reserved for future short-circuiting semantics.
-    ///
-    /// PermissionRequest hooks currently fail closed if this field is `true`.
+    /// Beside a denial, ends the turn.
     #[serde(default)]
     pub interrupt: bool,
 }
@@ -233,6 +228,8 @@ pub(crate) struct PostToolUseHookSpecificOutputWire {
     #[serde(default)]
     #[serde(rename = "updatedMCPToolOutput")]
     pub updated_mcp_tool_output: Option<Value>,
+    #[serde(default)]
+    pub updated_tool_output: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

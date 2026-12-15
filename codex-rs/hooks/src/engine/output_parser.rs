@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour
+// Modified by Tianyu (Sky) Lu in 2026: follow more of Claude Code's behaviour; take continue:false
+// from tool hooks, a permission request's updatedPermissions and interrupt, and a PostToolUse
+// hook's replacement output
 
 #[derive(Debug, Clone)]
 pub(crate) struct UniversalOutput {
@@ -41,6 +43,10 @@ pub(crate) enum PermissionRequestDecision {
 pub(crate) struct PermissionRequestOutput {
     pub universal: UniversalOutput,
     pub decision: Option<PermissionRequestDecision>,
+    /// The `updatedPermissions` entries of an `allow`, as the hook wrote them.
+    pub updated_permissions: Vec<serde_json::Value>,
+    /// `interrupt: true` beside a `deny`: the turn ends.
+    pub interrupt: bool,
     pub invalid_reason: Option<String>,
 }
 
@@ -51,6 +57,10 @@ pub(crate) struct PostToolUseOutput {
     pub reason: Option<String>,
     pub invalid_block_reason: Option<String>,
     pub additional_context: Option<String>,
+    /// `updatedToolOutput`, which replaces any tool's output.
+    pub updated_tool_output: Option<serde_json::Value>,
+    /// `updatedMCPToolOutput`, which replaces an MCP tool's output only.
+    pub updated_mcp_tool_output: Option<serde_json::Value>,
     pub invalid_reason: Option<String>,
 }
 
@@ -139,7 +149,6 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
     let hook_specific_output = hook_specific_output.as_ref();
     let additional_context =
         hook_specific_output.and_then(|output| output.additional_context.clone());
-    let invalid_reason = unsupported_pre_tool_use_universal(&universal);
 
     // As in Claude Code: the top-level `decision` first, then the more specific
     // `permissionDecision`, which wins; a block without a reason still blocks.
@@ -179,17 +188,12 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
             }
         }
     }
-    let (block_reason, permission, updated_input) = if invalid_reason.is_none() {
-        let updated_input = if block_reason.is_none() {
-            hook_specific_output.and_then(|output| output.updated_input.clone())
-        } else {
-            None
-        };
-        (block_reason, permission, updated_input)
+    // `continue: false` does not block the call, as in Claude Code: the call goes as the
+    // rest of the output says, and the turn ends after it.
+    let updated_input = if block_reason.is_none() {
+        hook_specific_output.and_then(|output| output.updated_input.clone())
     } else {
-        // `continue: false` and `stopReason` are not honoured here, but a block given with
-        // them still refuses the call, as in Claude Code.
-        (block_reason, None, None)
+        None
     };
 
     Some(PreToolUseOutput {
@@ -198,7 +202,7 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
         additional_context,
         updated_input,
         permission,
-        invalid_reason,
+        invalid_reason: None,
     })
 }
 
@@ -207,23 +211,37 @@ pub(crate) fn parse_permission_request(stdout: &str) -> Option<PermissionRequest
     let universal = UniversalOutput::from(wire.universal);
     let hook_specific_output = wire.hook_specific_output.as_ref();
     let decision = hook_specific_output.and_then(|output| output.decision.as_ref());
-    let invalid_reason = unsupported_permission_request_universal(&universal).or_else(|| {
-        hook_specific_output.and_then(|output| {
-            unsupported_permission_request_hook_specific_output(output.decision.as_ref())
-        })
+    let invalid_reason = hook_specific_output.and_then(|output| {
+        unsupported_permission_request_hook_specific_output(output.decision.as_ref())
     });
+    let is_deny = decision
+        .is_some_and(|decision| matches!(decision.behavior, PermissionRequestBehaviorWire::Deny));
+    // `interrupt` is read beside a denial, `updatedPermissions` beside an allow, as in
+    // Claude Code.
+    let interrupt = is_deny && decision.is_some_and(|decision| decision.interrupt);
+    let updated_permissions = match decision {
+        Some(decision) if !is_deny && invalid_reason.is_none() => decision
+            .updated_permissions
+            .as_ref()
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
     let decision = if invalid_reason.is_none() {
         decision.map(permission_request_decision)
     } else {
         // What Codex does not honour beside it does not undo a denial.
         decision
-            .filter(|decision| matches!(decision.behavior, PermissionRequestBehaviorWire::Deny))
+            .filter(|_| is_deny)
             .map(permission_request_decision)
     };
 
     Some(PermissionRequestOutput {
         universal,
         decision,
+        updated_permissions,
+        interrupt,
         invalid_reason,
     })
 }
@@ -231,24 +249,28 @@ pub(crate) fn parse_permission_request(stdout: &str) -> Option<PermissionRequest
 pub(crate) fn parse_post_tool_use(stdout: &str) -> Option<PostToolUseOutput> {
     let wire: PostToolUseCommandOutputWire = parse_json(stdout)?;
     let universal = UniversalOutput::from(wire.universal);
-    let invalid_reason = unsupported_post_tool_use_universal(&universal).or_else(|| {
-        wire.hook_specific_output
-            .as_ref()
-            .and_then(unsupported_post_tool_use_hook_specific_output)
-    });
+    let invalid_reason = None;
     let should_block = matches!(wire.decision, Some(BlockDecisionWire::Block));
     let reason = should_block.then(|| reason_or_default(wire.reason.as_deref()));
     let invalid_block_reason = None;
-    let additional_context = wire
-        .hook_specific_output
-        .and_then(|output| output.additional_context);
+    let (additional_context, updated_tool_output, updated_mcp_tool_output) =
+        match wire.hook_specific_output {
+            Some(output) => (
+                output.additional_context,
+                output.updated_tool_output,
+                output.updated_mcp_tool_output,
+            ),
+            None => (None, None, None),
+        };
 
     Some(PostToolUseOutput {
         universal,
-        should_block: should_block && invalid_reason.is_none(),
+        should_block,
         reason: reason.or(wire.reason),
         invalid_block_reason,
         additional_context,
+        updated_tool_output,
+        updated_mcp_tool_output,
         invalid_reason,
     })
 }
@@ -367,41 +389,18 @@ pub(crate) fn looks_like_json(stdout: &str) -> bool {
     trimmed.starts_with('{') || trimmed.starts_with('[')
 }
 
-fn unsupported_pre_tool_use_universal(universal: &UniversalOutput) -> Option<String> {
-    // `suppressOutput` only hides the hook's output from a transcript view.
-    if !universal.continue_processing {
-        Some("PreToolUse hook returned unsupported continue:false".to_string())
-    } else if universal.stop_reason.is_some() {
-        Some("PreToolUse hook returned unsupported stopReason".to_string())
-    } else {
-        None
-    }
-}
-
-fn unsupported_permission_request_universal(universal: &UniversalOutput) -> Option<String> {
-    if !universal.continue_processing {
-        Some("PermissionRequest hook returned unsupported continue:false".to_string())
-    } else if universal.stop_reason.is_some() {
-        Some("PermissionRequest hook returned unsupported stopReason".to_string())
-    } else {
-        None
-    }
-}
-
-fn unsupported_post_tool_use_universal(_universal: &UniversalOutput) -> Option<String> {
-    None
-}
-
 fn unsupported_permission_request_hook_specific_output(
     decision: Option<&PermissionRequestDecisionWire>,
 ) -> Option<String> {
     let decision = decision?;
     if decision.updated_input.is_some() {
         Some("PermissionRequest hook returned unsupported updatedInput".to_string())
-    } else if decision.updated_permissions.is_some() {
-        Some("PermissionRequest hook returned unsupported updatedPermissions".to_string())
-    } else if decision.interrupt {
-        Some("PermissionRequest hook returned unsupported interrupt:true".to_string())
+    } else if decision
+        .updated_permissions
+        .as_ref()
+        .is_some_and(|updates| !updates.is_array())
+    {
+        Some("PermissionRequest hook returned updatedPermissions that is not an array".to_string())
     } else {
         None
     }
@@ -419,16 +418,6 @@ fn permission_request_decision(
                 .and_then(trimmed_reason)
                 .unwrap_or_else(|| "PermissionRequest hook denied approval".to_string()),
         },
-    }
-}
-
-fn unsupported_post_tool_use_hook_specific_output(
-    output: &crate::schema::PostToolUseHookSpecificOutputWire,
-) -> Option<String> {
-    if output.updated_mcp_tool_output.is_some() {
-        Some("PostToolUse hook returned unsupported updatedMCPToolOutput".to_string())
-    } else {
-        None
     }
 }
 
@@ -496,53 +485,95 @@ mod tests {
     }
 
     #[test]
-    fn permission_request_rejects_reserved_updated_permissions_field() {
+    fn permission_request_reads_updated_permissions_beside_an_allow() {
+        let entry = json!({
+            "type": "addRules",
+            "rules": [{"toolName": "Bash", "ruleContent": "npm test"}],
+            "behavior": "allow",
+            "destination": "session"
+        });
         let parsed = parse_permission_request(
             &json!({
-                "continue": true,
                 "hookSpecificOutput": {
                     "hookEventName": "PermissionRequest",
-                    "decision": {
-                        "behavior": "allow",
-                        "updatedPermissions": {}
-                    }
+                    "decision": {"behavior": "allow", "updatedPermissions": [entry]}
                 }
             })
             .to_string(),
         )
         .expect("permission request hook output should parse");
-
         assert_eq!(
-            parsed.invalid_reason,
-            Some("PermissionRequest hook returned unsupported updatedPermissions".to_string())
+            (
+                parsed.decision,
+                parsed.updated_permissions,
+                parsed.invalid_reason
+            ),
+            (
+                Some(super::PermissionRequestDecision::Allow),
+                vec![entry.clone()],
+                None
+            )
         );
-    }
 
-    #[test]
-    fn permission_request_rejects_reserved_interrupt_field() {
-        let parsed = parse_permission_request(
+        let denied = parse_permission_request(
             &json!({
-                "continue": true,
                 "hookSpecificOutput": {
                     "hookEventName": "PermissionRequest",
-                    "decision": {
-                        "behavior": "allow",
-                        "interrupt": true
-                    }
+                    "decision": {"behavior": "deny", "updatedPermissions": [entry]}
                 }
             })
             .to_string(),
         )
         .expect("permission request hook output should parse");
+        assert_eq!(denied.updated_permissions, Vec::<serde_json::Value>::new());
 
+        let not_a_list = parse_permission_request(
+            &json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PermissionRequest",
+                    "decision": {"behavior": "allow", "updatedPermissions": {}}
+                }
+            })
+            .to_string(),
+        )
+        .expect("permission request hook output should parse");
         assert_eq!(
-            parsed.invalid_reason,
-            Some("PermissionRequest hook returned unsupported interrupt:true".to_string())
+            (not_a_list.decision, not_a_list.invalid_reason),
+            (
+                None,
+                Some(
+                    "PermissionRequest hook returned updatedPermissions that is not an array"
+                        .to_string()
+                )
+            )
         );
     }
 
     #[test]
-    fn a_pre_tool_use_block_stands_beside_continue_false() {
+    fn permission_request_reads_interrupt_beside_a_denial_only() {
+        let interrupt = |behavior: &str| {
+            parse_permission_request(
+                &json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PermissionRequest",
+                        "decision": {"behavior": behavior, "interrupt": true}
+                    }
+                })
+                .to_string(),
+            )
+            .expect("permission request hook output should parse")
+        };
+        let denied = interrupt("deny");
+        assert_eq!((denied.interrupt, denied.invalid_reason), (true, None));
+        let allowed = interrupt("allow");
+        assert_eq!(
+            (allowed.interrupt, allowed.decision),
+            (false, Some(super::PermissionRequestDecision::Allow))
+        );
+    }
+
+    #[test]
+    fn a_pre_tool_use_decision_stands_beside_continue_false() {
         for output in [
             json!({
                 "continue": false,
@@ -556,17 +587,19 @@ mod tests {
         ] {
             let parsed = parse_pre_tool_use(&output.to_string()).expect("output should parse");
             assert_eq!(
-                (parsed.block_reason, parsed.invalid_reason),
                 (
-                    Some("no secrets".to_string()),
-                    Some("PreToolUse hook returned unsupported continue:false".to_string())
+                    parsed.block_reason,
+                    parsed.invalid_reason,
+                    parsed.universal.continue_processing
                 ),
+                (Some("no secrets".to_string()), None, false),
                 "{output}"
             );
         }
 
         let allowed = parse_pre_tool_use(
             &json!({
+                "continue": false,
                 "stopReason": "done",
                 "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}
             })
@@ -574,8 +607,43 @@ mod tests {
         )
         .expect("output should parse");
         assert_eq!(
-            (allowed.block_reason, allowed.permission.is_none()),
-            (None, true)
+            (
+                allowed.block_reason,
+                allowed.permission,
+                allowed.universal.stop_reason
+            ),
+            (
+                None,
+                Some(crate::PreToolUsePermission::Allow),
+                Some("done".to_string())
+            )
+        );
+    }
+
+    #[test]
+    fn post_tool_use_reads_both_replacement_outputs() {
+        let parsed = super::parse_post_tool_use(
+            &json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse",
+                    "updatedToolOutput": {"stdout": "[redacted]"},
+                    "updatedMCPToolOutput": [{"type": "text", "text": "[redacted]"}]
+                }
+            })
+            .to_string(),
+        )
+        .expect("output should parse");
+        assert_eq!(
+            (
+                parsed.updated_tool_output,
+                parsed.updated_mcp_tool_output,
+                parsed.invalid_reason
+            ),
+            (
+                Some(json!({"stdout": "[redacted]"})),
+                Some(json!([{"type": "text", "text": "[redacted]"}])),
+                None
+            )
         );
     }
 

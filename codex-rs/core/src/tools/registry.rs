@@ -4,7 +4,7 @@
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks;
 // follow more of Claude Code's behaviour; a hook rewrite keeps an unnamed environment unnamed;
 // tool definitions kept for a context window, and a skill's forbidden tool refused when called;
-// a skill's text keeps the skill's name in the history
+// a skill's text keeps the skill's name in the history; a PostToolUse hook may replace the output
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -1240,6 +1240,14 @@ impl ToolRegistry {
                             model_visible: FunctionToolOutput::from_text(
                                 feedback_message,
                                 /*success*/ None,
+                            ),
+                        });
+                    } else if let Some(replacement) = outcome.updated_tool_output {
+                        // The hook's output is what the model reads of the call.
+                        result.result = Box::new(PostToolUseFeedbackOutput {
+                            original: result.result,
+                            model_visible: crate::tools::claude::replacement_tool_output(
+                                replacement,
                             ),
                         });
                     }

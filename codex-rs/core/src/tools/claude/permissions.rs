@@ -31,6 +31,11 @@
 //! or not the Claude tool set is on ([`apply_hook_permission`]): `allow` as an allow rule,
 //! `ask` as an ask rule. As in Claude Code, a deny rule still denies a call a hook allows,
 //! and an ask rule still asks about it.
+//!
+//! A `PermissionRequest` hook's `allow` may carry permission update entries
+//! ([`apply_hook_permission_updates`]): rules for the session are kept here and added to the
+//! rules of the files; rules for a settings file are written into it, as Claude Code writes
+//! them.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -124,6 +129,10 @@ struct CachedRules {
     rules: Arc<PermissionRules>,
 }
 
+/// The rules `PermissionRequest` hooks set for the session.
+#[derive(Default)]
+struct HookSessionRules(Mutex<codex_claude_compat::SessionPermissionRules>);
+
 /// Decisions of the calls in flight, by call id.
 #[derive(Default)]
 struct CallDecisions(Mutex<HashMap<String, RuleDecision>>);
@@ -197,6 +206,35 @@ fn rules_for(session: &Session, project_dir: &Path, project_trusted: bool) -> Ar
         Some(project_dir),
     );
     let stamp = codex_claude_compat::settings_stamp(&paths);
+    let rules = file_rules_for(
+        session,
+        project_dir,
+        project_trusted,
+        claude_home,
+        home,
+        stamp,
+    );
+    let hook_rules = session
+        .services
+        .session_extension_data
+        .get_or_init::<HookSessionRules>(HookSessionRules::default);
+    let hook_rules = hook_rules.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if hook_rules.is_empty() {
+        rules
+    } else {
+        Arc::new((*rules).clone().with_session_rules(&hook_rules))
+    }
+}
+
+/// The rules of the settings files, read again when `stamp` differs from the last reading.
+fn file_rules_for(
+    session: &Session,
+    project_dir: &Path,
+    project_trusted: bool,
+    claude_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+    stamp: SettingsStamp,
+) -> Arc<PermissionRules> {
     let cache = session
         .services
         .session_extension_data
@@ -630,6 +668,77 @@ pub(crate) async fn apply_hook_permission(
         }
     }
     Ok(guard)
+}
+
+/// Applies the permission update entries of a `PermissionRequest` hook's `allow`, as Claude
+/// Code applies them: rules for the session are kept for it, rules for a settings file are
+/// written into the user's `~/.claude/settings.json` or into the project's
+/// `.claude/settings.json` or `.claude/settings.local.json` of `project_dir`. Returns a
+/// warning for each entry that was not applied.
+pub(crate) fn apply_hook_permission_updates(
+    session: &Session,
+    project_dir: &Path,
+    entries: &[serde_json::Value],
+) -> Vec<String> {
+    let claude_home = codex_claude_compat::user_config_dir();
+    let mut warnings = Vec::new();
+    let mut wrote = false;
+    for entry in entries {
+        let update = match codex_claude_compat::parse_permission_update(entry) {
+            Ok(update) => update,
+            Err(err) => {
+                warnings.push(format!(
+                    "A PermissionRequest hook's permission update was not applied: {err}."
+                ));
+                continue;
+            }
+        };
+        let (change, rules, behavior, destination) = match update {
+            codex_claude_compat::PermissionUpdate::Rules {
+                change,
+                rules,
+                behavior,
+                destination,
+            } => (change, rules, behavior, destination),
+            codex_claude_compat::PermissionUpdate::NotApplied { kind } => {
+                warnings.push(format!(
+                    "A PermissionRequest hook's `{kind}` permission update was not applied: this session has no Claude Code permission modes or added working directories."
+                ));
+                continue;
+            }
+        };
+        let Some(path) =
+            codex_claude_compat::destination_file(destination, claude_home.as_deref(), project_dir)
+        else {
+            if destination == codex_claude_compat::UpdateDestination::Session {
+                session
+                    .services
+                    .session_extension_data
+                    .get_or_init::<HookSessionRules>(HookSessionRules::default)
+                    .0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .apply(change, &rules, behavior);
+            } else {
+                warnings.push(
+                    "A PermissionRequest hook's permission update was not applied: the user's Claude Code configuration directory is unknown.".to_string(),
+                );
+            }
+            continue;
+        };
+        match codex_claude_compat::apply_to_settings_file(&path, change, &rules, behavior) {
+            Ok(written) => wrote |= written,
+            Err(err) => warnings.push(format!(
+                "A PermissionRequest hook's permission update was not written to {}: {err}.",
+                path.display()
+            )),
+        }
+    }
+    if wrote {
+        // Claude Code's own write is no edit for its `ConfigChange` hooks.
+        session.note_own_claude_settings_write();
+    }
+    warnings
 }
 
 /// Codex's approval requirement for a call, after the Claude Code rule recorded for it:

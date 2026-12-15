@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: no Windows code; test through Claude Code's tool set;
-// no Wine test environment
+// no Wine test environment; a PostToolUse hook replaces the output with updatedToolOutput
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -918,7 +918,12 @@ async fn guardian_v2_routes_scoped_tool_approvals(
     };
     if lifecycle.has_post_tool_hook() {
         let output = if matches!(lifecycle, ThreadLifecycle::UserInputHookFeedback) {
-            json!({ "continue": false, "stopReason": USER_INPUT_HOOK_FEEDBACK })
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse",
+                    "updatedToolOutput": USER_INPUT_HOOK_FEEDBACK,
+                }
+            })
         } else {
             json!({ "decision": "block", "reason": USER_INPUT_HOOK_FEEDBACK })
         };

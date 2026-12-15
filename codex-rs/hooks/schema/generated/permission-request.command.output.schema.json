@@ -15,7 +15,7 @@
         },
         "interrupt": {
           "default": false,
-          "description": "Reserved for future short-circuiting semantics.\n\nPermissionRequest hooks currently fail closed if this field is `true`.",
+          "description": "Beside a denial, ends the turn.",
           "type": "boolean"
         },
         "message": {
@@ -24,11 +24,11 @@
         },
         "updatedInput": {
           "default": null,
-          "description": "Reserved for a future input-rewrite capability.\n\nPermissionRequest hooks currently fail closed if this field is present."
+          "description": "Not applied: the hook's decision is set aside and the user is asked."
         },
         "updatedPermissions": {
           "default": null,
-          "description": "Reserved for a future permission-rewrite capability.\n\nPermissionRequest hooks currently fail closed if this field is present."
+          "description": "Permission update entries, applied when the request is allowed."
         }
       },
       "required": [

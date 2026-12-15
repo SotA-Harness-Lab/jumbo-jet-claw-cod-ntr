@@ -4026,6 +4026,7 @@ dependencies = [
  "codex-claude-compat",
  "codex-config",
  "codex-plugin",
+ "codex-prompt-texts",
  "codex-protocol",
  "codex-utils-absolute-path",
  "codex-utils-output-truncation",

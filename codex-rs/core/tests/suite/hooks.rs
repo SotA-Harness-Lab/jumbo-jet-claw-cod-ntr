@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: limit how often a Stop hook may keep a turn from ending;
-// test through Claude Code's tool set; no Wine test environment; removed the Windows-only code
+// test through Claude Code's tool set; no Wine test environment; removed the Windows-only code;
+// a tool hook's continue:false ends the turn, and a PostToolUse hook may replace the output
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -563,6 +564,11 @@ elif mode == "json_deny_with_context":
             "additionalContext": reason
         }}
     }}))
+elif mode == "continue_false":
+    print(json.dumps({{
+        "continue": False,
+        "stopReason": reason
+    }}))
 elif mode == "exit_2":
     sys.stderr.write(reason + "\n")
     raise SystemExit(2)
@@ -704,6 +710,32 @@ elif mode == "deny":
             }}
         }}
     }}))
+elif mode == "allow_with_rule":
+    print(json.dumps({{
+        "hookSpecificOutput": {{
+            "hookEventName": "PermissionRequest",
+            "decision": {{
+                "behavior": "allow",
+                "updatedPermissions": [{{
+                    "type": "addRules",
+                    "rules": [{{"toolName": "Bash", "ruleContent": reason}}],
+                    "behavior": "allow",
+                    "destination": "localSettings"
+                }}]
+            }}
+        }}
+    }}))
+elif mode == "deny_interrupt":
+    print(json.dumps({{
+        "hookSpecificOutput": {{
+            "hookEventName": "PermissionRequest",
+            "decision": {{
+                "behavior": "deny",
+                "message": reason,
+                "interrupt": True
+            }}
+        }}
+    }}))
 elif mode == "exit_2":
     sys.stderr.write(reason + "\n")
     raise SystemExit(2)
@@ -784,6 +816,18 @@ elif mode == "continue_false":
     print(json.dumps({{
         "continue": False,
         "stopReason": reason
+    }}))
+elif mode == "updated_output":
+    print(json.dumps({{
+        "hookSpecificOutput": {{
+            "hookEventName": "PostToolUse",
+            "updatedToolOutput": {{
+                "stdout": reason,
+                "stderr": "",
+                "interrupted": False,
+                "isImage": False
+            }}
+        }}
     }}))
 elif mode == "exit_2":
     sys.stderr.write(reason + "\n")
@@ -3493,6 +3537,145 @@ async fn permission_request_hook_allows_exec_command_without_user_approval() -> 
 }
 
 #[tokio::test]
+async fn permission_request_hook_allow_writes_its_permission_rules() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let call_id = "permissionrequest-exec-command-rules";
+    let marker = std::env::temp_dir().join("permissionrequest-exec-command-rules-marker");
+    let command = format!("rm -f {}", marker.display());
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_bash_call(call_id, &command),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "permission request hook allowed it"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    let rule_content = "rm -f *";
+    let mut builder = test_codex()
+        .with_pre_build_hook(move |home| {
+            write_permission_request_hook(
+                home,
+                Some(PERMISSION_REQUEST_HOOK_MATCHER),
+                "allow_with_rule",
+                rule_content,
+            )
+            .expect("failed to write permission request hook test fixture");
+        })
+        .with_config(trust_discovered_hooks);
+    let test = builder.build(&server).await?;
+
+    fs::write(&marker, "seed").context("create permission request marker")?;
+
+    test.submit_turn_with_approval_and_permission_profile(
+        "run the shell command after hook approval",
+        AskForApproval::OnRequest,
+        PermissionProfile::Disabled,
+    )
+    .await?;
+
+    assert_eq!(responses.requests().len(), 2);
+    assert!(
+        !marker.exists(),
+        "approved command should remove marker file"
+    );
+    let settings_path = test.cwd_path().join(".claude").join("settings.local.json");
+    let settings: Value = serde_json::from_str(
+        &fs::read_to_string(&settings_path).context("read the project's local settings")?,
+    )?;
+    assert_eq!(
+        settings,
+        serde_json::json!({"permissions": {"allow": [format!("Bash({rule_content})")]}})
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn permission_request_hook_interrupt_ends_the_turn_after_the_denial() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let call_id = "permissionrequest-exec-command-interrupt";
+    let marker = std::env::temp_dir().join("permissionrequest-exec-command-interrupt-marker");
+    let command = format!("rm -f {}", marker.display());
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_bash_call(call_id, &command),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "the hook stopped it"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    let denial = "not in this repository";
+    let mut builder = test_codex()
+        .with_pre_build_hook(move |home| {
+            write_permission_request_hook(
+                home,
+                Some(PERMISSION_REQUEST_HOOK_MATCHER),
+                "deny_interrupt",
+                denial,
+            )
+            .expect("failed to write permission request hook test fixture");
+        })
+        .with_config(trust_discovered_hooks);
+    let test = builder.build(&server).await?;
+
+    fs::write(&marker, "seed").context("create permission request marker")?;
+
+    test.submit_turn_with_approval_and_permission_profile(
+        "run the shell command the hook stops",
+        AskForApproval::OnRequest,
+        PermissionProfile::Disabled,
+    )
+    .await?;
+    assert_eq!(responses.requests().len(), 1);
+    assert!(marker.exists(), "denied command should not run");
+
+    test.submit_turn_with_approval_and_permission_profile(
+        "what happened?",
+        AskForApproval::OnRequest,
+        PermissionProfile::Disabled,
+    )
+    .await?;
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let output = requests[1]
+        .function_call_output_text(call_id)
+        .expect("shell command output");
+    assert!(output.contains(denial), "{output}");
+    assert!(
+        requests[1]
+            .message_input_texts("developer")
+            .contains(&format!(
+                "PermissionRequest:Bash hook stopped continuation: {denial}"
+            )),
+        "the next request should say why the turn ended",
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn permission_request_hook_allow_bypasses_strict_auto_review() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -4252,6 +4435,63 @@ async fn pre_tool_use_records_additional_context_for_exec_command() -> Result<()
     assert!(
         output.contains("pre-tool-output"),
         "shell command output should still reach the model",
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn pre_tool_use_continue_false_runs_the_call_and_ends_the_turn() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let call_id = "pretooluse-exec-command-stop";
+    let command = "printf pre-stop-output".to_string();
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_bash_call(call_id, &command),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "pre hook stop observed"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    let stop_reason = "Stopped by the pre-tool hook";
+    let mut builder = test_codex()
+        .with_pre_build_hook(|home| {
+            write_pre_tool_use_hook(home, Some("^Bash$"), "continue_false", stop_reason)
+                .expect("failed to write pre tool use hook test fixture");
+        })
+        .with_config(trust_discovered_hooks);
+    let test = builder.build(&server).await?;
+
+    test.submit_turn("run the shell command with a stopping pre hook")
+        .await?;
+    // The call ran, and the model was not asked again in that turn.
+    assert_eq!(responses.requests().len(), 1);
+
+    test.submit_turn("what happened?").await?;
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let output = requests[1]
+        .function_call_output_text(call_id)
+        .expect("shell command output");
+    assert!(output.contains("pre-stop-output"), "{output}");
+    assert!(
+        requests[1]
+            .message_input_texts("developer")
+            .contains(&format!(
+                "PreToolUse:Bash hook stopped continuation: {stop_reason}"
+            )),
+        "the next request should say why the turn ended",
     );
 
     Ok(())
@@ -6262,8 +6502,7 @@ async fn post_tool_use_block_decision_replaces_exec_command_output_with_reason()
 }
 
 #[tokio::test]
-async fn post_tool_use_continue_false_replaces_exec_command_output_with_stop_reason() -> Result<()>
-{
+async fn post_tool_use_continue_false_ends_the_turn_and_leaves_the_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -6297,6 +6536,66 @@ async fn post_tool_use_continue_false_replaces_exec_command_output_with_stop_rea
 
     test.submit_turn("run the shell command with stop-style post hook")
         .await?;
+    // The model is not asked again in the turn the hook stopped.
+    assert_eq!(responses.requests().len(), 1);
+
+    test.submit_turn("what happened?").await?;
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let output = requests[1]
+        .function_call_output_text(call_id)
+        .expect("shell command output");
+    assert!(output.contains("stop-output"), "{output}");
+    assert!(
+        requests[1]
+            .message_input_texts("developer")
+            .contains(&format!(
+                "PostToolUse:Bash hook stopped continuation: {stop_reason}"
+            )),
+        "the next request should say why the turn ended",
+    );
+
+    let hook_inputs = read_post_tool_use_hook_inputs(test.codex_home_path())?;
+    assert_eq!(hook_inputs.len(), 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn post_tool_use_updated_tool_output_replaces_what_the_model_reads() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let call_id = "posttooluse-exec-command-updated";
+    let command = "printf secret-output".to_string();
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_bash_call(call_id, &command),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "redacted output observed"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    let replacement = "[redacted]";
+    let mut builder = test_codex()
+        .with_pre_build_hook(|home| {
+            write_post_tool_use_hook(home, Some("^Bash$"), "updated_output", replacement)
+                .expect("failed to write post tool use hook test fixture");
+        })
+        .with_config(trust_discovered_hooks);
+    let test = builder.build(&server).await?;
+
+    test.submit_turn("run the shell command with a redacting post hook")
+        .await?;
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
@@ -6305,13 +6604,13 @@ async fn post_tool_use_continue_false_replaces_exec_command_output_with_stop_rea
         .get("output")
         .and_then(Value::as_str)
         .expect("shell command output string");
-    assert_eq!(output, stop_reason);
+    assert_eq!(output, replacement);
 
     let hook_inputs = read_post_tool_use_hook_inputs(test.codex_home_path())?;
     assert_eq!(hook_inputs.len(), 1);
     assert_eq!(
         hook_inputs[0]["tool_response"],
-        bash_tool_response("stop-output")
+        bash_tool_response("secret-output")
     );
 
     Ok(())

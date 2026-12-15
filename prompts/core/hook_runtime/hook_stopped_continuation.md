@@ -1,0 +1,1 @@
+{hook_name}:{tool_name} hook stopped continuation: {reason}

@@ -402,6 +402,30 @@ impl PermissionRules {
         self
     }
 
+    /// These rules with the rules hooks set for the session. As a project's local settings,
+    /// they are relative to the project directory, and their allow rules do not decide a
+    /// request to leave the sandbox.
+    pub fn with_session_rules(mut self, session: &crate::SessionPermissionRules) -> Self {
+        for (texts, decision) in [
+            (&session.allow, PermissionDecision::Allow),
+            (&session.ask, PermissionDecision::Ask),
+            (&session.deny, PermissionDecision::Deny),
+        ] {
+            for text in texts {
+                let (tool, content) = parse_rule(text);
+                self.rules.push(PermissionRule {
+                    tool,
+                    content,
+                    decision,
+                    source: RuleSource::Local,
+                    text: text.clone(),
+                });
+            }
+        }
+        self.file_matchers = self.build_file_matchers(/*warn*/ false);
+        self
+    }
+
     /// What the rules decide for a call of `tool` with `input`.
     pub fn evaluate(&self, tool: &str, input: ToolInput<'_>) -> RuleVerdict {
         self.evaluate_with_arguments(tool, input, /*arguments*/ None)

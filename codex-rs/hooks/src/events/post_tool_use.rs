@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks;
-// follow more of Claude Code's behaviour
+// follow more of Claude Code's behaviour; let a hook replace the tool's output or end the turn
 
 use std::path::PathBuf;
 
@@ -22,10 +22,15 @@ use crate::engine::ClaudeHooksEngine;
 use crate::engine::ConfiguredHandler;
 use crate::engine::HandlerRunResult;
 use crate::engine::dispatcher;
+use crate::engine::judge_runner;
 use crate::engine::output_parser;
 use crate::output_spill::AdditionalContext;
 use crate::schema::PostToolUseCommandInput;
 use crate::schema::SubagentCommandInputFields;
+
+/// The reason a hook that ended the turn with `continue: false` gives when it names none.
+const EXECUTION_STOPPED: &str =
+    codex_prompt_texts::text!("hooks/events/post_tool_use/execution_stopped.md");
 
 #[derive(Debug, Clone)]
 pub struct PostToolUseRequest {
@@ -58,6 +63,13 @@ pub struct PostToolUseOutcome {
     pub should_block: bool,
     pub additional_contexts: Vec<crate::HookContext>,
     pub feedback_message: Option<String>,
+    /// What replaces the tool's output for the model (`updatedToolOutput`, or
+    /// `updatedMCPToolOutput` for an MCP tool), as the hook wrote it; the hook that finished
+    /// last wins.
+    pub updated_tool_output: Option<Value>,
+    /// Set when a hook asked for the turn to end (`continue: false`, or a `prompt` hook whose
+    /// condition was not met): the message for the user and model.
+    pub stop_reason: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -65,6 +77,16 @@ struct PostToolUseHandlerData {
     should_block: bool,
     additional_contexts_for_model: Vec<AdditionalContext>,
     feedback_messages_for_model: Vec<String>,
+    replacement: ReplacementOutput,
+}
+
+/// A hook's replacements for the tool's output.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ReplacementOutput {
+    /// `updatedToolOutput`, for any tool.
+    any_tool: Option<Value>,
+    /// `updatedMCPToolOutput`, for an MCP tool only.
+    mcp_tool: Option<Value>,
 }
 
 pub(crate) fn preview(
@@ -104,6 +126,8 @@ pub(crate) async fn run(
             should_block: false,
             additional_contexts: Vec::new(),
             feedback_message: None,
+            updated_tool_output: None,
+            stop_reason: None,
         };
     }
 
@@ -148,16 +172,31 @@ pub(crate) async fn run(
             .collect(),
     );
 
+    let is_mcp_tool = request.tool_name.starts_with("mcp__");
+    let updated_tool_output = results
+        .iter()
+        .filter_map(|result| {
+            let replacement = &result.data.replacement;
+            replacement
+                .any_tool
+                .as_ref()
+                .or(replacement.mcp_tool.as_ref().filter(|_| is_mcp_tool))
+                .map(|output| (result.completion_order, output.clone()))
+        })
+        .max_by_key(|(completion_order, _)| *completion_order)
+        .map(|(_, output)| output);
+    let hook_events = results
+        .into_iter()
+        .map(|result| common::hook_completed_for_tool_use(result.completed, &request.tool_use_id))
+        .collect::<Vec<_>>();
+    let stop_reason = common::turn_stop_reason(&hook_events);
     PostToolUseOutcome {
-        hook_events: results
-            .into_iter()
-            .map(|result| {
-                common::hook_completed_for_tool_use(result.completed, &request.tool_use_id)
-            })
-            .collect(),
+        hook_events,
         should_block,
         additional_contexts,
         feedback_message,
+        updated_tool_output,
+        stop_reason,
     }
 }
 
@@ -202,6 +241,7 @@ fn parse_completed(
     let mut should_block = false;
     let mut additional_contexts_for_model = Vec::new();
     let mut feedback_messages_for_model = Vec::new();
+    let mut replacement = ReplacementOutput::default();
 
     match run_result.error.as_deref() {
         Some(error) => {
@@ -236,22 +276,7 @@ fn parse_completed(
                         );
                     }
                     if handler.can_apply_control_effects() {
-                        if !parsed.universal.continue_processing {
-                            status = HookRunStatus::Stopped;
-                            let stop_text = parsed.universal.stop_reason.unwrap_or_else(|| {
-                                "PostToolUse hook stopped execution".to_string()
-                            });
-                            entries.push(HookOutputEntry {
-                                kind: HookOutputEntryKind::Stop,
-                                text: stop_text.clone(),
-                            });
-                            let model_feedback = parsed
-                                .reason
-                                .as_deref()
-                                .and_then(common::trimmed_non_empty)
-                                .unwrap_or(stop_text);
-                            feedback_messages_for_model.push(model_feedback);
-                        } else if let Some(invalid_reason) = parsed.invalid_reason {
+                        if let Some(invalid_reason) = parsed.invalid_reason {
                             status = HookRunStatus::Failed;
                             entries.push(HookOutputEntry {
                                 kind: HookOutputEntryKind::Error,
@@ -273,6 +298,27 @@ fn parse_completed(
                                 });
                                 feedback_messages_for_model.push(reason);
                             }
+                        } else {
+                            replacement = ReplacementOutput {
+                                any_tool: parsed.updated_tool_output,
+                                mcp_tool: parsed.updated_mcp_tool_output,
+                            };
+                        }
+                        // `continue: false` leaves the tool's output as it is, as in Claude
+                        // Code: the turn ends after the call.
+                        if !parsed.universal.continue_processing {
+                            if status == HookRunStatus::Completed {
+                                status = HookRunStatus::Stopped;
+                            }
+                            entries.push(HookOutputEntry {
+                                kind: HookOutputEntryKind::Stop,
+                                text: parsed
+                                    .universal
+                                    .stop_reason
+                                    .as_deref()
+                                    .and_then(common::trimmed_non_empty)
+                                    .unwrap_or_else(|| EXECUTION_STOPPED.to_string()),
+                            });
                         }
                     }
                 } else if output_parser::looks_like_json(&run_result.stdout) {
@@ -292,6 +338,12 @@ fn parse_completed(
                         text: reason.clone(),
                     });
                     feedback_messages_for_model.push(reason);
+                    if let Some(stop) = judge_runner::turn_stop_reason(handler, &run_result) {
+                        entries.push(HookOutputEntry {
+                            kind: HookOutputEntryKind::Stop,
+                            text: stop,
+                        });
+                    }
                 } else {
                     status = HookRunStatus::Failed;
                     entries.push(HookOutputEntry {
@@ -333,6 +385,7 @@ fn parse_completed(
             should_block,
             additional_contexts_for_model,
             feedback_messages_for_model,
+            replacement,
         },
         completion_order: 0,
     }
@@ -345,6 +398,8 @@ fn serialization_failure_outcome(hook_events: Vec<HookCompletedEvent>) -> PostTo
         should_block: feedback_message.is_some(),
         additional_contexts: Vec::new(),
         feedback_message,
+        updated_tool_output: None,
+        stop_reason: None,
     }
 }
 
@@ -361,6 +416,7 @@ mod tests {
     use serde_json::json;
 
     use super::PostToolUseHandlerData;
+    use super::ReplacementOutput;
     use super::command_input;
     use super::parse_completed;
     use super::preview;
@@ -414,6 +470,7 @@ mod tests {
                 should_block: true,
                 additional_contexts_for_model: Vec::new(),
                 feedback_messages_for_model: vec!["bash output looked sketchy".to_string()],
+                replacement: Default::default(),
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Blocked);
@@ -444,6 +501,7 @@ mod tests {
                     limit: AdditionalContextLimit::from_config(Some(17)),
                 }],
                 feedback_messages_for_model: Vec::new(),
+                replacement: Default::default(),
             }
         );
         assert_eq!(
@@ -456,8 +514,8 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_updated_mcp_tool_output_fails_open() {
-        let stdout = r#"{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedMCPToolOutput":{"ok":true},"additionalContext":"preserved"}}"#;
+    fn replacement_outputs_are_kept_for_the_tool() {
+        let stdout = r#"{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedMCPToolOutput":[{"type":"text","text":"[redacted]"}],"updatedToolOutput":{"stdout":"[redacted]"},"additionalContext":"preserved"}}"#;
         let parsed = parse_completed(
             &handler(),
             run_result(Some(0), stdout, ""),
@@ -465,19 +523,18 @@ mod tests {
         );
 
         assert_eq!(
-            parsed.data,
-            PostToolUseHandlerData {
-                should_block: false,
-                additional_contexts_for_model: Vec::new(),
-                feedback_messages_for_model: Vec::new(),
+            parsed.data.replacement,
+            ReplacementOutput {
+                any_tool: Some(json!({"stdout": "[redacted]"})),
+                mcp_tool: Some(json!([{"type": "text", "text": "[redacted]"}])),
             }
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Failed);
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
         assert_eq!(
             parsed.completed.run.entries,
             vec![HookOutputEntry {
-                kind: HookOutputEntryKind::Error,
-                text: "PostToolUse hook returned unsupported updatedMCPToolOutput".to_string(),
+                kind: HookOutputEntryKind::Context,
+                text: "preserved".to_string(),
             }]
         );
 
@@ -487,14 +544,7 @@ mod tests {
             run_result(Some(0), stdout, ""),
             Some("turn-1".to_string()),
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
-        assert_eq!(
-            parsed.completed.run.entries,
-            vec![HookOutputEntry {
-                kind: HookOutputEntryKind::Context,
-                text: "preserved".to_string(),
-            }],
-        );
+        assert_eq!(parsed.data.replacement, ReplacementOutput::default());
     }
 
     #[test]
@@ -511,13 +561,14 @@ mod tests {
                 should_block: true,
                 additional_contexts_for_model: Vec::new(),
                 feedback_messages_for_model: vec!["post hook says pause".to_string()],
+                replacement: Default::default(),
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Blocked);
     }
 
     #[test]
-    fn continue_false_stops_with_reason() {
+    fn continue_false_stops_and_leaves_the_output() {
         let parsed = parse_completed(
             &handler(),
             run_result(
@@ -533,7 +584,8 @@ mod tests {
             PostToolUseHandlerData {
                 should_block: false,
                 additional_contexts_for_model: Vec::new(),
-                feedback_messages_for_model: vec!["post-tool hook says stop".to_string()],
+                feedback_messages_for_model: Vec::new(),
+                replacement: Default::default(),
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Stopped);
@@ -544,31 +596,70 @@ mod tests {
                 text: "halt after bash output".to_string(),
             }]
         );
+        assert_eq!(
+            common::turn_stop_reason(&[parsed.completed]),
+            Some("halt after bash output".to_string())
+        );
     }
 
     #[test]
-    fn continue_false_without_reason_synthesizes_feedback() {
+    fn continue_false_without_reason_uses_the_default_message() {
         let parsed = parse_completed(
             &handler(),
-            run_result(Some(0), r#"{"continue":false}"#, ""),
+            run_result(
+                Some(0),
+                r#"{"continue":false,"decision":"block","reason":"no"}"#,
+                "",
+            ),
             Some("turn-1".to_string()),
         );
 
         assert_eq!(
             parsed.data,
             PostToolUseHandlerData {
-                should_block: false,
+                should_block: true,
                 additional_contexts_for_model: Vec::new(),
-                feedback_messages_for_model: vec!["PostToolUse hook stopped execution".to_string()],
+                feedback_messages_for_model: vec!["no".to_string()],
+                replacement: Default::default(),
             }
         );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Stopped);
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Blocked);
         assert_eq!(
             parsed.completed.run.entries,
-            vec![HookOutputEntry {
-                kind: HookOutputEntryKind::Stop,
-                text: "PostToolUse hook stopped execution".to_string(),
-            }]
+            vec![
+                HookOutputEntry {
+                    kind: HookOutputEntryKind::Feedback,
+                    text: "no".to_string(),
+                },
+                HookOutputEntry {
+                    kind: HookOutputEntryKind::Stop,
+                    text: "Execution stopped by PostToolUse hook".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_prompt_hook_condition_not_met_ends_the_turn() {
+        let mut prompt = handler();
+        prompt.kind = crate::engine::ConfiguredHandlerKind::Judge {
+            prompt: "Did the output leak a secret?".to_string(),
+            agentic: false,
+            model: None,
+        };
+        let parsed = parse_completed(
+            &prompt,
+            run_result(
+                Some(2),
+                "",
+                "Prompt hook condition was not met: it printed a token",
+            ),
+            Some("turn-1".to_string()),
+        );
+        assert!(parsed.data.should_block);
+        assert_eq!(
+            common::turn_stop_reason(&[parsed.completed]),
+            Some("it printed a token".to_string())
         );
     }
 
@@ -586,6 +677,7 @@ mod tests {
                 should_block: false,
                 additional_contexts_for_model: Vec::new(),
                 feedback_messages_for_model: Vec::new(),
+                replacement: Default::default(),
             }
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: honour the if condition of Claude Code's hooks; let a hook
-// allow a call or ask about it
+// allow a call or ask about it; let a hook end the turn after the call
 
 use std::path::PathBuf;
 
@@ -22,10 +22,15 @@ use crate::engine::ClaudeHooksEngine;
 use crate::engine::ConfiguredHandler;
 use crate::engine::HandlerRunResult;
 use crate::engine::dispatcher;
+use crate::engine::judge_runner;
 use crate::engine::output_parser;
 use crate::output_spill::AdditionalContext;
 use crate::schema::PreToolUseCommandInput;
 use crate::schema::SubagentCommandInputFields;
+
+/// The reason a hook that ended the turn with `continue: false` gives when it names none.
+const EXECUTION_STOPPED: &str =
+    codex_prompt_texts::text!("hooks/events/pre_tool_use/execution_stopped.md");
 
 #[derive(Debug, Clone)]
 pub struct PreToolUseRequest {
@@ -58,6 +63,9 @@ pub struct PreToolUseOutcome {
     /// What the hooks decided about asking the user, when none blocked: ask wins over
     /// allow, as in Claude Code.
     pub permission: Option<PreToolUsePermission>,
+    /// Set when a hook asked for the turn to end once the call is done (`continue: false`,
+    /// or a `prompt` hook whose condition was not met): the message for the user and model.
+    pub stop_reason: Option<String>,
 }
 
 /// A `PreToolUse` hook's `permissionDecision` short of a denial.
@@ -125,6 +133,7 @@ pub(crate) async fn run(
             additional_contexts: Vec::new(),
             updated_input: None,
             permission: None,
+            stop_reason: None,
         };
     }
 
@@ -184,18 +193,19 @@ pub(crate) async fn run(
             .cloned()
     };
 
+    let hook_events = results
+        .into_iter()
+        .map(|result| common::hook_completed_for_tool_use(result.completed, &request.tool_use_id))
+        .collect::<Vec<_>>();
+    let stop_reason = common::turn_stop_reason(&hook_events);
     PreToolUseOutcome {
-        hook_events: results
-            .into_iter()
-            .map(|result| {
-                common::hook_completed_for_tool_use(result.completed, &request.tool_use_id)
-            })
-            .collect(),
+        hook_events,
         should_block,
         block_reason,
         additional_contexts,
         updated_input,
         permission,
+        stop_reason,
     }
 }
 
@@ -321,6 +331,21 @@ fn parse_completed(
                             updated_input = parsed.updated_input;
                             permission = parsed.permission;
                         }
+                        if !parsed.universal.continue_processing {
+                            // The call goes as decided above; the turn ends after it.
+                            if status == HookRunStatus::Completed {
+                                status = HookRunStatus::Stopped;
+                            }
+                            entries.push(HookOutputEntry {
+                                kind: HookOutputEntryKind::Stop,
+                                text: parsed
+                                    .universal
+                                    .stop_reason
+                                    .as_deref()
+                                    .and_then(common::trimmed_non_empty)
+                                    .unwrap_or_else(|| EXECUTION_STOPPED.to_string()),
+                            });
+                        }
                     }
                 } else if output_parser::looks_like_json(&run_result.stdout) {
                     status = HookRunStatus::Failed;
@@ -341,6 +366,12 @@ fn parse_completed(
                     kind: HookOutputEntryKind::Feedback,
                     text: reason,
                 });
+                if let Some(stop) = judge_runner::turn_stop_reason(handler, &run_result) {
+                    entries.push(HookOutputEntry {
+                        kind: HookOutputEntryKind::Stop,
+                        text: stop,
+                    });
+                }
             }
             Some(exit_code) => {
                 status = HookRunStatus::Failed;
@@ -391,6 +422,7 @@ fn serialization_failure_outcome(hook_events: Vec<HookCompletedEvent>) -> PreToo
         additional_contexts: Vec::new(),
         updated_input: None,
         permission: None,
+        stop_reason: None,
     }
 }
 
@@ -487,6 +519,97 @@ mod tests {
                 text: "do not run that".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn continue_false_lets_the_call_go_and_asks_for_the_turn_to_end() {
+        let parsed = parse_completed(
+            &handler(),
+            run_result(
+                Some(0),
+                r#"{"continue":false,"stopReason":"build is red","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}"#,
+                "",
+            ),
+            Some("turn-1".to_string()),
+        );
+
+        assert_eq!(
+            parsed.data,
+            PreToolUseHandlerData {
+                should_block: false,
+                block_reason: None,
+                additional_contexts_for_model: Vec::new(),
+                updated_input: None,
+                permission: Some(PreToolUsePermission::Allow),
+            }
+        );
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Stopped);
+        assert_eq!(
+            parsed.completed.run.entries,
+            vec![HookOutputEntry {
+                kind: HookOutputEntryKind::Stop,
+                text: "build is red".to_string(),
+            }]
+        );
+        assert_eq!(
+            common::turn_stop_reason(&[parsed.completed]),
+            Some("build is red".to_string())
+        );
+
+        let denied = parse_completed(
+            &handler(),
+            run_result(
+                Some(0),
+                r#"{"continue":false,"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}"#,
+                "",
+            ),
+            Some("turn-1".to_string()),
+        );
+        assert_eq!(denied.completed.run.status, HookRunStatus::Blocked);
+        assert_eq!(
+            denied.completed.run.entries,
+            vec![
+                HookOutputEntry {
+                    kind: HookOutputEntryKind::Feedback,
+                    text: "no".to_string(),
+                },
+                HookOutputEntry {
+                    kind: HookOutputEntryKind::Stop,
+                    text: "Execution stopped by hook".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_prompt_hook_condition_not_met_ends_the_turn_unless_continue_on_block() {
+        let not_met = || {
+            run_result(
+                Some(2),
+                "",
+                "Prompt hook condition was not met: touches the lockfile",
+            )
+        };
+        let mut prompt = handler();
+        prompt.kind = crate::engine::ConfiguredHandlerKind::Judge {
+            prompt: "Is it safe?".to_string(),
+            agentic: false,
+            model: None,
+        };
+        let parsed = parse_completed(&prompt, not_met(), Some("turn-1".to_string()));
+        assert_eq!(
+            parsed.data.block_reason,
+            Some("Prompt hook condition was not met: touches the lockfile".to_string())
+        );
+        assert_eq!(
+            common::turn_stop_reason(&[parsed.completed]),
+            Some("touches the lockfile".to_string())
+        );
+
+        prompt.options.continue_on_block = true;
+        let parsed = parse_completed(&prompt, not_met(), Some("turn-1".to_string()));
+        assert!(parsed.data.should_block);
+        assert_eq!(common::turn_stop_reason(&[parsed.completed]), None);
     }
 
     #[test]

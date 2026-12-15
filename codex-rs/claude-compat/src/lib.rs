@@ -3,9 +3,11 @@
 
 //! Reading Claude Code's configuration files the way Claude Code does.
 //!
-//! Codex uses these files in place: nothing here writes, copies or converts a file on
-//! disk. The parsing is pure; the loaders reach the filesystem through [`FileSource`], so
-//! that the same code serves the user's home directory and a project on an executor.
+//! Codex uses these files in place: nothing here copies or converts a file on disk, and the
+//! one write is the change a hook asks for in a settings file's permission rules
+//! ([`apply_to_settings_file`]). The parsing is pure; the loaders reach the filesystem
+//! through [`FileSource`], so that the same code serves the user's home directory and a
+//! project on an executor.
 
 mod builtin_agents;
 mod config_dir;
@@ -22,6 +24,7 @@ mod mcp_tool_servers;
 mod memory;
 mod memory_instructions;
 mod mod_config;
+mod permission_updates;
 mod permissions;
 mod plugin_vars;
 mod plugins;
@@ -99,6 +102,13 @@ pub use mod_config::MOD_CONFIG_FILE;
 pub use mod_config::ModConfig;
 pub use mod_config::UiModConfig;
 pub use mod_config::VersionModConfig;
+pub use permission_updates::PermissionUpdate;
+pub use permission_updates::RuleChange;
+pub use permission_updates::SessionPermissionRules;
+pub use permission_updates::UpdateDestination;
+pub use permission_updates::apply_to_settings_file;
+pub use permission_updates::destination_file;
+pub use permission_updates::parse_permission_update;
 pub use permissions::MAX_LINK_DEPTH;
 pub use permissions::PermissionRule;
 pub use permissions::PermissionRules;

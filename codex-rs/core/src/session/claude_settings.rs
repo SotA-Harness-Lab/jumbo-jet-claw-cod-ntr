@@ -113,6 +113,25 @@ impl Session {
         }
     }
 
+    /// Takes the settings files as they are now for what the session has seen, after the
+    /// session itself wrote one (a hook's permission update): as in Claude Code, its own
+    /// write runs no `ConfigChange` hook. What reads the permission rules reads them again
+    /// on its own.
+    pub(crate) fn note_own_claude_settings_write(&self) {
+        let Some(watch) = self
+            .services
+            .session_extension_data
+            .get::<ClaudeSettingsWatch>()
+        else {
+            return;
+        };
+        watch
+            .seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stamp = codex_claude_compat::settings_stamp(&watch.paths);
+    }
+
     /// Runs Claude Code's `ConfigChange` hooks for each settings file that differs between
     /// `before` and `now` (not `~/.claude.json`, which is no settings file), and holds back
     /// the edit of each one a hook blocks. `true` when one was blocked.

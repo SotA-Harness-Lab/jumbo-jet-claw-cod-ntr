@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks
+// Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks; a tool hook's continue:false
+// is no failure
 
 //! Regression coverage for opt-in failure blocking through managed hook discovery and execution.
 
@@ -301,19 +302,10 @@ async fn mcp_failures_block_only_when_opted_in() {
                 McpResult(Err("MCP server disconnected")),
                 McpResult(Err("MCP request timed out")),
                 McpResult(Ok("{invalid json")),
-                McpResult(Ok(r#"{"continue":false}"#)),
                 McpResult(Ok("{}")),
                 McpResult(Ok("")),
                 McpResult(Ok("hook finished")),
             ] {
-                if output.0 == Ok(r#"{"continue":false}"#)
-                    && !matches!(
-                        event,
-                        HookEventName::PreToolUse | HookEventName::PermissionRequest
-                    )
-                {
-                    continue;
-                }
                 let mut handler = json!({"type": "mcp_tool", "server": "scanner", "tool": "check"});
                 if let Some(policy) = policy {
                     handler["onFailure"] = json!(policy);

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: honour the if condition of Claude Code's hooks;
-// follow more of Claude Code's behaviour; do not deny on exit code 2
+// follow more of Claude Code's behaviour; do not deny on exit code 2; take updatedPermissions,
+// interrupt and continue:false
 
 //! Permission-request hook execution.
 //!
@@ -39,6 +40,10 @@ use codex_protocol::protocol::HookRunSummary;
 use codex_utils_path_uri::PathUri;
 use serde_json::Value;
 
+/// The reason a hook that ended the turn with `continue: false` gives when it names none.
+const EXECUTION_STOPPED: &str =
+    codex_prompt_texts::text!("hooks/events/permission_request/execution_stopped.md");
+
 #[derive(Debug, Clone)]
 pub struct PermissionRequestRequest {
     pub session_id: ThreadId,
@@ -67,11 +72,19 @@ pub enum PermissionRequestDecision {
 pub struct PermissionRequestOutcome {
     pub hook_events: Vec<HookCompletedEvent>,
     pub decision: Option<PermissionRequestDecision>,
+    /// The `updatedPermissions` entries of the hooks that allowed the request, in their
+    /// order, when the request is allowed; Claude Code's permission update entries, as the
+    /// hooks wrote them.
+    pub updated_permissions: Vec<Value>,
+    /// Set when a hook asked for the turn to end (`continue: false`, or `interrupt` beside a
+    /// denial): the message for the user and model.
+    pub stop_reason: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct PermissionRequestHandlerData {
     decision: Option<PermissionRequestDecision>,
+    updated_permissions: Vec<Value>,
 }
 
 pub(crate) fn preview(
@@ -112,6 +125,8 @@ pub(crate) async fn run(
         return PermissionRequestOutcome {
             hook_events: Vec::new(),
             decision: None,
+            updated_permissions: Vec::new(),
+            stop_reason: None,
         };
     }
 
@@ -131,6 +146,8 @@ pub(crate) async fn run(
             return PermissionRequestOutcome {
                 hook_events,
                 decision,
+                updated_permissions: Vec::new(),
+                stop_reason: None,
             };
         }
     };
@@ -153,14 +170,24 @@ pub(crate) async fn run(
             .filter_map(|result| result.data.decision.as_ref()),
     );
 
+    let updated_permissions = if decision == Some(PermissionRequestDecision::Allow) {
+        results
+            .iter()
+            .flat_map(|result| result.data.updated_permissions.iter().cloned())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let hook_events = results
+        .into_iter()
+        .map(|result| common::hook_completed_for_tool_use(result.completed, &request.run_id_suffix))
+        .collect::<Vec<_>>();
+    let stop_reason = common::turn_stop_reason(&hook_events);
     PermissionRequestOutcome {
-        hook_events: results
-            .into_iter()
-            .map(|result| {
-                common::hook_completed_for_tool_use(result.completed, &request.run_id_suffix)
-            })
-            .collect(),
+        hook_events,
         decision,
+        updated_permissions,
+        stop_reason,
     }
 }
 
@@ -212,6 +239,7 @@ fn parse_completed(
     let mut entries = Vec::new();
     let mut status = HookRunStatus::Completed;
     let mut decision = None;
+    let mut updated_permissions = Vec::new();
 
     match run_result.error.as_deref() {
         Some(error) => {
@@ -267,6 +295,7 @@ fn parse_completed(
                                         crate::engine::HandlerSourcePath::Environment { .. }
                                     ) {
                                         decision = Some(PermissionRequestDecision::Allow);
+                                        updated_permissions = parsed.updated_permissions;
                                     }
                                 }
                                 output_parser::PermissionRequestDecision::Deny { message } => {
@@ -278,6 +307,34 @@ fn parse_completed(
                                     decision = Some(PermissionRequestDecision::Deny { message });
                                 }
                             }
+                        }
+                        let stop = if !parsed.universal.continue_processing {
+                            Some(
+                                parsed
+                                    .universal
+                                    .stop_reason
+                                    .as_deref()
+                                    .and_then(common::trimmed_non_empty)
+                                    .unwrap_or_else(|| EXECUTION_STOPPED.to_string()),
+                            )
+                        } else {
+                            match &decision {
+                                Some(PermissionRequestDecision::Deny { message })
+                                    if parsed.interrupt =>
+                                {
+                                    Some(message.clone())
+                                }
+                                _ => None,
+                            }
+                        };
+                        if let Some(text) = stop {
+                            if status == HookRunStatus::Completed {
+                                status = HookRunStatus::Stopped;
+                            }
+                            entries.push(HookOutputEntry {
+                                kind: HookOutputEntryKind::Stop,
+                                text,
+                            });
                         }
                     }
                 } else if output_parser::looks_like_json(&run_result.stdout) {
@@ -328,7 +385,10 @@ fn parse_completed(
 
     dispatcher::ParsedHandler {
         completed,
-        data: PermissionRequestHandlerData { decision },
+        data: PermissionRequestHandlerData {
+            decision,
+            updated_permissions,
+        },
         completion_order: 0,
     }
 }
@@ -434,6 +494,71 @@ mod tests {
                 text: "hook exited with code 2: not on my watch; exit code 2 does not deny a \
                        permission request, return a deny decision instead"
                     .to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn an_allow_carries_its_permission_updates() {
+        let parsed = super::parse_completed(
+            &handler(),
+            run_result(
+                Some(0),
+                r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedPermissions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"npm test"}],"behavior":"allow","destination":"session"}]}}}"#,
+                "",
+            ),
+            Some("turn-1".to_string()),
+        );
+
+        assert_eq!(parsed.data.decision, Some(PermissionRequestDecision::Allow));
+        assert_eq!(
+            parsed.data.updated_permissions,
+            vec![serde_json::json!({
+                "type": "addRules",
+                "rules": [{"toolName": "Bash", "ruleContent": "npm test"}],
+                "behavior": "allow",
+                "destination": "session"
+            })]
+        );
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+    }
+
+    #[test]
+    fn interrupt_beside_a_denial_asks_for_the_turn_to_end() {
+        let parsed = super::parse_completed(
+            &handler(),
+            run_result(
+                Some(0),
+                r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"not here","interrupt":true}}}"#,
+                "",
+            ),
+            Some("turn-1".to_string()),
+        );
+
+        assert_eq!(
+            parsed.data.decision,
+            Some(PermissionRequestDecision::Deny {
+                message: "not here".to_string(),
+            })
+        );
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Blocked);
+        assert_eq!(
+            crate::events::common::turn_stop_reason(&[parsed.completed]),
+            Some("not here".to_string())
+        );
+
+        let stopped = super::parse_completed(
+            &handler(),
+            run_result(Some(0), r#"{"continue":false,"stopReason":"enough"}"#, ""),
+            Some("turn-1".to_string()),
+        );
+        assert_eq!(stopped.data.decision, None);
+        assert_eq!(stopped.completed.run.status, HookRunStatus::Stopped);
+        assert_eq!(
+            stopped.completed.run.entries,
+            vec![HookOutputEntry {
+                kind: HookOutputEntryKind::Stop,
+                text: "enough".to_string(),
             }]
         );
     }

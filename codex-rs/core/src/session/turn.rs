@@ -7,6 +7,7 @@
 // stop a subagent at its maxTurns
 // send a turn that stops with its work left back to work; ask the model to fold its history;
 // a reviewer's compaction at the history limit counts as its one compaction of the step
+// end the turn after its tool calls when a tool hook asks
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -821,6 +822,12 @@ pub(crate) async fn run_turn(
                 can_drain_pending_input = true;
                 // Process async hooks only after sampling and its tools have finished.
                 drain_async_hook_results(&sess, &turn_context, /*before_user_prompt*/ false).await;
+                // A tool hook asked for the turn to end once its calls were done: the model
+                // is not asked again and Stop hooks do not run, as in Claude Code.
+                if crate::hook_runtime::take_hook_stop(&sess, &turn_context).await {
+                    last_agent_message.clone_from(&completion_hooks.last_assistant_message);
+                    break;
+                }
                 if next.should_retry(model_needs_follow_up) {
                     continue;
                 }

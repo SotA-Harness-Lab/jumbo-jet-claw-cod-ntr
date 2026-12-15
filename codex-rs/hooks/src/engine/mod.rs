@@ -102,6 +102,9 @@ pub(crate) struct HandlerOptions {
     /// code 2, tells the model what it wrote, waking an idle session. Never set on
     /// `Interrupt`, where Claude Code ignores it.
     pub async_rewake: bool,
+    /// `continueOnBlock` of a `prompt` handler: a condition that is not met is fed back to
+    /// the model and the turn goes on, where it would otherwise end the turn.
+    pub continue_on_block: bool,
 }
 
 /// What an `asyncRewake` handler that exited with code 2 has to tell the model.

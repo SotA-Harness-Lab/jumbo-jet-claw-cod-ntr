@@ -1630,6 +1630,7 @@ fn claude_handler_options(
         on_failure: options.on_failure,
         args,
         async_rewake: options.async_rewake,
+        continue_on_block: options.continue_on_block,
     }
 }
 

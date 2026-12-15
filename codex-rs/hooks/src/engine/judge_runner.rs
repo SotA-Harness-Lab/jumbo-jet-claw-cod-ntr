@@ -89,6 +89,36 @@ fn with_arguments(prompt: &str, input_json: &str) -> String {
     }
 }
 
+/// What stands before the model's reason on stderr when the condition was not met.
+fn not_met_prefix(kind: &str) -> String {
+    format!(
+        codex_prompt_texts::text!("hooks/engine/judge_runner/condition_not_met.md"),
+        kind = kind
+    )
+}
+
+/// The model's reason when a `prompt` handler without `continueOnBlock` found its condition
+/// not met: on `PreToolUse` and `PostToolUse` that ends the turn, as in Claude Code. An
+/// `agent` handler never ends it, as Claude Code treats it like a `prompt` one with
+/// `continueOnBlock`.
+pub(crate) fn turn_stop_reason(
+    handler: &ConfiguredHandler,
+    run_result: &HandlerRunResult,
+) -> Option<String> {
+    let ends_turn = matches!(
+        handler.kind,
+        super::ConfiguredHandlerKind::Judge { agentic: false, .. }
+    ) && !handler.options.continue_on_block;
+    if !ends_turn || run_result.error.is_some() || run_result.exit_code != Some(2) {
+        return None;
+    }
+    let stderr = run_result.stderr.trim();
+    let reason = stderr
+        .strip_prefix(&not_met_prefix("Prompt"))
+        .unwrap_or(stderr);
+    Some(reason.to_string())
+}
+
 /// Exit code, stdout and stderr for the model's answer.
 fn verdict_output(kind: &str, answer: &str) -> (i32, String, String) {
     let trimmed = answer.trim();
@@ -98,7 +128,8 @@ fn verdict_output(kind: &str, answer: &str) -> (i32, String, String) {
             2,
             String::new(),
             format!(
-                "{kind} hook condition was not met: {}",
+                "{}{}",
+                not_met_prefix(kind),
                 reason.as_deref().unwrap_or("no reason given")
             ),
         ),

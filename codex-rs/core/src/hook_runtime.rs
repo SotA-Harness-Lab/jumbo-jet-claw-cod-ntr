@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: run more of Claude Code's hooks; MCP hook servers get only routing
 // metadata and ids;
-// follow more of Claude Code's behaviour; read Claude Code's hooks again when its settings change
+// follow more of Claude Code's behaviour; read Claude Code's hooks again when its settings change;
+// end the turn after its tool calls when a tool hook asks; apply a permission request hook's
+// permission updates
 
 mod executor;
 pub(crate) mod sampling;
@@ -12,6 +14,7 @@ pub(crate) use executor::prepare_executor_hook_sources;
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use crate::compact::CompactionTrigger;
@@ -306,11 +309,15 @@ pub(crate) async fn run_pre_tool_use_hooks(
         additional_contexts,
         updated_input,
         permission,
+        stop_reason,
     } = hooks.run_pre_tool_use(request).await;
     match context_policy {
         PreToolUseContextPolicy::Publish => {
             emit_hook_completed_events(sess, turn_context, hook_events).await;
             record_additional_contexts(sess, turn_context, additional_contexts).await;
+            if let Some(reason) = stop_reason {
+                stop_turn_after_tools(turn_context, "PreToolUse", tool_name.name(), &reason);
+            }
         }
         PreToolUseContextPolicy::RecordedReview => {
             report_hook_completions(sess, turn_context, hook_events).await;
@@ -377,6 +384,7 @@ pub(crate) async fn run_permission_request_hooks(
     target_environment: &str,
 ) -> Option<PermissionRequestDecision> {
     let turn_context = review_context.turn();
+    let hook_tool_name = payload.tool_name.name().to_string();
     let request = PermissionRequestRequest {
         session_id: sess.session_id().into(),
         turn_id: turn_context.sub_id.clone(),
@@ -404,8 +412,24 @@ pub(crate) async fn run_permission_request_hooks(
     let PermissionRequestOutcome {
         hook_events,
         decision,
+        updated_permissions,
+        stop_reason,
     } = hooks.run_permission_request(request).await;
     emit_hook_completed_events(sess, turn_context, hook_events).await;
+    if let Some(reason) = stop_reason {
+        stop_turn_after_tools(turn_context, "PermissionRequest", &hook_tool_name, &reason);
+    }
+    if !updated_permissions.is_empty() {
+        let warnings = crate::tools::claude::apply_hook_permission_updates(
+            sess,
+            turn_context.config.cwd.as_path(),
+            &updated_permissions,
+        );
+        for message in warnings {
+            sess.send_event(turn_context, EventMsg::Warning(WarningEvent { message }))
+                .await;
+        }
+    }
 
     decision
 }
@@ -456,9 +480,67 @@ pub(crate) async fn run_post_tool_use_hooks(
     let preview_runs = hooks.preview_post_tool_use(&request);
     emit_hook_started_events(sess, turn_context, preview_runs).await;
 
+    let hook_tool_name = request.tool_name.clone();
     let outcome = hooks.run_post_tool_use(request).await;
     emit_hook_completed_events(sess, turn_context, outcome.hook_events.clone()).await;
+    if let Some(reason) = &outcome.stop_reason {
+        stop_turn_after_tools(turn_context, "PostToolUse", &hook_tool_name, reason);
+    }
     outcome
+}
+
+/// What hooks that asked for the turn to end (`continue: false`) left for the model, until
+/// the tool calls of the step are done.
+#[derive(Default)]
+struct HookStoppedContinuation(std::sync::Mutex<Vec<String>>);
+
+/// Ends the turn once the tool calls the model asked for in this step are done, as Claude
+/// Code ends it after the tool batch: `hook_name`'s hook for `tool_name` asked for it with
+/// `reason`, which the model reads next time.
+fn stop_turn_after_tools(
+    turn_context: &TurnContext,
+    hook_name: &str,
+    tool_name: &str,
+    reason: &str,
+) {
+    let message = format!(
+        codex_prompt_texts::text!("core/hook_runtime/hook_stopped_continuation.md"),
+        hook_name = hook_name,
+        tool_name = tool_name,
+        reason = reason
+    );
+    turn_context
+        .extension_data
+        .get_or_init::<HookStoppedContinuation>(HookStoppedContinuation::default)
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(message);
+}
+
+/// Whether a hook asked for the turn to end after the tool calls just done; records for the
+/// model what the hooks said.
+pub(crate) async fn take_hook_stop(sess: &Arc<Session>, turn_context: &Arc<TurnContext>) -> bool {
+    let Some(stopped) = turn_context
+        .extension_data
+        .remove::<HookStoppedContinuation>()
+    else {
+        return false;
+    };
+    let messages = std::mem::take(&mut *stopped.0.lock().unwrap_or_else(PoisonError::into_inner));
+    if messages.is_empty() {
+        return false;
+    }
+    record_additional_contexts(
+        sess,
+        turn_context,
+        messages
+            .into_iter()
+            .map(codex_hooks::HookContext::harness)
+            .collect(),
+    )
+    .await;
+    true
 }
 
 /// Runs Claude Code's `PostToolUseFailure` hooks after a tool call failed, returning what

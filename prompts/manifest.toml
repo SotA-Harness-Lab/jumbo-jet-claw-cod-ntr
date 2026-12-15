@@ -1375,6 +1375,13 @@ item = "PROMPT_INSTRUCTIONS"
 synced = "908260f48789ec1c"
 
 [[text]]
+path = "core/hook_runtime/hook_stopped_continuation.md"
+origin = "jjcn"
+source = "codex-rs/core/src/hook_runtime.rs"
+item = "stop_turn_after_tools"
+synced = "a065624ff907e3dc"
+
+[[text]]
 path = "core/realtime_context/notes_section.md"
 origin = "upstream"
 source = "codex-rs/core/src/realtime_context.rs"
@@ -2769,6 +2776,34 @@ origin = "upstream"
 source = "codex-rs/history/src/rollout_payload.rs"
 item = "CODE_MODE_DELIVERY_UNAVAILABLE"
 synced = "b6ff23b9557e1f67"
+
+[[text]]
+path = "hooks/engine/judge_runner/condition_not_met.md"
+origin = "jjcn"
+source = "codex-rs/hooks/src/engine/judge_runner.rs"
+item = "not_met_prefix"
+synced = "23ee9edeac6c636e"
+
+[[text]]
+path = "hooks/events/permission_request/execution_stopped.md"
+origin = "jjcn"
+source = "codex-rs/hooks/src/events/permission_request.rs"
+item = "EXECUTION_STOPPED"
+synced = "3989603ff5b4cc24"
+
+[[text]]
+path = "hooks/events/post_tool_use/execution_stopped.md"
+origin = "jjcn"
+source = "codex-rs/hooks/src/events/post_tool_use.rs"
+item = "EXECUTION_STOPPED"
+synced = "85a7b75e0780b45f"
+
+[[text]]
+path = "hooks/events/pre_tool_use/execution_stopped.md"
+origin = "jjcn"
+source = "codex-rs/hooks/src/events/pre_tool_use.rs"
+item = "EXECUTION_STOPPED"
+synced = "3989603ff5b4cc24"
 
 [[text]]
 path = "memories/write/extensions/ad_hoc/instructions.md"

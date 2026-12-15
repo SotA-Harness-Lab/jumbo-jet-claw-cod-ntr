@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; test through Claude Code's tool set;
-// no Wine test environment
+// no Wine test environment; a PostToolUse hook replaces the output with updatedMCPToolOutput
 
 #![allow(clippy::unwrap_used)]
 
@@ -746,8 +746,13 @@ async fn mcp_tool_output_limit_applies_to_hook_feedback() -> Result<()> {
                 "PostToolUse",
                 Some("^mcp__rmcp__echo$"),
                 "rmcp",
-                &json!({ "continue": false, "stopReason": "hook feedback ".repeat(100) })
-                    .to_string(),
+                &json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PostToolUse",
+                        "updatedMCPToolOutput": "hook feedback ".repeat(100),
+                    }
+                })
+                .to_string(),
             )
             .expect("write MCP post-tool hook");
         })

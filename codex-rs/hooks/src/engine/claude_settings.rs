@@ -489,9 +489,9 @@ pub(crate) fn handler_extras(hooks: &Value, http_policy: &HttpHookPolicy) -> Cla
     }
 }
 
-/// The `onFailure`, `args` and `asyncRewake` of each handler that sets one. `onFailure` is
-/// read on `command`, `http` and `mcp_tool` handlers, `args` (a list of strings) and
-/// `asyncRewake` on `command` ones.
+/// The `onFailure`, `args`, `asyncRewake` and `continueOnBlock` of each handler that sets one.
+/// `onFailure` is read on `command`, `http` and `mcp_tool` handlers, `args` (a list of
+/// strings) and `asyncRewake` on `command` ones, `continueOnBlock` on `prompt` ones.
 fn handler_options(hooks: &Value) -> HashMap<HandlerPosition, HandlerOptions> {
     handlers_by_position(hooks)
         .into_iter()
@@ -513,10 +513,13 @@ fn handler_options(hooks: &Value) -> HashMap<HandlerPosition, HandlerOptions> {
                 });
             let async_rewake = kind == "command"
                 && handler.get("asyncRewake").and_then(Value::as_bool) == Some(true);
+            let continue_on_block = kind == "prompt"
+                && handler.get("continueOnBlock").and_then(Value::as_bool) == Some(true);
             let options = HandlerOptions {
                 on_failure,
                 args,
                 async_rewake,
+                continue_on_block,
             };
             (options != HandlerOptions::default()).then_some((position, options))
         })

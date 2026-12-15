@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: show the first line of a failed hook's stderr
+// Modified by Tianyu (Sky) Lu in 2026: show the first line of a failed hook's stderr; read
+// which hook asked for the turn to end
 
 use std::path::Path;
 
@@ -109,6 +110,16 @@ pub(crate) fn failure_block_reason(hook_events: &[HookCompletedEvent]) -> Option
         .filter(|event| event.run.status == HookRunStatus::Blocked)
         .flat_map(|event| &event.run.entries)
         .find(|entry| entry.kind == HookOutputEntryKind::Feedback)
+        .map(|entry| entry.text.clone())
+}
+
+/// The message of the first hook that asked for the turn to end (`continue: false`, or a
+/// `prompt` hook whose condition was not met), read from its `Stop` entry.
+pub(crate) fn turn_stop_reason(hook_events: &[HookCompletedEvent]) -> Option<String> {
+    hook_events
+        .iter()
+        .flat_map(|event| &event.run.entries)
+        .find(|entry| entry.kind == HookOutputEntryKind::Stop)
         .map(|entry| entry.text.clone())
 }
 
