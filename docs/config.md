@@ -1,20 +1,25 @@
 # Configuration
 
-`jjcn` reads two kinds of settings: the ones it shares with Codex, in `config.toml`, and its own,
-in [`ccn-config.toml`](#the-forks-own-file-ccn-configtoml). A file to copy from is in
-[Sample configuration](./example-config.md).
+`jjcn` reads Claude Code's settings files in place, the settings it shares with Codex from
+`config.toml`, and its own from [`ccn-config.toml`](#the-forks-own-file-ccn-configtoml). A file to
+copy from is in [Sample configuration](./example-config.md).
 
 ## The files and which one wins
 
 `CODEX_HOME` on this page is the directory of `jjcn`'s files: `~/.codex`, or the directory the
-environment variable `CODEX_HOME` names. All files are TOML.
+environment variable `CODEX_HOME` names. Codex's files and `ccn-config.toml` are TOML, Claude
+Code's are JSON.
 
 | File | What it holds |
 | --- | --- |
 | `~/.codex/config.toml` | Your settings. Every key on this page except the `ccn-config.toml` ones. |
 | `~/.codex/<PROFILE_NAME>.config.toml` | A [profile](#profiles): the same keys, read only with `--profile <PROFILE_NAME>`. |
 | `<PROJECT>/.codex/config.toml` | Settings for one project. Read only when the project is [trusted](#project-trust). |
-| `~/.codex/ccn-config.toml` | The settings that only `jjcn` has. Not layered. |
+| `~/.codex/ccn-config.toml` | The settings that only `jjcn` has. Not layered. ccn reads the same file and ignores what it lacks. |
+| `~/.codex/rules/*.rules` | [Command rules](./execpolicy.md): which commands run, ask first or are refused. |
+| `~/.claude/settings.json` | Claude Code's settings. `jjcn` reads the keys listed in [What is read from Claude Code's files](#what-is-read-from-claude-codes-files). |
+| `<PROJECT>/.claude/settings.json`, `<PROJECT>/.claude/settings.local.json` | The same for one project. `env` and MCP approvals count only in a trusted project. |
+| `~/.claude.json`, `<PROJECT>/.mcp.json` | Claude Code's MCP servers. |
 | `/etc/codex/config.toml` | Defaults for every user of the machine. |
 | `/etc/codex/requirements.toml` | Limits set by an administrator. See [Managed machines](#managed-machines). |
 
@@ -44,6 +49,18 @@ In a project file:
 
 A `config.toml` that is not valid TOML stops `jjcn`. An unknown key is ignored with a warning (under
 `[tui]`, without one); `--strict-config` makes it an error.
+
+### A setting both Claude Code's files and Codex's can set
+
+| Claude Code | Codex | Which is used |
+| --- | --- | --- |
+| `effortLevel` | `model_reasoning_effort` | Codex's. `effortLevel` counts only when no Codex file, profile or `-c` sets the effort. |
+| `env` | `shell_environment_policy.set` | Codex's, for a variable both set. |
+| `language` | `developer_instructions` | Codex's. While `developer_instructions` is set, `language` is not read. |
+| `hooks` | `[hooks]`, `hooks.json` | Both run. |
+| `skillOverrides` | `[[skills.config]]` | A skill turned off in either is off. |
+| `permissions.allow`, `ask`, `deny` | `~/.codex/rules/*.rules` | A `deny` of either refuses. A command a Codex rule forbids is refused under a Claude Code `allow` too. |
+| An MCP server, a subagent or a plugin | One of the same name | Codex's. |
 
 ## Changing a setting for one run
 
