@@ -461,8 +461,9 @@ use codex_utils_stream_parser::ProposedPlanSegment;
 pub(crate) enum TokenUsageContext {
     Sampling {
         includes_reasoning: bool,
-        /// Input history length before the response, including requests with no output items.
-        input_item_count: usize,
+        /// The last history sequence the request held, also when the response has no output
+        /// items; 0 when it held none.
+        input_sequence: u64,
     },
     SpendingOnly,
 }
@@ -6156,7 +6157,7 @@ impl Session {
                 usage,
                 TokenUsageContext::Sampling {
                     includes_reasoning,
-                    input_item_count: 0,
+                    input_sequence: 0,
                 },
             )
             .await;
@@ -6273,13 +6274,13 @@ impl Session {
                 match context {
                     TokenUsageContext::Sampling {
                         includes_reasoning,
-                        input_item_count,
+                        input_sequence,
                     } => {
                         state.update_token_info_from_usage(
                             token_usage,
                             turn_context.model_context_window(),
                             includes_reasoning,
-                            input_item_count,
+                            input_sequence,
                         );
                         if matches!(
                             turn_context.config.model_auto_compact_token_limit_scope,

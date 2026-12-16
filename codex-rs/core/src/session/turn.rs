@@ -2450,11 +2450,11 @@ async fn run_sampling_request(
             history,
             native_realtime_origin,
         } = input;
-        let input_item_count = history.raw_items().len();
+        let input_sequence = history.input_sequence();
         // A yielded cell retains its issuing attempt, even when the stream retries
         // with the same step extension data.
         let sampling_step_context = Arc::new(StepContext {
-            sampled_through_sequence: Some(history.input_sequence()),
+            sampled_through_sequence: Some(input_sequence),
             native_realtime_origin,
             worker_self_stop: (turn_context.multi_agent_version == MultiAgentVersion::V3)
                 .then(Arc::default),
@@ -2522,7 +2522,7 @@ async fn run_sampling_request(
             prompt,
             &mut audio_recovery,
             pending_audio,
-            input_item_count,
+            input_sequence,
             unfinished_plan_id,
             cancellation_token.child_token(),
             &mut draining_for_mailbox,
@@ -3468,7 +3468,7 @@ async fn try_run_sampling_request(
     prompt: Prompt,
     audio_recovery: &mut crate::compact_audio::Recovery,
     mut pending_audio: Option<codex_history::AcceptedFileAudio>,
-    input_item_count: usize,
+    input_sequence: u64,
     unfinished_plan_id: &mut Option<String>,
     cancellation_token: CancellationToken,
     draining_for_mailbox: &mut bool,
@@ -4157,7 +4157,7 @@ async fn try_run_sampling_request(
                         } else {
                             super::TokenUsageContext::Sampling {
                                 includes_reasoning,
-                                input_item_count,
+                                input_sequence,
                             }
                         },
                     )

@@ -1176,7 +1176,7 @@ fn non_last_reasoning_tokens_ignore_entries_after_last_user() {
         &TokenUsage::default(),
         /*model_context_window*/ None,
         /*includes_reasoning*/ false,
-        /*input_item_count*/ 0,
+        /*input_sequence*/ 0,
     );
     // first: (900 * 0.75 - 650) / 4 = 6.25 tokens
     // second: (1000 * 0.75 - 650) / 4 = 25 tokens
@@ -1219,7 +1219,7 @@ fn items_since_last_usage_include_user_and_tool_output() {
         &TokenUsage::default(),
         /*model_context_window*/ None,
         /*includes_reasoning*/ true,
-        /*input_item_count*/ 0,
+        /*input_sequence*/ 0,
     );
     history.record_items(
         [
@@ -1494,7 +1494,7 @@ fn total_token_usage_includes_all_items_since_last_usage(includes_reasoning: boo
         },
         /*model_context_window*/ None,
         includes_reasoning,
-        /*input_item_count*/ 0,
+        /*input_sequence*/ 0,
     );
     let added_user = user_msg("new user message");
     let added_tool_output = custom_tool_call_output("tool-tail", "new tool output");
@@ -1510,7 +1510,7 @@ fn total_token_usage_includes_all_items_since_last_usage(includes_reasoning: boo
     );
 
     // An empty successful response still covers the input sent with that request.
-    let input_item_count = history.raw_items().len();
+    let input_sequence = history.input_sequence();
     history.update_token_info(
         &TokenUsage {
             total_tokens: 100,
@@ -1518,7 +1518,7 @@ fn total_token_usage_includes_all_items_since_last_usage(includes_reasoning: boo
         },
         /*model_context_window*/ None,
         includes_reasoning,
-        input_item_count,
+        input_sequence,
     );
     assert_eq!(history.get_total_token_usage(), 100);
 
@@ -1545,7 +1545,7 @@ fn total_token_usage_includes_all_items_since_last_usage(includes_reasoning: boo
         },
         /*model_context_window*/ None,
         includes_reasoning,
-        input_item_count,
+        input_sequence,
     );
     let prior_reasoning = if includes_reasoning {
         0

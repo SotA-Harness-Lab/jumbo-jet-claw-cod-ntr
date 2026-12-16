@@ -344,3 +344,34 @@ fn reasoning_that_led_to_other_calls_too_stays() {
         "{history:?}"
     );
 }
+
+#[test]
+fn usage_that_arrives_after_a_fold_covers_the_items_its_request_held() {
+    let mut live = ContextManager::new(ThreadContextIds::for_thread(), /*retention*/ None);
+    for item in first_turn_items() {
+        live.replay_annotated_item(&item, POLICY);
+    }
+    live.replay_annotated_item(&numbered(message("user", "go on"), 7), POLICY);
+    // The request holds #1-#7. While its response streams, a code-mode cell folds #2-#5 and
+    // its output is recorded; then the response's usage arrives.
+    let input_sequence = live.input_sequence();
+    assert_eq!(input_sequence, 7);
+    assert!(live.apply_fold(header(1, 2, 5, Vec::new())));
+    let cell_output = output("c9", "cell output");
+    live.replay_annotated_item(&numbered(cell_output.clone(), 8), POLICY);
+    live.update_token_info(
+        &codex_protocol::protocol::TokenUsage {
+            total_tokens: 1_000,
+            ..Default::default()
+        },
+        /*model_context_window*/ None,
+        /*includes_reasoning*/ true,
+        input_sequence,
+    );
+    // The usage covers #1-#7, now four items; the cell's output, which came after the request,
+    // is still estimated.
+    assert_eq!(
+        live.get_total_token_usage(),
+        1_000 + crate::context_manager::estimate_item_token_count(&cell_output)
+    );
+}

@@ -1462,7 +1462,7 @@ impl ContextManager {
         usage: &TokenUsage,
         model_context_window: Option<i64>,
         includes_reasoning: bool,
-        input_item_count: usize,
+        input_sequence: u64,
     ) {
         let info = TokenUsageInfo::new_or_append(
             &self.token_info,
@@ -1470,6 +1470,20 @@ impl ContextManager {
             includes_reasoning,
             model_context_window,
         );
+        // The request held the items up to `input_sequence`. Find them by sequence, not by the
+        // count taken when it was sent: a fold run while the response streamed has replaced
+        // some of them since, and the items after it keep their sequences.
+        let input_item_count = self
+            .items
+            .iter()
+            .rposition(|envelope| {
+                envelope
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.history_sequence)
+                    .is_some_and(|sequence| sequence <= input_sequence)
+            })
+            .map_or(0, |index| index + 1);
         let covered_item_count = self
             .last_model_output_item_count
             .unwrap_or(0)

@@ -340,13 +340,13 @@ impl SessionState {
         usage: &TokenUsage,
         model_context_window: Option<i64>,
         includes_reasoning: bool,
-        input_item_count: usize,
+        input_sequence: u64,
     ) {
         self.history.update_token_info(
             usage,
             model_context_window,
             includes_reasoning,
-            input_item_count,
+            input_sequence,
         );
     }
 

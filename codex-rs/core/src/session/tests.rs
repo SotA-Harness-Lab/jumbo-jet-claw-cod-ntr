@@ -3444,7 +3444,7 @@ async fn recompute_token_usage_updates_model_context_window() {
     assert_eq!(actual.model_context_window, Some(128_000));
 }
 
-#[test_case(crate::session::TokenUsageContext::Sampling { includes_reasoning: false, input_item_count: 0 }; "sampling")]
+#[test_case(crate::session::TokenUsageContext::Sampling { includes_reasoning: false, input_sequence: 0 }; "sampling")]
 #[test_case(crate::session::TokenUsageContext::SpendingOnly; "spending_only")]
 #[tokio::test]
 async fn record_token_usage_info_notifies_extension_contributors(
@@ -3533,7 +3533,7 @@ async fn record_token_usage_info_notifies_extension_contributors(
             first_usage.clone().into(),
             crate::session::TokenUsageContext::Sampling {
                 includes_reasoning: true,
-                input_item_count: 0,
+                input_sequence: 0,
             },
         )
         .await
@@ -3621,7 +3621,7 @@ async fn record_token_usage_info_ignores_usage_that_reports_zero_tokens() {
     };
     let sampling = crate::session::TokenUsageContext::Sampling {
         includes_reasoning: true,
-        input_item_count: 0,
+        input_sequence: 0,
     };
 
     session

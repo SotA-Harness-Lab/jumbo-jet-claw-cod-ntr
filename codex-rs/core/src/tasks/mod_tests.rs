@@ -479,7 +479,7 @@ async fn turn_completion_metrics_follow_model_switch(scenario: UsageScenario) {
                     response_usage.clone().into(),
                     crate::session::TokenUsageContext::Sampling {
                         includes_reasoning: false,
-                        input_item_count: 0,
+                        input_sequence: 0,
                     },
                 )
                 .await
