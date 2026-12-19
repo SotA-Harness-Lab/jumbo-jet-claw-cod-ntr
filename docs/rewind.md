@@ -1,5 +1,9 @@
 # Rewinding: going back to an earlier prompt
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/rewind.md">中文</a>
+</p>
+
 Press Esc twice with an empty input box, pick a prompt, and press Enter. When the turns taken
 away changed files, a list names the files and asks whether to put back the code, the
 conversation, or both.

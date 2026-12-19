@@ -1,5 +1,9 @@
 # Turns that finish their work
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/turns.md">中文</a>
+</p>
+
 jjcn keeps a turn going in two cases where it would end early. Both show a warning when they
 act, and both are set in `~/.codex/ccn-config.toml`
 (see [Configuration](./config.md#the-forks-own-file-ccn-configtoml)):

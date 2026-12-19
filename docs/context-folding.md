@@ -1,5 +1,9 @@
 # Folding the history
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/context-folding.md">中文</a>
+</p>
+
 In a long session the model replaces stretches of its history it no longer needs with
 summaries it writes, and reads the originals back by id. It is on by default. To turn it off:
 

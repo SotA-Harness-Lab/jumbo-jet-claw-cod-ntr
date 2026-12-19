@@ -1,5 +1,9 @@
 # Permission modes
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/permissions.md">中文</a>
+</p>
+
 Whether a tool call runs, and who is asked about it. The sandbox itself is described in
 [The sandbox and approvals](./sandbox.md), the rules for single commands in
 [Command rules](./execpolicy.md).

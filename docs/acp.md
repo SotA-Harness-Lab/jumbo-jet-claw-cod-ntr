@@ -1,5 +1,9 @@
 # Using jjcn from an editor: the Agent Client Protocol
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/acp.md">中文</a>
+</p>
+
 `jjcn acp` runs jjcn as an agent of the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). An
 ACP client such as Zed or ZapNG starts it as a child process and shows jjcn's replies, tool calls, diffs and
 approval requests in its own interface.

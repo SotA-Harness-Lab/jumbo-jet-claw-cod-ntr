@@ -1,5 +1,9 @@
 # jjcn refinements
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/jjcn.md">中文</a>
+</p>
+
 What jjcn changes in the harness itself, each on the page of its subject. Everything in
 [Claude Code compatibility](./claude-compat.md) holds too.
 

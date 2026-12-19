@@ -1,5 +1,9 @@
 # Long-running commands and background work
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/long-running-work.md">中文</a>
+</p>
+
 What jjcn does with commands that take long, write a lot, or keep running while the model does
 something else. The `[harness]` settings named here are in `$CODEX_HOME/ccn-config.toml` (see
 [Configuration](./config.md#the-forks-own-file-ccn-configtoml)).

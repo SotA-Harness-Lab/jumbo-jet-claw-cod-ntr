@@ -1,5 +1,9 @@
 # The prompt cache
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/prompt-cache.md">中文</a>
+</p>
+
 A model provider charges less, and answers sooner, for the part of a request that repeats the
 beginning of the request before it byte for byte.
 

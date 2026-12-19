@@ -1,5 +1,9 @@
 # Replacing sections of the model's instructions
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/prompt-sections.md">中文</a>
+</p>
+
 Change one part of the instructions a model gets and keep the rest, also when the model's
 instructions are updated.
 
