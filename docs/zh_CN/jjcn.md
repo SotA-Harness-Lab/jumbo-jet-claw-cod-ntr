@@ -4,7 +4,7 @@
     <a href="../jjcn.md">English</a> | <strong>中文</strong>
 </p>
 
-以下是 jjcn 对 harness 本身所做的改动，每项都在对应主题的页面中说明。[Claude Code 兼容性](../claude-compat.md) 中所述内容同样适用。
+以下是 jjcn 对 harness 本身所做的改动，每项都在对应主题的页面中说明。[Claude Code 兼容性](claude-compat.md) 中所述内容同样适用。
 
 | 主题 | jjcn 的行为 |
 | --- | --- |

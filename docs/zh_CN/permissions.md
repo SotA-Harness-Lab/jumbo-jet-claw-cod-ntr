@@ -46,7 +46,7 @@
 - 在[不受信任](../sandbox.md#project-trust)的项目中，项目的 `allow` 规则会被忽略。其 `deny` 和 `ask` 规则仍然适用。
 - 在无人可询问的情况下，命中 `ask` 规则的调用会被拒绝。这类情形包括启用沙箱且 `approval_policy = "never"`、使用 `rules` 为 `false` 的细粒度策略，以及在 `jjcn exec` 中运行。
 
-凡是规则判定结果与 Claude Code 不同的情形，都列在 [claude-compat.md](../claude-compat.md) 的“权限规则”一节中。
+凡是规则判定结果与 Claude Code 不同的情形，都列在 [claude-compat.md](claude-compat.md) 的“权限规则”一节中。
 
 ## 完全访问
 

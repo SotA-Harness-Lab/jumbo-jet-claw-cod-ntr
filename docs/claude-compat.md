@@ -1,5 +1,9 @@
 # Claude Code compatibility
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/claude-compat.md">中文</a>
+</p>
+
 jjcn reads Claude Code's configuration where Claude Code keeps it, in the home directory and in
 projects. Nothing is copied or set up: when the files below exist, they are used.
 
