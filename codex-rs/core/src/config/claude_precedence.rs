@@ -14,10 +14,19 @@ use toml::Value as TomlValue;
 /// Whether `key` of the configuration is set above Codex's files: for this run (a flag,
 /// `-c`, a client's session settings) or by managed configuration.
 pub(super) fn set_above_config_files(stack: &ConfigLayerStack, key: &str) -> bool {
+    path_set_above_config_files(stack, &[key])
+}
+
+/// The same for a key inside tables, `path` naming the tables and then the key.
+pub(super) fn path_set_above_config_files(stack: &ConfigLayerStack, path: &[&str]) -> bool {
     stack
         .layers_high_to_low()
         .take_while(|layer| layer.name.precedence() >= ConfigLayerSource::SessionFlags.precedence())
-        .any(|layer| layer.config.get(key).is_some())
+        .any(|layer| {
+            path.iter()
+                .try_fold(&layer.config, |value, key| value.get(*key))
+                .is_some()
+        })
 }
 
 /// The reasoning effort of a session: Claude Code's `effortLevel` wins over the effort of
@@ -31,6 +40,19 @@ pub(super) fn reasoning_effort(
         return codex;
     }
     claude_code().or(codex)
+}
+
+/// The cap on subagents running at once that Claude Code's
+/// `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` gives the session: it wins over the cap of Codex's
+/// files and profile, and a cap set above them wins over it.
+pub(super) fn concurrent_subagents_cap(
+    codex_set_above_config_files: bool,
+    claude_code: impl FnOnce() -> Option<usize>,
+) -> Option<usize> {
+    if codex_set_above_config_files {
+        return None;
+    }
+    claude_code()
 }
 
 /// The developer instructions of a session: Codex's own, and after them the instruction that

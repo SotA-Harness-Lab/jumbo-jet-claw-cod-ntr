@@ -56,6 +56,7 @@ A `config.toml` that is not valid TOML stops `jjcn`. An unknown key is ignored w
 | --- | --- | --- |
 | `effortLevel` | `model_reasoning_effort` | Claude Code's, over every Codex file and profile. `-c model_reasoning_effort=<LEVEL>` wins for one run, and so does managed configuration. |
 | `env` | `shell_environment_policy.set` | Claude Code's, for a variable both set. |
+| `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, in `env` or the environment | `agents.max_concurrent_threads_per_session` | Claude Code's, over every Codex file and profile. `-c` wins for one run, and so does managed configuration. |
 | `language` | `developer_instructions` | Both. The model gets `developer_instructions`, then the instruction to reply in `language`. |
 | `hooks` | `[hooks]`, `hooks.json` | Both run. |
 | `skillOverrides` | `[[skills.config]]` | A skill turned off in either is off. |

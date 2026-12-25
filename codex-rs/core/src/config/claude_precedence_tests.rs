@@ -12,7 +12,9 @@ use toml::Value as TomlValue;
 
 use super::add_env;
 use super::codex_env_set;
+use super::concurrent_subagents_cap;
 use super::developer_instructions;
+use super::path_set_above_config_files;
 use super::reasoning_effort;
 use super::set_above_config_files;
 
@@ -174,5 +176,42 @@ fn instructions_that_hold_the_reply_language_do_not_get_it_twice() {
     assert_eq!(
         developer_instructions(loaded.clone(), || Some("Reply in French.".to_string())),
         loaded
+    );
+}
+
+#[test]
+fn a_key_inside_tables_is_found_by_its_path() {
+    let path = ["agents", "max_concurrent_threads_per_session"];
+    let in_file = user_file_stack("[agents]\nmax_concurrent_threads_per_session = 2");
+    let for_the_run = in_file
+        .clone()
+        .with_session_config(toml("[agents]\nmax_concurrent_threads_per_session = 4"))
+        .expect("session layer");
+    let another_key_for_the_run = in_file
+        .clone()
+        .with_session_config(toml("[agents]\nmax_depth = 2"))
+        .expect("session layer");
+
+    assert_eq!(path_set_above_config_files(&in_file, &path), false);
+    assert_eq!(path_set_above_config_files(&for_the_run, &path), true);
+    assert_eq!(
+        path_set_above_config_files(&another_key_for_the_run, &path),
+        false
+    );
+}
+
+#[test]
+fn claude_code_cap_on_subagents_wins_over_the_cap_of_codex_files() {
+    assert_eq!(
+        concurrent_subagents_cap(/*codex_set_above_config_files*/ false, || Some(20)),
+        Some(20)
+    );
+    assert_eq!(
+        concurrent_subagents_cap(/*codex_set_above_config_files*/ true, || Some(20)),
+        None
+    );
+    assert_eq!(
+        concurrent_subagents_cap(/*codex_set_above_config_files*/ false, || None),
+        None
     );
 }

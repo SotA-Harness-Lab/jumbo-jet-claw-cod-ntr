@@ -4612,15 +4612,27 @@ impl Config {
             .as_ref()
             .and_then(|agents| agents.max_concurrent_threads_per_session);
         // Claude Code's `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` caps the subagents running at
-        // once where Codex's own configuration sets no cap.
-        let v2_cap_configured = multi_agent_v2_toml_config(cfg.features.as_ref())
-            .and_then(|config| config.max_concurrent_threads_per_session)
-            .is_some();
-        if agent_max_threads.is_none()
-            && let Some(cap) = claude_code_max_concurrent_subagents(&resolved_cwd, active_project.is_trusted())
+        // once, over the caps of Codex's files and profile; a cap given for this run, or by
+        // managed configuration, wins over it.
+        let cap_set_above_config_files = ["max_concurrent_threads_per_session", "max_threads"]
+            .into_iter()
+            .any(|key| {
+                claude_precedence::path_set_above_config_files(
+                    &config_layer_stack,
+                    &["agents", key],
+                )
+            });
+        let v2_cap_set_above_config_files = claude_precedence::path_set_above_config_files(
+            &config_layer_stack,
+            &["features", "multi_agent_v2", "max_concurrent_threads_per_session"],
+        );
+        if let Some(cap) =
+            claude_precedence::concurrent_subagents_cap(cap_set_above_config_files, || {
+                claude_code_max_concurrent_subagents(&resolved_cwd, active_project.is_trusted())
+            })
         {
             agent_max_threads = Some(cap);
-            if !v2_cap_configured {
+            if !v2_cap_set_above_config_files {
                 multi_agent_v2.max_concurrent_threads_per_session = cap.saturating_add(1);
             }
         }
