@@ -68,7 +68,8 @@ fn reads_the_default_file_with_claude_codes_defaults() {
     assert_eq!(server.max_restarts, 3);
     assert!(server.diagnostics);
     assert!(server.restart_on_crash);
-    assert_eq!(server.shutdown_timeout, None);
+    assert_eq!(server.startup_timeout, None);
+    assert_eq!(server.shutdown_timeout, Duration::from_millis(60_000));
     assert_eq!(
         server.env,
         vec![(
@@ -143,7 +144,7 @@ fn fills_in_the_plugin_root_and_the_environment() {
     assert_eq!(server.max_restarts, 0);
     assert!(!server.diagnostics);
     assert!(!server.restart_on_crash);
-    assert_eq!(server.shutdown_timeout, Some(Duration::from_millis(250)));
+    assert_eq!(server.shutdown_timeout, Duration::from_millis(250));
 }
 
 #[test]

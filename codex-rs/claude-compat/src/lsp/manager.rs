@@ -70,11 +70,29 @@ struct Server {
 #[derive(Default)]
 struct State {
     running: Option<Running>,
+    /// The server while it starts.
+    starting: Option<Starting>,
     /// Crashes since the server last started well.
     crashes: u32,
     /// Whether the server once ended on its own; with `restartOnCrash` false it is then not
     /// started again.
     crashed: bool,
+}
+
+/// A server being started, in a task of its own: a call that gives up waiting for it leaves
+/// it starting.
+struct Starting {
+    task: tokio::task::JoinHandle<Result<Running, String>>,
+    /// Whether a call already waited for the server as long as a request may take; the calls
+    /// after it fail at once until the server has started.
+    overdue: bool,
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        // Ends the process too, which is killed when dropped.
+        self.task.abort();
+    }
 }
 
 struct Running {
@@ -214,8 +232,8 @@ impl LspManager {
 
 impl LspManager {
     /// Shuts the running servers down, as Claude Code does when it exits: each is asked to
-    /// (`shutdown`, then `exit`) and given its `shutdownTimeout` to answer, without a limit
-    /// when that is not set, and is then ended. A server not running is left as it is.
+    /// (`shutdown`, then `exit`) and given its `shutdownTimeout` to answer, and is then
+    /// ended, as is one still starting. A server not running is left as it is.
     pub async fn shutdown(self: &Arc<Self>) {
         // All at once, as Claude Code shuts its servers down.
         let mut stopping = tokio::task::JoinSet::new();
@@ -235,13 +253,14 @@ impl Server {
     )]
     async fn shut_down(&self) {
         let mut state = self.state.lock().await;
+        state.starting = None;
         let Some(running) = state.running.take() else {
             return;
         };
         if running.connection.is_open() {
             let _ = running
                 .connection
-                .request("shutdown", Value::Null, self.config.shutdown_timeout)
+                .request("shutdown", Value::Null, Some(self.config.shutdown_timeout))
                 .await;
             let _ = running.connection.notify("exit", Value::Null).await;
         }
@@ -251,6 +270,10 @@ impl Server {
 }
 
 impl Server {
+    /// The running server, started first when it is not running. With a `startupTimeout` the
+    /// call waits for the start, which ends at that limit. Without one the server may take
+    /// as long as it needs, as in Claude Code: the call waits for it as long as a request may
+    /// take (`requestTimeout`), and the calls after it fail at once while it still starts.
     async fn ensure_running<'a>(
         &self,
         state: &'a mut State,
@@ -279,14 +302,56 @@ impl Server {
                     self.config.max_restarts
                 )));
             }
-            match start(&self.config, workspace, diagnostics).await {
-                Ok(running) => {
+            if state.starting.is_none() {
+                let config = self.config.clone();
+                let workspace = workspace.to_path_buf();
+                let diagnostics = Arc::clone(diagnostics);
+                state.starting = Some(Starting {
+                    task: tokio::spawn(
+                        async move { start(&config, &workspace, &diagnostics).await },
+                    ),
+                    overdue: false,
+                });
+            }
+            let Some(starting) = state.starting.as_mut() else {
+                return Err(RequestError::Start(format!(
+                    "LSP server '{name}' is not running"
+                )));
+            };
+            let started = if self.config.startup_timeout.is_some() {
+                Some((&mut starting.task).await)
+            } else if starting.overdue {
+                if starting.task.is_finished() {
+                    Some((&mut starting.task).await)
+                } else {
+                    None
+                }
+            } else {
+                tokio::time::timeout(self.config.request_timeout, &mut starting.task)
+                    .await
+                    .ok()
+            };
+            let Some(started) = started else {
+                starting.overdue = true;
+                return Err(RequestError::Start(format!(
+                    "LSP server '{name}' is still starting"
+                )));
+            };
+            state.starting = None;
+            match started {
+                Ok(Ok(running)) => {
                     state.crashes = 0;
                     state.running = Some(running);
                 }
-                Err(message) => {
+                Ok(Err(message)) => {
                     state.crashes += 1;
                     return Err(RequestError::Start(message));
+                }
+                Err(err) => {
+                    state.crashes += 1;
+                    return Err(RequestError::Start(format!(
+                        "LSP server {name} failed to start: {err}"
+                    )));
                 }
             }
         }

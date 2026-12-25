@@ -41,6 +41,9 @@ const FIELDS: &[&str] = &[
 /// How long a server may take to answer a request when its settings do not say (Claude
 /// Code's default, newer versions).
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_millis(60_000);
+/// How long a server may take to shut down when its settings do not say (Claude Code's
+/// default, newer versions).
+const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(60_000);
 /// How often a crashed server is started again when its settings do not say.
 const DEFAULT_MAX_RESTARTS: u32 = 3;
 
@@ -69,9 +72,8 @@ pub struct LspServerConfig {
     pub restart_on_crash: bool,
     /// How often a server that ended on its own is started again before it is given up.
     pub max_restarts: u32,
-    /// How long a server may take to shut down when asked before it is killed; no limit
-    /// when `None`, as in Claude Code.
-    pub shutdown_timeout: Option<Duration>,
+    /// How long a server may take to shut down when asked before it is killed.
+    pub shutdown_timeout: Duration,
     /// Whether the model is told what the server reports about a file after an edit.
     pub diagnostics: bool,
 }
@@ -379,7 +381,7 @@ fn resolve(
             .get("restartOnCrash")
             .and_then(Value::as_bool)
             .unwrap_or(true),
-        shutdown_timeout: millis("shutdownTimeout"),
+        shutdown_timeout: millis("shutdownTimeout").unwrap_or(DEFAULT_SHUTDOWN_TIMEOUT),
         max_restarts: settings
             .get("maxRestarts")
             .and_then(Value::as_u64)

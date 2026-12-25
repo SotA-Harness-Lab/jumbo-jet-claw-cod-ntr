@@ -3,7 +3,8 @@
 
 //! The manager against a language server that is a small Python script: it answers
 //! `initialize`, records the notifications it gets, and has methods of its own to show the
-//! record, to answer "content modified" twice before answering, and to exit. The tests are
+//! record, to answer "content modified" twice before answering, and to exit; given a number
+//! of seconds as its second argument, it answers `initialize` only after them. The tests are
 //! skipped where no `python3` is on the `PATH`.
 
 use std::collections::BTreeMap;
@@ -17,7 +18,7 @@ use serde_json::json;
 use super::*;
 
 const SERVER: &str = r#"
-import json, sys
+import json, sys, time
 
 def read():
     length = None
@@ -76,6 +77,8 @@ while True:
         send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32603, "message": "no"}})
         continue
     else:
+        if method == "initialize" and len(sys.argv) > 2:
+            time.sleep(float(sys.argv[2]))
         result = {"capabilities": {}, "workspace": params.get("rootPath")}
     send({"jsonrpc": "2.0", "id": message["id"], "result": result})
 "#;
@@ -114,7 +117,7 @@ impl Fixture {
             request_timeout: Duration::from_secs(30),
             max_restarts,
             restart_on_crash: true,
-            shutdown_timeout: None,
+            shutdown_timeout: Duration::from_secs(30),
             diagnostics: true,
         };
         let manager = Arc::new(LspManager::new(vec![config], dir.path().to_path_buf()));
@@ -244,7 +247,7 @@ async fn files_without_a_server_and_servers_that_are_not_installed() {
         request_timeout: Duration::from_secs(1),
         max_restarts: 3,
         restart_on_crash: true,
-        shutdown_timeout: None,
+        shutdown_timeout: Duration::from_secs(1),
         diagnostics: true,
     };
     let manager = LspManager::new(vec![config], dir.path().to_path_buf());
@@ -340,4 +343,73 @@ async fn a_crashed_server_stays_down_without_restart_on_crash_and_shutdown_asks_
     );
     // Shut down, a server is started again by the next call.
     assert!(fixture.ask("test/seen").await.is_ok());
+}
+
+#[tokio::test]
+async fn a_server_slow_to_start_is_left_starting_while_calls_give_up_on_it() {
+    let Some(python) = python3() else {
+        return;
+    };
+    let mut fixture = Fixture::new(&python, 3);
+    let config = &mut Arc::get_mut(&mut fixture.manager)
+        .expect("only holder")
+        .servers[0]
+        .config;
+    config.args.push("3".to_string());
+    config.startup_timeout = None;
+    config.request_timeout = Duration::from_secs(1);
+
+    // The first call waits as long as a request may take.
+    let still_starting: Result<Value, RequestError> = Err(RequestError::Start(
+        "LSP server 'plugin:p:fake' is still starting".to_string(),
+    ));
+    assert_eq!(fixture.ask("test/seen").await, still_starting);
+    // The next one does not wait again.
+    let asked = std::time::Instant::now();
+    assert_eq!(fixture.ask("test/seen").await, still_starting);
+    assert!(asked.elapsed() < Duration::from_millis(900));
+
+    // The server was left starting, and answers once it has started: it saw one start only.
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        match fixture.ask("test/seen").await {
+            Ok(seen) => {
+                assert_eq!(seen.as_array().map(Vec::len), Some(3));
+                break;
+            }
+            Err(err) => assert!(
+                std::time::Instant::now() < deadline,
+                "the server never started: {err:?}"
+            ),
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test]
+async fn shutting_down_ends_a_server_that_is_still_starting() {
+    let Some(python) = python3() else {
+        return;
+    };
+    let mut fixture = Fixture::new(&python, 3);
+    let config = &mut Arc::get_mut(&mut fixture.manager)
+        .expect("only holder")
+        .servers[0]
+        .config;
+    config.args.push("600".to_string());
+    config.startup_timeout = None;
+    config.request_timeout = Duration::from_millis(200);
+    assert!(matches!(
+        fixture.ask("test/seen").await,
+        Err(RequestError::Start(message)) if message.ends_with("is still starting")
+    ));
+    fixture.manager.shutdown().await;
+    assert!(
+        fixture.manager.servers[0]
+            .state
+            .lock()
+            .await
+            .starting
+            .is_none()
+    );
 }
