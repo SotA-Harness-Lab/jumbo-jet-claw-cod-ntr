@@ -31,6 +31,7 @@ mod output;
 mod permissions;
 mod read;
 mod ripgrep;
+mod running_forks;
 mod scratch_file;
 mod send_message;
 mod shell_cwd;

@@ -7,7 +7,8 @@
 //! as `/<name> <arguments>` expands it (frontmatter left out, headed by its directory, its
 //! arguments, `${CLAUDE_SKILL_DIR}` and a plugin's variables filled in, its shell commands
 //! run). A `context: fork` skill is delegated to the `Agent` tool, which runs the expanded
-//! text in a subagent, in the background unless `background: false`. A skill that runs
+//! text in a subagent, in the background unless `background: false` or an earlier
+//! invocation of the same skill still runs there. A skill that runs
 //! inline sets the effort of the rest of the turn. Added: Claude Code's parameters,
 //! description, refusals and result texts.
 
@@ -20,6 +21,7 @@ use codex_claude_compat::tools::SKILL;
 use codex_claude_compat::tools::bash;
 use codex_claude_compat::tools::skill;
 use codex_protocol::openai_models::ReasoningEffort;
+use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HookSource;
 use codex_protocol::protocol::SkillScope;
@@ -45,6 +47,8 @@ use super::failed;
 use super::output::ClaudeToolOutput;
 use super::parse_claude_arguments;
 use super::rejected;
+use super::running_forks::RUNNING_FORKS;
+use crate::agent::agent_resolver::resolve_agent_target;
 use crate::function_tool::FunctionCallError;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
@@ -421,6 +425,8 @@ async fn apply_skill_effort(invocation: &ToolInvocation, frontmatter: &SkillFron
 /// Whether a `context: fork` skill runs in the background, as Claude Code runs it unless its
 /// `background` is `false`: not in a session nobody attends (`jjcn exec`, a program's
 /// app-server), in a VS Code client, or with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` set.
+/// An earlier invocation that still runs is the caller's to check
+/// ([`earlier_invocation_runs`]).
 fn runs_in_background(invocation: &ToolInvocation, frontmatter: &SkillFrontmatter) -> bool {
     frontmatter.background != Some(false)
         && ClientAttendance::of_invocation(invocation) == bash::Attendance::Attended
@@ -435,11 +441,39 @@ fn runs_in_background(invocation: &ToolInvocation, frontmatter: &SkillFrontmatte
         )
 }
 
+/// Whether an agent that an earlier invocation of the skill `name` started in the background
+/// of this session is still at work; the agents that have ended are forgotten.
+async fn earlier_invocation_runs(invocation: &ToolInvocation, name: &str) -> bool {
+    let session = invocation.session.session_id();
+    let started = RUNNING_FORKS.started_for(session, name);
+    if started.is_empty() {
+        return false;
+    }
+    let control = invocation
+        .session
+        .services
+        .local_agent_runtime
+        .control(session);
+    let mut ended = Vec::new();
+    for agent in &started {
+        // An agent that was closed is no longer found.
+        if !matches!(
+            control.get_status(*agent).await,
+            AgentStatus::PendingInit | AgentStatus::Running
+        ) {
+            ended.push(*agent);
+        }
+    }
+    RUNNING_FORKS.ended(session, name, &ended);
+    ended.len() < started.len()
+}
+
 /// Runs a `context: fork` skill as Claude Code runs it: its expanded text is the prompt of
 /// a subagent of the type `agent` names (`general-purpose` when it names none), with the
 /// skill's `model` (through `[hooks.models]` of `ccn-config.toml`) and `effort`, started by
 /// the `Agent` tool, in the background (see [`runs_in_background`]) or waited for, in which
-/// case the subagent's answer is the result.
+/// case the subagent's answer is the result. It is waited for too while an agent of an
+/// earlier invocation of the same skill still runs in the background.
 async fn run_forked(
     invocation: &ToolInvocation,
     agent: Arc<dyn CoreToolRuntime>,
@@ -466,7 +500,8 @@ async fn run_forked(
     if let Some(effort) = &frontmatter.effort {
         arguments.insert("effort".to_string(), json!(effort));
     }
-    let background = runs_in_background(invocation, frontmatter);
+    let background = runs_in_background(invocation, frontmatter)
+        && !earlier_invocation_runs(invocation, name).await;
     if background {
         arguments.insert("run_in_background".to_string(), json!(true));
     }
@@ -483,6 +518,15 @@ async fn run_forked(
     if background {
         // The `Agent` tool's notice that the subagent started; its answer comes later, as
         // that of any agent in the background.
+        let agent_id = output
+            .post_tool_use_response(/*call_id*/ "", &payload)
+            .and_then(|response| Some(response.get("agentId")?.as_str()?.to_string()));
+        if let Some(agent_id) = agent_id
+            && let Ok(agent) =
+                resolve_agent_target(&invocation.session, &invocation.turn, &agent_id).await
+        {
+            RUNNING_FORKS.started(invocation.session.session_id(), name, agent);
+        }
         return Ok(output);
     }
     let result = match output.code_mode_result(&payload).into_json() {

@@ -151,7 +151,7 @@ Every field works in a skill of either kind. The tools they name are those of th
 | `disallowed-tools` | A call of a tool it names is refused, from the skill's start until your next message. |
 | `context` | With `fork`, a skill the model invokes through the `Skill` tool runs in a subagent. Needs the `Agent` tool. Invoked with `/` or `$`, the skill runs in the main conversation. |
 | `agent` | The subagent type of a `context: fork` skill; `general-purpose` when left out. |
-| `background` | With `false`, the model waits for a `context: fork` skill's subagent. Otherwise the subagent runs in the background, except in `jjcn exec`, in a VS Code client and with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. |
+| `background` | With `false`, the model waits for a `context: fork` skill's subagent. Otherwise the subagent runs in the background, except in `jjcn exec`, in a VS Code client, with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, and while a subagent of an earlier invocation of the same skill is still running. |
 | `model` | A Claude model name, mapped to a Codex model by `[hooks.models]` of `ccn-config.toml`; left out without an entry, and for `inherit`. Used for the turn of `/<SKILL_NAME>`, and by a `context: fork` skill's subagent. |
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max`, for the rest of the turn that invokes the skill, or for a `context: fork` skill's subagent. |
 | `shell` | Read, but commands always run through `Bash`. |
