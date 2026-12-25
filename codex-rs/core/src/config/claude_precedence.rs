@@ -3,10 +3,13 @@
 
 //! Which value is used where Claude Code's settings files and Codex's configuration set a
 //! setting of the same purpose: Claude Code's. What is given for one run (a command-line
-//! flag, `-c`) and what an administrator's managed configuration sets still come first.
+//! flag, `-c`) and what an administrator's managed configuration sets still come first. Also
+//! which definition is used where both define a thing of the same name: Claude Code's.
 
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
+use codex_config::types::McpServerConfig;
+use codex_config::types::McpServerDisabledReason;
 use codex_protocol::openai_models::ReasoningEffort;
 use std::collections::HashMap;
 use toml::Value as TomlValue;
@@ -96,6 +99,21 @@ pub(super) fn codex_env_set(effective_config: &TomlValue) -> HashMap<String, Str
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Whether an MCP server of Claude Code's files takes the place of `codex`, the server
+/// Codex's own configuration has under the same name. It does, unless an administrator's
+/// requirements disabled Codex's server: a name they keep out stays out.
+pub(super) fn claude_server_replaces(codex: Option<&McpServerConfig>) -> bool {
+    !codex.is_some_and(|server| {
+        matches!(
+            server.disabled_reason,
+            Some(
+                McpServerDisabledReason::Requirements { .. }
+                    | McpServerDisabledReason::ExplicitAndRequirements { .. }
+            )
+        )
+    })
 }
 
 #[cfg(test)]

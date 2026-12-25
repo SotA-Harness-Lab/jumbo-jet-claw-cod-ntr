@@ -2193,17 +2193,22 @@ impl Config {
         for registration in additional_plugin_registrations {
             catalog.register(registration);
         }
-        // Claude Code's MCP servers, below Codex's own servers of the same name.
+        // Claude Code's MCP servers, each in the place of Codex's own server of the same name.
+        let mut claude_server_names = HashSet::new();
         if claude_compat {
             let project_trusted = self.active_project.is_trusted();
             for (name, mut server) in claude_code_mcp_servers(&self.cwd, project_trusted) {
                 apply_claude_code_mcp_timeouts(&mut server, claude_mcp_timeouts);
-                if !self.mcp_servers.get().contains_key(&name) {
+                if claude_precedence::claude_server_replaces(self.mcp_servers.get().get(&name)) {
+                    claude_server_names.insert(name.clone());
                     catalog.register(McpServerRegistration::from_config(name, server));
                 }
             }
         }
         for (name, server) in self.mcp_servers.get() {
+            if claude_server_names.contains(name) {
+                continue;
+            }
             let mut server = server.clone();
             if use_launch_cwds
                 && let Some((executable, path)) = self.mcp_launch_cwds.configured.get(name)

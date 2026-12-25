@@ -61,7 +61,8 @@ A `config.toml` that is not valid TOML stops `jjcn`. An unknown key is ignored w
 | `hooks` | `[hooks]`, `hooks.json` | Both run. |
 | `skillOverrides` | `[[skills.config]]` | A skill turned off in either is off. |
 | `permissions.allow`, `ask`, `deny` | `~/.codex/rules/*.rules` | Claude Code's. A command a Claude Code `allow` rule covers runs, in the sandbox, although a `forbidden` or `prompt` rule of a `.rules` file covers it too; a Claude Code `deny` refuses a command a Codex rule allows. [Managed rules](./execpolicy.md#managed-rules) are not outranked. |
-| An MCP server, a subagent or a plugin | One of the same name | Codex's. |
+| An MCP server | One of the same name in `[mcp_servers]` | Claude Code's. The `[mcp_servers]` entry of that name is not used, unless an administrator's requirements disabled it: then the name stays disabled. |
+| A subagent or a plugin | One of the same name | Codex's. |
 
 ## Changing a setting for one run
 
@@ -248,7 +249,8 @@ jjcn --profile <PROFILE_NAME>
 
 A server is either a program that `jjcn` starts or an address it connects to. Servers from Claude
 Code's `~/.claude.json` and approved servers of a project's `.mcp.json` are started as well
-([Claude Code compatibility](./claude-compat.md)).
+([Claude Code compatibility](./claude-compat.md)); one of them takes the place of a server
+that has the same name here.
 
 ```toml
 [mcp_servers.<SERVER_NAME>]

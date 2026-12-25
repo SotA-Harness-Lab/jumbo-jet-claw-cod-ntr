@@ -4,6 +4,8 @@
 use codex_config::ConfigLayerEntry;
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
+use codex_config::RequirementSource;
+use codex_config::types::McpServerConfig;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
@@ -11,6 +13,7 @@ use std::collections::HashMap;
 use toml::Value as TomlValue;
 
 use super::add_env;
+use super::claude_server_replaces;
 use super::codex_env_set;
 use super::concurrent_subagents_cap;
 use super::developer_instructions;
@@ -213,5 +216,30 @@ fn claude_code_cap_on_subagents_wins_over_the_cap_of_codex_files() {
     assert_eq!(
         concurrent_subagents_cap(/*codex_set_above_config_files*/ false, || None),
         None
+    );
+}
+
+fn server(source: &str) -> McpServerConfig {
+    toml::from_str(source).expect("an MCP server's settings")
+}
+
+#[test]
+fn a_claude_code_server_replaces_codex_s_unless_requirements_disabled_it() {
+    let enabled = server("command = \"own\"\n");
+    let turned_off = server("command = \"own\"\nenabled = false\n");
+    let mut kept_out = server("command = \"own\"\n");
+    kept_out.disable_by_requirements(RequirementSource::Unknown);
+    let mut turned_off_and_kept_out = turned_off.clone();
+    turned_off_and_kept_out.disable_by_requirements(RequirementSource::Unknown);
+
+    assert_eq!(
+        [
+            claude_server_replaces(None),
+            claude_server_replaces(Some(&enabled)),
+            claude_server_replaces(Some(&turned_off)),
+            claude_server_replaces(Some(&kept_out)),
+            claude_server_replaces(Some(&turned_off_and_kept_out)),
+        ],
+        [true, true, true, false, false]
     );
 }
