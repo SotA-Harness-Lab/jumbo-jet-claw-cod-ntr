@@ -4,7 +4,7 @@
 // Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins; load Claude Code's custom slash commands; scan skills/ beside the skills a Claude Code manifest lists; merge a Claude Code manifest's hooks and MCP servers with the default files; a plugin that is its own skill
 // Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins; load Claude Code's custom slash commands; scan skills/ beside the skills a Claude Code manifest lists;
 // read the http hooks of a Claude Code plugin's hooks file; name a Claude Code plugin's MCP servers plugin:<plugin>:<server>;
-// apply the hooks of a Claude Code plugin's marketplace entry
+// apply the hooks of a Claude Code plugin's marketplace entry; a Claude Code plugin is used over Codex's own of the same key or name
 
 use crate::PluginGitMode;
 use crate::app_mcp_routing::apply_app_mcp_routing_policy;
@@ -332,23 +332,17 @@ fn merge_configured_plugins_with_remote_installed(
 }
 
 /// Enables the plugins installed outside the store (see
-/// [`PluginStore::with_external_plugin_roots`]). A key Codex's own configuration names is left
-/// to it, and so is a plugin whose name Codex already has installed from any marketplace, since
-/// both would claim the same skill namespace.
+/// [`PluginStore::with_external_plugin_roots`]), each over Codex's own plugin of the same key
+/// or name. A key Codex's own configuration names too loads from the external root, and keeps
+/// that entry's settings: its `enabled = false` is the `[plugins]` policy, which the caller
+/// applies to every plugin and which turns this one off as well. A plugin Codex has installed
+/// under the same name from another marketplace is left out, since both would claim the same
+/// skill namespace.
 fn add_external_plugins(
     configured_plugins: &mut HashMap<String, PluginConfig>,
     store: &PluginStore,
 ) {
-    let installed_names = configured_plugins
-        .keys()
-        .filter_map(|plugin_key| PluginId::parse(plugin_key).ok())
-        .filter(|plugin_id| store.active_plugin_version(plugin_id).is_some())
-        .map(|plugin_id| plugin_id.plugin_name)
-        .collect::<HashSet<_>>();
     for plugin_key in store.external_plugin_roots().keys() {
-        if configured_plugins.contains_key(plugin_key) {
-            continue;
-        }
         let Ok(plugin_id) = PluginId::parse(plugin_key) else {
             warn!(
                 plugin = plugin_key,
@@ -356,24 +350,32 @@ fn add_external_plugins(
             );
             continue;
         };
-        if installed_names.contains(&plugin_id.plugin_name) {
-            tracing::info!(
-                plugin = plugin_key,
-                "external plugin left out: Codex has its own plugin of that name"
-            );
-            continue;
-        }
-        configured_plugins.insert(
-            plugin_key.clone(),
-            PluginConfig {
+        configured_plugins.retain(|own_key, _| {
+            if own_key == plugin_key {
+                return true;
+            }
+            let shadowed = PluginId::parse(own_key).is_ok_and(|own_id| {
+                own_id.plugin_name == plugin_id.plugin_name && store.is_installed(&own_id)
+            });
+            if shadowed {
+                tracing::info!(
+                    plugin = own_key,
+                    external_plugin = plugin_key,
+                    "plugin left out: an external plugin has that name"
+                );
+            }
+            !shadowed
+        });
+        configured_plugins
+            .entry(plugin_key.clone())
+            .or_insert_with(|| PluginConfig {
                 enabled: Some(true),
                 remote_plugin_id: None,
                 release_id: None,
                 auto_provision: None,
                 mcp_servers: HashMap::new(),
                 apps: HashMap::new(),
-            },
-        );
+            });
     }
 }
 

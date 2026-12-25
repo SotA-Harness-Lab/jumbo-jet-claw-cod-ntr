@@ -1357,7 +1357,7 @@ fn materialize_git_source_rejects_sha_that_resolves_to_hostile_default_branch() 
 }
 
 #[tokio::test]
-async fn external_plugins_load_in_place_unless_codex_has_one_of_that_name() {
+async fn external_plugins_load_in_place_over_codex_s_own_of_that_key_or_name() {
     let temp_dir = TempDir::new().expect("tempdir");
     let codex_home = temp_dir.path().join("codex");
     // Codex's own plugin named `shared`, from another marketplace.
@@ -1396,12 +1396,27 @@ async fn external_plugins_load_in_place_unless_codex_has_one_of_that_name() {
         &shadowed_root.join("skills/theirs/SKILL.md"),
         "---\nname: theirs\ndescription: Their skill\n---\nInstructions\n",
     );
+    // A plugin both have under the same key, which the `[plugins]` policy turns off.
+    let own_same_root = codex_home.join("plugins/cache/market/same/local");
+    write_file(
+        &own_same_root.join(".codex-plugin/plugin.json"),
+        r#"{"name":"same"}"#,
+    );
+    let same_root = temp_dir.path().join("claude/cache/market/same/1.0.0");
+    write_file(
+        &same_root.join(".claude-plugin/plugin.json"),
+        r#"{"name":"same"}"#,
+    );
+    write_file(
+        &same_root.join("skills/same/SKILL.md"),
+        "---\nname: same\ndescription: Same skill\n---\nInstructions\n",
+    );
     let absolute =
         |path: &Path| AbsolutePathBuf::from_absolute_path(path).expect("absolute plugin root");
     let stack = ConfigLayerStack::new(
         vec![user_layer(
             user_config_path(&temp_dir, "config.toml"),
-            "[plugins.\"shared@codex-market\"]\nenabled = true\n",
+            "[plugins.\"shared@codex-market\"]\nenabled = true\n\n[plugins.\"same@market\"]\nenabled = false\n",
         )],
         ConfigRequirements::default(),
         ConfigRequirementsToml::default(),
@@ -1410,6 +1425,7 @@ async fn external_plugins_load_in_place_unless_codex_has_one_of_that_name() {
     let store = PluginStore::new(codex_home).with_external_plugin_roots(
         std::collections::BTreeMap::from([
             ("claude-only@market".to_string(), absolute(&external_root)),
+            ("same@market".to_string(), absolute(&same_root)),
             ("shared@market".to_string(), absolute(&shadowed_root)),
         ]),
     );
@@ -1441,7 +1457,10 @@ async fn external_plugins_load_in_place_unless_codex_has_one_of_that_name() {
             .collect::<Vec<_>>(),
         vec![
             ("claude-only@market", absolute(&external_root), true),
-            ("shared@codex-market", absolute(&own_root), true),
+            // It resolves to Claude Code's install path, and the policy keeps it off.
+            ("same@market", absolute(&same_root), false),
+            // Codex's own `shared@codex-market` is left out.
+            ("shared@market", absolute(&shadowed_root), true),
         ]
     );
     let external = &plugins[0];

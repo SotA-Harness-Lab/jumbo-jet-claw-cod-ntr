@@ -779,9 +779,11 @@ impl LoadedPluginsCache {
             let Ok(plugin_id) = PluginId::parse(&plugin.config_name) else {
                 return false;
             };
-            let installed_root = store
-                .active_plugin_root(&plugin_id)
-                .or_else(|| key.external_plugin_roots.get(&plugin.config_name).cloned())
+            let installed_root = key
+                .external_plugin_roots
+                .get(&plugin.config_name)
+                .cloned()
+                .or_else(|| store.active_plugin_root(&plugin_id))
                 .unwrap_or_else(|| store.plugin_base_root(&plugin_id));
             installed_root != plugin.root
         });

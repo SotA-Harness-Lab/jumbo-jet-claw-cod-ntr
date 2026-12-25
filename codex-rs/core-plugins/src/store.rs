@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins
+// Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins, each over the store's own plugin of the same key
 
 use crate::command_migration::migrate_plugin_commands;
 use crate::manifest::ManifestCache;
@@ -51,7 +51,7 @@ pub struct PluginStore {
     codex_home: AbsolutePathBuf,
     root: AbsolutePathBuf,
     data_root: AbsolutePathBuf,
-    /// Plugins installed outside this store, by plugin key, used where the store has no
+    /// Plugins installed outside this store, by plugin key, used over the store's own
     /// installation of that key (see [`PluginStore::with_external_plugin_roots`]).
     external_plugin_roots: Arc<BTreeMap<String, AbsolutePathBuf>>,
 }
@@ -111,8 +111,9 @@ impl PluginStore {
         })
     }
 
-    /// The same store, also answering for plugins installed elsewhere: a plugin key the store
-    /// has no installation of resolves to its root here. Nothing is copied into the store.
+    /// The same store, also answering for plugins installed elsewhere: a plugin key among them
+    /// resolves to its root here, also where the store has an installation of that key.
+    /// Nothing is copied into the store.
     pub fn with_external_plugin_roots(
         &self,
         external_plugin_roots: BTreeMap<String, AbsolutePathBuf>,
@@ -181,9 +182,13 @@ impl PluginStore {
     }
 
     pub fn active_plugin_root(&self, plugin_id: &PluginId) -> Option<AbsolutePathBuf> {
-        self.active_plugin_version(plugin_id)
-            .map(|plugin_version| self.plugin_root(plugin_id, &plugin_version))
-            .or_else(|| self.external_plugin_roots.get(&plugin_id.as_key()).cloned())
+        self.external_plugin_roots
+            .get(&plugin_id.as_key())
+            .cloned()
+            .or_else(|| {
+                self.active_plugin_version(plugin_id)
+                    .map(|plugin_version| self.plugin_root(plugin_id, &plugin_version))
+            })
     }
 
     pub(crate) fn active_plugin_installation(
