@@ -198,6 +198,19 @@ pub struct ExactContent {
     /// The same content as text, for what reports the change (the approval, the turn's
     /// diff); `bytes` in another encoding than UTF-8 decoded.
     pub text: String,
+    /// For a file an add hunk writes over: what the file holds now, when the write is an
+    /// update of that file and not a new file. A hunk cannot update a file that is not
+    /// UTF-8, so its update is an add hunk that says here what it replaces.
+    pub replaced: Option<ReplacedContent>,
+}
+
+/// What a file holds before an add hunk writes over it ([`ExactContent::replaced`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplacedContent {
+    /// The file's bytes. The write fails when the file no longer holds them.
+    pub bytes: Vec<u8>,
+    /// The same content as text, for the diff the change is reported as.
+    pub text: String,
 }
 
 impl ExactContent {
@@ -206,7 +219,15 @@ impl ExactContent {
         Self {
             bytes: text.clone().into_bytes(),
             text,
+            replaced: None,
         }
+    }
+
+    /// The content as an update of a file that now holds `bytes`, shown as `text`
+    /// ([`ExactContent::replaced`]).
+    pub fn replacing(mut self, bytes: Vec<u8>, text: String) -> Self {
+        self.replaced = Some(ReplacedContent { bytes, text });
+        self
     }
 }
 
@@ -227,15 +248,30 @@ impl ApplyPatchAction {
 
     /// The action writing each file of `contents` with that content in place of what its
     /// hunk gives. A hunk still has to apply: an update fails when the file no longer holds
-    /// what the hunk changes. Each file must be one the patch adds, or updates in place.
+    /// what the hunk changes. Each file must be one the patch adds, or updates in place. An
+    /// added file whose content says what it replaces ([`ExactContent::replaced`]) is
+    /// reported as an update of that file.
     pub fn with_exact_contents(
         mut self,
         contents: impl IntoIterator<Item = (PathUri, ExactContent)>,
     ) -> Result<Self, ApplyPatchError> {
         for (path, content) in contents {
             match self.changes.get_mut(&path) {
-                Some(ApplyPatchFileChange::Add { content: added }) => {
-                    added.clone_from(&content.text);
+                Some(change) if matches!(change, ApplyPatchFileChange::Add { .. }) => {
+                    *change = match &content.replaced {
+                        Some(replaced) => ApplyPatchFileChange::Update {
+                            unified_diff: file_update::unified_diff(
+                                &replaced.text,
+                                &content.text,
+                                /*context*/ 1,
+                            ),
+                            move_path: None,
+                            new_content: content.text.clone(),
+                        },
+                        None => ApplyPatchFileChange::Add {
+                            content: content.text.clone(),
+                        },
+                    };
                 }
                 Some(ApplyPatchFileChange::Update {
                     move_path: None,
@@ -613,10 +649,25 @@ async fn apply_hunks_to_files(
                     &mut delta.exact,
                 )
                 .await;
-                let (bytes, content) = match exact_contents.get(&path_uri) {
+                let exact = exact_contents.get(&path_uri);
+                let (bytes, content) = match exact {
                     Some(exact) => (exact.bytes.as_slice(), exact.text.clone()),
                     None => (contents.as_bytes(), contents.clone()),
                 };
+                // An add that stands for an update is held to what an update is: the file
+                // still holds what the change was made from.
+                let replaced = exact.and_then(|exact| exact.replaced.as_ref());
+                if let Some(replaced) = replaced {
+                    let current = overwritten_bytes
+                        .as_deref()
+                        .or(overwritten_content.as_deref().map(str::as_bytes));
+                    if current != Some(replaced.bytes.as_slice()) {
+                        anyhow::bail!(
+                            "Failed to update {}: the file changed after the update was prepared",
+                            path_uri.inferred_native_path_string()
+                        );
+                    }
+                }
                 try_write!(
                     write_file_with_missing_parent_retry(
                         fs,
@@ -635,7 +686,11 @@ async fn apply_hunks_to_files(
                         overwritten_bytes,
                     },
                 });
-                added.push(affected_path);
+                if replaced.is_some() {
+                    modified.push(affected_path);
+                } else {
+                    added.push(affected_path);
+                }
             }
             Hunk::DeleteFile { .. } => {
                 note_existing_path_delta_support(
@@ -1072,6 +1127,7 @@ mod tests {
                     ExactContent {
                         bytes: utf16.clone(),
                         text: "x".to_string(),
+                        replaced: None,
                     },
                 ),
             ])
@@ -1119,6 +1175,98 @@ mod tests {
                         },
                     },
                 ],
+                /*exact*/ true,
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn an_add_that_replaces_a_file_is_an_update_of_it() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("latin1.txt");
+        let latin1 = b"caf\xe9\nbar\n".to_vec();
+        fs::write(&path, &latin1).unwrap();
+        let cwd = PathUri::from_host_native_path(dir.path()).expect("absolute test path");
+        let path_uri = PathUri::from_host_native_path(&path).expect("absolute test path");
+        let patch = wrap_patch(&format!(
+            "*** Add File: {}\n+caf\u{e9}\n+bar",
+            path.display()
+        ));
+        let content = ExactContent::utf8("caf\u{e9}\nbar\n".to_string())
+            .replacing(latin1.clone(), "caf\u{fffd}\nbar\n".to_string());
+        let action = verify_apply_patch_args(
+            parse_patch(&patch).unwrap(),
+            &cwd,
+            LOCAL_FS.as_ref(),
+            /*sandbox*/ None,
+        )
+        .await
+        .unwrap()
+        .with_exact_contents([(path_uri.clone(), content)])
+        .unwrap();
+        // What the approval shows is the change to the file, not a new file.
+        assert_eq!(
+            action.changes().get(&path_uri),
+            Some(&ApplyPatchFileChange::Update {
+                unified_diff: "@@ -1,2 +1,2 @@\n-caf\u{fffd}\n+caf\u{e9}\n bar\n".to_string(),
+                move_path: None,
+                new_content: "caf\u{e9}\nbar\n".to_string(),
+            })
+        );
+
+        // A file that no longer holds what the change was made from is left alone.
+        fs::write(&path, b"other\xff\n").unwrap();
+        let mut stderr = Vec::new();
+        let failure = apply_action_with_options(
+            &action,
+            ApplyPatchOptions::default(),
+            &mut Vec::new(),
+            &mut stderr,
+            LOCAL_FS.as_ref(),
+            /*sandbox*/ None,
+        )
+        .await
+        .expect_err("the file changed");
+        assert!(failure.delta().is_empty());
+        assert!(
+            String::from_utf8(stderr)
+                .unwrap()
+                .contains("the file changed after the update was prepared")
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"other\xff\n");
+
+        fs::write(&path, &latin1).unwrap();
+        let mut stdout = Vec::new();
+        let delta = apply_action_with_options(
+            &action,
+            ApplyPatchOptions::default(),
+            &mut stdout,
+            &mut Vec::new(),
+            LOCAL_FS.as_ref(),
+            /*sandbox*/ None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), "caf\u{e9}\nbar\n".as_bytes());
+        // The summary lists the file as modified, and the old bytes are kept for rewinding.
+        assert_eq!(
+            String::from_utf8(stdout).unwrap(),
+            format!(
+                "Success. Updated the following files:\nM {}\n",
+                path.display()
+            )
+        );
+        assert_eq!(
+            delta,
+            AppliedPatchDelta::new(
+                vec![AppliedPatchChange {
+                    path: path_uri,
+                    change: AppliedPatchFileChange::Add {
+                        content: "caf\u{e9}\nbar\n".to_string(),
+                        overwritten_content: None,
+                        overwritten_bytes: Some(latin1),
+                    },
+                }],
                 /*exact*/ true,
             )
         );

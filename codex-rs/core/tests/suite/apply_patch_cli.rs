@@ -33,6 +33,7 @@ use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::FileChange;
 #[cfg(unix)]
 use codex_protocol::protocol::Op;
 #[cfg(unix)]
@@ -674,6 +675,82 @@ async fn read_decodes_a_small_utf16_file() -> Result<()> {
     assert_eq!(
         workspace_bytes(&harness, "utf16.txt").await?,
         utf16le_with_mark("bye\n")
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn write_over_a_file_that_is_not_utf8_is_an_update() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
+    harness.write_file("latin1.txt", b"caf\xe9\nbar\n").await?;
+    harness
+        .write_file("utf16.txt", utf16le_with_mark("one\ntwo\n"))
+        .await?;
+    let latin1 = workspace_file(&harness, "latin1.txt")?;
+    let utf16 = workspace_file(&harness, "utf16.txt")?;
+    mount_tool_calls(
+        &harness,
+        vec![
+            ev_read_call("update-read-latin1", &latin1),
+            ev_write_call("update-write-latin1", &latin1, "caf\u{e9}\nbar\n"),
+            ev_read_call("update-read-utf16", &utf16),
+            ev_write_call("update-write-utf16", &utf16, "one\n2\n"),
+        ],
+        "done",
+    )
+    .await;
+    submit_without_wait(&harness, "rewrite the files").await?;
+
+    let mut begun = Vec::new();
+    wait_for_event(&harness.test().codex, |event| match event {
+        EventMsg::PatchApplyBegin(begin) => {
+            begun.push((begin.call_id.clone(), begin.changes.clone()));
+            false
+        }
+        EventMsg::TurnComplete(_) => true,
+        _ => false,
+    })
+    .await;
+
+    // Each write is one change to its file, shown as a diff of the file as `Read` showed it.
+    let diff_of = |call_id: &str| {
+        let changes = begun
+            .iter()
+            .find(|(begun_call, _)| begun_call == call_id)
+            .map(|(_, changes)| changes.values().cloned().collect::<Vec<_>>());
+        match changes.as_deref() {
+            Some(
+                [
+                    FileChange::Update {
+                        unified_diff,
+                        move_path: None,
+                    },
+                ],
+            ) => unified_diff.clone(),
+            other => panic!("expected one update for {call_id}, got {other:?}"),
+        }
+    };
+    assert_eq!(
+        diff_of("update-write-latin1"),
+        "@@ -1,2 +1,2 @@\n-caf\u{fffd}\n+caf\u{e9}\n bar\n"
+    );
+    assert_eq!(
+        diff_of("update-write-utf16"),
+        "@@ -1,2 +1,2 @@\n one\n-two\n+2\n"
+    );
+    assert_eq!(
+        harness.function_call_stdout("update-write-latin1").await,
+        format!("The file {latin1} has been updated successfully.")
+    );
+    assert_eq!(
+        workspace_bytes(&harness, "latin1.txt").await?,
+        "caf\u{e9}\nbar\n".as_bytes()
+    );
+    assert_eq!(
+        workspace_bytes(&harness, "utf16.txt").await?,
+        utf16le_with_mark("one\n2\n")
     );
     Ok(())
 }

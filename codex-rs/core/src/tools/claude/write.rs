@@ -234,14 +234,22 @@ impl<'a> WriteCall<'a> {
                 let written = ExactContent {
                     bytes: write::encoded_content(Some(&bytes), content),
                     text: content.clone(),
+                    replaced: None,
                 };
-                let patch = match std::str::from_utf8(&bytes) {
-                    Ok(text) => patch::exact_update_file_patch(&self.path, text, content),
+                let (patch, written) = match std::str::from_utf8(&bytes) {
+                    Ok(text) => (
+                        patch::exact_update_file_patch(&self.path, text, content),
+                        written,
+                    ),
                     // A patch cannot update a file that is not UTF-8 (a UTF-16 one among
-                    // them): it is replaced whole.
-                    Err(_) => {
-                        (written.bytes != bytes).then(|| patch::add_file_patch(&self.path, content))
-                    }
+                    // them): it is replaced whole, by a patch that adds it, and what the
+                    // content replaces makes the change an update of the file all the same,
+                    // in the approval, the patch events and the summary.
+                    Err(_) => (
+                        (written.bytes != bytes)
+                            .then(|| patch::add_file_patch(&self.path, content)),
+                        written.replacing(bytes, current.clone()),
+                    ),
                 };
                 Ok(PlannedWrite {
                     patch,

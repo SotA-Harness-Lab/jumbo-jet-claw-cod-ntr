@@ -184,6 +184,16 @@ pub struct ApplyPatchFileUpdate {
     pub(crate) content: String,
 }
 
+/// The unified diff of `original` and `new`, with `context` lines around each change.
+pub(crate) fn unified_diff(original: &str, new: &str, context: usize) -> String {
+    TextDiff::configure()
+        .timeout(DIFF_TIMEOUT)
+        .diff_lines(original, new)
+        .unified_diff()
+        .context_radius(context)
+        .to_string()
+}
+
 pub async fn unified_diff_from_chunks(
     path: &PathUri,
     chunks: &[UpdateFileChunk],
@@ -205,10 +215,7 @@ pub async fn unified_diff_from_chunks_with_context(
         new_contents,
     } = derive_new_contents_from_chunks(path, chunks, fs, /*follow_symlinks*/ true, sandbox)
         .await?;
-    let text_diff = TextDiff::configure()
-        .timeout(DIFF_TIMEOUT)
-        .diff_lines(&original_contents, &new_contents);
-    let unified_diff = text_diff.unified_diff().context_radius(context).to_string();
+    let unified_diff = unified_diff(&original_contents, &new_contents, context);
     Ok(ApplyPatchFileUpdate {
         unified_diff,
         original_content: original_contents,
