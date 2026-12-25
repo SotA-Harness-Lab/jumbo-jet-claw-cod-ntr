@@ -419,6 +419,75 @@ fn deny_and_ask_rules_meet_the_words_the_shell_runs() {
 }
 
 #[test]
+fn a_rule_does_not_cover_a_command_that_changes_files_when_xargs_runs_it() {
+    // The command's own rule, which also matches behind a bare xargs.
+    let rules = local_rules(
+        &[
+            "Bash(rm:*)",
+            "Bash(sed:*)",
+            "Bash(/bin/rm:*)",
+            "Bash(grep:*)",
+            "Bash(env:*)",
+            "Bash(nice:*)",
+            "Bash(ls:*)",
+        ],
+        &[],
+        &[],
+    );
+    for command in [
+        "xargs rm",
+        "xargs rm -rf",
+        "xargs sed -i s/a/b/",
+        "xargs /bin/rm -f",
+        "xargs env rm -f",
+        "xargs nice rm -f",
+        "timeout 5 xargs rm -f",
+        "ls | xargs rm",
+        "ls | xargs sed -i s/a/b/",
+    ] {
+        assert_eq!(bash(&rules, command), RuleVerdict::NoMatch, "{command}");
+    }
+    assert_eq!(bash(&rules, "rm -rf build"), allow("Bash(rm:*)"));
+    assert_eq!(bash(&rules, "sed -n 1p notes"), allow("Bash(sed:*)"));
+    assert_eq!(bash(&rules, "xargs grep foo"), allow("Bash(grep:*)"));
+    assert_eq!(bash(&rules, "ls | xargs grep rm"), allow("Bash(ls:*)"));
+
+    // A rule that names xargs itself, whatever options xargs has.
+    let rules = local_rules(&["Bash(xargs:*)", "Bash(xargs *)"], &[], &[]);
+    for command in [
+        "xargs rm -f",
+        "xargs -n1 rm -f",
+        "xargs -n 1 rm -f",
+        "xargs -I{} rm {}",
+        "xargs -I @ rm @",
+        "xargs -rI @ rm @",
+        "xargs -0 -r /bin/rm -f",
+        "xargs -P4 -n1 sed -i s/a/b/",
+        "xargs --max-args 2 rm",
+        "xargs --max-args=2 rm",
+        "xargs --null -- rm",
+        "xargs -n1 env rm -f",
+        "xargs -n1 xargs rm",
+        "xargs \"rm\" -f",
+    ] {
+        assert_eq!(bash(&rules, command), RuleVerdict::NoMatch, "{command}");
+    }
+    assert_eq!(bash(&rules, "xargs -n1 grep foo"), allow("Bash(xargs:*)"));
+    // The value of an option and an argument of the command are not what xargs runs.
+    assert_eq!(bash(&rules, "xargs -I rm echo rm"), allow("Bash(xargs:*)"));
+
+    // An exact rule for the whole command covers it; deny rules meet it as before.
+    let rules = local_rules(&["Bash(xargs rm -f)"], &[], &[]);
+    assert_eq!(bash(&rules, "xargs rm -f"), allow("Bash(xargs rm -f)"));
+    assert_eq!(bash(&rules, "xargs rm -f -r"), RuleVerdict::NoMatch);
+    let rules = local_rules(&["Bash(ls:*)"], &[], &["Bash(rm:*)"]);
+    assert_eq!(
+        bash(&rules, "ls | xargs rm"),
+        denied_command("Bash(rm:*)", "ls | xargs rm")
+    );
+}
+
+#[test]
 fn broad_bash_rules_do_not_preapprove_exec_wrappers_or_find_actions() {
     let rules = local_rules(
         &[

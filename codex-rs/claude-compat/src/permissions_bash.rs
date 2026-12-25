@@ -127,6 +127,27 @@ const EXEC_WRAPPERS_REQUIRING_EXACT_ALLOW: &[&str] = &[
     "sandbox-exec",
 ];
 
+/// Commands no prefix or wildcard allow rule covers when `xargs` runs them: they delete,
+/// overwrite or change the files their arguments name, and `xargs` takes those arguments
+/// from its input, where no rule sees them. Claude Code names `rm` and `sed`.
+const XARGS_TARGETS_REQUIRING_EXACT_ALLOW: &[&str] = &[
+    "rm", "rmdir", "unlink", "shred", "mv", "cp", "sed", "dd", "truncate", "tee", "chmod", "chown",
+    "chgrp", "ln", "install",
+];
+
+/// The options of `xargs` that take a value in the next word when none is attached: the
+/// short ones of GNU's and BSD's, and GNU's long ones. `-e`, `-i`, `-l`, `--eof`,
+/// `--replace` and `--max-lines` take a value only attached.
+const XARGS_SHORT_OPTIONS_WITH_VALUE: &str = "adEIJLnPRSs";
+const XARGS_LONG_OPTIONS_WITH_VALUE: &[&str] = &[
+    "arg-file",
+    "delimiter",
+    "max-args",
+    "max-procs",
+    "max-chars",
+    "process-slot-var",
+];
+
 /// What a `Bash(...)` rule's content asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShellRule<'a> {
@@ -1378,17 +1399,32 @@ fn may_expand(word: &str) -> bool {
     false
 }
 
+/// Whether the words of a simple command run something a broad allow rule must not approve:
+/// an exec wrapper of Claude Code's list, a `find` with an action, or, behind an `xargs`
+/// (whatever its options, and through the wrappers that run the rest), a command that
+/// changes the files its arguments name.
 fn argv_requires_exact_allow(mut argv: Vec<String>, find_use_unknown: bool) -> bool {
+    let mut under_xargs = false;
     while let Some((program, arguments)) = argv.split_first() {
         let program_name = Path::new(program)
             .file_name()
             .and_then(|name| name.to_str());
         match program_name {
             Some(name) if EXEC_WRAPPERS_REQUIRING_EXACT_ALLOW.contains(&name) => return true,
+            Some(name) if under_xargs && XARGS_TARGETS_REQUIRING_EXACT_ALLOW.contains(&name) => {
+                return true;
+            }
             Some("find") => return find_use_unknown || find_has_restricted_action(arguments),
-            // The matcher also accepts a bare xargs in front of an allowed prefix.
-            Some("xargs") if arguments.first().is_some_and(|arg| !arg.starts_with('-')) => {
-                argv = arguments.to_vec();
+            // The matcher accepts a bare xargs in front of an allowed prefix, and a rule may
+            // name xargs itself: what xargs runs is looked at in both cases.
+            Some("xargs") => {
+                under_xargs = true;
+                argv = skip_options(
+                    arguments,
+                    XARGS_SHORT_OPTIONS_WITH_VALUE,
+                    XARGS_LONG_OPTIONS_WITH_VALUE,
+                )
+                .to_vec();
             }
             _ => match strip_exec_wrapper(&argv) {
                 Some(inner) => argv = inner,
