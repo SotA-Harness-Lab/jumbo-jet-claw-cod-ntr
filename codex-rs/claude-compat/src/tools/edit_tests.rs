@@ -153,6 +153,95 @@ fn a_file_is_decoded_and_written_back_in_its_encoding() {
     );
 }
 
+/// What an edit of the file `raw` writes back.
+fn edited(raw: &str, old_string: &str, new_string: &str, replace_all: bool) -> String {
+    super::edit_file(raw, old_string, new_string, replace_all)
+        .expect("the edit applies")
+        .written
+}
+
+#[test]
+fn an_edit_keeps_each_line_in_its_own_ending() {
+    // A file that mixes the two, mostly CRLF at its start: only the edited text changes.
+    let mixed = "a\r\nb\r\nc\nd\ne";
+    assert_eq!(edited(mixed, "b", "B", false), "a\r\nB\r\nc\nd\ne");
+    assert_eq!(edited(mixed, "d", "D", false), "a\r\nb\r\nc\nD\ne");
+    // Replaced lines keep their endings in order, each its own.
+    assert_eq!(
+        edited(mixed, "b\nc\nd", "B\nC\nD", false),
+        "a\r\nB\r\nC\nD\ne"
+    );
+    // A line break the edit adds takes the ending of the line the change ends in.
+    assert_eq!(edited(mixed, "b", "b\nx", false), "a\r\nb\r\nx\r\nc\nd\ne");
+    assert_eq!(edited(mixed, "c", "c\nx", false), "a\r\nb\r\nc\nx\nd\ne");
+    // At the end of a file without a last line break, that of the line before.
+    assert_eq!(edited(mixed, "e", "e\nf", false), "a\r\nb\r\nc\nd\ne\nf");
+    assert_eq!(edited("a\r\nb", "b", "b\nc", false), "a\r\nb\r\nc");
+    // Every occurrence, each among its own lines.
+    assert_eq!(
+        edited("x\r\ny\r\nx\ny\n", "x\ny", "x\n1\ny", true),
+        "x\r\n1\r\ny\r\nx\n1\ny\n"
+    );
+    // Removing a line takes its line break, whichever it is.
+    assert_eq!(edited(mixed, "b", "", false), "a\r\nc\nd\ne");
+    assert_eq!(edited(mixed, "c", "", false), "a\r\nb\r\nd\ne");
+}
+
+#[test]
+fn an_edit_of_a_file_in_one_line_ending_stays_in_it() {
+    assert_eq!(
+        edited("one\r\ntwo\r\nthree", "two", "2\nmore", false),
+        "one\r\n2\r\nmore\r\nthree"
+    );
+    assert_eq!(
+        edited("one\ntwo\n", "two", "2\nmore", false),
+        "one\n2\nmore\n"
+    );
+    // A file without a line break takes the edit as it is.
+    assert_eq!(edited("one", "one", "1\n2", false), "1\n2");
+    // A CRLF the edit spells out is neither doubled nor undone.
+    assert_eq!(edited("a\r\n", "a\n", "a\r\nb\n", false), "a\r\nb\r\n");
+    assert_eq!(edited("a\nb\n", "a\nb", "a\r\nb", false), "a\r\nb\n");
+    // Text beyond ASCII around the change is left as it is.
+    assert_eq!(
+        edited(
+            "caf\u{e9} \u{1F600}\r\nth\u{e9}\r\n",
+            "\u{1F600}\nth\u{e9}",
+            "\u{1F600}\nt\u{e9}",
+            false
+        ),
+        "caf\u{e9} \u{1F600}\r\nt\u{e9}\r\n"
+    );
+}
+
+#[test]
+fn an_edit_of_a_file_gives_the_text_the_model_knows_too() {
+    use super::EditedFile;
+    use super::edit_file;
+
+    assert_eq!(
+        edit_file("a\r\nb\n", "b", "c", false),
+        Ok(EditedFile {
+            updated: "a\nc\n".to_string(),
+            written: "a\r\nc\n".to_string(),
+        })
+    );
+    // A file of white space is filled, in the line ending it had.
+    assert_eq!(
+        edit_file("\r\n", "", "x\ny\n", false),
+        Ok(EditedFile {
+            updated: "x\ny\n".to_string(),
+            written: "x\r\ny\r\n".to_string(),
+        })
+    );
+    assert_eq!(
+        edit_file("a\r\nb\n", "z", "c", false),
+        Err(EditError::NotFound {
+            old_string: "z".to_string()
+        })
+    );
+}
+
 #[test]
 fn an_edited_file_is_written_back_in_the_line_ending_it_had() {
     use super::written_back;

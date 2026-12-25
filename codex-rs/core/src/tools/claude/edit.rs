@@ -4,9 +4,9 @@
 //! `Edit`: Claude Code's exact string replacement tool.
 //!
 //! Delegated: the write, to Codex's `apply_patch` runtime (approval, sandbox, patch events,
-//! the turn's diff and the checkpoints for rewinding), which writes the whole file back in
-//! the line ending and the encoding it had (UTF-8, or UTF-16 by its byte-order mark), as
-//! Claude Code does. Added: Claude Code's parameters, its exact
+//! the turn's diff and the checkpoints for rewinding), which writes the whole file back,
+//! each line in the line ending it had and the file in its encoding (UTF-8, or UTF-16 by
+//! its byte-order mark), as Claude Code does. Added: Claude Code's parameters, its exact
 //! match and uniqueness rules (`codex_claude_compat::tools::edit`), the rule that the file
 //! is read first and not changed since, and its messages.
 
@@ -197,7 +197,7 @@ struct PlannedEdit {
     current: Option<(String, String)>,
     /// The file's content after the call, with `\n` line ends.
     updated: String,
-    /// What the file is to hold: `updated` in the file's line ending and encoding.
+    /// What the file is to hold: `updated` in the file's line endings and encoding.
     written: ExactContent,
 }
 
@@ -267,19 +267,30 @@ impl<'a> EditCall<'a> {
             ));
         }
 
-        let updated = edit::apply_edit(
-            current.as_ref().map(|file| file.normalized.as_str()),
-            &args.old_string,
-            &args.new_string,
-            self.replace_all,
-        )
-        .map_err(|error| match error {
+        let edited = match &current {
+            Some(file) => edit::edit_file(
+                &file.raw,
+                &args.old_string,
+                &args.new_string,
+                self.replace_all,
+            ),
+            None => edit::apply_edit(
+                /*content*/ None,
+                &args.old_string,
+                &args.new_string,
+                self.replace_all,
+            )
+            .map(|updated| edit::EditedFile {
+                written: updated.clone(),
+                updated,
+            }),
+        };
+        let edit::EditedFile { updated, written } = edited.map_err(|error| match error {
             EditError::FileMissing => rejected(&self.target.file_not_found_message()),
             error => rejected(&error.message()),
         })?;
         let (patch, written) = match &current {
             Some(file) => {
-                let written = edit::written_back(&file.raw, &updated);
                 match file.encoding {
                     TextEncoding::Utf8 => (
                         patch::exact_update_file_patch(&self.path, &file.raw, &written),
@@ -299,8 +310,8 @@ impl<'a> EditCall<'a> {
                 }
             }
             None => (
-                Some(patch::add_file_patch(&self.path, &updated)),
-                ExactContent::utf8(updated.clone()),
+                Some(patch::add_file_patch(&self.path, &written)),
+                ExactContent::utf8(written),
             ),
         };
         Ok(PlannedEdit {

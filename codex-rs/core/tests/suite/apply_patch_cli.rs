@@ -863,6 +863,39 @@ async fn edit_writes_a_utf16_file_back_as_utf16() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn edit_keeps_the_endings_of_a_file_that_mixes_them() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
+    // Mostly CRLF at its start, with LF lines after.
+    harness
+        .write_file("mixed.txt", b"one\r\ntwo\r\nthree\nfour\nfive")
+        .await?;
+    let mixed = workspace_file(&harness, "mixed.txt")?;
+    mount_tool_calls(
+        &harness,
+        vec![
+            ev_read_call("mixed-read", &mixed),
+            ev_edit_call("mixed-edit-crlf", &mixed, "two", "2\nmore"),
+            ev_edit_call("mixed-edit-lf", &mixed, "four", "4"),
+        ],
+        "done",
+    )
+    .await;
+    harness.submit("edit the file").await?;
+
+    assert_eq!(
+        harness.function_call_stdout("mixed-edit-lf").await,
+        format!("The file {mixed} has been updated successfully.")
+    );
+    assert_eq!(
+        workspace_bytes(&harness, "mixed.txt").await?,
+        b"one\r\n2\r\nmore\r\nthree\n4\nfive"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_multiple_operations_integration() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

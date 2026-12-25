@@ -141,24 +141,146 @@ pub fn apply_edit(
             old_string: old_string.to_string(),
         });
     }
-    let with_newline = format!("{old_string}\n");
-    let search = if new_string.is_empty()
-        && !old_string.ends_with('\n')
-        && content.contains(&with_newline)
-    {
-        with_newline.as_str()
-    } else {
-        old_string
-    };
+    let search = search_text(content, old_string, new_string);
     let updated = if replace_all {
-        content.replace(search, new_string)
+        content.replace(&search, new_string)
     } else {
-        content.replacen(search, new_string, 1)
+        content.replacen(&search, new_string, 1)
     };
     if updated == content {
         return Err(EditError::Unchanged);
     }
     Ok(updated)
+}
+
+/// What an edit of `content` replaces: `old_string`, with the line break after it when the
+/// edit removes text and `old_string` does not end with one.
+fn search_text(content: &str, old_string: &str, new_string: &str) -> String {
+    let with_newline = format!("{old_string}\n");
+    if new_string.is_empty() && !old_string.ends_with('\n') && content.contains(&with_newline) {
+        with_newline
+    } else {
+        old_string.to_string()
+    }
+}
+
+/// An existing file after an edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditedFile {
+    /// The content with `\n` line ends, as the model knows the file: [`apply_edit`]'s result.
+    pub updated: String,
+    /// The content as the file is to hold it, in the file's own line endings.
+    pub written: String,
+}
+
+/// Applies an edit to the file whose text is `raw`, as [`apply_edit`] applies it to the text
+/// with `\r\n` read as `\n`, and gives the file back with its line endings: every line the
+/// edit leaves alone keeps its own, in a file that mixes `\r\n` and `\n` too, as Claude Code
+/// keeps them. A line break of `new_string` takes the ending of the line break it stands for
+/// in the text it replaces, in order; one more than the replaced text had takes the ending of
+/// the line the change ends in, or of the line before it at the end of the file. A `\r\n`
+/// that `new_string` spells out stays.
+pub fn edit_file(
+    raw: &str,
+    old_string: &str,
+    new_string: &str,
+    replace_all: bool,
+) -> Result<EditedFile, EditError> {
+    let normalized = raw.replace("\r\n", "\n");
+    let updated = apply_edit(Some(&normalized), old_string, new_string, replace_all)?;
+    let written = if old_string.is_empty() {
+        // The file held nothing but white space: its content is new.
+        written_back(raw, &updated)
+    } else {
+        let search = search_text(&normalized, old_string, new_string);
+        with_line_endings_kept(raw, &normalized, &search, new_string, replace_all)
+    };
+    Ok(EditedFile { updated, written })
+}
+
+/// `raw` with `search` replaced by `new` where `normalized` (`raw` with `\r\n` as `\n`) has it,
+/// once or everywhere, the line endings as [`edit_file`] says. Only what differs between
+/// `search` and `new` is replaced, so that the lines around the change stay byte for byte.
+fn with_line_endings_kept(
+    raw: &str,
+    normalized: &str,
+    search: &str,
+    new: &str,
+    replace_all: bool,
+) -> String {
+    // Where `normalized` has a `\n` that is `\r\n` in `raw`, in order.
+    let mut collapsed = Vec::new();
+    let raw_bytes = raw.as_bytes();
+    for (index, byte) in raw_bytes.iter().enumerate() {
+        if *byte == b'\n' && index > 0 && raw_bytes[index - 1] == b'\r' {
+            collapsed.push(index - collapsed.len() - 1);
+        }
+    }
+    let raw_at = |position: usize| position + collapsed.partition_point(|at| *at < position);
+    let is_crlf = |position: usize| collapsed.binary_search(&position).is_ok();
+
+    // What `search` and `new` share at their start and end is left in the file as it is.
+    let prefix = search
+        .char_indices()
+        .zip(new.chars())
+        .take_while(|((_, old), added)| old == added)
+        .last()
+        .map_or(0, |((index, old), _)| index + old.len_utf8());
+    let mut suffix: usize = search[prefix..]
+        .chars()
+        .rev()
+        .zip(new[prefix..].chars().rev())
+        .take_while(|(old, added)| old == added)
+        .map(|(old, _)| old.len_utf8())
+        .sum();
+    // A `\r\n` that `new` spells out is not split between what is added and what is kept.
+    if new[prefix..new.len() - suffix].ends_with('\r')
+        && search[search.len() - suffix..].starts_with('\n')
+    {
+        suffix -= 1;
+    }
+    let added = &new[prefix..new.len() - suffix];
+    let before_added = new[..prefix].chars().next_back();
+    let normalized_bytes = normalized.as_bytes();
+
+    let mut written = String::with_capacity(raw.len() + new.len());
+    let mut cursor = 0;
+    let matches = if replace_all { usize::MAX } else { 1 };
+    for (start, _) in normalized.match_indices(search).take(matches) {
+        let (from, to) = (start + prefix, start + search.len() - suffix);
+        written.push_str(&raw[cursor..raw_at(from)]);
+        cursor = raw_at(to);
+        // The endings of the line breaks the change replaces, then that of the line it
+        // ends in, or of the line before where the file ends without a line break.
+        let mut replaced = (from..to)
+            .filter(|position| normalized_bytes[*position] == b'\n')
+            .map(is_crlf);
+        let around = || {
+            normalized_bytes[to..]
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map(|offset| to + offset)
+                .or_else(|| {
+                    normalized_bytes[..from]
+                        .iter()
+                        .rposition(|byte| *byte == b'\n')
+                })
+                .is_some_and(is_crlf)
+        };
+        let mut previous = before_added;
+        for ch in added.chars() {
+            if ch == '\n' {
+                let crlf = replaced.next().unwrap_or_else(&around);
+                if crlf && previous != Some('\r') {
+                    written.push('\r');
+                }
+            }
+            written.push(ch);
+            previous = Some(ch);
+        }
+    }
+    written.push_str(&raw[cursor..]);
+    written
 }
 
 /// The text the model receives after a successful edit.
@@ -251,9 +373,9 @@ pub fn encode(text: &str, encoding: TextEncoding) -> Vec<u8> {
 /// How many characters of a file Claude Code looks at for its line ending.
 const LINE_ENDING_SAMPLE_CHARS: usize = 4096;
 
-/// The edited file as Claude Code writes it back: `updated` (the edit of the file with `\r\n`
-/// read as `\n`) with every line ending `\r\n` when the first 4096 characters of `original`,
-/// the file as it was, hold more `\r\n` than `\n` line ends, and as it is otherwise.
+/// New content for a file that held `original`, in the line ending Claude Code finds in a
+/// file: `updated` with every line ending `\r\n` when the first 4096 characters of `original`
+/// hold more `\r\n` than `\n` line ends, and as it is otherwise.
 pub fn written_back(original: &str, updated: &str) -> String {
     let mut crlf = 0usize;
     let mut lf = 0usize;
