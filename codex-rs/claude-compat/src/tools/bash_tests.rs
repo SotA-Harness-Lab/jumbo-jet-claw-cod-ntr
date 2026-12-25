@@ -219,6 +219,29 @@ fn bash_limits_follow_claude_code_s_environment() {
         ("BASH_MAX_OUTPUT_LENGTH", "0"),
     ]));
     assert_eq!(invalid, BashLimits::default());
+    // `k` is thousands; a value with another unit leaves the default.
+    let units = BashLimits::from_env(&env(&[
+        ("BASH_DEFAULT_TIMEOUT_MS", "60s"),
+        ("BASH_MAX_TIMEOUT_MS", "900k"),
+        ("BASH_MAX_OUTPUT_LENGTH", "64k"),
+    ]));
+    assert_eq!(units.default_timeout_ms, DEFAULT_TIMEOUT_MS);
+    assert_eq!(units.max_timeout_ms, 900_000);
+    assert_eq!(units.max_output_length, Some(64_000));
+}
+
+#[test]
+fn numeric_environment_variables_take_k_and_no_other_unit() {
+    use super::env_integer;
+    assert_eq!(env_integer("64000"), Some(64_000));
+    assert_eq!(env_integer(" +64k\n"), Some(64_000));
+    assert_eq!(env_integer("2K"), Some(2_000));
+    for ignored in [
+        "", "k", "60s", "5000ms", "1.5k", "64 k", "64kb", "-5", "0x10", "1e3",
+    ] {
+        assert_eq!(env_integer(ignored), None, "{ignored}");
+    }
+    assert_eq!(env_integer("18446744073709551615k"), None);
 }
 
 #[test]

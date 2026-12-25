@@ -231,11 +231,11 @@ fn a_linked_worktree_is_known_by_its_main_checkout() {
 }
 
 #[test]
-fn mcp_timeouts_read_milliseconds_as_parse_int_does() {
+fn mcp_timeouts_read_milliseconds_with_k_for_thousands() {
     use std::time::Duration;
 
     let env = |name: &str| match name {
-        "MCP_TIMEOUT" => Some(" 45000ms".to_string()),
+        "MCP_TIMEOUT" => Some(" 45k ".to_string()),
         "MCP_TOOL_TIMEOUT" => Some("600000".to_string()),
         _ => None,
     };
@@ -247,7 +247,7 @@ fn mcp_timeouts_read_milliseconds_as_parse_int_does() {
         }
     );
 
-    for unset in ["", "0", "abc", "-5"] {
+    for unset in ["", "0", "abc", "-5", "45000ms", "60s", "1.5k", "k"] {
         let env = |_: &str| Some(unset.to_string());
         assert_eq!(super::mcp_timeouts(&env), super::McpTimeouts::default());
     }

@@ -491,4 +491,6 @@ fn the_deadline_follows_the_environment() {
     assert_eq!(deadline_ms(&|_| None), 300_000);
     assert_eq!(deadline_ms(&|_| Some("60000".to_string())), 60_000);
     assert_eq!(deadline_ms(&|_| Some("0".to_string())), 300_000);
+    assert_eq!(deadline_ms(&|_| Some("90k".to_string())), 90_000);
+    assert_eq!(deadline_ms(&|_| Some("60s".to_string())), 300_000);
 }

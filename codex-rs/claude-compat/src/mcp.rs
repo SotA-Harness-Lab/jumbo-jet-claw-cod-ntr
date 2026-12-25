@@ -258,11 +258,11 @@ pub fn mcp_startup_wait(env: &dyn Fn(&str) -> Option<String>) -> Option<Duration
     Some(Duration::from_millis(millis.max(1)))
 }
 
-/// The leading decimal digits of `value` after leading whitespace (JavaScript's `parseInt`,
-/// which Claude Code uses), or `None` when there are none or they read as zero. A negative
-/// value is taken as unset.
+/// A time limit in milliseconds as Claude Code reads a numeric environment variable (`45k`
+/// is 45,000); `None` when `value` is no such number, has another unit, or is zero or
+/// negative, which leaves the limit unset.
 fn parse_int_millis(value: &str) -> Option<u64> {
-    parse_int(value).filter(|millis| *millis > 0)
+    crate::tools::bash::env_integer(value).filter(|millis| *millis > 0)
 }
 
 /// The leading decimal digits of `value` after leading whitespace and an optional `+`

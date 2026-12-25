@@ -1217,7 +1217,7 @@ pub const DEFAULT_DEADLINE_MS: u64 = 300_000;
 /// The deadline `env` sets.
 pub fn deadline_ms(env: &dyn Fn(&str) -> Option<String>) -> u64 {
     env("CLAUDE_CODE_WEBFETCH_DEADLINE_MS")
-        .and_then(|value| super::bash::leading_integer(&value))
+        .and_then(|value| super::bash::env_integer(&value))
         .filter(|ms| *ms > 0)
         .unwrap_or(DEFAULT_DEADLINE_MS)
 }

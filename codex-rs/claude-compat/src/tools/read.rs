@@ -561,7 +561,7 @@ pub fn token_limit_message_for(tokens: usize, max_tokens: usize) -> String {
 /// positive number, [`MAX_TOKENS`] otherwise. `env` looks up a variable.
 pub fn max_tokens_from_env(env: &dyn Fn(&str) -> Option<String>) -> usize {
     env("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS")
-        .and_then(|value| super::bash::leading_integer(&value))
+        .and_then(|value| super::bash::env_integer(&value))
         .filter(|tokens| *tokens > 0)
         .and_then(|tokens| usize::try_from(tokens).ok())
         .unwrap_or(MAX_TOKENS)

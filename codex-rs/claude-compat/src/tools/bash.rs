@@ -268,7 +268,7 @@ impl BashLimits {
     pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Self {
         let positive = |name: &str| {
             env(name)
-                .and_then(|value| leading_integer(&value))
+                .and_then(|value| env_integer(&value))
                 .filter(|value| *value > 0)
         };
         let default_timeout_ms = positive("BASH_DEFAULT_TIMEOUT_MS").unwrap_or(DEFAULT_TIMEOUT_MS);
@@ -397,6 +397,22 @@ pub fn background_time_limit_note(limit_ms: u64) -> String {
         codex_prompt_texts::text!("claude-compat/tools/bash/background_time_limit_note.md"),
         limit = format_duration(limit_ms)
     )
+}
+
+/// A numeric environment variable as newer versions of Claude Code read it: a whole number,
+/// with `k` after it for thousands (`64k` is 64,000). `None` for anything else, such as a
+/// number with another unit (`60s`), which then leaves the variable's default.
+pub fn env_integer(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let text = text.strip_prefix('+').unwrap_or(text);
+    let (digits, scale) = match text.strip_suffix(['k', 'K']) {
+        Some(digits) => (digits, 1000),
+        None => (text, 1),
+    };
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()?.checked_mul(scale)
 }
 
 /// `parseInt` of JavaScript: the leading digits of `text`, after spaces and a sign.
