@@ -121,13 +121,18 @@ pub(crate) struct SettingsEnv(Mutex<SettingsEnvState>);
 struct SettingsEnvState {
     at_start: HashMap<String, String>,
     now: HashMap<String, String>,
+    /// What Codex's own `shell_environment_policy.set` gives, which the settings' `env`
+    /// wins over.
+    codex_set: HashMap<String, String>,
 }
 
 /// Records the settings files' `env` after they changed; `at_start` gives it as the session
-/// started, the first time.
+/// started, and `codex_set` the variables of Codex's own `shell_environment_policy.set`, the
+/// first time.
 pub(crate) fn update_settings_env(
     session: &Session,
     at_start: impl FnOnce() -> HashMap<String, String>,
+    codex_set: impl FnOnce() -> HashMap<String, String>,
     now: HashMap<String, String>,
 ) {
     let env = session
@@ -137,38 +142,46 @@ pub(crate) fn update_settings_env(
             SettingsEnv(Mutex::new(SettingsEnvState {
                 at_start: at_start(),
                 now: HashMap::new(),
+                codex_set: codex_set(),
             }))
         });
     env.0.lock().unwrap_or_else(PoisonError::into_inner).now = now;
 }
 
-/// Brings a command's environment (or the policy's explicit variables) from the settings
-/// files' `env` at the session's start to the one they have now. A variable whose value is
-/// not the one the settings gave at the start came from elsewhere, and is left alone.
+/// Brings a command's environment as the policy gives it (or the policy's explicit variables)
+/// from the settings files' `env` at the session's start to the one they have now. As at the
+/// start, the settings win over Codex's own `shell_environment_policy.set`: a variable they
+/// add or change takes their value, and one they no longer set goes back to Codex's.
 pub(crate) fn apply_settings_env(session: &Session, env: &mut HashMap<String, String>) {
     let Some(settings) = session.services.session_extension_data.get::<SettingsEnv>() else {
         return;
     };
     let settings = settings.0.lock().unwrap_or_else(PoisonError::into_inner);
-    apply_settings_env_change(&settings.at_start, &settings.now, env);
+    apply_settings_env_change(&settings.at_start, &settings.now, &settings.codex_set, env);
 }
 
 fn apply_settings_env_change(
     at_start: &HashMap<String, String>,
     now: &HashMap<String, String>,
+    codex_set: &HashMap<String, String>,
     env: &mut HashMap<String, String>,
 ) {
     for (name, value) in at_start {
-        if !now.contains_key(name) && env.get(name) == Some(value) {
-            env.remove(name);
+        // A value that is not the one the settings gave at the start came from elsewhere.
+        if now.contains_key(name) || env.get(name) != Some(value) {
+            continue;
+        }
+        match codex_set.get(name) {
+            Some(codex) => {
+                env.insert(name.clone(), codex.clone());
+            }
+            None => {
+                env.remove(name);
+            }
         }
     }
     for (name, value) in now {
-        let from_settings = match env.get(name) {
-            None => true,
-            Some(current) => at_start.get(name) == Some(current),
-        };
-        if from_settings {
+        if at_start.get(name) != Some(value) {
             env.insert(name.clone(), value.clone());
         }
     }

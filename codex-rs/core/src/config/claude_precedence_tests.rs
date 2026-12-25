@@ -7,8 +7,11 @@ use codex_config::ConfigLayerStack;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
+use std::collections::HashMap;
 use toml::Value as TomlValue;
 
+use super::add_env;
+use super::codex_env_set;
 use super::reasoning_effort;
 use super::set_above_config_files;
 
@@ -99,4 +102,46 @@ fn the_effort_of_codex_files_is_used_without_an_effort_level() {
         ),
         Some(ReasoningEffort::High)
     );
+}
+
+fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+#[test]
+fn claude_code_env_wins_over_the_policy_set_for_a_variable_both_set() {
+    let mut set = env(&[("BOTH", "codex"), ("CODEX_ONLY", "codex")]);
+
+    add_env(
+        &mut set,
+        env(&[("BOTH", "claude"), ("CLAUDE_ONLY", "claude")]),
+    );
+
+    assert_eq!(
+        set,
+        env(&[
+            ("BOTH", "claude"),
+            ("CODEX_ONLY", "codex"),
+            ("CLAUDE_ONLY", "claude"),
+        ])
+    );
+}
+
+#[test]
+fn the_policy_set_is_read_from_the_merged_configuration() {
+    let config = toml(
+        r#"
+model = "some-model"
+
+[shell_environment_policy]
+inherit = "core"
+set = { A = "1", B = "two" }
+"#,
+    );
+
+    assert_eq!(codex_env_set(&config), env(&[("A", "1"), ("B", "two")]));
+    assert_eq!(codex_env_set(&toml("model = \"some-model\"")), env(&[]));
 }

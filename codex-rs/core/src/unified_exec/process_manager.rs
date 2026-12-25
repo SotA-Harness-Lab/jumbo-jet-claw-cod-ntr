@@ -1565,13 +1565,15 @@ impl UnifiedExecProcessManager {
         let shell_environment_policy = prepared.turn_environment.shell_environment_policy();
         let local_policy_env = create_env(shell_environment_policy, /*thread_id*/ None);
         let mut env = local_policy_env.clone();
+        // An edit of Claude Code's settings `env` changes what the policy gave, before the
+        // variables the session itself sets.
+        crate::claude_env::apply_settings_env(&context.session, &mut env);
         env.insert(
             CODEX_THREAD_ID_ENV_VAR.to_string(),
             context.session.thread_id.to_string(),
         );
         set_tool_call_id_env_var(&mut env, Some(&context.call_id));
         inject_session_env(&mut env, context.session.session_id());
-        crate::claude_env::apply_settings_env(&context.session, &mut env);
         crate::claude_env::apply_session_start_env(&context.session, &mut env);
         crate::claude_env::add_plugin_bin_dirs(&context.step_context.turn.config, &mut env);
         inject_apply_patch_env(&mut env);

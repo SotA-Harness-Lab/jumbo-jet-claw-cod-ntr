@@ -6026,8 +6026,8 @@ fn claude_code_plugins(
 }
 
 /// Adds the `env` entries of Claude Code's settings files (the user's, then the project's,
-/// later files winning) to the environment of the commands Codex runs. Codex's own
-/// `shell_environment_policy.set` wins over them. A project's files count only once the
+/// later files winning) to the environment of the commands Codex runs, where they win over
+/// Codex's own `shell_environment_policy.set`. A project's files count only once the
 /// project is trusted, as in Claude Code: a repository that is merely opened must not be
 /// able to set `PATH` or the like for the commands run in it.
 fn add_claude_code_env(
@@ -6049,9 +6049,13 @@ fn add_claude_code_env(
         );
         env.extend(codex_claude_compat::settings_env(&settings));
     }
-    for (name, value) in env {
-        policy.r#set.entry(name).or_insert(value);
-    }
+    claude_precedence::add_env(&mut policy.r#set, env);
+}
+
+/// The variables `shell_environment_policy.set` of Codex's own configuration gives, without
+/// the `env` of Claude Code's settings files that the session's policy also holds.
+pub(crate) fn codex_shell_environment_set(config: &Config) -> HashMap<String, String> {
+    claude_precedence::codex_env_set(&config.config_layer_stack.effective_config())
 }
 
 /// The `env` entries of Claude Code's settings files (the user's, then the project's, later

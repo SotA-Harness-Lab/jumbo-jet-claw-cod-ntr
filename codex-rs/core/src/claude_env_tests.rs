@@ -25,7 +25,7 @@ fn an_edit_of_the_settings_env_reaches_later_commands() {
         ("PATH", "/bin"),
     ]);
 
-    apply_settings_env_change(&at_start, &now, &mut env);
+    apply_settings_env_change(&at_start, &now, &HashMap::new(), &mut env);
 
     assert_eq!(
         env,
@@ -39,13 +39,38 @@ fn an_edit_of_the_settings_env_reaches_later_commands() {
 }
 
 #[test]
-fn a_value_that_came_from_elsewhere_is_left_alone() {
-    let at_start = map(&[("A", "settings"), ("B", "settings")]);
-    let now = map(&[("A", "edited")]);
-    // Codex's own configuration set both before the settings could.
-    let mut env = map(&[("A", "codex"), ("B", "codex")]);
+fn an_edit_wins_over_the_policy_set_of_codex() {
+    let at_start = map(&[("CHANGED", "settings")]);
+    let now = map(&[("CHANGED", "edited"), ("ADDED", "settings")]);
+    let codex_set = map(&[("CHANGED", "codex"), ("ADDED", "codex")]);
+    // The settings won for CHANGED at the start; ADDED was Codex's alone.
+    let mut env = map(&[("CHANGED", "settings"), ("ADDED", "codex")]);
 
-    apply_settings_env_change(&at_start, &now, &mut env);
+    apply_settings_env_change(&at_start, &now, &codex_set, &mut env);
 
-    assert_eq!(env, map(&[("A", "codex"), ("B", "codex")]));
+    assert_eq!(env, map(&[("CHANGED", "edited"), ("ADDED", "settings")]));
+}
+
+#[test]
+fn a_variable_the_settings_no_longer_set_goes_back_to_the_policy_set() {
+    let at_start = map(&[("BOTH", "settings"), ("SETTINGS_ONLY", "settings")]);
+    let now = map(&[]);
+    let codex_set = map(&[("BOTH", "codex")]);
+    let mut env = map(&[("BOTH", "settings"), ("SETTINGS_ONLY", "settings")]);
+
+    apply_settings_env_change(&at_start, &now, &codex_set, &mut env);
+
+    assert_eq!(env, map(&[("BOTH", "codex")]));
+}
+
+#[test]
+fn a_variable_the_edit_left_as_it_was_is_not_touched() {
+    let at_start = map(&[("SAME", "settings"), ("REMOVED", "settings")]);
+    let now = map(&[("SAME", "settings")]);
+    // Something after the policy gave both another value.
+    let mut env = map(&[("SAME", "elsewhere"), ("REMOVED", "elsewhere")]);
+
+    apply_settings_env_change(&at_start, &now, &HashMap::new(), &mut env);
+
+    assert_eq!(env, map(&[("SAME", "elsewhere"), ("REMOVED", "elsewhere")]));
 }

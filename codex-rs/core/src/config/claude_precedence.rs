@@ -8,6 +8,8 @@
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
 use codex_protocol::openai_models::ReasoningEffort;
+use std::collections::HashMap;
+use toml::Value as TomlValue;
 
 /// Whether `key` of the configuration is set above Codex's files: for this run (a flag,
 /// `-c`, a client's session settings) or by managed configuration.
@@ -29,6 +31,32 @@ pub(super) fn reasoning_effort(
         return codex;
     }
     claude_code().or(codex)
+}
+
+/// Adds the `env` of Claude Code's settings files to the variables
+/// `shell_environment_policy.set` gives the commands that are run. Claude Code's value wins
+/// for a variable both set.
+pub(super) fn add_env(
+    set: &mut HashMap<String, String>,
+    claude_code: impl IntoIterator<Item = (String, String)>,
+) {
+    set.extend(claude_code);
+}
+
+/// The variables `shell_environment_policy.set` of Codex's own configuration gives, read
+/// from the merged configuration: what a variable falls back to once Claude Code's settings
+/// no longer set it.
+pub(super) fn codex_env_set(effective_config: &TomlValue) -> HashMap<String, String> {
+    effective_config
+        .get("shell_environment_policy")
+        .and_then(|policy| policy.get("set"))
+        .and_then(TomlValue::as_table)
+        .map(|set| {
+            set.iter()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -55,7 +55,7 @@ A `config.toml` that is not valid TOML stops `jjcn`. An unknown key is ignored w
 | Claude Code | Codex | Which is used |
 | --- | --- | --- |
 | `effortLevel` | `model_reasoning_effort` | Claude Code's, over every Codex file and profile. `-c model_reasoning_effort=<LEVEL>` wins for one run, and so does managed configuration. |
-| `env` | `shell_environment_policy.set` | Codex's, for a variable both set. |
+| `env` | `shell_environment_policy.set` | Claude Code's, for a variable both set. |
 | `language` | `developer_instructions` | Codex's. While `developer_instructions` is set, `language` is not read. |
 | `hooks` | `[hooks]`, `hooks.json` | Both run. |
 | `skillOverrides` | `[[skills.config]]` | A skill turned off in either is off. |
@@ -416,8 +416,8 @@ submit = ["enter", "ctrl-m"]
 ## Environment of the commands that are run
 
 `[shell_environment_policy]` decides which environment variables a command started by the model
-receives. Variables in `env` of Claude Code's settings files are added too
-([Claude Code compatibility](./claude-compat.md)).
+receives. Variables in `env` of Claude Code's settings files are added too, and win over `set` for
+a variable both give ([Claude Code compatibility](./claude-compat.md)).
 
 ```toml
 [shell_environment_policy]
@@ -441,7 +441,7 @@ Patterns use `*` and `?`, and letter case does not matter. The steps run in this
 1. Start from `inherit`.
 2. If `ignore_default_excludes` is `false`, remove the names with `KEY`, `SECRET` or `TOKEN`.
 3. Remove what matches an `exclude` pattern.
-4. Add the `set` values.
+4. Add the `set` values, then those of `env` in Claude Code's settings files.
 5. If there is any `include` pattern, keep only what matches one.
 
 ## Web search

@@ -59,7 +59,12 @@ impl Session {
             let stamp = codex_claude_compat::settings_stamp(&paths);
             let mcp_servers = crate::config::claude_code_mcp_servers(&cwd, trusted);
             let env = crate::config::claude_code_settings_env(&cwd, trusted);
-            crate::claude_env::update_settings_env(self, || env.clone(), env.clone());
+            crate::claude_env::update_settings_env(
+                self,
+                || env.clone(),
+                || crate::config::codex_shell_environment_set(&config),
+                env.clone(),
+            );
             extension_data.insert(ClaudeSettingsWatch {
                 paths,
                 seen: Mutex::new(Seen { stamp, mcp_servers }),
@@ -89,7 +94,12 @@ impl Session {
 
         let env = crate::config::claude_code_settings_env(&cwd, trusted);
         let at_start = env.clone();
-        crate::claude_env::update_settings_env(self, || at_start, env);
+        crate::claude_env::update_settings_env(
+            self,
+            || at_start,
+            || crate::config::codex_shell_environment_set(&config),
+            env,
+        );
 
         // `~/.claude.json` changes whenever Claude Code runs, so the servers are compared
         // before the MCP runtime is asked to look again.
