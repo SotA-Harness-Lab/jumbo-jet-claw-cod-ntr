@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only conditions; invoke skills as /name; dropped tests of removed features; made the interface translatable; show skill argument hints
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only conditions; invoke skills as /name; dropped tests of removed features; made the interface translatable; show skill argument hints; a skill takes the row of the built-in command of its name
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ use crate::slash_command::SlashCommand;
 // Hide alias commands in the default popup list so each unique action appears once.
 // `quit` is an alias of `exit`, and `btw` is an alias of `side`, so we skip
 // those aliases here.
-const ALIAS_COMMANDS: &[(SlashCommand, SlashCommand)] = &[
+pub(super) const ALIAS_COMMANDS: &[(SlashCommand, SlashCommand)] = &[
     (SlashCommand::Quit, SlashCommand::Exit),
     (SlashCommand::Btw, SlashCommand::Side),
 ];
@@ -139,9 +139,16 @@ impl CommandPopup {
         }
     }
 
-    /// Offers `skills` as `/<name>`. Skills named like a command must be left out by the
-    /// caller, since the command wins.
+    /// Offers `skills` as `/<name>`. A skill takes the place of the built-in command of its
+    /// name, which is left out; a skill whose name stays with a command (an alias, a
+    /// service-tier command) must be left out by the caller.
     pub(crate) fn with_skill_commands(mut self, skills: Vec<SkillCommand>) -> Self {
+        self.commands.retain(|command| match command {
+            CommandItem::Builtin(builtin) => {
+                !skills.iter().any(|skill| skill.name == builtin.command())
+            }
+            _ => true,
+        });
         self.skills = skills.into_iter().map(CommandItem::Skill).collect();
         self
     }
@@ -845,6 +852,21 @@ mod tests {
             Some(&CommandItem::Builtin(SlashCommand::Init))
         );
         assert!(items.contains(&CommandItem::Skill(skill("init-project"))));
+    }
+
+    #[test]
+    fn a_skill_takes_the_row_of_the_built_in_command_of_its_name() {
+        let skill = SkillCommand {
+            name: "init".to_string(),
+            description: "init skill".to_string(),
+            argument_hint: None,
+            argument_names: Vec::new(),
+        };
+        let mut popup = CommandPopup::new(CommandPopupFlags::default(), Vec::new())
+            .with_skill_commands(vec![skill.clone()]);
+
+        popup.on_composer_text_change("/init".to_string());
+        assert_eq!(popup.filtered_items(), vec![CommandItem::Skill(skill)]);
     }
 
     #[test]

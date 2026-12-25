@@ -117,8 +117,8 @@ list.
 | `/quit`, `/exit` | Leave jjcn |
 
 A skill or a Claude Code command is invoked as `/<skill-name> <arguments>`
-(`~/.claude/commands/git/commit.md` is `/git:commit`); a built-in command of the same name wins
-([Skills](./skills.md)).
+(`~/.claude/commands/git/commit.md` is `/git:commit`); it takes the place of a built-in command
+of the same name ([Skills](./skills.md)).
 
 ### Model
 

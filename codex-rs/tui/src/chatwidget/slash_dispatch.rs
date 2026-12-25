@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; removed the desktop app integration; invoke skills as /name; made the interface translatable; ask before /exit stops running work;
-// leave out skills that are not user-invocable
+// leave out skills that are not user-invocable; a skill takes the place of the built-in command of its name
 
 //! Slash-command dispatch and local-recall handoff for `ChatWidget`.
 //!
@@ -1218,10 +1218,15 @@ impl ChatWidget {
         }
 
         let service_tier_commands = self.current_model_service_tier_commands();
-        let Some(command) =
+        // A skill comes before the built-in command of its name.
+        let invokes_skill = self.slash_invoked_skill(&text).is_some();
+        let command = if invokes_skill {
+            None
+        } else {
             find_slash_command(name, self.builtin_command_flags(), &service_tier_commands)
-        else {
-            if self.slash_invoked_skill(&text).is_some() {
+        };
+        let Some(command) = command else {
+            if invokes_skill {
                 self.submit_user_message(UserMessage {
                     text,
                     local_images,
@@ -1296,16 +1301,16 @@ impl ChatWidget {
     }
 
     /// The skill that `text` invokes as `/<name> <args>`, as in Claude Code: an enabled
-    /// skill of that name, when no built-in or service-tier command has it.
+    /// skill of that name, also where a built-in command has the name, but not where the
+    /// name is a command's alias or a service-tier command's.
     pub(super) fn slash_invoked_skill(&self, text: &str) -> Option<SkillMetadata> {
         let (name, _rest, _rest_offset) = parse_slash_name(text)?;
         if name.contains('/')
-            || find_slash_command(
+            || !crate::bottom_pane::slash_commands::skill_takes_command_name(
                 name,
                 self.builtin_command_flags(),
                 &self.current_model_service_tier_commands(),
             )
-            .is_some()
         {
             return None;
         }

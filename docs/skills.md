@@ -95,7 +95,9 @@ Both stay in the list.
 | The `$` list | The skill you choose, by its path |
 | `$<SKILL_NAME>` in `jjcn exec` | No skill, when two enabled skills have the name |
 
-- A built-in slash command wins over a skill of its name; `$<SKILL_NAME>` attaches the skill.
+- A skill takes the place of the built-in slash command of its name. An alias of a built-in
+  command and a service-tier command keep their name; `$<SKILL_NAME>` attaches a skill of that
+  name.
 - A skill of a nested `.claude/skills` whose name is taken is named by its directory relative
   to the working directory, such as `apps/web:deploy`.
 

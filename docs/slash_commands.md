@@ -207,8 +207,9 @@ The line is sent to the model with the skill attached and the arguments filled i
 
 - The popup lists skills after the built-in commands, once you have typed a character after
   `/`.
-- A built-in command wins over a skill of the same name, and the popup leaves that skill out.
-  Attach it with `$<SKILL_NAME>`.
+- A skill takes the place of the built-in command of the same name, in the popup too. An alias
+  of a built-in command (`/quit`, `/clean`) and a service-tier command keep their name, and the
+  popup leaves a skill of that name out. Attach it with `$<SKILL_NAME>`.
 - A skill with `user-invocable: false` is not in the popup, and `/<SKILL_NAME>` is an unknown
   command. `$<SKILL_NAME>` attaches it.
 - In `/skill-a /skill-b text`, `skill-a` is invoked and the rest is its arguments.

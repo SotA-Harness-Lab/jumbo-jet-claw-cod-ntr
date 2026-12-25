@@ -53,8 +53,8 @@
 //! A cached plugin skill keeps its ranking when its installed version changes.
 //!
 //! Skills are also slash commands, as in Claude Code: once a name is typed after `/`, the
-//! slash popup lists matching skills after the built-in commands (a built-in of the same name
-//! wins). Enter or Tab on a skill completes `/<name> `; Enter on a complete name submits the
+//! slash popup lists matching skills after the built-in commands (a skill takes the place of
+//! the built-in command of its name, but not of an alias). Enter or Tab on a skill completes `/<name> `; Enter on a complete name submits the
 //! draft. `/<name> <args>` passes validation and is sent as text with the skill attached.
 //!
 //! Ordinary prompt undo records the complete draft before each edit. Contiguous typing shares a

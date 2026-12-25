@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; removed the Windows sandbox setup flow
+// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; removed the Windows sandbox setup flow; a skill takes the place of the built-in command of its name
 
 //! Slash-command input parsing, cursor detection, and completion helpers.
 
@@ -224,7 +224,12 @@ impl<'a> SlashInput<'a> {
         command_popup
     }
 
+    /// The command `/<name>` runs. A built-in command whose name a skill has taken is none:
+    /// `/<name>` is then that skill ([`Self::skill_command`]).
     pub(super) fn command(&self, name: &str) -> Option<SlashCommandItem> {
+        if self.skill_command(name).is_some() {
+            return None;
+        }
         find_slash_command(name, self.command_flags, self.service_tier_commands)
     }
 
@@ -256,7 +261,8 @@ impl<'a> SlashInput<'a> {
         (!remaining.is_empty()).then(|| remaining.join(" "))
     }
 
-    /// The skill `/<name>` invokes, when no command has that name.
+    /// The skill `/<name>` invokes: the one of that name, also where a built-in command has
+    /// it, but not where the name is a command's alias or a service-tier command's.
     pub(super) fn skill_command(&self, name: &str) -> Option<&'a SkillCommand> {
         find_skill_command(
             name,
@@ -1056,6 +1062,23 @@ mod tests {
             press(&mut composer, KeyCode::Enter),
             InputResult::Submitted {
                 text: text.to_string(),
+                text_elements: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_skill_named_like_a_built_in_command_is_submitted_as_text() {
+        // `/init` alone would dispatch the built-in command.
+        let mut composer = composer_with_skill("");
+        composer.skill_commands[0].name = "init".to_string();
+        composer.draft.textarea.set_text_clearing_elements("/init");
+        composer.draft.textarea.set_cursor("/init".len());
+        composer.sync_popups();
+        assert_eq!(
+            press(&mut composer, KeyCode::Enter),
+            InputResult::Submitted {
+                text: "/init".to_string(),
                 text_elements: Vec::new(),
             }
         );

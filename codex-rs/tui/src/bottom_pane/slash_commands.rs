@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; leave out skills that are not user-invocable; show argument hints; removed the Windows sandbox setup flow
+// Modified by Tianyu (Sky) Lu in 2026: invoke skills as /name; leave out skills that are not user-invocable; show argument hints; removed the Windows sandbox setup flow; a skill takes the place of the built-in command of its name
 
 //! Shared helpers for filtering and matching built-in and model service-tier slash commands.
 //!
@@ -10,6 +10,7 @@
 //! and ensures they stay in sync.
 use std::str::FromStr;
 
+use super::command_popup::ALIAS_COMMANDS;
 use crate::slash_command::SlashCommand;
 use crate::slash_command::built_in_slash_commands;
 
@@ -21,7 +22,8 @@ pub(crate) struct ServiceTierCommand {
 }
 
 /// A skill offered as `/<name>`, as Claude Code offers its skills. Typing `/<name> <args>`
-/// sends the text with the skill attached; built-in commands of the same name win.
+/// sends the text with the skill attached. A skill takes the place of the built-in command
+/// of its name, as in Claude Code (see [`skill_takes_command_name`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SkillCommand {
     pub(crate) name: String,
@@ -57,17 +59,34 @@ pub(crate) fn claude_skill_frontmatter(
         .unwrap_or_default()
 }
 
-/// The skill invoked by `/<name>`, unless a built-in or service-tier command has that name.
+/// Whether `/<name>` runs a skill named `name` the user may invoke, where there is one. As in
+/// Claude Code, such a skill takes the place of the built-in command of that name, and not
+/// of a command's alias: `name` then still runs the command. A service-tier command, whose
+/// name comes from the model's catalog, keeps its name too.
+pub(crate) fn skill_takes_command_name(
+    name: &str,
+    flags: BuiltinCommandFlags,
+    service_tier_commands: &[ServiceTierCommand],
+) -> bool {
+    match find_slash_command(name, flags, service_tier_commands) {
+        None => true,
+        Some(SlashCommandItem::Builtin(command)) => {
+            command.command() == name && !ALIAS_COMMANDS.iter().any(|(alias, _)| *alias == command)
+        }
+        Some(SlashCommandItem::ServiceTier(_)) => false,
+    }
+}
+
+/// The skill invoked by `/<name>`: the one of that name, unless the name stays with a
+/// command (see [`skill_takes_command_name`]).
 pub(crate) fn find_skill_command<'a>(
     name: &str,
     flags: BuiltinCommandFlags,
     service_tier_commands: &[ServiceTierCommand],
     skill_commands: &'a [SkillCommand],
 ) -> Option<&'a SkillCommand> {
-    if find_slash_command(name, flags, service_tier_commands).is_some() {
-        return None;
-    }
-    skill_commands.iter().find(|skill| skill.name == name)
+    let skill = skill_commands.iter().find(|skill| skill.name == name)?;
+    skill_takes_command_name(name, flags, service_tier_commands).then_some(skill)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -458,6 +477,44 @@ mod tests {
             find_slash_command("fast", flags, from_ref(&command)),
             Some(SlashCommandItem::ServiceTier(command))
         );
+    }
+
+    #[test]
+    fn a_skill_takes_a_built_in_command_s_name_but_not_an_alias() {
+        let skill = |name: &str| SkillCommand {
+            name: name.to_string(),
+            description: String::new(),
+            argument_hint: None,
+            argument_names: Vec::new(),
+        };
+        let tier = ServiceTierCommand {
+            id: "priority".to_string(),
+            name: "fast".to_string(),
+            description: "fastest inference".to_string(),
+        };
+        let skills = [
+            skill("deploy"),
+            skill("stop"),
+            skill("clean"),
+            skill("quit"),
+            skill("fast"),
+        ];
+        let invoked = |name: &str| {
+            find_skill_command(name, all_enabled_flags(), from_ref(&tier), &skills)
+                .map(|skill| skill.name.as_str())
+        };
+
+        // No command has the name.
+        assert_eq!(invoked("deploy"), Some("deploy"));
+        // The built-in command of the name gives way.
+        assert_eq!(invoked("stop"), Some("stop"));
+        // `/clean` is another name of `/stop`, and `/quit` an alias of `/exit`.
+        assert_eq!(invoked("clean"), None);
+        assert_eq!(invoked("quit"), None);
+        // A service-tier command keeps its name.
+        assert_eq!(invoked("fast"), None);
+        // Without a skill of the name the command stays.
+        assert_eq!(invoked("exit"), None);
     }
 
     #[test]
