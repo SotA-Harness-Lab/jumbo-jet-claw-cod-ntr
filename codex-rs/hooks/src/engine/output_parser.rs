@@ -188,15 +188,21 @@ pub(crate) fn parse_pre_tool_use(stdout: &str) -> Option<PreToolUseOutput> {
                 block_reason = None;
                 permission = Some(crate::PreToolUsePermission::Allow);
             }
+            PreToolUsePermissionDecisionWire::Defer => {
+                block_reason = None;
+                permission = Some(crate::PreToolUsePermission::Defer);
+            }
         }
     }
     // `continue: false` does not block the call, as in Claude Code: the call goes as the
     // rest of the output says, and the turn ends after it.
-    let updated_input = if block_reason.is_none() {
-        hook_specific_output.and_then(|output| output.updated_input.clone())
-    } else {
-        None
-    };
+    // Beside `defer` an `updatedInput` is ignored, as in Claude Code.
+    let updated_input =
+        if block_reason.is_none() && permission != Some(crate::PreToolUsePermission::Defer) {
+            hook_specific_output.and_then(|output| output.updated_input.clone())
+        } else {
+            None
+        };
 
     Some(PreToolUseOutput {
         universal,

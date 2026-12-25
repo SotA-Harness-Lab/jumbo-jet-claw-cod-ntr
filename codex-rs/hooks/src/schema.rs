@@ -255,6 +255,8 @@ pub(crate) enum PreToolUsePermissionDecisionWire {
     Deny,
     #[serde(rename = "ask")]
     Ask,
+    #[serde(rename = "defer")]
+    Defer,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

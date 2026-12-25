@@ -43,7 +43,8 @@
       "enum": [
         "allow",
         "deny",
-        "ask"
+        "ask",
+        "defer"
       ],
       "type": "string"
     }

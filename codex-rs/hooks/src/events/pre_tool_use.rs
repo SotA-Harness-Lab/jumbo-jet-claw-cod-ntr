@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: honour the if condition of Claude Code's hooks; let a hook
-// allow a call or ask about it; let a hook end the turn after the call
+// allow a call or ask about it; let a hook end the turn after the call; read a hook's defer
 
 use std::path::PathBuf;
 
@@ -75,6 +75,26 @@ pub enum PreToolUsePermission {
     Allow,
     /// `ask`: the user is asked about the call, with the hook's reason.
     Ask { reason: Option<String> },
+    /// `defer`: the hook leaves the call to whoever runs the program. Nothing holds a call
+    /// for a later run here, so the call goes through the permission flow as it would
+    /// without the hook, as in an interactive session of Claude Code; an `allow` or `ask`
+    /// of another hook does not stand beside it.
+    Defer,
+}
+
+/// The decision that stands when several hooks gave one for a call no hook denied: Claude
+/// Code's order, `defer` before `ask` before `allow`, and the first hook's among equals.
+fn strongest_permission(permissions: &[PreToolUsePermission]) -> Option<PreToolUsePermission> {
+    permissions
+        .iter()
+        .find(|permission| matches!(permission, PreToolUsePermission::Defer))
+        .or_else(|| {
+            permissions
+                .iter()
+                .find(|permission| matches!(permission, PreToolUsePermission::Ask { .. }))
+        })
+        .or_else(|| permissions.first())
+        .cloned()
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -186,11 +206,7 @@ pub(crate) async fn run(
             .iter()
             .filter_map(|result| result.data.permission.clone())
             .collect::<Vec<_>>();
-        permissions
-            .iter()
-            .find(|permission| matches!(permission, PreToolUsePermission::Ask { .. }))
-            .or_else(|| permissions.first())
-            .cloned()
+        strongest_permission(&permissions)
     };
 
     let hook_events = results
@@ -778,6 +794,48 @@ mod tests {
             Some(serde_json::json!({ "command": "echo checked" }))
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+    }
+
+    #[test]
+    fn permission_decision_defer_is_read_and_its_updated_input_ignored() {
+        let parsed = parse_completed(
+            &handler(),
+            run_result(
+                Some(0),
+                r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"defer","permissionDecisionReason":"the host answers","updatedInput":{"command":"echo changed"}}}"#,
+                "",
+            ),
+            Some("turn-1".to_string()),
+        );
+
+        assert_eq!(parsed.data.permission, Some(PreToolUsePermission::Defer));
+        assert_eq!(parsed.data.updated_input, None);
+        assert!(!parsed.data.should_block);
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+    }
+
+    #[test]
+    fn a_defer_stands_before_an_ask_and_an_ask_before_an_allow() {
+        let ask = PreToolUsePermission::Ask {
+            reason: Some("please confirm".to_string()),
+        };
+        assert_eq!(
+            super::strongest_permission(&[
+                PreToolUsePermission::Allow,
+                ask.clone(),
+                PreToolUsePermission::Defer,
+            ]),
+            Some(PreToolUsePermission::Defer)
+        );
+        assert_eq!(
+            super::strongest_permission(&[PreToolUsePermission::Allow, ask.clone()]),
+            Some(ask)
+        );
+        assert_eq!(
+            super::strongest_permission(&[PreToolUsePermission::Allow]),
+            Some(PreToolUsePermission::Allow)
+        );
+        assert_eq!(super::strongest_permission(&[]), None);
     }
 
     #[test]

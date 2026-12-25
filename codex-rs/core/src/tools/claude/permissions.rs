@@ -816,8 +816,8 @@ const ORCHESTRATED_TOOLS: &[&str] = &[
     "NotebookEdit",
 ];
 
-/// Takes a `PreToolUse` hook's `allow` or `ask` for the call `invocation`, before its tool
-/// runs. `allow` is kept as an allow rule is. `ask` is kept as an ask rule for a tool whose
+/// Takes a `PreToolUse` hook's `allow`, `ask` or `defer` for the call `invocation`, before
+/// its tool runs. `defer` records nothing: the call is decided as it would be without the hook. `allow` is kept as an allow rule is. `ask` is kept as an ask rule for a tool whose
 /// approval Codex's orchestrator decides; any other tool is asked about here, with Codex's
 /// approval prompt, and a no is Claude Code's rejection. The returned guard has to be held
 /// until the call is over.
@@ -832,6 +832,7 @@ pub(crate) async fn apply_hook_permission(
             // rewrite it.
             guard.record(&invocation.call_id, RuleDecision::GrantInSandbox);
         }
+        codex_hooks::PreToolUsePermission::Defer => {}
         codex_hooks::PreToolUsePermission::Ask { reason } => {
             let reason =
                 reason.unwrap_or_else(|| "A PreToolUse hook asks before this call.".to_string());
