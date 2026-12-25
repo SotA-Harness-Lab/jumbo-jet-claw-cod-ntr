@@ -158,6 +158,38 @@ async fn a_session_runs_as_its_agent() {
 }
 
 #[tokio::test]
+async fn the_agents_initial_prompt_comes_before_the_users() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut config = config_with_agent(
+        dir.path(),
+        "triage",
+        "---\nname: triage\ndescription: Sorts issues\ninitialPrompt: List the open issues\n---\nYou sort issues.\n",
+    )
+    .await;
+    assert_eq!(
+        config.claude_first_prompt(Some("mine".to_string())),
+        Some("mine".to_string())
+    );
+    assert!(!config.has_claude_initial_prompt());
+
+    apply_session_agent(&mut config, "triage", /*model_given*/ false).await;
+
+    assert!(config.has_claude_initial_prompt());
+    assert_eq!(
+        config.claude_first_prompt(Some("only the bugs".to_string())),
+        Some("List the open issues\n\nonly the bugs".to_string())
+    );
+    assert_eq!(
+        config.claude_first_prompt(None),
+        Some("List the open issues".to_string())
+    );
+    assert_eq!(
+        config.claude_first_prompt(Some(String::new())),
+        Some("List the open issues".to_string())
+    );
+}
+
+#[tokio::test]
 async fn an_agent_without_a_prompt_keeps_the_instructions_and_one_not_found_changes_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut config = config_with_agent(

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable; keys timed from when they were read
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; made the interface translatable; keys timed from when they were read; the initial prompt of the subagent a session runs as
 
 //! Startup bootstrap, draft handoff, and protected-input orchestration for the TUI app.
 //!
@@ -775,7 +775,9 @@ impl App {
                     app_event_tx: app_event_tx.clone(),
                     workspace_command_runner: Some(workspace_command_runner.clone()),
                     initial_user_message: crate::chatwidget::create_initial_user_message(
-                        initial_prompt.clone(),
+                        // A new session that runs as a subagent starts with its
+                        // `initialPrompt`, the user's own prompt after it.
+                        config.claude_first_prompt(initial_prompt.clone()),
                         initial_images.clone(),
                         // CLI prompt args are plain strings, so they don't provide element ranges.
                         Vec::new(),

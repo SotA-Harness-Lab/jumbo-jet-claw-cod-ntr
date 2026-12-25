@@ -331,6 +331,7 @@ async fn a_subagents_hooks_wait_for_the_project_to_be_trusted() {
     config.claude_session_agent = Some(crate::claude_session_agent::ClaudeSessionAgent {
         name: "checker".to_string(),
         instructions_before: None,
+        initial_prompt: None,
     });
     let hooks = subagent_frontmatter_hooks(&config, &SessionSource::Exec).expect("its hooks");
     assert_eq!(hooks.owner, codex_hooks::FrontmatterHookOwner::SessionAgent);

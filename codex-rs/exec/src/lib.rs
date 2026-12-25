@@ -1122,7 +1122,19 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             }
         }
         (None, root_prompt, imgs) => {
-            let prompt_text = resolve_root_prompt(root_prompt);
+            // The `initialPrompt` of the subagent the session runs as is a prompt by itself,
+            // so none has to be given; what stdin sends then follows it.
+            let prompt_text = if root_prompt.is_none() && config.has_claude_initial_prompt() {
+                config
+                    .claude_first_prompt(read_prompt_from_stdin(
+                        StdinPromptBehavior::OptionalAppend,
+                    ))
+                    .unwrap_or_default()
+            } else {
+                config
+                    .claude_first_prompt(Some(resolve_root_prompt(root_prompt)))
+                    .unwrap_or_default()
+            };
             let mut items: Vec<UserInput> = imgs
                 .into_iter()
                 .map(|path| UserInput::LocalImage { path, detail: None })

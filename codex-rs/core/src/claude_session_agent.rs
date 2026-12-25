@@ -24,6 +24,35 @@ pub struct ClaudeSessionAgent {
     /// The developer instructions the session had before the subagent's took their place,
     /// which an agent it starts, other than a fork, is given instead.
     pub(crate) instructions_before: Option<String>,
+    /// The subagent's `initialPrompt`: what a new session submits as its first turn, before
+    /// any prompt the user gave.
+    pub(crate) initial_prompt: Option<String>,
+}
+
+impl Config {
+    /// The first prompt of a new session started with `prompt`: the `initialPrompt` of the
+    /// subagent the session runs as, then `prompt`, as Claude Code joins them; `prompt` itself
+    /// without such a subagent.
+    pub fn claude_first_prompt(&self, prompt: Option<String>) -> Option<String> {
+        let Some(initial) = self
+            .claude_session_agent
+            .as_ref()
+            .and_then(|agent| agent.initial_prompt.as_deref())
+        else {
+            return prompt;
+        };
+        Some(match prompt.filter(|prompt| !prompt.is_empty()) {
+            Some(prompt) => format!("{initial}\n\n{prompt}"),
+            None => initial.to_string(),
+        })
+    }
+
+    /// Whether the subagent the session runs as has an `initialPrompt`.
+    pub fn has_claude_initial_prompt(&self) -> bool {
+        self.claude_session_agent
+            .as_ref()
+            .is_some_and(|agent| agent.initial_prompt.is_some())
+    }
 }
 
 /// `--agent` and `--agents` of this process.
@@ -330,6 +359,7 @@ pub(crate) async fn apply_session_agent(config: &mut Config, name: &str, model_g
     config.claude_session_agent = Some(ClaudeSessionAgent {
         name: name.to_string(),
         instructions_before,
+        initial_prompt: subagent.initial_prompt.clone(),
     });
 }
 

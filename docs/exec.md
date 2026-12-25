@@ -243,7 +243,7 @@ the others may stand anywhere. An option without a value is off by default.
 | `--add-dir <DIR>` ¹ | | One more writable directory. May be repeated |
 | `-i`, `--image <IMAGE_FILE>` ¹ | | Attach images, separated by commas or by repeating the option. Also after `resume` and `fork` |
 | `--worktree` | | Run in a new Git worktree that jjcn manages. Not with `resume`, `review`, `--ephemeral` or `--ignore-user-config` |
-| `--agent <NAME>` ¹ | the `agent` setting | Run as that Claude Code subagent: its prompt, model, tools, memory and hooks |
+| `--agent <NAME>` ¹ | the `agent` setting | Run as that Claude Code subagent: its prompt, model, tools, memory and hooks. Its `initialPrompt` is sent first, before the prompt given, and stands in for a prompt when none is given |
 | `--agents <JSON>` ¹ | | More Claude Code subagents, as a JSON object of names to definitions or the path of a file holding one. An invalid value ends the run with status 1 |
 | `--remote <ADDRESS>` | | Send the prompt to a running app server. Only a prompt, `resume <SESSION_ID>` by id, `-m`, `-c model_reasoning_effort=<EFFORT>`, `--json`, `-o` and `--color` work with it |
 | `--remote-auth-token-env <VARIABLE>` | | The environment variable that holds the bearer token for `--remote` |

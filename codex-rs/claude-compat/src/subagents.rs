@@ -56,6 +56,9 @@ pub struct Subagent {
     /// The agent types an `Agent(<type>, ...)` entry of `tools` lets the agent start, which
     /// counts only for an agent a whole session runs as (`--agent`); `None` without one.
     pub allowed_agent_types: Option<Vec<String>>,
+    /// `initialPrompt`, as written: what a session that runs as the agent submits as its
+    /// first turn; `None` when blank, and for a plugin's agent, where Claude Code ignores it.
+    pub initial_prompt: Option<String>,
 }
 
 /// The longest name Claude Code takes for an agent.
@@ -199,6 +202,11 @@ fn parse_with(contents: &str, plugin_agent: Option<&PluginAgent>) -> Option<Suba
             scope
         }),
         allowed_agent_types: frontmatter.get("tools").and_then(allowed_agent_types),
+        initial_prompt: frontmatter
+            .get("initialPrompt")
+            .and_then(Value::as_str)
+            .filter(|prompt| !prompt.trim().is_empty() && plugin_agent.is_none())
+            .map(str::to_string),
     })
 }
 
@@ -290,6 +298,7 @@ mod tests {
                 },
                 memory: None,
                 allowed_agent_types: None,
+                initial_prompt: None,
             })
         );
         assert_eq!(parse_subagent("---\nname: w\n---\nDo x."), None);
@@ -347,6 +356,31 @@ mod tests {
         assert_eq!(
             agent.tools.allowed,
             Some(vec!["Read".to_string(), "Agent".to_string()])
+        );
+    }
+
+    #[test]
+    fn the_initial_prompt_is_a_string_that_is_not_blank() {
+        let initial = |value: &str| {
+            parse_subagent(&format!(
+                "---\nname: w\ndescription: d\ninitialPrompt: {value}\n---\nDo.\n"
+            ))
+            .and_then(|agent| agent.initial_prompt)
+        };
+        assert_eq!(
+            initial("\"/search TODO\""),
+            Some("/search TODO".to_string())
+        );
+        assert_eq!(
+            initial("List the open tasks"),
+            Some("List the open tasks".to_string())
+        );
+        assert_eq!(initial("\"  \""), None);
+        assert_eq!(initial("3"), None);
+        assert_eq!(
+            parse_subagent("---\nname: w\ndescription: d\n---\nDo.\n")
+                .and_then(|agent| agent.initial_prompt),
+            None
         );
     }
 
