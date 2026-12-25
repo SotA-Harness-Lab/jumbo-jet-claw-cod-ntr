@@ -509,6 +509,19 @@ pub fn completed_result_text(final_message: Option<&str>, agent_id: Option<&str>
     text
 }
 
+/// What a completion notice says first: that it is an automated event, not the user's words.
+pub const BACKGROUND_RESULT_NOTE: &str =
+    codex_prompt_texts::text!("claude-compat/tools/agent/background_result_note.md");
+
+/// The text of the notice that brings a background agent's result into the conversation:
+/// [`BACKGROUND_RESULT_NOTE`], then the result as [`completed_result_text`] gives it.
+pub fn background_result_text(final_message: Option<&str>, agent_id: Option<&str>) -> String {
+    format!(
+        "{BACKGROUND_RESULT_NOTE}\n{}",
+        completed_result_text(final_message, agent_id)
+    )
+}
+
 /// Whether an agent of this type is continued with `SendMessage`: every type but Claude
 /// Code's one-shot built-ins, which it tells by name.
 pub fn is_continued(agent_type: Option<&str>) -> bool {

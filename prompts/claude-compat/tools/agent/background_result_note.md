@@ -1,0 +1,1 @@
+This is an automated event, not a message from the user: a background agent has ended.

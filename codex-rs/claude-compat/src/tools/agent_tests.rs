@@ -4,12 +4,14 @@
 use pretty_assertions::assert_eq;
 
 use super::AgentType;
+use super::BACKGROUND_RESULT_NOTE;
 use super::DescriptionOptions;
 use super::LockedSettings;
 use super::NO_OUTPUT_MESSAGE;
 use super::SUBAGENT_OUTPUT_HEADER;
 use super::ToolList;
 use super::async_launched_text;
+use super::background_result_text;
 use super::chosen_task_name;
 use super::completed_result_text;
 use super::completed_text;
@@ -380,6 +382,21 @@ fn a_result_comes_indented_under_the_subagent_output_header() {
     assert_eq!(
         completed_result_text(None, None),
         format!("{SUBAGENT_OUTPUT_HEADER}\n\n  {NO_OUTPUT_MESSAGE}")
+    );
+}
+
+#[test]
+fn a_background_result_is_marked_as_an_automated_event() {
+    let text = background_result_text(Some("Found it."), Some("a1"));
+    assert_eq!(
+        text,
+        format!(
+            "{BACKGROUND_RESULT_NOTE}\n{SUBAGENT_OUTPUT_HEADER}\n\n  Found it.\n\nagentId: a1 (use SendMessage with to: 'a1' to continue this agent)"
+        )
+    );
+    assert_eq!(
+        background_result_text(None, None),
+        format!("{BACKGROUND_RESULT_NOTE}\n{SUBAGENT_OUTPUT_HEADER}\n\n  {NO_OUTPUT_MESSAGE}")
     );
 }
 

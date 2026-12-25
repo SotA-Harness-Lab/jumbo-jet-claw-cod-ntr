@@ -177,6 +177,13 @@ item = "async_launched_text"
 synced = "9a618e091cb7ffee"
 
 [[text]]
+path = "claude-compat/tools/agent/background_result_note.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/agent.rs"
+item = "BACKGROUND_RESULT_NOTE"
+synced = "56563b548cbe8358"
+
+[[text]]
 path = "claude-compat/tools/agent/continue_trailer.md"
 origin = "jjcn"
 source = "codex-rs/claude-compat/src/tools/agent.rs"

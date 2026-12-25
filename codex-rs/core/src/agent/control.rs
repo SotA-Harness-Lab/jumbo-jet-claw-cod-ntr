@@ -509,11 +509,16 @@ impl LocalAgentControl {
         child_agent_path: Option<AgentPath>,
     ) {
         let Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-            parent_thread_id, ..
+            parent_thread_id,
+            agent_role,
+            ..
         })) = session_source
         else {
             return;
         };
+        // The id `SendMessage` continues the agent by, for the notice of its result.
+        let continue_id = codex_claude_compat::tools::agent::is_continued(agent_role.as_deref())
+            .then(|| child_thread_id.to_string());
         let Ok(membership) = self.runtime.admit_start() else {
             return;
         };
@@ -628,6 +633,7 @@ impl LocalAgentControl {
             parent_thread
                 .deliver_background_notice(
                     SubagentNotification::new(child_reference.as_str(), status)
+                        .continued_by(continue_id)
                         .with_metadata(ContentItemMetadata::tool(namespace)),
                 )
                 .await;
