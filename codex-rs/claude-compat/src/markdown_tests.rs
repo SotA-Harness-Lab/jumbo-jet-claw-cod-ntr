@@ -85,6 +85,19 @@ fn strips_only_block_level_comments() {
 }
 
 #[test]
+fn a_comma_or_period_after_a_markdown_import_is_not_part_of_its_path() {
+    assert_eq!(
+        import_paths("Read @notes.md, @docs/GUIDE.MD. Then @./last.md.\n"),
+        vec!["notes.md", "docs/GUIDE.MD", "./last.md"]
+    );
+    // After another kind of file, and inside a name, they stay.
+    assert_eq!(
+        import_paths("@package.json, @v1.2.md @notes.md.bak @dir.md/x.txt.\n"),
+        vec!["package.json,", "v1.2.md", "notes.md.bak", "dir.md/x.txt."]
+    );
+}
+
+#[test]
 fn finds_imports_outside_code() {
     let body = "See @./a.md and @~/b.md, also @docs/c.md#part and @/abs/d.txt.\n\
                 Not these: mail@example.com `@./span.md` @@double @#hash @/\n\
@@ -94,7 +107,7 @@ fn finds_imports_outside_code() {
         import_paths(body),
         vec![
             "./a.md",
-            "~/b.md,",
+            "~/b.md",
             "docs/c.md",
             "/abs/d.txt.",
             "with space.md",

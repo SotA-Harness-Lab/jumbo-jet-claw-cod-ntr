@@ -196,9 +196,17 @@ fn collect_line_imports(line: &str, paths: &mut Vec<String>) {
     }
 }
 
-/// Applies Claude Code's rule for what an import may look like and drops a `#fragment`.
+/// Applies Claude Code's rule for what an import may look like and drops a `#fragment`,
+/// and the commas and periods of the sentence right after the name of a Markdown file
+/// (`@notes.md,`), as newer versions of Claude Code do.
 fn accepted_import(raw: &str) -> Option<String> {
     let path = raw.split('#').next().unwrap_or_default();
+    let unpunctuated = path.trim_end_matches([',', '.']);
+    let path = if unpunctuated.to_ascii_lowercase().ends_with(".md") {
+        unpunctuated
+    } else {
+        path
+    };
     if path.is_empty() {
         return None;
     }
