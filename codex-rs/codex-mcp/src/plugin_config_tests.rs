@@ -1004,7 +1004,8 @@ fn claude_code_always_load_decides_whether_tools_are_deferred() {
             "upfront":{"command":"demo-mcp","alwaysLoad":true},
             "deferred":{"type":"http","url":"https://example.com/mcp","alwaysLoad":false},
             "unset":{"command":"demo-mcp"},
-            "codex":{"command":"demo-mcp","alwaysLoad":true,"omit_tools_from":["code_mode"]}
+            "codex":{"command":"demo-mcp","alwaysLoad":true,"omit_tools_from":["code_mode"]},
+            "searched":{"command":"demo-mcp","alwaysLoad":false,"omit_tools_from":["deferred","code_mode"]}
         }}"#,
     )
     .expect("parse plugin MCP config");
@@ -1018,8 +1019,15 @@ fn claude_code_always_load_decides_whether_tools_are_deferred() {
     assert_eq!(
         omitted,
         BTreeMap::from([
-            ("codex", Some(vec![ToolExposureSurface::CodeMode])),
+            (
+                "codex",
+                Some(vec![
+                    ToolExposureSurface::CodeMode,
+                    ToolExposureSurface::Deferred
+                ])
+            ),
             ("deferred", Some(Vec::new())),
+            ("searched", Some(vec![ToolExposureSurface::CodeMode])),
             ("unset", None),
             ("upfront", Some(vec![ToolExposureSurface::Deferred])),
         ])
@@ -1062,7 +1070,11 @@ fn claude_code_headers_helper_becomes_http_headers_helper() {
     );
     assert_eq!(
         headers_helper_of(&outcome, "codex"),
-        Some("ours".to_string())
+        Some(
+            "export CLAUDE_CODE_MCP_SERVER_NAME='codex' \
+             CLAUDE_CODE_MCP_SERVER_URL='https://example.com/mcp'\ntheirs"
+                .to_string()
+        )
     );
     assert_eq!(headers_helper_of(&outcome, "local"), None);
 }

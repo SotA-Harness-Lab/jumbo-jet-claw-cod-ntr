@@ -4,7 +4,7 @@
 // Modified by Tianyu (Sky) Lu in 2026: fill in a Claude Code plugin's variables and give its
 // local servers its paths, and read Claude Code's `headers` and `timeout`
 // Claude Code's `headers`, `timeout`, `headersHelper`, `oauth.scopes` and `alwaysLoad`; no Windows
-// code
+// code; `headersHelper` and `alwaysLoad` come before Codex's keys of the same purpose
 
 use codex_config::McpServerAuth;
 use codex_config::McpServerConfig;
@@ -411,11 +411,10 @@ fn normalize_plugin_mcp_server_value(
 
     // Claude Code's `headersHelper` prints headers to send, as Codex's `http_headers_helper`
     // does; it is run with the variables Claude Code gives it, a plugin's from the plugin's
-    // root. Codex's own helper of the same server wins.
+    // root. It takes the place of an `http_headers_helper` the same declaration gives.
     if let Some(helper) = object.remove(codex_claude_compat::HEADERS_HELPER)
         && let JsonValue::String(command) = helper
         && let Some(JsonValue::String(url)) = object.get("url")
-        && !object.contains_key("http_headers_helper")
     {
         let command =
             codex_claude_compat::headers_helper_script(&command, name, url, claude_plugin_root);
@@ -439,16 +438,19 @@ fn normalize_plugin_mcp_server_value(
 
     // Claude Code's `alwaysLoad`: `true` offers the server's tools upfront rather than
     // through tool search; `false` keeps all of them deferred, those whose own
-    // `anthropic/alwaysLoad` asks to load upfront included. Codex's own `omit_tools_from` wins.
+    // `anthropic/alwaysLoad` asks to load upfront included. It decides tool search over an
+    // `omit_tools_from` the same declaration gives, whose other surfaces stay.
     if let Some(always_load) = object.remove("alwaysLoad")
-        && !object.contains_key("omit_tools_from")
         && let Some(always_load) = always_load.as_bool()
     {
-        let omitted = if always_load {
-            vec![JsonValue::from("deferred")]
-        } else {
-            Vec::new()
+        let mut omitted = match object.remove("omit_tools_from") {
+            Some(JsonValue::Array(surfaces)) => surfaces,
+            _ => Vec::new(),
         };
+        omitted.retain(|surface| surface.as_str() != Some("deferred"));
+        if always_load {
+            omitted.push(JsonValue::from("deferred"));
+        }
         object.insert("omit_tools_from".to_string(), JsonValue::Array(omitted));
     }
 
