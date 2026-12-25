@@ -178,6 +178,76 @@ pub fn directory_message(file_path: &str) -> String {
     )
 }
 
+/// The encoding `Edit` reads a file in and writes it back in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextEncoding {
+    Utf8,
+    /// UTF-16 little-endian, for a file that starts with its byte-order mark (`FF FE`), as
+    /// Claude Code detects it.
+    Utf16Le,
+}
+
+/// Why a file's bytes are not text `Edit` can change and write back as they were.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotEditable {
+    /// Not UTF-8, and without UTF-16's byte-order mark.
+    NotUtf8,
+    /// UTF-16 by its mark, with a byte left over at the end: Claude Code refuses it too.
+    OddUtf16,
+    /// UTF-16 by its mark, with half a surrogate pair somewhere.
+    InvalidUtf16,
+}
+
+impl NotEditable {
+    /// What the model is told, for the file at `path`.
+    pub fn message(self, path: &str) -> String {
+        match self {
+            Self::NotUtf8 => format!("{path} is not a UTF-8 text file and cannot be edited."),
+            Self::OddUtf16 => format!(
+                "{path} is UTF-16 with an odd number of bytes and cannot be edited without losing its last byte."
+            ),
+            Self::InvalidUtf16 => {
+                format!("{path} is not valid UTF-16 text and cannot be edited.")
+            }
+        }
+    }
+}
+
+/// UTF-16's byte-order mark, little-endian, as a file starts with it.
+const UTF16_LE_BOM: [u8; 2] = [0xFF, 0xFE];
+
+/// A file's bytes as the text `Edit` works on, with the encoding to write it back in. A
+/// UTF-16 file's text is without its byte-order mark, which [`encode`] puts back. Text that
+/// would not come back byte for byte from [`encode`] is refused, so that an edit changes
+/// nothing but what it replaces.
+pub fn decode(bytes: &[u8]) -> Result<(String, TextEncoding), NotEditable> {
+    let Some(body) = bytes.strip_prefix(&UTF16_LE_BOM) else {
+        return match std::str::from_utf8(bytes) {
+            Ok(text) => Ok((text.to_string(), TextEncoding::Utf8)),
+            Err(_) => Err(NotEditable::NotUtf8),
+        };
+    };
+    let (units, rest) = body.as_chunks::<2>();
+    if !rest.is_empty() {
+        return Err(NotEditable::OddUtf16);
+    }
+    char::decode_utf16(units.iter().map(|unit| u16::from_le_bytes(*unit)))
+        .collect::<Result<String, _>>()
+        .map(|text| (text, TextEncoding::Utf16Le))
+        .map_err(|_| NotEditable::InvalidUtf16)
+}
+
+/// `text` as the bytes of a file in `encoding`: what [`decode`] read, after the edit.
+pub fn encode(text: &str, encoding: TextEncoding) -> Vec<u8> {
+    match encoding {
+        TextEncoding::Utf8 => text.as_bytes().to_vec(),
+        TextEncoding::Utf16Le => UTF16_LE_BOM
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect(),
+    }
+}
+
 /// How many characters of a file Claude Code looks at for its line ending.
 const LINE_ENDING_SAMPLE_CHARS: usize = 4096;
 

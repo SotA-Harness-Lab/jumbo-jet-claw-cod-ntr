@@ -5,7 +5,8 @@
 //!
 //! Delegated: the write, to Codex's `apply_patch` runtime (approval, sandbox, patch events,
 //! the turn's diff and the checkpoints for rewinding), which writes the whole file back in
-//! the line ending it had, as Claude Code does. Added: Claude Code's parameters, its exact
+//! the line ending and the encoding it had (UTF-8, or UTF-16 by its byte-order mark), as
+//! Claude Code does. Added: Claude Code's parameters, its exact
 //! match and uniqueness rules (`codex_claude_compat::tools::edit`), the rule that the file
 //! is read first and not changed since, and its messages.
 
@@ -15,6 +16,7 @@ use codex_apply_patch::ExactContent;
 use codex_claude_compat::tools::EDIT;
 use codex_claude_compat::tools::edit;
 use codex_claude_compat::tools::edit::EditError;
+use codex_claude_compat::tools::edit::TextEncoding;
 use codex_claude_compat::tools::patch;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
@@ -27,6 +29,7 @@ use super::PermissionInput;
 use super::ToolSwap;
 use super::check_permission;
 use super::environment::EnvironmentSelector;
+use super::failed;
 use super::files;
 use super::files::FileTarget;
 use super::files::ReadFirst;
@@ -175,6 +178,16 @@ struct EditCall<'a> {
     path: String,
 }
 
+/// The file an `Edit` call changes, as it is before the call.
+struct CurrentFile {
+    bytes: Vec<u8>,
+    encoding: TextEncoding,
+    /// The content as text.
+    raw: String,
+    /// The content with `\n` line ends, as the model knows it.
+    normalized: String,
+}
+
 /// What an `Edit` call does to its file.
 struct PlannedEdit {
     /// The patch that makes the edit; `None` when the edit leaves the file as it is.
@@ -184,7 +197,7 @@ struct PlannedEdit {
     current: Option<(String, String)>,
     /// The file's content after the call, with `\n` line ends.
     updated: String,
-    /// What the file is to hold: `updated` in the file's line ending.
+    /// What the file is to hold: `updated` in the file's line ending and encoding.
     written: ExactContent,
 }
 
@@ -229,14 +242,21 @@ impl<'a> EditCall<'a> {
                 return Err(rejected(&edit::directory_message(&args.file_path)));
             }
             Some(metadata) => {
-                let raw = self.target.read_text().await?;
+                let bytes = self.target.read_bytes().await?;
+                let (raw, encoding) =
+                    edit::decode(&bytes).map_err(|reason| failed(reason.message(&self.path)))?;
                 let normalized = raw.replace("\r\n", "\n");
                 if let Some(message) =
                     read_first.refusal(invocation, &self.target, &metadata, &normalized)
                 {
                     return Err(rejected(message));
                 }
-                Some((raw, normalized))
+                Some(CurrentFile {
+                    bytes,
+                    encoding,
+                    raw,
+                    normalized,
+                })
             }
         };
         // Claude Code edits a notebook's cells with `NotebookEdit` only, once the file exists
@@ -248,7 +268,7 @@ impl<'a> EditCall<'a> {
         }
 
         let updated = edit::apply_edit(
-            current.as_ref().map(|(_, normalized)| normalized.as_str()),
+            current.as_ref().map(|file| file.normalized.as_str()),
             &args.old_string,
             &args.new_string,
             self.replace_all,
@@ -258,23 +278,36 @@ impl<'a> EditCall<'a> {
             error => rejected(&error.message()),
         })?;
         let (patch, written) = match &current {
-            Some((raw, _)) => {
-                let written = edit::written_back(raw, &updated);
-                (
-                    patch::exact_update_file_patch(&self.path, raw, &written),
-                    written,
-                )
+            Some(file) => {
+                let written = edit::written_back(&file.raw, &updated);
+                match file.encoding {
+                    TextEncoding::Utf8 => (
+                        patch::exact_update_file_patch(&self.path, &file.raw, &written),
+                        ExactContent::utf8(written),
+                    ),
+                    // A patch cannot update a file that is not UTF-8: the file is replaced
+                    // whole, in its encoding, as an update of what it holds (see `Write`).
+                    TextEncoding::Utf16Le => (
+                        (written != file.raw).then(|| patch::add_file_patch(&self.path, &written)),
+                        ExactContent {
+                            bytes: edit::encode(&written, file.encoding),
+                            text: written,
+                            replaced: None,
+                        }
+                        .replacing(file.bytes.clone(), file.raw.clone()),
+                    ),
+                }
             }
             None => (
                 Some(patch::add_file_patch(&self.path, &updated)),
-                updated.clone(),
+                ExactContent::utf8(updated.clone()),
             ),
         };
         Ok(PlannedEdit {
             patch,
-            current,
+            current: current.map(|file| (file.raw, file.normalized)),
             updated,
-            written: ExactContent::utf8(written),
+            written,
         })
     }
 }

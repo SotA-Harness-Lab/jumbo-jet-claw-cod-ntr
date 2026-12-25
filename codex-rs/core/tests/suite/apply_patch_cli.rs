@@ -756,6 +756,113 @@ async fn write_over_a_file_that_is_not_utf8_is_an_update() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn edit_writes_a_utf16_file_back_as_utf16() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let harness = apply_patch_harness_with(|builder| {
+        builder.with_model("gpt-5.5").with_config(|config| {
+            config.mod_config.harness.file_checkpoints = Some(true);
+        })
+    })
+    .await?;
+    let before = utf16le_with_mark("h\u{e9}llo\r\nw\u{f6}rld \u{1F600}\r\n");
+    harness.write_file("utf16.txt", &before).await?;
+    // A byte left over after the last unit: an edit would lose it.
+    let mut odd = utf16le_with_mark("one\n");
+    odd.push(b'x');
+    harness.write_file("odd.txt", &odd).await?;
+    let utf16 = workspace_file(&harness, "utf16.txt")?;
+    let odd_file = workspace_file(&harness, "odd.txt")?;
+    mount_tool_calls(
+        &harness,
+        vec![
+            ev_read_call("utf16-edit-read", &utf16),
+            ev_edit_call("utf16-edit", &utf16, "w\u{f6}rld", "W\u{d6}RLD\nand more"),
+            // The session knows the file as the edit left it.
+            ev_edit_call("utf16-edit-again", &utf16, "h\u{e9}llo", "HELLO"),
+            ev_read_call("utf16-odd-read", &odd_file),
+            ev_edit_call("utf16-odd-edit", &odd_file, "one", "two"),
+        ],
+        "done",
+    )
+    .await;
+    submit_without_wait(&harness, "edit the files").await?;
+
+    let mut begun = Vec::new();
+    wait_for_event(&harness.test().codex, |event| match event {
+        EventMsg::PatchApplyBegin(begin) => {
+            begun.push((begin.call_id.clone(), begin.changes.clone()));
+            false
+        }
+        EventMsg::TurnComplete(_) => true,
+        _ => false,
+    })
+    .await;
+
+    assert_eq!(
+        harness.function_call_stdout("utf16-edit").await,
+        format!("The file {utf16} has been updated successfully.")
+    );
+    assert_eq!(
+        harness.function_call_stdout("utf16-edit-again").await,
+        format!("The file {utf16} has been updated successfully.")
+    );
+    // The byte-order mark, the encoding and the CRLF line ends are the file's own.
+    assert_eq!(
+        workspace_bytes(&harness, "utf16.txt").await?,
+        utf16le_with_mark("HELLO\r\nW\u{d6}RLD\r\nand more \u{1F600}\r\n")
+    );
+    // The edit is shown as a change to the file, not as a new file.
+    let first = begun
+        .iter()
+        .find(|(call_id, _)| call_id == "utf16-edit")
+        .map(|(_, changes)| changes.values().cloned().collect::<Vec<_>>());
+    assert!(
+        matches!(
+            first.as_deref(),
+            Some([FileChange::Update {
+                move_path: None,
+                ..
+            }])
+        ),
+        "{first:?}"
+    );
+
+    let refusal = harness.function_call_stdout("utf16-odd-edit").await;
+    assert!(
+        refusal.contains("UTF-16 with an odd number of bytes"),
+        "{refusal}"
+    );
+    assert_eq!(workspace_bytes(&harness, "odd.txt").await?, odd);
+
+    // Rewinding the turn puts the file back byte for byte.
+    let history = harness.test().codex_home_path().join("file-history");
+    let thread_dir = fs::read_dir(&history)?
+        .next()
+        .expect("a thread directory")?
+        .path();
+    let checkpoint = fs::read_dir(&thread_dir)?
+        .next()
+        .expect("a checkpoint")?
+        .path();
+    let name = |path: &std::path::Path| {
+        path.file_stem()
+            .expect("a file name")
+            .to_string_lossy()
+            .into_owned()
+    };
+    let plan = codex_claude_compat::file_history::plan_restore(
+        harness.test().codex_home_path(),
+        &name(&thread_dir),
+        &[name(&checkpoint)],
+    );
+    assert_eq!(plan.incomplete, false);
+    assert_eq!(codex_claude_compat::file_history::restore(&plan).len(), 0);
+    assert_eq!(workspace_bytes(&harness, "utf16.txt").await?, before);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_multiple_operations_integration() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

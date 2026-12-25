@@ -97,6 +97,62 @@ fn success_messages() {
     );
 }
 
+/// `text` as a UTF-16 little-endian file with its byte-order mark.
+fn utf16le_with_mark(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
+}
+
+#[test]
+fn a_file_is_decoded_and_written_back_in_its_encoding() {
+    use super::NotEditable;
+    use super::TextEncoding;
+    use super::decode;
+    use super::encode;
+
+    // UTF-8, a byte-order mark of its own kept as text.
+    let utf8 = "\u{feff}caf\u{e9}\r\n".as_bytes();
+    assert_eq!(
+        decode(utf8),
+        Ok(("\u{feff}caf\u{e9}\r\n".to_string(), TextEncoding::Utf8))
+    );
+    assert_eq!(encode("\u{feff}caf\u{e9}\r\n", TextEncoding::Utf8), utf8);
+    assert_eq!(decode(b""), Ok((String::new(), TextEncoding::Utf8)));
+
+    // UTF-16 by its mark: the text is without the mark, and the bytes come back with it.
+    let text = "h\u{e9}llo \u{1F600}\r\nbye\n";
+    let utf16 = utf16le_with_mark(text);
+    assert_eq!(
+        decode(&utf16),
+        Ok((text.to_string(), TextEncoding::Utf16Le))
+    );
+    assert_eq!(encode(text, TextEncoding::Utf16Le), utf16);
+    assert_eq!(
+        decode(&[0xFF, 0xFE]),
+        Ok((String::new(), TextEncoding::Utf16Le))
+    );
+    assert_eq!(
+        encode("a", TextEncoding::Utf16Le),
+        vec![0xFF, 0xFE, b'a', 0]
+    );
+
+    // What would not come back as it was is refused.
+    assert_eq!(decode(b"caf\xe9\n"), Err(NotEditable::NotUtf8));
+    assert_eq!(decode(&[0xFE, 0xFF, 0, b'a']), Err(NotEditable::NotUtf8));
+    let mut odd = utf16le_with_mark("ab");
+    odd.push(b'c');
+    assert_eq!(decode(&odd), Err(NotEditable::OddUtf16));
+    assert_eq!(
+        decode(&[0xFF, 0xFE, b'a', 0, 0x3D, 0xD8, b'b', 0]),
+        Err(NotEditable::InvalidUtf16)
+    );
+    assert_eq!(
+        NotEditable::NotUtf8.message("/p/f"),
+        "/p/f is not a UTF-8 text file and cannot be edited."
+    );
+}
+
 #[test]
 fn an_edited_file_is_written_back_in_the_line_ending_it_had() {
     use super::written_back;
