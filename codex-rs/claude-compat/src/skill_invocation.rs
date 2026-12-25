@@ -177,7 +177,8 @@ pub fn parse_arguments(arguments: &str) -> Vec<String> {
 /// Substitutes argument placeholders as Claude Code does, in one pass from left to right,
 /// so that a value put in is never read again for placeholders. At each `$`, in this
 /// order: a named argument (`$<name>` not followed by `[` or a word character),
-/// `$ARGUMENTS[N]`, `$N` (not followed by a word character), then `$ARGUMENTS`. A named
+/// `$ARGUMENTS[N]`, `$N` (one digit, not followed by a word character and not written
+/// right after one or two capital letters), then `$ARGUMENTS`. A named
 /// argument past the last argument becomes empty; `$ARGUMENTS[N]` and `$N` past the last
 /// argument stay as written, as in newer versions of Claude Code, so that the `$1` of an
 /// `awk` program is not lost. When no placeholder received an argument (one kept as
@@ -191,7 +192,8 @@ pub fn substitute_arguments(content: &str, arguments: &str, names: &[String]) ->
     while let Some(start) = rest.find('$') {
         out.push_str(&rest[..start]);
         let after_sigil = &rest[start + 1..];
-        let (len, value) = match placeholder_at(after_sigil, names) {
+        let before = &content[..content.len() - rest.len() + start];
+        let (len, value) = match placeholder_at(before, after_sigil, names) {
             Some(Placeholder::Named { index, len }) => {
                 (len, Some(parsed.get(index).map_or("", String::as_str)))
             }
@@ -232,8 +234,9 @@ enum Placeholder {
     All { len: usize },
 }
 
-/// The placeholder that `after_sigil`, the text after a `$`, starts with.
-fn placeholder_at(after_sigil: &str, names: &[String]) -> Option<Placeholder> {
+/// The placeholder that `after_sigil`, the text after a `$`, starts with; `before` is the
+/// text in front of that `$`.
+fn placeholder_at(before: &str, after_sigil: &str, names: &[String]) -> Option<Placeholder> {
     for (index, name) in names.iter().enumerate() {
         if name.is_empty() {
             continue;
@@ -264,15 +267,25 @@ fn placeholder_at(after_sigil: &str, names: &[String]) -> Option<Placeholder> {
             len: ARGUMENTS_WORD.len(),
         });
     }
-    let digits = leading_digits(after_sigil);
-    let followed_by_word = after_sigil[digits..]
-        .chars()
-        .next()
-        .is_some_and(is_word_char);
-    (digits > 0 && !followed_by_word).then(|| Placeholder::Indexed {
-        index: after_sigil[..digits].parse().ok(),
-        len: digits,
+    // `$N` is one digit, as in newer versions of Claude Code: a second digit makes it a
+    // number of its own (`$20`, a price), which stays as written.
+    let mut chars = after_sigil.chars();
+    let digit = chars.next().and_then(|ch| ch.to_digit(10))?;
+    if chars.next().is_some_and(is_word_char) || follows_capitals(before) {
+        return None;
+    }
+    Some(Placeholder::Indexed {
+        index: usize::try_from(digit).ok(),
+        len: 1,
     })
+}
+
+/// Whether `before` ends in a word of one or two capital letters, as the `ID` of `ID$1` and
+/// the column of a spreadsheet cell (`$A$1`, `AB$1`): a `$N` right after it is not a
+/// placeholder.
+fn follows_capitals(before: &str) -> bool {
+    let word = &before[before.trim_end_matches(is_word_char).len()..];
+    (1..=2).contains(&word.len()) && word.bytes().all(|byte| byte.is_ascii_uppercase())
 }
 
 /// The length of the ASCII digits `text` starts with.

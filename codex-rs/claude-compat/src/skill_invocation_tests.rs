@@ -93,6 +93,32 @@ fn leaves_lookalike_placeholders_alone() {
 }
 
 #[test]
+fn a_positional_placeholder_is_one_digit() {
+    let words = "a b c d e f g h i j k l m n o p q r s t u";
+    assert_eq!(
+        substitute_arguments("costs $20, $5.00 or $100; $2 and $9", words, &[]),
+        "costs $20, f.00 or $100; c and j"
+    );
+    assert_eq!(
+        substitute_arguments("$ARGUMENTS[10] $ARGUMENTS[20] $10", words, &[]),
+        "k u $10"
+    );
+}
+
+#[test]
+fn a_positional_placeholder_after_one_or_two_capitals_stays_as_written() {
+    assert_eq!(
+        substitute_arguments("ID$1 A$0 $A$1 AB$1 ID$ARGUMENTS[1] ID $1", "x y", &[]),
+        "ID$1 A$0 $A$1 AB$1 IDy ID y"
+    );
+    // Other text in front is not one or two capitals.
+    assert_eq!(
+        substitute_arguments("USD$1 id$1 xA$1 A1$1 é$1 ($1)", "x y", &[]),
+        "USDy idy xAy A1y éy (y)"
+    );
+}
+
+#[test]
 fn empty_arguments_clear_placeholders() {
     assert_eq!(
         substitute_arguments(
