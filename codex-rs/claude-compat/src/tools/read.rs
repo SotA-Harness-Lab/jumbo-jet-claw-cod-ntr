@@ -4,6 +4,8 @@
 //! Claude Code's `Read` tool: description, line selection and numbering, PDF page ranges,
 //! messages.
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use super::BASH;
@@ -589,6 +591,19 @@ pub fn binary_message(extension: &str) -> String {
     format!(
         "This tool cannot read binary files. The file appears to be a binary {extension} file. Please use appropriate tools for binary file analysis."
     )
+}
+
+/// A text file's bytes as `Read` shows them and `Write` and `Edit` know them: UTF-16 when
+/// they start with its little-endian byte-order mark ([`Utf16LeDecoder`]), UTF-8 otherwise,
+/// with the replacement character for what is not valid in that encoding.
+pub fn decode_text(bytes: &[u8]) -> Cow<'_, str> {
+    if !Utf16LeDecoder::applies_to(bytes) {
+        return String::from_utf8_lossy(bytes);
+    }
+    let mut decoder = Utf16LeDecoder::default();
+    let mut text = decoder.push(bytes);
+    text.extend(decoder.finish());
+    Cow::Owned(String::from_utf8_lossy(&text).into_owned())
 }
 
 /// Decodes a file that starts with the UTF-16 little-endian byte-order mark (`FF FE`), as

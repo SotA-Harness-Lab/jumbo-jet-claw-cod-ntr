@@ -221,8 +221,9 @@ impl<'a> FileTarget<'a> {
         let Ok(Some(metadata)) = self.metadata().await else {
             return;
         };
-        let record = match self.read_text().await {
-            Ok(content) => FileRecord::Whole(ContentDigest::of(&content)),
+        // Known as `Read` shows it, a file that is not UTF-8 too.
+        let record = match self.read_bytes().await {
+            Ok(bytes) => FileRecord::Whole(ContentDigest::of(&read::decode_text(&bytes))),
             Err(_) => FileRecord::Part(FileStamp::of(&metadata)),
         };
         ReadFiles::of(&invocation.session).insert(self.key(), record);

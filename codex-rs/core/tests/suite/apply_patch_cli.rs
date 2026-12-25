@@ -632,6 +632,52 @@ async fn write_and_edit_write_the_file_as_given() -> Result<()> {
     Ok(())
 }
 
+/// `text` as a UTF-16 little-endian file with its byte-order mark.
+fn utf16le_with_mark(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn read_decodes_a_small_utf16_file() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
+    harness
+        .write_file(
+            "utf16.txt",
+            utf16le_with_mark("h\u{e9}llo\r\nw\u{f6}rld \u{1F600}\r\n"),
+        )
+        .await?;
+    let file = workspace_file(&harness, "utf16.txt")?;
+    mount_tool_calls(
+        &harness,
+        vec![
+            ev_read_call("utf16-read", &file),
+            // The file is known as the read showed it, so it may be written.
+            ev_write_call("utf16-write", &file, "bye\n"),
+        ],
+        "done",
+    )
+    .await;
+    harness.submit("read the file, then replace it").await?;
+
+    assert_eq!(
+        harness.function_call_stdout("utf16-read").await,
+        "1\th\u{e9}llo\n2\tw\u{f6}rld \u{1F600}"
+    );
+    assert_eq!(
+        harness.function_call_stdout("utf16-write").await,
+        format!("The file {file} has been updated successfully.")
+    );
+    assert_eq!(
+        workspace_bytes(&harness, "utf16.txt").await?,
+        utf16le_with_mark("bye\n")
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_patch_cli_multiple_operations_integration() -> Result<()> {
     skip_if_no_network!(Ok(()));

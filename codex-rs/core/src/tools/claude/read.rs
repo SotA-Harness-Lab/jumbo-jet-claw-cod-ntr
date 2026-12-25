@@ -333,7 +333,8 @@ impl ReadHandler {
             )
         } else {
             let bytes = target.read_bytes().await?;
-            let text = String::from_utf8_lossy(&bytes);
+            // UTF-16 by its byte-order mark, as the chunked read of a larger file decodes it.
+            let text = read::decode_text(&bytes);
             let slice = read::slice_text(&text, args.offset, args.limit);
             let whole = slice.start_line == 1 && slice.num_lines == slice.total_lines;
             (slice, whole.then(|| ContentDigest::of(&text)))

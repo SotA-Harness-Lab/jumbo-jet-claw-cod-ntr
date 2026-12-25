@@ -15,6 +15,7 @@ use std::sync::Arc;
 use codex_apply_patch::ExactContent;
 use codex_claude_compat::tools::WRITE;
 use codex_claude_compat::tools::patch;
+use codex_claude_compat::tools::read;
 use codex_claude_compat::tools::write;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
@@ -221,7 +222,7 @@ impl<'a> WriteCall<'a> {
             Some(metadata) => {
                 let bytes = self.target.read_bytes().await?;
                 // A file that is not UTF-8 is known as `Read` shows it.
-                let current = String::from_utf8_lossy(&bytes).into_owned();
+                let current = read::decode_text(&bytes).into_owned();
                 if let Some(message) = read_first.refusal(
                     invocation,
                     &self.target,

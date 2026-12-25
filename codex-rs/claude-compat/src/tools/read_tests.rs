@@ -242,6 +242,35 @@ fn allow_large_is_read_and_lifts_the_slicer_limit() {
     assert!(large.finish().is_ok());
 }
 
+/// `text` as a UTF-16 little-endian file with its byte-order mark.
+fn utf16le_with_mark(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
+}
+
+#[test]
+fn a_whole_file_is_decoded_by_its_byte_order_mark() {
+    use super::decode_text;
+
+    // UTF-16 with the mark, a surrogate pair and CRLF line ends among it.
+    let text = "h\u{e9}llo\r\nw\u{f6}rld \u{1F600}\n";
+    assert_eq!(decode_text(&utf16le_with_mark(text)), text);
+    // A byte left over at the end, and half a surrogate pair, are not text.
+    let mut odd = utf16le_with_mark("ab");
+    odd.push(b'c');
+    assert_eq!(decode_text(&odd), "ab\u{fffd}");
+    assert_eq!(decode_text(&[0xFF, 0xFE, b'a', 0, 0x3D, 0xD8]), "a\u{fffd}");
+    // The mark alone is an empty file.
+    assert_eq!(decode_text(&[0xFF, 0xFE]), "");
+    // Without the mark the bytes are UTF-8, also where UTF-16 was meant.
+    assert_eq!(decode_text(b"plain\r\n"), "plain\r\n");
+    assert_eq!(decode_text(b"caf\xe9\n"), "caf\u{fffd}\n");
+    assert_eq!(decode_text(&[b'a', 0, b'b', 0]), "a\0b\0");
+    // UTF-16 big-endian is not recognised by its mark.
+    assert_eq!(decode_text(&[0xFE, 0xFF, 0, b'a']), "\u{fffd}\u{fffd}\0a");
+}
+
 #[test]
 fn utf16_with_a_byte_order_mark_is_decoded_across_chunks() {
     let text = "a\u{1F600}é\n";
