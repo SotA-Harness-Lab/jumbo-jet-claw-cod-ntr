@@ -2,11 +2,20 @@ use codex_protocol::protocol::ENVIRONMENTS_INSTRUCTIONS_CLOSE_TAG;
 use codex_protocol::protocol::ENVIRONMENTS_INSTRUCTIONS_OPEN_TAG;
 
 use super::ContextualUserFragment;
+use crate::environment_selection::EnvironmentStatusMode;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
 use codex_protocol::models::input_text;
 
-pub(crate) struct EnvironmentsInstructions;
+const WAIT_FOR_ENVIRONMENT_RECOVERY: &str = codex_prompt_texts::text!(
+    "core/context/environments_instructions/wait_for_environment_recovery.md"
+);
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EnvironmentsInstructions {
+    pub(crate) status_mode: EnvironmentStatusMode,
+    pub(crate) wait_available: bool,
+}
 
 impl ContextualUserFragment for EnvironmentsInstructions {
     fn content_kind(&self) -> ContentItemKind {
@@ -29,8 +38,29 @@ impl ContextualUserFragment for EnvironmentsInstructions {
     }
 
     fn body(&self) -> ContentItem {
-        input_text(
-            codex_prompt_texts::text!("core/context/environments_instructions/body.md").to_string(),
-        )
+        let wait_guidance = "Wait only when the current task needs that environment. Continue using tools that are already available for unrelated work.";
+        let (status, recovery, next_action) = match self.status_mode {
+            EnvironmentStatusMode::Inline => (
+                "An environment marked `starting` is not yet usable.",
+                "",
+                wait_guidance,
+            ),
+            EnvironmentStatusMode::OnUse if self.wait_available => (
+                "A listed environment may still be starting or become unavailable between turns.",
+                WAIT_FOR_ENVIRONMENT_RECOVERY,
+                wait_guidance,
+            ),
+            EnvironmentStatusMode::OnUse => (
+                "A listed environment may be offline.",
+                "",
+                "Continue using tools that are already available for unrelated work.",
+            ),
+        };
+        input_text(format!(
+            codex_prompt_texts::text!("core/context/environments_instructions/body.md"),
+            status = status,
+            recovery = recovery,
+            next_action = next_action
+        ))
     }
 }

@@ -309,7 +309,7 @@ impl ReadHandler {
         // The usual limit, which Claude Code's environment may move; `allow_large` lifts it up
         // to what is left of the model's context.
         let usual = read::max_tokens_from_env(&crate::claude_env::claude_env_lookup(
-            &invocation.turn.config,
+            &invocation.step_context.turn.config,
         ));
         let max_tokens = if args.allow_large {
             available_context_tokens(&invocation)
@@ -388,7 +388,7 @@ fn model_takes_images(invocation: &ToolInvocation) -> bool {
 fn image_item(media_type: &str, base64: &str) -> FunctionCallOutputContentItem {
     FunctionCallOutputContentItem::InputImage {
         image: ImageReference::Inline {
-            image_url: format!("data:{media_type};base64,{base64}"),
+            image_url: format!("data:{media_type};base64,{base64}").into(),
         },
         detail: Some(DEFAULT_IMAGE_DETAIL),
     }

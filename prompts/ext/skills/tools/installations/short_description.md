@@ -1,0 +1,1 @@
+List enabled locations for a package or alias, optionally by source. Cloud returns package and resource for skills.read. Executors return environment_id and skill_root.

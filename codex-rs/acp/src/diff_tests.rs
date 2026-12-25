@@ -45,6 +45,7 @@ fn move_trailer_is_not_part_of_a_hunk() {
 fn added_file_has_no_old_text() {
     let change = FileUpdateChange {
         path: "/w/new.rs".to_string(),
+        path_uri: None,
         kind: PatchChangeKind::Add,
         diff: "fn main() {}\n".to_string(),
     };
@@ -58,6 +59,7 @@ fn added_file_has_no_old_text() {
 fn deleted_file_keeps_its_text_as_old_text() {
     let change = FileUpdateChange {
         path: "/w/gone.rs".to_string(),
+        path_uri: None,
         kind: PatchChangeKind::Delete,
         diff: "bye\n".to_string(),
     };
@@ -71,8 +73,10 @@ fn deleted_file_keeps_its_text_as_old_text() {
 fn update_yields_one_diff_per_hunk_at_the_destination() {
     let change = FileUpdateChange {
         path: "/w/a.rs".to_string(),
+        path_uri: None,
         kind: PatchChangeKind::Update {
             move_path: Some(PathBuf::from("/w/b.rs")),
+            move_path_uri: None,
         },
         diff: "@@ -1 +1 @@\n-a\n+b\n@@ -5 +5 @@\n-c\n+d\n\n\nMoved to: /w/b.rs".to_string(),
     };
@@ -89,7 +93,11 @@ fn update_yields_one_diff_per_hunk_at_the_destination() {
 fn update_without_hunks_falls_back_to_text() {
     let change = FileUpdateChange {
         path: "/w/a.rs".to_string(),
-        kind: PatchChangeKind::Update { move_path: None },
+        path_uri: None,
+        kind: PatchChangeKind::Update {
+            move_path: None,
+            move_path_uri: None,
+        },
         diff: "binary files differ".to_string(),
     };
     assert_eq!(
@@ -106,11 +114,13 @@ fn locations_name_every_changed_file() {
     let changes = vec![
         FileUpdateChange {
             path: "/w/a.rs".to_string(),
+            path_uri: None,
             kind: PatchChangeKind::Add,
             diff: "a".to_string(),
         },
         FileUpdateChange {
             path: "/w/b.rs".to_string(),
+            path_uri: None,
             kind: PatchChangeKind::Delete,
             diff: "b".to_string(),
         },

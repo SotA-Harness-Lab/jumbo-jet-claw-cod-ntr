@@ -36,8 +36,10 @@ cargo run -p codex-cloud-client --example attach -- "<GRPC_ORIGIN>" "<THREAD_ID>
 
 ## Methods
 
-No method retries. After a timeout or disconnect a mutation may have been admitted: read the
-server's state before trying again.
+Mutations and `resume` are never retried. After a timeout or disconnect one may have been
+admitted: read the server's state before trying again. `read_thread`, `list_threads`,
+`list_turns`, `list_items` and the setup of `attach` retry once, within the original deadline,
+when a malformed gRPC status retires the connection pool.
 
 | Method                                              | What it does                                                         |
 | --------------------------------------------------- | -------------------------------------------------------------------- |
@@ -56,8 +58,11 @@ server's state before trying again.
 
 ### Attach
 
-`attach` gives live events only: no history, no replay, no reconnect. The stream ends at its
-first error. Dropping it detaches without stopping the thread or answering approvals.
+`attach` gives live events only: no history, no replay, no reconnect. It checks for buffered
+trailers without waiting for the first event, so once it returns the caller can send a message
+even if the stream is still quiet. The stream ends at its first error: reconnect and reload
+history then, since a new `attach` delivers only live events and could miss the turn's
+completion. Dropping the stream detaches without stopping the thread or answering approvals.
 
 `Event::Transcript` carries decoded text, command output, patch, item and turn updates.
 `Event::Notification` and `Event::ServerRequest` are the raw protobuf payloads. `Debug` output of

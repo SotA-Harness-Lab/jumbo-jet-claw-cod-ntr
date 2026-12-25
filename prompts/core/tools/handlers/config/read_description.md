@@ -1,1 +1,1 @@
-Read current settings, supported reasoning levels and which fields can change. A null subagent limit means subagents are disabled.
+Read current settings, supported reasoning levels and which fields can change. A null subagent limit means subagents are disabled or the limit is unavailable.

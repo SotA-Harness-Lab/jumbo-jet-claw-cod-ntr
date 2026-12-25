@@ -9,7 +9,6 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::time::Duration;
 use std::time::Instant;
 
 use codex_code_mode::CodeModeToolResult;
@@ -17,10 +16,6 @@ use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_mcp::McpResourceListing;
 use codex_mcp::McpServerExposure;
 use codex_mcp::McpServerKey;
-use codex_protocol::items::McpToolCallError;
-use codex_protocol::items::McpToolCallItem;
-use codex_protocol::items::McpToolCallStatus;
-use codex_protocol::items::TurnItem;
 use codex_protocol::mcp::CallToolResult;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::function_call_output_content_items_to_text;
@@ -39,6 +34,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::function_tool::FunctionCallError;
+use crate::mcp_tool_call::McpToolCallItemMetadata;
+use crate::mcp_tool_call::notify_mcp_tool_call_completed;
+use crate::mcp_tool_call::notify_mcp_tool_call_started;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
@@ -105,7 +103,7 @@ fn resolve_resource_server<'a>(
     ensure_model_can_access_mcp_server(&step.turn, key.name())?;
     if catalog.exposure().environment_id(key).is_some()
         && environment_id.is_none()
-        && step.environments.environments.len() > 1
+        && step.environments.registrations().len() > 1
     {
         return Err(FunctionCallError::RespondToModel(format!(
             "environment_id is required for MCP server '{server}' when multiple environments are selected"
@@ -212,6 +210,7 @@ impl ListResourceArgs {
 struct ReadResourceArgs {
     server: String,
     uri: String,
+    origin_call_id: Option<String>,
     environment_id: Option<String>,
 }
 
@@ -220,10 +219,14 @@ impl ReadResourceArgs {
         let Self {
             server,
             uri,
+            origin_call_id,
             environment_id,
         } = parse_args(arguments)?;
         Ok(Self {
             server: normalize_required_string("server", server)?,
+            origin_call_id: origin_call_id
+                .map(|id| normalize_required_string("origin_call_id", id))
+                .transpose()?,
             uri: normalize_required_string("uri", uri)?,
             environment_id: normalize_optional_string(environment_id),
         })
@@ -412,87 +415,6 @@ fn call_tool_result_from_content(content: &str, success: Option<bool>) -> CallTo
     }
 }
 
-async fn emit_tool_call_begin(
-    session: &Arc<Session>,
-    turn: &TurnContext,
-    call_id: &str,
-    invocation: McpInvocation,
-) {
-    let McpInvocation {
-        server,
-        environment_id,
-        tool,
-        arguments,
-    } = invocation;
-    let item = TurnItem::McpToolCall(McpToolCallItem {
-        id: call_id.to_string(),
-        server,
-        environment_id,
-        tool,
-        arguments: arguments.unwrap_or(Value::Null),
-        connector_id: None,
-        mcp_app_resource_uri: None,
-        mcp_app_ui: None,
-        link_id: None,
-        app_name: None,
-        action_name: None,
-        plugin_id: None,
-        read_only_hint: None,
-        status: McpToolCallStatus::InProgress,
-        result: None,
-        error: None,
-        duration: None,
-    });
-    session.emit_turn_item_started(turn, &item).await;
-}
-
-async fn emit_tool_call_end(
-    session: &Arc<Session>,
-    turn: &TurnContext,
-    call_id: &str,
-    invocation: McpInvocation,
-    duration: Duration,
-    result: Result<CallToolResult, String>,
-) {
-    let (status, result, error) = match result {
-        Ok(result) if result.is_error.unwrap_or(false) => {
-            (McpToolCallStatus::Failed, Some(result), None)
-        }
-        Ok(result) => (McpToolCallStatus::Completed, Some(result), None),
-        Err(message) => (
-            McpToolCallStatus::Failed,
-            None,
-            Some(McpToolCallError { message }),
-        ),
-    };
-    let McpInvocation {
-        server,
-        environment_id,
-        tool,
-        arguments,
-    } = invocation;
-    let item = TurnItem::McpToolCall(McpToolCallItem {
-        id: call_id.to_string(),
-        server,
-        environment_id,
-        tool,
-        arguments: arguments.unwrap_or(Value::Null),
-        connector_id: None,
-        mcp_app_resource_uri: None,
-        mcp_app_ui: None,
-        link_id: None,
-        app_name: None,
-        action_name: None,
-        plugin_id: None,
-        read_only_hint: None,
-        status,
-        result,
-        error,
-        duration: Some(duration),
-    });
-    session.emit_turn_item_completed(turn, item).await;
-}
-
 /// Resource calls whose result the caller cuts to the model's budget itself, by call id.
 #[derive(Default)]
 struct WholeResults(Mutex<HashSet<String>>);
@@ -538,7 +460,14 @@ where
     T: Serialize,
 {
     let turn = &step_context.turn;
-    emit_tool_call_begin(session, turn, call_id, invocation.clone()).await;
+    notify_mcp_tool_call_started(
+        session,
+        turn,
+        call_id,
+        invocation.clone(),
+        McpToolCallItemMetadata::default(),
+    )
+    .await;
     let start = Instant::now();
     let whole = ReadMcpResourceHandler::take_whole_result_request(session, call_id);
     let result = operation.await.and_then(|payload| {
@@ -548,42 +477,35 @@ where
         )
     });
 
-    match result {
-        Ok(mut output) => {
-            // The event of the call holds the bounded copy also when the caller gets the
-            // result whole.
+    let event_result = match &result {
+        Ok(output) => {
             let content = function_call_output_content_items_to_text(&output.bounded.body)
                 .unwrap_or_default();
-            emit_tool_call_end(
-                session,
-                turn,
-                call_id,
-                invocation,
-                start.elapsed(),
-                Ok(call_tool_result_from_content(
-                    &content,
-                    output.bounded.success,
-                )),
-            )
-            .await;
-            if whole {
-                output.bounded = FunctionToolOutput::from_text(output.full.clone(), Some(true));
-            }
-            Ok(boxed_tool_output(output))
+            Ok(call_tool_result_from_content(
+                &content,
+                output.bounded.success,
+            ))
         }
-        Err(error) => {
-            emit_tool_call_end(
-                session,
-                turn,
-                call_id,
-                invocation,
-                start.elapsed(),
-                Err(error.to_string()),
-            )
-            .await;
-            Err(error)
+        Err(error) => Err(error.to_string()),
+    };
+    notify_mcp_tool_call_completed(
+        session,
+        turn,
+        call_id,
+        invocation,
+        McpToolCallItemMetadata::default(),
+        start.elapsed(),
+        event_result,
+    )
+    .await;
+    result.map(|mut output| {
+        // The event of the call holds the bounded copy also when the caller gets the result
+        // whole.
+        if whole {
+            output.bounded = FunctionToolOutput::from_text(output.full.clone(), Some(true));
         }
-    }
+        boxed_tool_output(output)
+    })
 }
 
 fn normalize_optional_string(input: Option<String>) -> Option<String> {

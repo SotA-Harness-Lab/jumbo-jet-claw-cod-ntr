@@ -33,7 +33,7 @@ impl ChatWidget {
     ) {
         let id = uuid::Uuid::new_v4();
         let images = message.local_images.clone();
-        let remote_bytes = message.remote_image_urls.iter().map(String::len).sum();
+        let remote_bytes = message.remote_image_urls.iter().map(|url| url.len()).sum();
         let (mut tx, result) = oneshot::channel();
         let events = self.app_event_tx.clone();
         tokio::spawn(async move {
@@ -95,13 +95,8 @@ impl ChatWidget {
                 }
             }
             Err(error) => {
-                self.input_queue.recovered_queue |=
-                    self.input_queue.has_queued_follow_up_messages();
                 self.add_error_message(error);
-                self.restore_user_message_to_composer(user_message_for_restore(
-                    pending.message,
-                    &pending.history_record,
-                ));
+                self.restore_image_submission(pending);
             }
         }
         self.refresh_pending_input_preview();
@@ -139,14 +134,20 @@ impl ChatWidget {
         let Some(pending) = self.pending_image_submission.take() else {
             return false;
         };
-        self.input_queue.recovered_queue |= self.input_queue.has_queued_follow_up_messages();
-        self.restore_user_message_to_composer(user_message_for_restore(
-            pending.message,
-            &pending.history_record,
-        ));
+        self.restore_image_submission(pending);
         self.refresh_pending_input_preview();
         self.request_redraw();
         true
+    }
+
+    fn restore_image_submission(&mut self, pending: PendingImageSubmission) {
+        self.input_queue.recovered_queue |= self.input_queue.has_queued_follow_up_messages();
+        self.restore_user_message_with_shell_policy(
+            pending
+                .message
+                .for_retry(&pending.history_record, pending.source),
+            ShellEscapePolicy::Disallow,
+        );
     }
 }
 

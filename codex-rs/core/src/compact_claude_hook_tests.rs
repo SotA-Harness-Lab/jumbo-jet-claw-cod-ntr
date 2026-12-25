@@ -70,15 +70,7 @@ async fn a_compaction_gives_its_summary_to_a_post_compact_hook_of_claude_setting
             .build_world_state_for_step(&step, /*new_window*/ true)
             .await?,
     );
-    run_compact_task(
-        Arc::clone(&session),
-        step,
-        world_state,
-        vec![ResolvedUserInput::text(
-            "Summarize the conversation.".to_string(),
-        )],
-    )
-    .await?;
+    run_compact_task(Arc::clone(&session), step, world_state).await?;
 
     let input: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&saved)?)?;
     assert_eq!(input["hook_event_name"], "PostCompact");

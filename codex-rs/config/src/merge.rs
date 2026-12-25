@@ -60,7 +60,10 @@ impl ShellEnvironmentPolicyFilterRepresentation {
 
 /// Merge config `overlay` into `base`, giving `overlay` precedence.
 pub fn merge_toml_values(base: &mut TomlValue, overlay: &TomlValue) {
-    let overlay = normalize_key_aliases(overlay);
+    merge_normalized_toml_values(base, normalize_key_aliases(overlay));
+}
+
+pub(crate) fn merge_normalized_toml_values(base: &mut TomlValue, overlay: TomlValue) {
     normalize_base_key_aliases(base, &overlay, &mut Vec::new());
     merge_toml_values_at_path(base, overlay, &mut Vec::new());
 }
@@ -76,6 +79,7 @@ pub fn is_structured_feature_path<S: AsRef<str>>(path: &[S]) -> bool {
         && matches!(
             feature.as_ref(),
             "code_mode"
+                | "guardianv2"
                 | "guardianv3"
                 | "multi_agent_v2"
                 | "network_proxy"

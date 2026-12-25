@@ -60,7 +60,7 @@ pub(crate) fn change_content(change: &FileUpdateChange) -> Vec<acp::ToolCallCont
         PatchChangeKind::Delete => vec![acp::ToolCallContent::Diff(
             acp::Diff::new(change.path.clone(), String::new()).old_text(change.diff.clone()),
         )],
-        PatchChangeKind::Update { move_path } => {
+        PatchChangeKind::Update { move_path, .. } => {
             let path = move_path
                 .as_ref()
                 .map(|path| path.to_string_lossy().into_owned())

@@ -62,6 +62,7 @@ use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
 use crate::bottom_pane::popup_consts::picker_hint_line_for_keymap;
 use crate::key_hint::KeyBinding;
+use crate::keymap::KeymapActionId;
 use crate::keymap::RuntimeKeymap;
 use crate::keymap::bindings_for_action;
 use crate::keymap::keymap_action_id;
@@ -193,7 +194,24 @@ pub(crate) fn build_keymap_action_menu_params(
     ];
 
     let mut items = Vec::new();
+    let chord_only = keymap_action_id(&context, &action) == Some(KeymapActionId::HIDE_ALL_SIDEBARS);
+    if active_binding_count > 1 {
+        let replace_one_context = context.clone();
+        let replace_one_action = action.clone();
+        items.push(SelectionItem {
+            name: "Replace one binding...".to_string(),
+            description: Some("Choose which existing binding to replace".to_string()),
+            actions: vec![Box::new(move |tx| {
+                tx.send(AppEvent::OpenKeymapReplaceBindingMenu {
+                    context: replace_one_context.clone(),
+                    action: replace_one_action.clone(),
+                });
+            })],
+            ..Default::default()
+        });
+    }
     match active_binding_count {
+        _ if chord_only => {}
         0 => {
             items.push(action_menu_item(
                 tr!("Set key"),
@@ -229,19 +247,6 @@ pub(crate) fn build_keymap_action_menu_params(
             ));
         }
         _ => {
-            let replace_one_context = context.clone();
-            let replace_one_action = action.clone();
-            items.push(SelectionItem {
-                name: "Replace one binding...".to_string(),
-                description: Some("Choose which existing binding to replace".to_string()),
-                actions: vec![Box::new(move |tx| {
-                    tx.send(AppEvent::OpenKeymapReplaceBindingMenu {
-                        context: replace_one_context.clone(),
-                        action: replace_one_action.clone(),
-                    });
-                })],
-                ..Default::default()
-            });
             items.push(action_menu_item(
                 "Replace all bindings",
                 tr!(
@@ -379,11 +384,12 @@ pub(crate) fn build_keymap_replace_binding_menu_params(
         Line::from(tr!("Choose the binding to replace.").dim()),
     ];
 
+    let chord_only = keymap_action_id(&context, &action) == Some(KeymapActionId::HIDE_ALL_SIDEBARS);
     let items = bindings
         .into_iter()
         .flat_map(|binding| {
             [
-                SelectionItem {
+                (!chord_only).then(|| SelectionItem {
                     name: binding.clone(),
                     description: Some(tr!(
                         "Replace `{binding}` with another key",
@@ -399,8 +405,8 @@ pub(crate) fn build_keymap_replace_binding_menu_params(
                     )],
                     dismiss_on_select: true,
                     ..Default::default()
-                },
-                SelectionItem {
+                }),
+                (action != "leader").then(|| SelectionItem {
                     name: tr!("{binding} (key chord)", binding = binding.as_str()),
                     description: Some(tr!(
                         "Replace `{binding}` with a two-stroke key chord",
@@ -414,10 +420,10 @@ pub(crate) fn build_keymap_replace_binding_menu_params(
                     )],
                     dismiss_on_select: true,
                     ..Default::default()
-                },
+                }),
             ]
             .into_iter()
-            .take(if action == "leader" { 1 } else { 2 })
+            .flatten()
         })
         .collect();
 
@@ -891,7 +897,7 @@ mod tests {
 
     fn render_picker(params: SelectionViewParams, width: u16) -> String {
         let view =
-            ListSelectionView::new(params, app_event_sender(), RuntimeKeymap::defaults().list);
+            ListSelectionView::new(params, app_event_sender(), RuntimeKeymap::default_list());
         render_picker_from_view(&view, width)
     }
 
@@ -1378,7 +1384,7 @@ mod tests {
         let snapshot = all_tab
             .items
             .iter()
-            .take(13)
+            .take(14)
             .map(|item| {
                 format!(
                     "{} | {} | {}",
@@ -1420,7 +1426,7 @@ mod tests {
 
     #[test]
     fn picker_custom_render_snapshot() {
-        let keymap = keymap_with_replacement(&TuiKeymap::default(), "chat", "scroll_up", "f12")
+        let keymap = keymap_with_replacement(&TuiKeymap::default(), "global", "open_agents", "f12")
             .expect("replace binding");
         let runtime = RuntimeKeymap::from_config(&keymap).expect("runtime keymap");
         let params = build_keymap_picker_params(&runtime, &keymap);
@@ -1509,6 +1515,14 @@ mod tests {
             "submit".to_string(),
             &multi_runtime,
         );
+        let panes: TuiKeymap =
+            toml::from_str("[global]\nhide_all_sidebars = ['leader o', 'f12 o']").unwrap();
+        let runtime = RuntimeKeymap::for_session(&panes, /*workspace*/ true).unwrap();
+        let action = "hide_all_sidebars";
+        let pane_menu =
+            build_keymap_action_menu_params("global".into(), action.into(), &runtime, &panes);
+        let pane_replace =
+            build_keymap_replace_binding_menu_params("global".into(), action.into(), &runtime);
         let snapshot = [
             "unbound:",
             &action_menu_rows(&unbound_params),
@@ -1521,6 +1535,10 @@ mod tests {
             "",
             "replace picker:",
             &action_menu_rows(&replace_params),
+            "",
+            "conversation only:",
+            &action_menu_rows(&pane_menu),
+            &action_menu_rows(&pane_replace),
         ]
         .join("\n");
 
@@ -1529,7 +1547,7 @@ mod tests {
         for params in [unbound_params, single_params, multi_params, replace_params] {
             let item_count = params.items.len();
             let mut view =
-                ListSelectionView::new(params, app_event_sender(), RuntimeKeymap::defaults().list);
+                ListSelectionView::new(params, app_event_sender(), RuntimeKeymap::default_list());
             let initial = render_picker_from_view(&view, /*width*/ 160).replace('›', " ");
             for _ in 1..item_count {
                 view.handle_key_event(KeyEvent::from(KeyCode::Down));

@@ -2,6 +2,7 @@
 
 use super::HistoryCell;
 use super::HistoryRenderMode;
+use crate::terminal_hyperlinks::FileEnvironment;
 use std::cell::Cell;
 
 /// Identifies the render state that determines an active cell's viewport height.
@@ -28,15 +29,26 @@ pub(super) struct ActiveCellLayoutCache {
 /// Unfinished source and reply order within a turn. Live prompts have no reply order.
 type ReplayedCloudItems = std::collections::HashMap<String, (Option<String>, i64)>;
 
+/// Register the owner at item/started, even when a stream defers rendering the row.
+pub(super) struct PendingMcpCall {
+    pub(super) turn_id: String,
+    pub(super) group: Option<crate::history_cell::ActiveMcpCalls>,
+    pub(super) deferred_progress: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct TranscriptState {
     pub(super) active_cell: Option<Box<dyn HistoryCell>>,
     /// Background command rows awaiting an exit, even after turn cleanup or /stop.
     pub(super) pending_command_rows: std::collections::HashSet<String>,
     pub(super) missing_command_result: bool,
+    /// First-run guidance stays in the live viewport until the conversation starts.
+    pub(super) getting_started: Option<crate::history_cell::PlainHistoryCell>,
     /// Shared retained rows for concurrently running dynamic tools, removed on completion.
     pub(super) dynamic_calls:
         std::collections::HashMap<String, crate::history_cell::DynamicToolCallCell>,
+    /// Keep a handle to the original rows if another activity displaces a live MCP call.
+    pub(super) mcp_calls: std::collections::HashMap<String, PendingMcpCall>,
     /// Monotonic-ish counter used to invalidate transcript overlay caching.
     pub(super) active_cell_revision: u64,
     /// One bounded entry shared by layout and paint across unchanged active-cell frames.
@@ -66,6 +78,8 @@ pub(super) struct TranscriptState {
     pub(super) recording_historical_order: Option<i64>,
     /// Turn and item IDs for the agent message currently supplying streamed deltas.
     pub(super) active_streamed_agent_message: Option<(String, String)>,
+    /// A start may precede the first delta or be interrupted by another item.
+    pub(super) file_environments: std::collections::HashMap<(String, String), FileEnvironment>,
     /// Turn/item identity and raw source of the latest interleaved stream flush.
     pub(super) last_flushed_agent_message: Option<(String, String)>,
     /// Raw markdown of the most recently completed proposed plan.
@@ -96,6 +110,10 @@ impl TranscriptState {
             active_cell,
             ..Self::default()
         }
+    }
+
+    pub(super) fn file_environment(&mut self, key: (String, String)) -> FileEnvironment {
+        self.file_environments.entry(key).or_default().clone()
     }
 
     pub(super) fn unfinished_cloud_source(&self, turn: &str, item: &str) -> Option<&str> {
@@ -155,6 +173,7 @@ impl TranscriptState {
         self.committed_turn_response = None;
         self.last_completed_agent_message = None;
         self.active_streamed_agent_message = None;
+        self.file_environments.clear();
         self.last_flushed_agent_message = None;
         self.saw_plan_update_this_turn = false;
         self.saw_plan_item_this_turn = false;

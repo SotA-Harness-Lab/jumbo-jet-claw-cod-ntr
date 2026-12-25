@@ -26,7 +26,7 @@ fn text_and_images_pass_through() {
             },
             UserInput::Image {
                 image: ImageReference::Inline {
-                    url: "data:image/png;base64,QUJD".to_string(),
+                    url: "data:image/png;base64,QUJD".into(),
                 },
                 detail: None,
             },

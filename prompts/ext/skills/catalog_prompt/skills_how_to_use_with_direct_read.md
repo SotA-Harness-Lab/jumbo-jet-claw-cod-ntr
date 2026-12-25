@@ -1,0 +1,2 @@
+- Discovery: The list above is the skills available in this session ({fields}{locator}). {host} live on the host filesystem, `executor package` and `cloud package` entries are accessed directly through `skills.read`, and `custom resource` entries use their provider's access mechanism.
+{usage}

@@ -42,6 +42,7 @@ axum = { workspace = true, default-features = false, features = [
     "tokio",
     "ws",
 ] }
+codex-api = { workspace = true }
 codex-app-server-daemon = { workspace = true }
 codex-arg0 = { workspace = true }
 codex-aws-auth = { workspace = true }
@@ -105,6 +106,7 @@ codex-thread-store = { workspace = true }
 codex-tools = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
 codex-utils-audio = { workspace = true }
+codex-utils-image = { workspace = true }
 codex-utils-json-to-toml = { workspace = true }
 codex-utils-path-uri = { workspace = true }
 chrono = { workspace = true }
@@ -112,6 +114,7 @@ clap = { workspace = true, features = ["derive"] }
 futures = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
@@ -138,7 +141,6 @@ tikv-jemallocator = { workspace = true }
 libc = { workspace = true }
 
 [dev-dependencies]
-sha2 = { workspace = true }
 codex-message-board = { workspace = true }
 codex-message-board-mcp = { workspace = true }
 codex-uds = { workspace = true }

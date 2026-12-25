@@ -3,29 +3,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: counters go only to a collector the user configures
 
-//! Aggregate statusline counters with fixed labels for a configured metrics collector.
+//! Aggregate statusline counters with fixed labels for the metrics collector configured at launch.
 
 use crate::chatwidget::ChatWidget;
-use crate::legacy_core::config::Config;
+use codex_config::types::OtelConfig;
 use codex_config::types::OtelExporterKind;
 use codex_otel::MetricsClient;
 
 #[derive(Default)]
 pub(crate) struct StatuslineMetrics {
     first_prompt_recorded: bool,
-    collector: Option<(MetricsClient, OtelExporterKind)>,
+    collector: Option<MetricsClient>,
 }
 
 impl StatuslineMetrics {
-    pub(crate) fn new(config: &Config, metrics: Option<MetricsClient>, _originator: &str) -> Self {
-        let exporter = &config.otel.metrics_exporter;
+    pub(crate) fn new(
+        otel: &OtelConfig,
+        metrics: Option<MetricsClient>,
+        _originator: &str,
+    ) -> Self {
         // Only a collector the user configured receives these counters.
-        let eligible = !matches!(exporter, OtelExporterKind::None);
+        let eligible = !matches!(otel.metrics_exporter, OtelExporterKind::None);
         Self {
             first_prompt_recorded: false,
-            collector: metrics
-                .filter(|_| eligible)
-                .map(|client| (client, exporter.clone())),
+            collector: metrics.filter(|_| eligible),
         }
     }
 
@@ -33,7 +34,7 @@ impl StatuslineMetrics {
         self.first_prompt_recorded = false;
     }
 
-    pub(crate) fn record_first_prompt(&mut self, config: &Config, chat: &ChatWidget) {
+    pub(crate) fn record_first_prompt(&mut self, chat: &ChatWidget) {
         if self.first_prompt_recorded {
             return;
         }
@@ -45,18 +46,11 @@ impl StatuslineMetrics {
         } else {
             "builtin"
         };
-        self.record(config, "codex.statusline.first_prompt", &[("mode", mode)]);
+        self.record("codex.statusline.first_prompt", &[("mode", mode)]);
     }
 
-    pub(crate) fn record(
-        &self,
-        config: &Config,
-        name: &'static str,
-        labels: &[(&'static str, &'static str)],
-    ) {
-        if let Some((client, exporter)) = &self.collector
-            && exporter == &config.otel.metrics_exporter
-        {
+    pub(crate) fn record(&self, name: &'static str, labels: &[(&'static str, &'static str)]) {
+        if let Some(client) = &self.collector {
             let _ = client.counter(name, /*inc*/ 1, labels);
         }
     }

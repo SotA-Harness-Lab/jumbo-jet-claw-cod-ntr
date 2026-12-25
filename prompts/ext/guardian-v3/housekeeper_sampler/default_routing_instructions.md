@@ -1,1 +1,1 @@
-Route related messages, questions, answers, tool calls and results together.
+Route related messages, verified answers and manual approvals to the same topic.

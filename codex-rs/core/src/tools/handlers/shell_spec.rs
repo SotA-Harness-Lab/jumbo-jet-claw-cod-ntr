@@ -20,7 +20,29 @@ use std::collections::BTreeMap;
 /// turn's environments, which it offers only when the turn has several.
 pub(crate) const ENVIRONMENT_ID_PARAM_DESCRIPTION: &str = ENVIRONMENT_ID_DESCRIPTION;
 
-pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> ToolSpec {
+pub(crate) enum ShellToolContext {
+    Direct,
+    CodeMode,
+}
+
+impl ShellToolContext {
+    fn max_output_tokens(self) -> JsonSchema {
+        let description = match self {
+            Self::Direct => {
+                "Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy."
+            }
+            Self::CodeMode => {
+                "Output token budget. If omitted, return all captured output up to policy limits."
+            }
+        };
+        JsonSchema::number(Some(description.to_string()))
+    }
+}
+
+pub(crate) fn create_exec_command_tool(
+    options: ExecCommandHandlerOptions,
+    context: ShellToolContext,
+) -> ToolSpec {
     let yield_time_ms_description =
         "Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms.";
     let mut properties = BTreeMap::from([
@@ -31,8 +53,7 @@ pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> To
         (
             "workdir".to_string(),
             JsonSchema::string(Some(
-                "Working directory for the command. Defaults to the turn cwd."
-                    .to_string(),
+                "Working directory for the command. Defaults to the turn cwd.".to_string(),
             )),
         ),
         (
@@ -46,12 +67,7 @@ pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> To
             "yield_time_ms".to_string(),
             JsonSchema::number(Some(yield_time_ms_description.to_string())),
         ),
-        (
-            "max_output_tokens".to_string(),
-            JsonSchema::number(Some(
-                "Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy.".to_string(),
-            )),
-        ),
+        ("max_output_tokens".to_string(), context.max_output_tokens()),
     ]);
     properties.insert(
         "shell".to_string(),
@@ -104,7 +120,7 @@ pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> To
     })
 }
 
-pub fn create_write_stdin_tool() -> ToolSpec {
+pub(super) fn create_write_stdin_tool(context: ShellToolContext) -> ToolSpec {
     let properties = BTreeMap::from([
         (
             "session_id".to_string(),
@@ -115,21 +131,20 @@ pub fn create_write_stdin_tool() -> ToolSpec {
         (
             "chars".to_string(),
             JsonSchema::string(Some(
-                "Bytes to write to stdin. Defaults to empty, which polls without writing.".to_string(),
+                "Bytes to write to stdin. Defaults to empty, which polls without writing."
+                    .to_string(),
             )),
         ),
         (
             "yield_time_ms".to_string(),
             JsonSchema::number(Some(
-                codex_prompt_texts::text!("core/tools/handlers/shell_spec/write_stdin_yield_time_description.md").to_string(),
+                codex_prompt_texts::text!(
+                    "core/tools/handlers/shell_spec/write_stdin_yield_time_description.md"
+                )
+                .to_string(),
             )),
         ),
-        (
-            "max_output_tokens".to_string(),
-            JsonSchema::number(Some(
-                "Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy.".to_string(),
-            )),
-        ),
+        ("max_output_tokens".to_string(), context.max_output_tokens()),
     ]);
 
     ToolSpec::Function(ResponsesApiTool {

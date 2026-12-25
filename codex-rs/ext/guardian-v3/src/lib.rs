@@ -16,6 +16,7 @@ use codex_state::SqliteConfig;
 
 mod actor;
 mod conversation;
+mod persistent;
 mod shadow_metrics;
 pub use actor::ActorReviewer;
 pub use actor::PreparedReviewer;
@@ -47,16 +48,18 @@ const TRUNCATION_MARKER: &str = "…[truncated]…";
 
 /// Configures when the reviewer looks for more evidence while retaining board and authority rules.
 pub fn board_retrieval(instructions: Option<&str>) -> codex_core::guardian_review::ReviewRetrieval {
+    codex_core::guardian_review::ReviewRetrieval::Extension(board_instructions(instructions).into())
+}
+
+fn board_instructions(instructions: Option<&str>) -> String {
     let strategy = instructions
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .unwrap_or(codex_prompt_texts::text!(
             "ext/guardian-v3/lib/board_retrieval_strategy.md"
         ));
-    let board_rules = codex_prompt_texts::text!("ext/guardian-v3/lib/board_rules.md");
-    codex_core::guardian_review::ReviewRetrieval::Extension(
-        format!("{strategy} {board_rules}").into(),
-    )
+    let review_rules = codex_prompt_texts::text!("ext/guardian-v3/lib/board_rules.md");
+    format!("{strategy} {review_rules}")
 }
 
 const GUARDIAN_BOARD_NAMESPACE: &str = "guardian";

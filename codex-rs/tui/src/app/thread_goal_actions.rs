@@ -21,6 +21,9 @@ use codex_app_server_protocol::ThreadGoal;
 use codex_app_server_protocol::ThreadGoalStatus;
 use codex_protocol::ThreadId;
 
+fn persistent_goal_usage() -> &'static str {
+    tr!("Use /goal to enable persistent mode, then send your task.")
+}
 fn ephemeral_thread_goal_error_message() -> &'static str {
     tr!(
         "Goals need a saved session. This session is temporary.\nRun `jjcn` to start a saved session, or `jjcn resume` / `/resume` to reopen one."
@@ -28,6 +31,41 @@ fn ephemeral_thread_goal_error_message() -> &'static str {
 }
 
 impl App {
+    async fn goal_tools_disabled(
+        &mut self,
+        app_server: &AppServerSession,
+        thread_id: ThreadId,
+    ) -> bool {
+        // A different client may have started this thread. Read its session overrides, not
+        // the current model catalog. A failed lookup cannot safely authorize a new goal.
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        crate::experimental_features::fetch(
+            app_server.request_handle(),
+            Some(thread_id),
+            "tui-goal-tools",
+            tx,
+        );
+        let features = rx.await.ok().and_then(Result::ok);
+        if let Some(features) = &features
+            && !features.iter().any(|feature| {
+                feature.name == codex_features::Feature::Goals.key() && !feature.enabled
+            })
+        {
+            return false;
+        }
+        if self.current_displayed_thread_id() == Some(thread_id) {
+            let message = if features.is_none() {
+                tr!("Could not check whether goals are enabled. Try again.")
+            } else if self.chat_widget.persistent_mode_available() {
+                persistent_goal_usage()
+            } else {
+                tr!("Goal tools are disabled in this chat. Use /new to start a chat with goals.")
+            };
+            self.chat_widget.add_error_message(message.into());
+        }
+        true
+    }
+
     pub(super) async fn open_thread_goal_menu(
         &mut self,
         app_server: &mut AppServerSession,
@@ -48,8 +86,16 @@ impl App {
         };
 
         let Some(goal) = response.goal else {
+            if self.goal_tools_disabled(app_server, thread_id).await {
+                return;
+            }
+            let usage = if self.chat_widget.persistent_mode_available() {
+                persistent_goal_usage()
+            } else {
+                goal_usage()
+            };
             self.chat_widget.add_info_message(
-                goal_usage().to_string(),
+                usage.into(),
                 Some(tr!("No goal is currently set.").to_string()),
             );
             return;
@@ -98,7 +144,7 @@ impl App {
         thread_id: Option<ThreadId>,
     ) {
         let Some(thread_id) = thread_id else {
-            self.show_no_thread_goal_to_edit();
+            self.show_missing_thread_goal();
             return;
         };
 
@@ -117,7 +163,7 @@ impl App {
         };
 
         let Some(mut goal) = response.goal else {
-            self.show_no_thread_goal_to_edit();
+            self.show_missing_thread_goal();
             return;
         };
 
@@ -144,6 +190,11 @@ impl App {
         mode: ThreadGoalSetMode,
     ) {
         let codex_home = app_server.codex_home_path(&self.config.codex_home);
+        if !matches!(&mode, ThreadGoalSetMode::UpdateExisting { status, .. } if *status != ThreadGoalStatus::Active)
+            && self.goal_tools_disabled(app_server, thread_id).await
+        {
+            return;
+        }
         let mode = if matches!(mode, ThreadGoalSetMode::ConfirmIfExists) {
             let result = app_server.thread_goal_get(thread_id).await;
             if self.current_displayed_thread_id() != Some(thread_id) {
@@ -246,6 +297,11 @@ impl App {
         thread_id: ThreadId,
         status: ThreadGoalStatus,
     ) {
+        if status == ThreadGoalStatus::Active
+            && self.goal_tools_disabled(app_server, thread_id).await
+        {
+            return;
+        }
         let result = app_server
             .thread_goal_set(
                 thread_id,
@@ -272,6 +328,9 @@ impl App {
                 ),
                 Some(goal_usage_summary(&response.goal)),
             ),
+            Err(_) if confirmed_missing && self.chat_widget.persistent_mode_available() => {
+                self.show_missing_thread_goal();
+            }
             Err(_) if confirmed_missing => self.chat_widget.add_error_message(
                 "No goal is set. Use `/goal <objective>` to create one.".to_string(),
             ),
@@ -350,13 +409,18 @@ impl App {
         });
     }
 
-    fn show_no_thread_goal_to_edit(&mut self) {
+    fn show_missing_thread_goal(&mut self) {
         self.chat_widget
             .add_error_message(tr!("No goal is currently set.").to_string());
-        self.chat_widget.add_info_message(
-            goal_usage().to_string(),
-            Some(tr!("Create a goal before editing it.").to_string()),
-        );
+        if self.chat_widget.persistent_mode_available() {
+            self.chat_widget
+                .add_info_message(persistent_goal_usage().into(), /*hint*/ None);
+        } else {
+            self.chat_widget.add_info_message(
+                goal_usage().to_string(),
+                Some(tr!("Create a goal before editing it.").to_string()),
+            );
+        }
     }
 }
 
@@ -375,7 +439,10 @@ fn thread_goal_error_message(action: &str, err: &color_eyre::Report) -> String {
     if is_ephemeral_thread_goal_error(err) {
         ephemeral_thread_goal_error_message().to_string()
     } else if is_missing_goal_error(err) {
-        tr!("Couldn't update the goal. Check `/goal` and try again.").to_string()
+        tr!(
+            "Couldn't update the goal. Use `/goal edit` to check the current objective before retrying."
+        )
+        .to_string()
     } else {
         let err = err.to_string();
         match action {
@@ -464,7 +531,7 @@ mod tests {
             .await;
         drop(server);
         replies.await.unwrap();
-        insta::assert_snapshot!(next_history_message(&mut events), @"■ Couldn't update the goal. Check `/goal` and try again.");
+        insta::assert_snapshot!(next_history_message(&mut events), @"■ Couldn't update the goal. Use `/goal edit` to check the current objective before retrying.");
     }
 
     #[test]

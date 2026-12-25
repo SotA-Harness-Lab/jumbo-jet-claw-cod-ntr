@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=b6d455c8c03d10be):
-        - namespace/functions; hash=1d505c008748824c
+00:additional_tools/developer (2; hash=6c9f912c4007cf49):
+        - namespace/functions; hash=32f4de45139ec09f
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -65,7 +65,6 @@ Settings:
     </environment_context>
 06:message/user:
     Check which agents are working under /root before delegating more work.
-07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-08:function_call/collaboration.list_agents:{"path_prefix":"/root"}
-09:function_call_output:unsupported call: collaborationlist_agents
+07:function_call/collaboration.list_agents:{"path_prefix":"/root"}
+08:function_call_output:unsupported call: collaborationlist_agents

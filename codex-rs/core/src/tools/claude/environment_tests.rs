@@ -15,7 +15,6 @@ use super::ENVIRONMENT_ID;
 use super::EnvironmentSelector;
 use super::set_environment_id;
 use super::without_environment_id;
-use crate::environment_selection::TurnEnvironmentState;
 use crate::function_tool::FunctionCallError;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
@@ -93,27 +92,21 @@ fn the_environment_is_named_in_what_a_codex_tool_is_handed() {
 #[tokio::test]
 async fn a_call_works_in_the_environment_it_names() {
     let (session, mut turn) = make_session_and_context().await;
-    let primary = turn
+    let mut other = turn
         .initial_environments
         .resolve_env(/*target*/ None)
         .expect("the only environment")
-        .selection
-        .environment_id
         .clone();
-    let mut other = turn.initial_environments.environments[0].clone();
-    let TurnEnvironmentState::Ready(environment) = &mut other else {
-        panic!("ready environment");
-    };
-    environment.selection.environment_id = "other".to_string();
+    let primary = other.selection.environment_id.clone();
+    other.selection.environment_id = "other".to_string();
     let other_cwd = PathUri::parse("file:///other/project").expect("cwd");
-    environment.selection.cwd = other_cwd.clone();
-    turn.initial_environments.environments.push(other);
+    other.selection.cwd = other_cwd.clone();
+    turn.initial_environments.push_ready(other);
     let session = Arc::new(session);
     let turn = Arc::new(turn);
     let invocation = |arguments: Value| ToolInvocation {
         session: Arc::clone(&session),
         step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn: Arc::clone(&turn),
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
@@ -177,7 +170,6 @@ async fn a_call_works_in_the_environment_it_names() {
     let single_invocation = |arguments: Value| ToolInvocation {
         session: Arc::clone(&single_session),
         step_context: StepContext::for_test(Arc::clone(&single_turn)),
-        turn: Arc::clone(&single_turn),
         ..invocation(arguments)
     };
     let single = EnvironmentSelector::new(/*offered*/ false);

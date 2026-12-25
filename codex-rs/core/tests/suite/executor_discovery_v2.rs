@@ -7,6 +7,7 @@
 
 use anyhow::Context;
 use anyhow::Result;
+use codex_core::McpRefreshReason;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::config::Config;
@@ -717,6 +718,134 @@ async fn executor_config_read_overlaps_discovery(discovery_method: &'static str)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_reuses_executor_servers_until_config_reload() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let start_executor = || {
+        Executor::start_with_version(
+            /*supports_v2*/ true,
+            DiscoveryFailure::None,
+            "0.164.0",
+            Some(Arc::new(OnceLock::new())),
+        )
+    };
+    let executor = start_executor().await?;
+    let next_executor = start_executor().await?;
+    let model = responses::start_mock_server().await;
+    let test = test_codex()
+        .with_exec_server_url(executor.url.clone())
+        .with_config(|config| {
+            assert!(
+                config
+                    .features
+                    .enable(Feature::ReuseExecutorConfigForMcp)
+                    .is_ok()
+            );
+        })
+        .build_with_auto_env(&model)
+        .await?;
+    let selection = test.codex.environment_selections().await.remove(0);
+    let manager = test.thread_manager.environment_manager();
+    let environment = manager
+        .get_environment(&selection.environment_id)
+        .context("selected executor")?;
+    // Configure a different executor for future turns while the current selection stays active.
+    manager.upsert_environment(
+        "next".into(),
+        next_executor.url.clone(),
+        /*connect_timeout*/ None,
+    )?;
+    let next = manager.get_environment("next").context("next executor")?;
+    let mut future = selection.clone();
+    future.environment_id = "next".into();
+    future.config = codex_protocol::protocol::EnvironmentConfigState::Ready(
+        environment_config_for_selection(&test.config, &future),
+    );
+    test.codex
+        .update_thread_settings(codex_protocol::protocol::ThreadSettingsOverrides {
+            environments: Some(codex_protocol::protocol::TurnEnvironmentRequests::new(
+                test.config.cwd.clone(),
+                vec![future.into_request()],
+            )),
+            ..Default::default()
+        })
+        .await?;
+    // Attachment saw no servers. Both live executors now advertise executor_only.
+    for selected in [&environment, &next] {
+        let info = selected.info().await?;
+        let response = serde_json::from_value(json!({
+            "codexHomeDir": "file:///codex-home",
+            "config": {"cloudInsertionIndex": 0, "layers": []},
+            "requirements": {"cloudInsertionIndex": 0, "layers": []}
+        }))?;
+        selected
+            .read_policy_inputs(
+                &selection.cwd,
+                || Duration::from_secs(60),
+                /*max_age*/ None,
+                std::future::ready(Ok::<_, anyhow::Error>((response, info))),
+            )
+            .await?;
+    }
+    let discover_next = || {
+        next.discover_http_mcp_servers(
+            selection.cwd.clone(),
+            /*reuse_cached_inputs*/ true,
+            std::future::ready(()),
+        )
+    };
+    assert!(discover_next().await?.is_empty());
+    executor.requests.lock().await.clear();
+    let config_reads = async || {
+        executor
+            .requests
+            .lock()
+            .await
+            .iter()
+            .filter(|request| request["method"] == "environmentConfig/read")
+            .count()
+    };
+    // Wait for the refresh worker's publication. Projecting config again here would
+    // race prewarm and could issue another discovery read after reload.
+    let published = async || {
+        test.codex
+            .mcp_server_status_snapshot(
+                "executor_only",
+                /*environment_id*/ None,
+                codex_mcp::McpSnapshotDetail::ToolsAndAuthOnly,
+                /*expected_registration*/ None,
+            )
+            .await
+    };
+    test.thread_manager
+        .invalidate_mcp_runtimes_for(McpRefreshReason::ExplicitInvalidation)
+        .await;
+    let (refreshed, _) = published().await?;
+    assert!(!codex_mcp::configured_mcp_servers(&refreshed).contains_key("executor_only"));
+    assert_eq!(config_reads().await, 0);
+
+    let config = test.codex.config().await;
+    assert_eq!(
+        test.codex
+            .refresh_mcp_config(Arc::clone(&config), (*config).clone())
+            .await,
+        codex_core::ConfigRefreshOutcome::Published
+    );
+    let (after, _) = published().await?;
+    assert!(codex_mcp::configured_mcp_servers(&after).contains_key("executor_only"));
+    assert_eq!(config_reads().await, 1);
+    assert!(
+        discover_next()
+            .await?
+            .iter()
+            .any(|(name, _)| name == "executor_only")
+    );
+    // Discovery misses never warm the attachment cache.
+    let _ = test.codex.current_mcp_config_and_runtime_context().await;
+    assert_eq!(config_reads().await, 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn v2_disabled_skips_inventory_discovery() -> Result<()> {
     check_acquisition(/*enabled*/ false, "0.164.0").await
 }
@@ -1111,6 +1240,7 @@ pub(super) async fn check_discovery_readiness(failure: DiscoveryFailure) -> Resu
         )),
         |_config: &Config| SkillsExtensionConfig {
             include_instructions: true,
+            catalog_layout: Default::default(),
             catalog_deltas_enabled: false,
             omit_descriptions: false,
             max_context_tokens: None,
@@ -1126,6 +1256,12 @@ pub(super) async fn check_discovery_readiness(failure: DiscoveryFailure) -> Resu
             // Keep host-specific shell guidance out of this readiness snapshot.
             assert!(config.features.disable(Feature::ShellTool).is_ok());
             assert!(config.features.enable(Feature::DeferredExecutor).is_ok());
+            assert!(
+                config
+                    .features
+                    .enable(Feature::TruthfulEnvironmentStatus)
+                    .is_ok()
+            );
             assert!(
                 config
                     .features
@@ -1198,12 +1334,9 @@ pub(super) async fn check_discovery_readiness(failure: DiscoveryFailure) -> Resu
         .await
         .context("sampling must reach wait_for_environment while discovery is paused")??;
     let request = starting.single_request();
-    assert!(
-        request
-            .message_input_texts("user")
-            .join("\n")
-            .contains("starting")
-    );
+    let user_context = request.message_input_texts("user").join("\n");
+    assert!(user_context.contains(r#"<environment id="preparing-executor">"#));
+    assert!(!user_context.contains("<status>"));
     assert!(
         !request
             .message_input_texts("developer")
@@ -1626,6 +1759,7 @@ pub(super) async fn check_acquisition(enabled: bool, version: &'static str) -> R
         )),
         |config: &Config| codex_skills_extension::SkillsExtensionConfig {
             include_instructions: true,
+            catalog_layout: config.skill_catalog_layout,
             catalog_deltas_enabled: config.features.enabled(Feature::SkillCatalogDeltas),
             omit_descriptions: false,
             max_context_tokens: config.skill_max_context_tokens,
@@ -2136,7 +2270,7 @@ async fn v2_discovery_cache_reuses_matching_requests_and_isolates_execution_cont
     let mut previous = reloaded;
     for (expected_calls, force_reload) in [(20, true), (21, false)] {
         if !force_reload {
-            cache.invalidate();
+            cache.invalidate_discovery(/*session*/ None);
             assert_eq!(executor.discovery_count().await, expected_calls - 1);
         }
         let refreshed = cache
@@ -2324,6 +2458,7 @@ async fn auth_rotation_refreshes_plugin_acceptance_before_merged_skills() -> Res
             )),
         |_config: &Config| SkillsExtensionConfig {
             include_instructions: true,
+            catalog_layout: Default::default(),
             catalog_deltas_enabled: false,
             omit_descriptions: false,
             max_context_tokens: None,

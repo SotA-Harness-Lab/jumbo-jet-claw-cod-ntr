@@ -29,6 +29,7 @@ use crate::client::X_CODEX_WINDOW_ID_HEADER;
 use crate::client::X_OPENAI_SUBAGENT_HEADER;
 use codex_history::HistoryInitialization;
 
+pub(crate) const ORIGINATOR_KEY: &str = "originator";
 pub(crate) const SESSION_ID_KEY: &str = "session_id";
 pub(crate) const THREAD_ID_KEY: &str = "thread_id";
 pub(crate) const AGENT_NAME_KEY: &str = "agent_name";
@@ -43,6 +44,8 @@ pub(crate) const LEGACY_CODE_MODE_TOOL_NAMES_KEY: &str = "code_mode_tool_names";
 pub(crate) const TOOL_NAMESPACES_INFO_KEY: &str = "tool_namespaces_info";
 pub(crate) const HISTORY_INGEST_REQUESTED_KEY: &str = "history_ingest_requested";
 pub(crate) const HISTORY_INITIALIZATION_KEY: &str = "history_initialization";
+const SAMPLING_REQUEST_ID_KEY: &str = "sampling_request_id";
+const PREDECESSOR_RESPONSE_IDS_KEY: &str = "predecessor_response_ids";
 
 pub(crate) const FORKED_FROM_THREAD_ID_KEY: &str = "forked_from_thread_id";
 pub(crate) const FORKED_FROM_ORDINAL_EXCLUSIVE_KEY: &str = "forked_from_ordinal_exclusive";
@@ -54,9 +57,13 @@ pub(crate) const AUTO_REVIEW_ENABLED_KEY: &str = "auto_review_enabled";
 pub(crate) const NODE_REPL_AUTO_REVIEW_REQUIRED_KEY: &str = "node_repl_auto_review_required";
 pub(crate) const NODE_REPL_DISABLED_KEY: &str = "node_repl_disabled";
 
+pub(crate) const CLIENT_SESSION_VIRTUAL_HEADER: &str = "ws_request_header_oai_client_session";
+
 // App-server clients can specify additional metadata in the `responsesapi_client_metadata` param
 // when submitting a turn, but they must not override fields owned by core.
 const RESERVED_METADATA_KEYS: &[&str] = &[
+    crate::session::cyber_fallback::RETRY_MARKER,
+    CLIENT_SESSION_VIRTUAL_HEADER,
     "guardian_credits_requested",
     "guardian_recorded_items",
     SESSION_ID_KEY,
@@ -81,6 +88,8 @@ const RESERVED_METADATA_KEYS: &[&str] = &[
     PARENT_THREAD_ID_KEY,
     PARENT_TURN_ID_KEY,
     ROOT_TURN_ID_KEY,
+    SAMPLING_REQUEST_ID_KEY,
+    PREDECESSOR_RESPONSE_IDS_KEY,
     SUBAGENT_KIND_KEY,
     AUTO_REVIEW_ENABLED_KEY,
     NODE_REPL_AUTO_REVIEW_REQUIRED_KEY,
@@ -90,6 +99,9 @@ const RESERVED_METADATA_KEYS: &[&str] = &[
 // These keys were previously valid user configuration. Accept existing configs while filtering
 // their values before constructing Core-owned request metadata.
 const BACKWARD_COMPATIBLE_RESERVED_METADATA_KEYS: &[&str] = &[
+    SAMPLING_REQUEST_ID_KEY,
+    PREDECESSOR_RESPONSE_IDS_KEY,
+    CLIENT_SESSION_VIRTUAL_HEADER,
     "guardian_recorded_items",
     WINDOW_NUMBER_KEY,
     FORKED_FROM_ORDINAL_EXCLUSIVE_KEY,
@@ -213,6 +225,10 @@ pub struct CodexResponsesMetadata {
     pub(crate) parent_response_id: Option<String>,
     /// Deferred schema for encrypted evidence in a Guardian turn. Never sent as metadata.
     pub(crate) guardian_replay_tool: Option<std::sync::Arc<codex_tools::ResponsesApiNamespace>>,
+    /// Same logical sampling step across retries. The turn reads it to tell its own sampling steps apart; never sent.
+    pub(crate) sampling_request_id: Option<uuid::Uuid>,
+    /// Sources of this attempt's prompt, including pending agent messages.
+    pub(crate) predecessor_response_ids: Option<Vec<String>>,
     /// Transport-only parent pin; never projected into headers or body metadata.
     pub(crate) parent_routing_affinity: Option<codex_http_client::ChatGptRoutingAffinity>,
     pub(crate) session_id: String,
@@ -237,6 +253,8 @@ pub struct CodexResponsesMetadata {
     pub(crate) node_repl_disabled: Option<bool>,
     pub(crate) tool_namespaces_info: Option<TurnToolNamespacesInfo>,
     pub(crate) history_ingest_requested: Option<bool>,
+    /// Original session attribution from the turn submitter, sent only on eligible WebSocket turns.
+    pub(crate) client_session: Option<String>,
     pub(crate) extra: BTreeMap<String, String>,
 }
 
@@ -245,6 +263,8 @@ impl CodexResponsesMetadata {
         Self {
             request_country: RequestCountry::default(),
             parent_response_id: None,
+            sampling_request_id: None,
+            predecessor_response_ids: None,
             parent_routing_affinity: None,
             guardian_replay_tool: None,
             guardian_recorded_items: false,
@@ -270,6 +290,7 @@ impl CodexResponsesMetadata {
             node_repl_disabled: None,
             tool_namespaces_info: None,
             history_ingest_requested: None,
+            client_session: None,
             extra: BTreeMap::new(),
         }
     }
@@ -286,8 +307,9 @@ impl CodexResponsesMetadata {
         serde_json::to_value(self.turn_metadata_payload()).ok()
     }
 
-    pub(crate) fn client_metadata(&self) -> HashMap<String, String> {
+    pub(crate) fn client_metadata(&self, originator: &str) -> HashMap<String, String> {
         let mut client_metadata = HashMap::from([
+            (ORIGINATOR_KEY.to_string(), originator.to_string()),
             (SESSION_ID_KEY.to_string(), self.session_id.clone()),
             (THREAD_ID_KEY.to_string(), self.thread_id.clone()),
             (X_CODEX_WINDOW_ID_HEADER.to_string(), self.window_id.clone()),

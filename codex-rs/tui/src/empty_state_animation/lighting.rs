@@ -5,6 +5,7 @@
 
 //! Lighting in the terminal's own foreground color, shaded toward its background.
 
+#[derive(Clone, PartialEq)]
 pub(super) struct Lighting {
     pub(super) background: [f64; 3],
     pub(super) key: [f64; 3],

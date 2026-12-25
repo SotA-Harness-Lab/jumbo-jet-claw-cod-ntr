@@ -31,6 +31,7 @@ use codex_config::ConfigLayerStack;
 use codex_config::LoaderOverrides;
 use codex_config::loader::load_guardian_policy_snapshot;
 use codex_config::test_support::CloudConfigBundleFixture;
+use codex_core_plugins::CompositePluginProvider;
 use codex_exec_server::LOCAL_FS;
 use codex_execpolicy::Decision;
 use codex_execpolicy::NetworkRuleProtocol;
@@ -298,10 +299,6 @@ async fn executor_only_masking_skips_local_shell_snapshots_across_profile_change
 }
 
 #[tokio::test]
-#[expect(
-    clippy::await_holding_invalid_type,
-    reason = "hold startup before registration while the submission loop applies settings"
-)]
 async fn shared_service_tier_is_published_by_registered_startup() {
     let (_home, mut config, manager) = startup_fixture().await;
     config.ephemeral = true;
@@ -325,7 +322,7 @@ async fn shared_service_tier_is_published_by_registered_startup() {
         config.service_tier = Some(initial_tier.into());
         let startup = Arc::new(SessionStartup::default());
         // An ephemeral startup skips persistence until the submission loop is live.
-        let persistence = startup.persistence.lock().await;
+        let persistence = startup.begin_persistence();
         let mut start = std::pin::pin!(manager.start_thread_inner(
             StartThreadOptions {
                 reserved_thread_id: Some(thread_id),
@@ -1380,6 +1377,7 @@ async fn mcp_invalidation_refreshes_threads_that_are_still_starting() {
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         Arc::new(extensions.build()),
@@ -2155,6 +2153,7 @@ async fn start_thread_seeds_extension_data_for_mcp_and_lifecycle_contributors() 
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         Arc::new(extensions.build()),
@@ -2228,6 +2227,7 @@ async fn start_thread_seeds_extension_data_for_mcp_and_lifecycle_contributors() 
                 ),
             },
             /*ready_selected_capability_roots*/ Vec::new(),
+            /*resolved_roots*/ &[],
             /*executor_capability_discovery*/ None,
             /*executor_capability_discovery_v2*/ None,
         )
@@ -2382,6 +2382,7 @@ async fn start_thread_seeds_extension_data_for_mcp_and_lifecycle_contributors() 
                     ),
                 },
                 /*ready_selected_capability_roots*/ Vec::new(),
+                /*resolved_roots*/ &[],
                 /*executor_capability_discovery*/ None,
                 /*executor_capability_discovery_v2*/ None,
             )
@@ -2633,6 +2634,7 @@ async fn resume_and_fork_do_not_restore_thread_environments_from_rollout() {
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -2795,6 +2797,7 @@ async fn explicit_installation_id_skips_codex_home_file() {
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -2841,6 +2844,7 @@ async fn resume_active_thread_from_rollout_returns_running_thread() {
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -2909,6 +2913,7 @@ async fn resume_stopped_thread_from_rollout_spawns_new_thread() {
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -2984,6 +2989,7 @@ async fn resume_stopped_thread_from_rollout_preserves_thread_source() {
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -3073,6 +3079,7 @@ async fn subtree_listing_uses_injected_graph_store_without_state_db() {
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -3123,6 +3130,7 @@ async fn rollout_path_resume_and_fork_read_history_through_thread_store() {
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -3235,6 +3243,7 @@ async fn metadata_update_without_result_reads_only_when_the_caller_needs_the_thr
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -3370,6 +3379,7 @@ async fn new_uses_active_provider_for_model_refresh(with_cache: bool) {
             }),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -3526,6 +3536,7 @@ async fn startup_catalog_cache_policy_controls_refresh() {
             Arc::new(ModelCatalogSettings::default()),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Custom("test-embedder".to_string()),
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -3709,6 +3720,7 @@ fn completed_legacy_event_history_is_not_mid_turn() {
             ..Default::default()
         })),
         RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
+            file_environment: None,
             moderation: None,
             message: "done".to_string(),
             phase: None,
@@ -3780,6 +3792,7 @@ async fn interrupted_fork_snapshot_does_not_synthesize_turn_id_for_legacy_histor
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -3887,6 +3900,7 @@ async fn interrupted_fork_snapshot_preserves_explicit_turn_metadata() {
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),
@@ -3982,6 +3996,7 @@ async fn interrupted_fork_snapshot_uses_persisted_mid_turn_history_without_live_
             Arc::new(ModelCatalogSettings::disk(config.codex_home.to_path_buf())),
         ),
         crate::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         empty_extension_registry(),

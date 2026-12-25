@@ -44,7 +44,10 @@ fn history_sums_measured_and_unknown_file_audio() {
         history.estimate_token_count_with_base_instructions(&base),
         Some(12_300)
     );
-    assert_eq!(history.estimated_tokens_since_last_usage(), 12_300);
+    assert_eq!(
+        history.estimated_tokens_since_last_usage(/*use_file_image_dimensions*/ false),
+        12_300
+    );
 }
 
 #[test]
@@ -246,6 +249,19 @@ async fn producer_bounded_audio_keeps_siblings_after_a_transcript_miss() {
     assert_eq!(
         envelope.metadata.unwrap().file_audio_transcripts,
         BTreeMap::from([("file_healthy_clip".to_owned(), "Healthy recording.".into())])
+    );
+}
+
+#[tokio::test]
+async fn unreadable_tool_audio_over_budget_is_omitted_even_when_context_cost_is_capped() {
+    use serde_json::json;
+
+    let url = codex_utils_audio::audio_data_url("audio/wav", &[0; 48_000]);
+    let caption = json!({"type":"input_text","text":"caption"});
+    let parts = json!([caption, {"type":"input_audio","audio_url":url}]);
+    assert_eq!(
+        prepared_tool_output(parts, Default::default(), /*limit*/ 13_000).await,
+        json!([caption, {"type":"input_text","text":"[omitted 1 audio items ...]"}])
     );
 }
 

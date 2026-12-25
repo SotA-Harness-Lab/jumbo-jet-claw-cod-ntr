@@ -980,6 +980,7 @@ fn post_tool_use_feedback_output_preserves_fallback_token_limit_override(
                     meta: None,
                 },
                 tool_input: serde_json::json!({}),
+                output_mode: Default::default(),
                 wall_time: Duration::ZERO,
                 original_image_detail_supported: false,
                 truncation_policy,
@@ -1027,6 +1028,7 @@ fn mcp_audio_producer_limit_is_transient_until_history_admission(file_backed_too
                 meta: None,
             },
             tool_input: serde_json::json!({}),
+            output_mode: Default::default(),
             wall_time: Duration::ZERO,
             original_image_detail_supported: false,
             truncation_policy: TruncationPolicy::Tokens(100),
@@ -1115,6 +1117,7 @@ fn post_tool_use_feedback_output_keeps_the_original_code_mode_result(tool_error:
                 meta: None,
             },
             tool_input: serde_json::json!({ "query": "rewritten query" }),
+            output_mode: Default::default(),
             wall_time: std::time::Duration::ZERO,
             original_image_detail_supported: false,
             truncation_policy: codex_utils_output_truncation::TruncationPolicy::Bytes(64),
@@ -1304,7 +1307,6 @@ pub(in crate::tools) fn test_invocation(
     ToolInvocation {
         session,
         step_context,
-        turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
@@ -1441,11 +1443,7 @@ async fn intercepted_patch_hook_cancellation_reports_execution_outcome(
         cancel_on_allow: matches!(point, PatchCancellationPoint::OnAllow).then(|| token.clone()),
     });
     let (mut session, mut turn) = crate::session::tests::make_session_and_context().await;
-    let crate::environment_selection::TurnEnvironmentState::Ready(environment) =
-        &mut turn.initial_environments.environments[0]
-    else {
-        panic!("primary environment should be ready");
-    };
+    let environment = turn.initial_environments.ready_mut(/*index*/ 0);
     environment.config_mut().permission_profile = crate::config::PermissionProfileSnapshot::legacy(
         codex_protocol::models::PermissionProfile::Disabled,
     );

@@ -30,12 +30,17 @@ def parse_req(lines):
         if s.startswith('#[experimental('): exp=True; continue
         m=re.match(r'(\w+)(?: => "([^"]+)")? \{$', s)
         if m and cur is None:
-            cur={'name':m.group(1),'method':m.group(2) or m.group(1)[0].lower()+m.group(1)[1:],'exp':exp,'doc':' '.join(doc),'params':'','resp':''}
+            cur={'name':m.group(1),'method':m.group(2) or m.group(1)[0].lower()+m.group(1)[1:],'exp':exp,'doc':' '.join(doc),'params':'','resp':'','stable':''}
             exp=False; doc=[]; mode=None; continue
         if cur is not None:
             if s.startswith('params:'): mode='params'; cur['params']+=s[7:]; 
             elif s.startswith('response:'): mode='resp'; cur['resp']+=s[9:]
-            elif s in ('},','}'): out.append(cur); cur=None; doc=[]
+            # A response with a stable and an experimental schema is named by the stable one.
+            elif s.startswith('stable_schema:'): mode='stable'; cur['stable']+=s[14:]
+            elif s.startswith('experimental_schema:'): mode=None
+            elif s in ('},','}'):
+                if cur['stable']: cur['resp']=cur['stable']
+                out.append(cur); cur=None; doc=[]
             elif s.startswith(('inspect_params','serialization','manual_payload')): mode=None
             elif mode and not s.startswith('//'): cur[mode]+=' '+s
         elif not s: doc=[]

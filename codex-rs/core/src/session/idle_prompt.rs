@@ -57,7 +57,7 @@ impl Session {
             if turn_running {
                 return;
             }
-            let shutting_down = session.state.lock().await.shutting_down;
+            let shutting_down = session.shutting_down.is_cancelled();
             if shutting_down || session.has_running_subagent(&turn_context).await {
                 return;
             }

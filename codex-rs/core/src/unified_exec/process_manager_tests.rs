@@ -58,19 +58,28 @@ fn unified_exec_env_overrides_existing_values() {
 #[tokio::test]
 async fn deterministic_process_ids_are_not_reused_after_release() {
     let manager = UnifiedExecProcessManager::default();
-    let first = manager.allocate_process_id().await;
-    manager.release_process_id(first).await;
-    let second = manager.allocate_process_id().await;
+    let first = manager.reserve_process_id().await.id;
+    let second = manager.reserve_process_id().await.id;
 
     assert_eq!((first, second), (1000, 1001));
 }
 
 #[tokio::test]
 async fn deterministic_process_ids_are_not_reused_after_removal() {
-    let manager = UnifiedExecProcessManager::default();
-    let first = manager.allocate_process_id().await;
-    let _removed = manager.process_store.lock().await.remove(first);
-    let second = manager.allocate_process_id().await;
+    let (context, terminal, _cleanup) =
+        remote_terminal(codex_exec_server::WriteStatus::Accepted, /*tty*/ true).await;
+    let manager = &context.session.services.unified_exec_manager;
+    let first = terminal.process_id;
+    assert!(
+        manager
+            .process_store
+            .lock()
+            .await
+            .try_reserve(first)
+            .is_none()
+    );
+    manager.release_process(first, &terminal.process).await;
+    let second = manager.reserve_process_id().await.id;
 
     assert_eq!((first, second), (1000, 1001));
 }
@@ -195,6 +204,7 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
     let launch = SandboxExecRequest {
         command: vec!["bash".to_string(), "-lc".to_string(), "true".to_string()],
         native_program: None,
+        attached_fds: Vec::new(),
         cwd: command_cwd.clone(),
         sandbox_policy_cwd: policy_cwd.clone(),
         env: HashMap::from([
@@ -441,7 +451,6 @@ async fn network_denial_fallback_message_names_sandbox_network_proxy() {
 async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow::Result<()> {
     use crate::environment_selection::EnvironmentAttachment;
     use crate::environment_selection::TurnEnvironmentSnapshot;
-    use crate::environment_selection::TurnEnvironmentState;
     use crate::guardian::GuardianNetworkAccessTrigger;
     use crate::tools::network_approval::NetworkApprovalSpec;
     use crate::tools::network_approval::begin_network_approval;
@@ -479,9 +488,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
         },
         /*managed_allowed_domains_only*/ false,
     ));
-    let environments = TurnEnvironmentSnapshot {
-        environments: vec![TurnEnvironmentState::Ready(remote)],
-    };
+    let environments = TurnEnvironmentSnapshot::from_ready([remote]);
     let remote = environments
         .resolve_env(/*target*/ None)
         .expect("remote environment");
@@ -580,7 +587,7 @@ async fn remote_terminal(
     )
     .await;
     let process = Arc::new(process);
-    let process_id = manager.allocate_process_id().await;
+    let reservation = manager.reserve_process_id().await;
     start_streaming_output(&process, &context);
     UnifiedExecProcessManager::handoff_to_exit_watcher(
         Some(manager.process_store.lock().await),
@@ -601,7 +608,7 @@ async fn remote_terminal(
         ),
         /*plugin_attribution*/ None,
         Instant::now(),
-        process_id,
+        &reservation,
         tty,
         /*network_approval*/ None,
         /*network_denial_monitor*/ None,
@@ -609,7 +616,7 @@ async fn remote_terminal(
         Arc::clone(&process.output_handles().output_buffer),
         Arc::new(AtomicBool::new(false)),
     );
-    let terminal = manager.resolve_terminal(process_id).await.unwrap();
+    let terminal = manager.resolve_terminal(reservation.id).await.unwrap();
     (context, terminal, observed)
 }
 
@@ -651,7 +658,9 @@ async fn accepted_terminal_input_starts_the_output_window_immediately() {
     assert_eq!(started.elapsed(), response.wall_time);
     assert_eq!(response.raw_output, CapturedStream::from("reply"));
     assert_eq!(response.process_id, Some(terminal.process_id));
-    manager.release_process_id(terminal.process_id).await;
+    manager
+        .release_process(terminal.process_id, &terminal.process)
+        .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -700,8 +709,8 @@ async fn cancelled_write_after_remote_exit_preserves_output_and_normal_cleanup()
     let poll = manager.write_stdin(&context, request("")).await.unwrap();
     assert_eq!(poll.raw_output, CapturedStream::from("final output"));
 
+    manager.release_process(process_id, process).await;
     drop(terminal);
-    manager.release_process_id(process_id).await;
     assert_eq!(observed.recv().await, Some(Cleanup::Terminate));
     assert_eq!(observed.recv().await, None);
 }
@@ -730,7 +739,11 @@ async fn failed_initial_end_for_unstored_process_uses_fallback_output() {
     .expect("prepare command");
     let request = ExecCommandRequest {
         prepared,
-        process_id: 123,
+        reservation: session
+            .services
+            .unified_exec_manager
+            .reserve_process_id()
+            .await,
         network: None,
     };
 
@@ -769,7 +782,7 @@ async fn failed_initial_end_for_unstored_process_uses_fallback_output() {
         codex_protocol::items::CommandExecutionStatus::Failed
     );
     assert_eq!(item.exit_code, Some(-1));
-    assert_eq!(item.process_id.as_deref(), Some("123"));
+    assert_eq!(item.process_id, Some(request.reservation.id.to_string()));
     assert_eq!(
         item.aggregated_output.as_deref(),
         Some("PRE_DENIAL_MARKER\nNetwork access denied")

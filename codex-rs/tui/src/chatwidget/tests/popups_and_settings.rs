@@ -68,10 +68,11 @@ async fn experimental_mode_plan_is_ignored_on_startup() {
 
 #[tokio::test]
 async fn plugins_popup_loading_state_snapshot() {
-    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.set_feature_enabled(Feature::Plugins, /*enabled*/ true);
-
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
     chat.add_plugins_output();
+    let request_id =
+        assert_matches!(rx.try_recv(), Ok(AppEvent::CheckPlugins { request_id, .. }) => request_id);
 
     let popup = render_bottom_popup(&chat, /*width*/ 100);
     assert!(
@@ -79,6 +80,36 @@ async fn plugins_popup_loading_state_snapshot() {
         "expected /plugins to open in a loading state before the marketplace arrives, got:\n{popup}"
     );
     assert_chatwidget_snapshot!("plugins_popup_loading_state", popup);
+
+    chat.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    chat.add_plugins_output();
+    assert!(rx.try_recv().is_err());
+    chat.on_plugins_checked(request_id, Ok(false));
+    assert!(!chat.has_active_view());
+    let cell = assert_matches!(rx.try_recv(), Ok(AppEvent::InsertHistoryCell(cell)) => cell);
+    assert!(
+        lines_to_single_string(&cell.display_lines(/*width*/ 80)).contains("Plugins are disabled.")
+    );
+
+    chat.add_plugins_output();
+    let request_id =
+        assert_matches!(rx.try_recv(), Ok(AppEvent::CheckPlugins { request_id, .. }) => request_id);
+    chat.defer_input_until_settings_applied();
+    chat.on_plugins_checked(request_id, Err("timed out".into()));
+    let cell = assert_matches!(rx.try_recv(), Ok(AppEvent::InsertHistoryCell(cell)) => cell);
+    insta::assert_snapshot!(
+        "plugins_check_failed",
+        lines_to_single_string(&cell.display_lines(/*width*/ 80))
+    );
+    assert_matches!(rx.try_recv(), Ok(AppEvent::SettingsSelectionClosed));
+
+    chat.add_plugins_output();
+    let request_id =
+        assert_matches!(rx.try_recv(), Ok(AppEvent::CheckPlugins { request_id, .. }) => request_id);
+    chat.invalidate_plugin_inventory();
+    chat.on_plugins_checked(request_id, Ok(true));
+    assert!(!chat.has_active_view());
+    assert_matches!(rx.try_recv(), Ok(AppEvent::SettingsSelectionClosed));
 }
 
 #[tokio::test]
@@ -2019,14 +2050,18 @@ async fn plugins_popup_toggle_keys_preserve_search_and_selection() {
         other => panic!("expected SetPluginEnabled event, got {other:?}"),
     }
 
-    chat.on_plugin_enabled_set(
-        cwd,
-        "plugin-drive".to_string(),
-        /*enabled*/ true,
-        Ok(()),
-    );
+    // A second row finishes while Drive's re-enable is still pending.
+    let pending =
+        chat.track_plugin_toggle(cwd.clone(), "plugin-drive".into(), /*enabled*/ true);
+    chat.on_plugin_enabled_set(cwd.clone(), "plugin-drive", Ok(Some(false)));
+    chat.on_plugin_enabled_set(cwd.clone(), "plugin-calendar", Ok(Some(false)));
+
+    // Remote sections can arrive between the two saves, rebuilding the list from the cache.
+    let before_refresh = render_bottom_popup(&chat, /*width*/ 100);
+    chat.on_plugin_remote_sections_loaded(cwd.clone(), Vec::new(), Vec::new());
 
     let popup = render_bottom_popup(&chat, /*width*/ 100);
+    assert_eq!(popup, before_refresh);
     assert_chatwidget_snapshot!("plugins_popup_toggle_refresh_preserves_search", popup);
     assert!(
         popup.lines().any(|line| line.trim() == "dr")
@@ -2034,6 +2069,17 @@ async fn plugins_popup_toggle_keys_preserve_search_and_selection() {
             && popup.contains("Tab to disable"),
         "expected the filtered plugin and search query to survive refresh, got:\n{popup}"
     );
+
+    // The disable was acknowledged, but the queued re-enable failed.
+    drop(pending);
+    chat.on_plugin_enabled_set(cwd.clone(), "plugin-drive", Err("write failed".into()));
+    let popup = render_bottom_popup(&chat, /*width*/ 100);
+    assert!(popup.contains("Tab to enable"), "{popup}");
+
+    chat.open_plugin_detail_loading_popup("Drive");
+    let loading = render_bottom_popup(&chat, /*width*/ 100);
+    chat.on_plugin_enabled_set(cwd, "plugin-calendar", Ok(Some(true)));
+    assert_eq!(render_bottom_popup(&chat, /*width*/ 100), loading);
 }
 
 #[tokio::test]
@@ -3436,7 +3482,7 @@ async fn experimental_features_popup_snapshot() {
         ThreadId::new(),
         /*catalog_rx*/ None,
         chat.app_event_tx.clone(),
-        crate::keymap::RuntimeKeymap::defaults().list,
+        crate::keymap::RuntimeKeymap::default_list(),
     );
     chat.bottom_pane.show_view(Box::new(view));
 
@@ -3460,7 +3506,7 @@ async fn experimental_features_popup_snapshot() {
         ThreadId::new(),
         /*catalog_rx*/ None,
         chat.app_event_tx.clone(),
-        keymap.list,
+        keymap.list.clone(),
     );
     chat.bottom_pane.show_view(Box::new(view));
     let popup = render_bottom_popup(&chat, /*width*/ 80);
@@ -3471,7 +3517,7 @@ async fn experimental_features_popup_snapshot() {
 async fn experimental_features_cancel_discards_toggle() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
-    let mut keymap = crate::keymap::RuntimeKeymap::defaults().list;
+    let mut keymap = crate::keymap::RuntimeKeymap::default_list();
     keymap.cancel = vec![crate::key_hint::plain(KeyCode::F(2))];
     let expected_feature = Feature::JsRepl;
     let view = ExperimentalFeaturesView::new(
@@ -3914,12 +3960,20 @@ async fn model_picker_refresh_preserves_dismissal_and_reasoning_submenu() {
 
 #[tokio::test]
 async fn model_picker_refresh_dismisses_empty_choices() {
-    for (explicit_all_models, reasoning_submenu) in
-        [(false, false), (true, false), (false, true), (true, true)]
-    {
+    for (explicit_all_models, reasoning_submenu, routing_refresh) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, false, true),
+    ] {
         let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
         chat.thread_id = Some(ThreadId::new());
         let mut preset = get_available_model(&chat, "gpt-5.5");
+        if routing_refresh {
+            chat.clear_account_models(Some("openai"));
+            assert!(!chat.model_catalog.models().is_empty());
+        }
         chat.open_model_popup();
         if explicit_all_models {
             chat.handle_key_event(KeyEvent::from(KeyCode::Esc));
@@ -3935,7 +3989,12 @@ async fn model_picker_refresh_dismisses_empty_choices() {
             preset.show_in_picker = false;
         }
         while rx.try_recv().is_ok() {}
-        apply_model_list_response(&mut chat, vec![preset]);
+        if routing_refresh {
+            apply_model_list_response(&mut chat, Vec::new());
+            assert!(chat.model_catalog.models().is_empty());
+        } else {
+            apply_model_list_response(&mut chat, vec![preset]);
+        }
         if reasoning_submenu {
             assert_eq!(render_bottom_popup(&chat, /*width*/ 80), before);
             chat.handle_key_event(KeyEvent::from(KeyCode::Esc));

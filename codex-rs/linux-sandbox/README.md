@@ -10,8 +10,7 @@ The crate builds the `codex-linux-sandbox` executable and exposes its logic as
 
 - `src/linux_run_main.rs`: the stages, through `LinuxSandboxCommand`
 - `src/bwrap.rs`: the bubblewrap arguments
-- `src/seccomp.rs`: `PR_SET_NO_NEW_PRIVS`, the seccomp filters and the legacy
-  Landlock implementation
+- `src/seccomp.rs`: `PR_SET_NO_NEW_PRIVS` and the seccomp filters
 - `tests/suite/`: end-to-end tests
 
 ## Behavior
@@ -46,6 +45,15 @@ The crate builds the `codex-linux-sandbox` executable and exposes its logic as
   still win. For example, `/repo = write`, `/repo/a = deny`, `/repo/a/b = write`
   keeps `/repo` writable, denies `/repo/a`, and reopens `/repo/a/b` as
   writable again.
+- When bubblewrap is active, a `deny_read` path that crosses a writable symlink
+  is rejected. For a missing `deny_read` path such as `/etc/kubernetes`, jjcn
+  can skip the mask when another user owns the parent and the kernel denies
+  creation there. The parent and its ancestors must be mount points so the
+  command cannot replace the parent by renaming it or moving an ancestor. jjcn
+  also checks for other mounts of the same path, which can have different
+  permissions or present a different owner. If the host later creates the path,
+  the running command and its children can read it if host permissions allow. A
+  fresh sandbox checks again and masks the path if it exists.
 - When bubblewrap is active, glob entries that deny reading are expanded before
   launching the sandbox: the helper walks the pattern's fixed directory, hidden
   and ignored files included, and masks each matching file. The launch is
@@ -62,9 +70,8 @@ The crate builds the `codex-linux-sandbox` executable and exposes its logic as
   "**/*.env" = "deny"
   ```
 
-- When bubblewrap is active, symlink-in-path and non-existent protected paths inside
-  writable roots are blocked by mounting `/dev/null` on the symlink or first
-  missing component.
+- When bubblewrap is active, the first missing component of a protected path
+  inside a writable root is masked.
 - When bubblewrap is active, the helper explicitly isolates the user namespace via
   `--unshare-user`. By default it also creates a PID namespace via `--unshare-pid`.
 - When bubblewrap is active and network is restricted without proxy routing, the helper also

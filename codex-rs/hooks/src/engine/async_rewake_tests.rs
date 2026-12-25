@@ -46,21 +46,20 @@ fn claude_engine(
         ThreadId::new(),
         result_sender,
     );
-    let engine = ClaudeHooksEngine::new_with_claude_settings(
-        /*enabled*/ true,
-        /*bypass_hook_trust*/ false,
-        /*config_layer_stack*/ None,
-        Vec::new(),
-        Vec::new(),
+    let engine = ClaudeHooksEngine::from_config(
+        &crate::HooksConfig {
+            feature_enabled: true,
+            claude_settings: Some(ClaudeHookSettings {
+                user_dir: Some(absolute(&tmp.path().join("home/.claude"))),
+                home_dir: Some(absolute(&tmp.path().join("home"))),
+                project_dir: Some(absolute(&tmp.path().join("project"))),
+                entrypoint: Some("cli".to_string()),
+                plugins: Vec::new(),
+            }),
+            ..Default::default()
+        },
         runtime,
         mcp_executor(),
-        Some(&ClaudeHookSettings {
-            user_dir: Some(absolute(&tmp.path().join("home/.claude"))),
-            home_dir: Some(absolute(&tmp.path().join("home"))),
-            project_dir: Some(absolute(&tmp.path().join("project"))),
-            entrypoint: Some("cli".to_string()),
-            plugins: Vec::new(),
-        }),
     );
     (engine, results)
 }
@@ -187,6 +186,7 @@ async fn async_rewake_exit_code_two_tells_the_model_and_blocks_nothing() {
 /// A command handler of Claude Code's format for `PostToolUse`.
 fn claude_handler(command: &str, timeout_sec: u64) -> ConfiguredHandler {
     ConfiguredHandler {
+        include_workspace_roots: false,
         builtin: false,
         plugin_trust: None,
         event_name: HookEventName::PostToolUse,

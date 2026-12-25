@@ -7,8 +7,8 @@ Scenario: Complete Guardian request history: root delegates through alpha to lea
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c6506734fadf92a6):
-        - namespace/functions; hash=d7873983e38e806e
+00:additional_tools/developer (1; hash=1f346d5887cef47b):
+        - namespace/functions; hash=820d884f3132dc13
           - custom/exec
           - function/wait
 01:message/developer:

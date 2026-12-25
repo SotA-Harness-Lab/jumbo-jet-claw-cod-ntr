@@ -11,6 +11,23 @@ use std::num::NonZeroU64;
 use tempfile::tempdir;
 
 #[test]
+fn runtime_capabilities_are_only_configurable_by_the_host() {
+    let capabilities = ModelProviderCapabilities {
+        tool_search_fallback: true,
+        trusted_guardian_catalog: true,
+        ..Default::default()
+    };
+    assert_eq!(toml::to_string(&capabilities).unwrap(), "");
+    assert_eq!(
+        toml::from_str::<ModelProviderCapabilities>(
+            "tool_search_fallback = true\ntrusted_guardian_catalog = true"
+        )
+        .unwrap(),
+        ModelProviderCapabilities::default(),
+    );
+}
+
+#[test]
 fn test_api_provider_applies_current_managed_residency() {
     let info = ModelProviderInfo {
         http_headers: Some(maplit::hashmap! {

@@ -617,6 +617,7 @@ impl Agent {
                     request_id: self.request_id(),
                     params: ThreadItemsListParams {
                         thread_id: session_id.to_string(),
+                        defer_images: false,
                         turn_id: None,
                         cursor,
                         limit: None,

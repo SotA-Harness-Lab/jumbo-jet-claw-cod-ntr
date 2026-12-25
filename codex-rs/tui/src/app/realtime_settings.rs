@@ -98,18 +98,7 @@ impl App {
             ));
             return;
         }
-        match crate::legacy_core::config::load_config_toml_with_layer_stack(
-            self.local_settings.codex_home.as_path(),
-            /*cwd*/ None,
-            self.cli_kv_overrides.clone(),
-            codex_config::ConfigLoadOptions {
-                loader_overrides: self.loader_overrides.clone(),
-                cloud_config_bundle: self.cloud_config_bundle.clone(),
-                ..Default::default()
-            },
-        )
-        .await
-        {
+        match self.load_local_config(/*cwd*/ None).await {
             Ok(config) => {
                 self.config.config_layer_stack = self
                     .config

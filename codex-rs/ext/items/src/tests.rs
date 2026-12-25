@@ -5,6 +5,7 @@
 
 use pretty_assertions::assert_eq;
 use serde_json::json;
+use std::sync::Arc;
 use ts_rs::TS;
 
 use super::ExtensionItem;
@@ -18,11 +19,13 @@ use codex_utils_path_uri::LegacyAppPathString;
 
 fn completed_image_generation_item() -> ExtensionItem {
     ExtensionItem::ImageGeneration(ImageGenerationItem {
+        saved_path_display: None,
+        saved_path_uri: None,
         id: "image-1".to_string(),
         status: "completed".to_string(),
         revised_prompt: Some("A blue square".to_string()),
         image: GeneratedImageRef::Inline {
-            result: "cG5n".to_string(),
+            result: Arc::from("cG5n"),
         },
         transparent_background: None,
         failure: None,
@@ -48,6 +51,7 @@ fn image_generation_item_preserves_stable_wire_shape() {
             "result": "cG5n",
             "transparentBackground": null,
             "failure": null,
+            "savedPathUri": null,
             "generationId": null,
         })
     );
@@ -81,6 +85,18 @@ fn image_generation_item_preserves_stable_wire_shape() {
 }
 
 #[test]
+fn saved_image_paths_preserve_posix_backslashes_and_reject_relative_paths() {
+    let mut value = serde_json::to_value(completed_image_generation_item()).unwrap();
+    value["savedPath"] = json!(r"/\/image.png");
+    let item: ExtensionItem = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(item).unwrap(), value);
+    for invalid in ["image.png", "/image\0.png"] {
+        value["savedPath"] = json!(invalid);
+        assert!(serde_json::from_value::<ExtensionItem>(value.clone()).is_err());
+    }
+}
+
+#[test]
 fn image_generation_metadata_survives_persistence() {
     let base = serde_json::to_value(completed_image_generation_item()).expect("serialize item");
     let mut value = base.clone();
@@ -106,6 +122,8 @@ fn image_generation_metadata_survives_persistence() {
 #[test]
 fn image_generation_item_reads_transitional_file_wire_shape() {
     let item = ExtensionItem::ImageGeneration(ImageGenerationItem {
+        saved_path_display: None,
+        saved_path_uri: None,
         id: "image-1".to_string(),
         status: "completed".to_string(),
         revised_prompt: Some("A blue square".to_string()),
@@ -154,6 +172,7 @@ fn image_generation_item_reads_transitional_file_wire_shape() {
             "fileId": "file-1",
             "transparentBackground": null,
             "failure": null,
+            "savedPathUri": null,
             "generationId": null,
         })
     );
@@ -166,6 +185,7 @@ fn image_generation_input_images_survive_serialization() {
     };
     let path = LegacyAppPathString::from_string(r"C:\art\reference.png");
     image.input_images = vec![ImageGenerationInputImage {
+        path_uri: None,
         path: path.clone(),
         sha256: "ab".repeat(32),
     }];
@@ -173,7 +193,7 @@ fn image_generation_input_images_survive_serialization() {
     let value = serde_json::to_value(&item).expect("serialize image generation");
     assert_eq!(
         value["inputImages"],
-        json!([{"path": path, "sha256": "ab".repeat(32)}])
+        json!([{"path": path, "pathUri": null, "sha256": "ab".repeat(32)}])
     );
     assert_eq!(
         serde_json::from_value::<ExtensionItem>(value).expect("deserialize image generation"),
@@ -200,6 +220,7 @@ fn image_generation_item_preserves_authoritative_transparency() {
             "result": "cG5n",
             "transparentBackground": true,
             "failure": null,
+            "savedPathUri": null,
             "generationId": null,
         })
     );

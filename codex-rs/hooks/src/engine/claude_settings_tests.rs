@@ -343,6 +343,7 @@ fn a_malformed_entry_is_left_out_and_the_rest_of_the_file_kept() {
             r#async: false,
             status_message: None,
             on_failure: None,
+            include_workspace_roots: false,
             additional_context_limit: None,
         }]
     );

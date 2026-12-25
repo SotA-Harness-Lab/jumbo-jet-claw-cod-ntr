@@ -531,7 +531,8 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
         }),
         json!({
             "event": "PermissionRequest", "tool_name": "Bash", "cwd": expected_hook_cwd,
-            "process_cwd": host_process_cwd, "tool_input": {"command": executed_command},
+            "process_cwd": host_process_cwd,
+            "tool_input": {"command": executed_command, "dangerouslyDisableSandbox": true},
         }),
     ];
     if mode != "deny" {

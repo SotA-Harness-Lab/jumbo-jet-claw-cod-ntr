@@ -15,8 +15,8 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (9; hash=62c6e40be28ce8eb):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=92202e1b572be2e1
+  tools (9; hash=825b2ffccfe1cef6):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=8466435787b6ebec
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=6692d8f6c55be489
     - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
       - function/sleep
@@ -68,24 +68,23 @@ Settings:
     </environment_context>
 03:message/user:
     List available MCP resources and templates.
-04:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-05:custom_tool_call/exec:text(await tools.ListMcpResourcesTool({}));
+04:custom_tool_call/exec:text(await tools.ListMcpResourcesTool({}));
     text(await tools.list_mcp_resource_templates({}));
-06:custom_tool_call_output:Script completed
+05:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | No resources found on the MCP servers that have started.
 
     These MCP servers have not started yet, so their resources are not listed: resources. To start one and l...es, call ListMcpResourcesTool again with that server. [hash=5902823161762654] | {"resourceTemplates":[],"deferredServers":["resources"]}
 -- request 3 (turn) --
-07:message/user:
+06:message/user:
     Query the deferred server by name and read its example note.
 -- request 4 (turn) --
-08:custom_tool_call/exec:text(await tools.ListMcpResourcesTool({"server":"resources"}));
+07:custom_tool_call/exec:text(await tools.ListMcpResourcesTool({"server":"resources"}));
     text(await tools.list_mcp_resource_templates({"server":"resources"}));
     text(await tools.ReadMcpResourceTool({"server":"resources","uri":"memo://codex/example-note"}));
-09:custom_tool_call_output:Script completed
+08:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | [{"server":"resources","uri":"memo://codex/example-note","name":"example-note","title":"Example Note","d...sed for integration tests.","mimeType":"text/plain"}] [hash=f0013ee0efe3dfa5] | {"server":"resources","resourceTemplates":[{"server":"resources","uriTemplate":"memo://codex/{slug}","na... resources used in tests.","mimeType":"text/plain"}]} [hash=b1c7082eb114fc9b] | {"contents":[{"uri":"memo://codex/example-note","mimeType":"text/plain","text":"This is a sample MCP resource served by the rmcp test server."}]}

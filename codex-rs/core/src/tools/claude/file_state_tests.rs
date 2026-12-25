@@ -87,10 +87,10 @@ fn partial_read_output(call_id: &str, output: &str, stamp: FileStamp) -> Respons
         "output": output,
     }));
     envelope.metadata = Some(CodexHarnessMetadata {
-        partial_read: Some(PartialReadStamp {
+        partial_read: Some(Box::new(PartialReadStamp {
             modified_at_ms: stamp.modified_at_ms,
             size: stamp.size,
-        }),
+        })),
         ..Default::default()
     });
     envelope

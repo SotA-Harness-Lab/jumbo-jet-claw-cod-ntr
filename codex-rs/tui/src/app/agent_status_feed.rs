@@ -203,9 +203,14 @@ fn activity_summary(item: &ThreadItemPayload) -> Option<String> {
         ThreadItemPayload::WebSearch(item) => {
             return bounded_summary(&tr!("Web search: {query}", query = item.query.to_string()));
         }
-        ThreadItemPayload::ImageView { path, .. } => {
+        ThreadItemPayload::ImageView { path, path_uri, .. } => {
             let path = path.render_for_ui();
-            return bounded_summary(&tr!("Viewed {path}", path));
+            let summary = bounded_summary(&tr!("Viewed {path}", path))?;
+            // Keep the owner visible when the filename is truncated.
+            return Some(match path_uri {
+                Some(uri) => format!("{summary} ({})", uri.environment_id()),
+                None => summary,
+            });
         }
         ThreadItemPayload::ImageGeneration(_) => {
             return Some(tr!("Generated an image").to_string());

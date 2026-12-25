@@ -48,22 +48,49 @@ use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::ReadMcpResourceHandler;
+use crate::tools::handlers::mcp_resource_spec::MCP_RESOURCE_NAMESPACE;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 
 /// Offers the two tools in place of Codex's, when the turn has those.
+///
+/// For a model that declares `deferred_mcp_resource_tools` Codex puts its tools into the
+/// `mcp_utils` namespace, found through tool search: the Claude tools then take their place
+/// there too, found the same way, as Claude Code defers them behind its own tool search.
 pub(super) fn install(swap: &mut ToolSwap<'_>) {
     if let Some(list) = swap.take("list_mcp_resources") {
         swap.add(ListHandler {
             environment: ServerEnvironment::of(list.as_ref()),
             codex: list,
         });
+    } else if let Some((list, exposure)) = swap.take_named_with_exposure(ToolName::namespaced(
+        MCP_RESOURCE_NAMESPACE,
+        "list_mcp_resources",
+    )) {
+        swap.add_with_exposure(
+            ListHandler {
+                environment: ServerEnvironment::of(list.as_ref()),
+                codex: list,
+            },
+            exposure,
+        );
     }
     if let Some(read) = swap.take("read_mcp_resource") {
         swap.add(ReadHandler {
             environment: ServerEnvironment::of(read.as_ref()),
             codex: read,
         });
+    } else if let Some((read, exposure)) = swap.take_named_with_exposure(ToolName::namespaced(
+        MCP_RESOURCE_NAMESPACE,
+        "read_mcp_resource",
+    )) {
+        swap.add_with_exposure(
+            ReadHandler {
+                environment: ServerEnvironment::of(read.as_ref()),
+                codex: read,
+            },
+            exposure,
+        );
     }
 }
 

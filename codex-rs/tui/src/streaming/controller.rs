@@ -230,6 +230,8 @@ impl StreamCore {
             self.inline_visualization_context.as_ref(),
             self.render.list_spacing,
         );
+        self.render
+            .retain_link_sources(&mut rendered, /*prefix_len*/ 0);
         let remaining = rendered.split_off(self.emitted_stable_len.min(rendered.len()));
         (remaining, source)
     }
@@ -601,6 +603,7 @@ impl StreamCore {
 pub(crate) struct StreamController {
     core: StreamCore,
     emitted_cells: usize,
+    pub(crate) file_environment: Option<crate::terminal_hyperlinks::FileEnvironment>,
 }
 
 impl StreamController {
@@ -634,6 +637,7 @@ impl StreamController {
         Self {
             core: StreamCore::new(width, cwd, render_mode, inline_visualization_context),
             emitted_cells: 0,
+            file_environment: None,
         }
     }
 
@@ -686,7 +690,9 @@ impl StreamController {
 
     #[inline]
     pub(crate) fn current_tail_lines(&self) -> Vec<HyperlinkLine> {
-        self.core.current_tail_lines()
+        let mut lines = self.core.current_tail_lines();
+        crate::terminal_hyperlinks::bind_file_environment(&mut lines, &self.file_environment);
+        lines
     }
 
     #[inline]
@@ -751,10 +757,11 @@ impl StreamController {
         self.core.set_render_mode(render_mode);
     }
 
-    fn emit(&mut self, lines: Vec<HyperlinkLine>) -> Option<Box<dyn HistoryCell>> {
+    fn emit(&mut self, mut lines: Vec<HyperlinkLine>) -> Option<Box<dyn HistoryCell>> {
         if lines.is_empty() {
             return None;
         }
+        crate::terminal_hyperlinks::bind_file_environment(&mut lines, &self.file_environment);
         self.emitted_cells += 1;
         Some(Box::new(
             history_cell::AgentMessageCell::new_hyperlink_lines(lines, self.emitted_cells == 1),
@@ -781,6 +788,10 @@ pub(crate) struct PlanStreamController {
 }
 
 impl PlanStreamController {
+    pub(crate) fn emitted_cells(&self) -> usize {
+        self.emitted_cells
+    }
+
     /// Select spacing before the first delta; no list-specific holdback is needed.
     pub(crate) fn with_list_spacing(mut self, list_spacing: ListSpacing) -> Self {
         self.core.render.list_spacing = list_spacing;

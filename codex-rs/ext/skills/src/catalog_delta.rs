@@ -19,6 +19,7 @@ use serde_json::json;
 
 use crate::aliases::AliasRoot;
 use crate::catalog_prompt::COMPACT_HOST_PATHS;
+use crate::catalog_prompt::HOST_READ_INSTRUCTIONS;
 use crate::catalog_prompt::SkillPrompt;
 use crate::catalog_prompt::SkillPromptKind;
 use crate::fragments::AvailableSkillsInstructions;
@@ -34,9 +35,9 @@ const ROOTS_HEADING: &str =
     "### Skill roots\nThese mappings replace earlier mappings for the same aliases.\n";
 const SKILLS_HEADING: &str = "### Added or updated skills:\n";
 
-const REVALIDATE_SKILLS: &str =
+pub(crate) const REVALIDATE_SKILLS: &str =
     codex_prompt_texts::text!("ext/skills/catalog_delta/revalidate_skills.md");
-const RESTORED_SKILLS: &str =
+pub(crate) const RESTORED_SKILLS: &str =
     codex_prompt_texts::text!("ext/skills/catalog_delta/restored_skills.md");
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -57,6 +58,7 @@ pub(crate) struct SkillEntrySnapshot {
 pub(crate) struct CatalogSkill {
     pub(crate) snapshot: SkillEntrySnapshot,
     pub(crate) line: String,
+    pub(crate) host_path_line: Option<String>,
     pub(crate) root: Option<AliasRoot>,
 }
 
@@ -68,11 +70,16 @@ pub(crate) struct CatalogUsage {
 }
 
 impl CatalogUsage {
-    fn measure(cost: impl Fn(SkillMetadataBudget) -> usize) -> Self {
+    pub(crate) fn measure(cost: impl Fn(SkillMetadataBudget) -> usize) -> Self {
         Self {
             tokens: cost(SkillMetadataBudget::Tokens(0)),
             characters: cost(SkillMetadataBudget::Characters(0)),
         }
+    }
+
+    pub(crate) fn add(&mut self, cost: Self) {
+        self.tokens += cost.tokens;
+        self.characters += cost.characters;
     }
 
     pub(crate) fn cost(self, budget: SkillMetadataBudget) -> usize {
@@ -93,6 +100,12 @@ struct CatalogSnapshot {
     instructions_sent: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     compact_paths_explained: bool,
+    #[serde(
+        default,
+        alias = "hostNames",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pathless_host_skills: bool,
     #[serde(default)]
     omit_descriptions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -167,7 +180,8 @@ fn build_initial_catalog(source: &str, catalog: CatalogDelta) -> CatalogResult {
             CatalogUsage::measure(|budget| rendered.metadata_cost(budget, catalog.include_usage));
         let entries = std::mem::take(&mut rendered.entries);
         snapshot.omit_descriptions = rendered.prompt.omit_descriptions;
-        let compact_paths = rendered.prompt.kind == SkillPromptKind::CompactHostAliases;
+        snapshot.pathless_host_skills = rendered.prompt.pathless_host_skills;
+        let compact_paths = rendered.prompt.uses_compact_paths();
         let fragment = rendered.into_fragment(catalog.include_usage);
         for (id, skill) in entries {
             if fragment.is_some()
@@ -196,19 +210,28 @@ fn build_catalog_update(
     mut previous: CatalogSnapshot,
     remaining: &mut SkillMetadataBudget,
 ) -> CatalogResult {
+    let pathless_host_skills = catalog
+        .rendered
+        .as_ref()
+        .is_some_and(|rendered| rendered.prompt.pathless_host_skills);
     let usage_update = catalog.rendered.as_ref().filter(|rendered| {
         previous.instructions_sent
             && catalog.include_usage
-            && previous.omit_descriptions != rendered.prompt.omit_descriptions
+            && (previous.omit_descriptions != rendered.prompt.omit_descriptions
+                || previous.pathless_host_skills != pathless_host_skills)
     });
     let compact_paths = catalog
         .rendered
         .as_ref()
-        .is_some_and(|rendered| rendered.prompt.kind == SkillPromptKind::CompactHostAliases);
+        .is_some_and(|rendered| rendered.prompt.uses_compact_paths());
     let message = if previous.instructions_sent {
         let mut heading = format!("\n## {source} skills update\n");
         // A later discovery can introduce the first abbreviated path in this window.
         // Include the rule in the heading so it shares the first accepted row's budget.
+        if pathless_host_skills && !previous.pathless_host_skills {
+            heading.push_str(HOST_READ_INSTRUCTIONS);
+            heading.push('\n');
+        }
         if compact_paths && !previous.compact_paths_explained {
             heading.push_str(COMPACT_HOST_PATHS);
             heading.push('\n');
@@ -219,6 +242,7 @@ fn build_catalog_update(
             prompt: catalog.rendered.as_ref().map_or(
                 SkillPrompt {
                     kind: SkillPromptKind::Unaliased,
+                    pathless_host_skills: false,
                     omit_descriptions: false,
                 },
                 |r| r.prompt,
@@ -246,7 +270,14 @@ fn build_catalog_update(
         });
         if old.is_none_or(|old| old.shown && old.fingerprint != skill.snapshot.fingerprint) {
             report.total_count += 1;
-            if draft.try_append_skill(skill, &mut previous, remaining) {
+            // Restore only previously advertised names that fit the bounded path listing.
+            // Charge these paths even when the cumulative delta budget has run out.
+            let restored_path = if shown && previous.pathless_host_skills {
+                skill.host_path_line.as_deref()
+            } else {
+                None
+            };
+            if draft.try_append_skill(skill, &mut previous, remaining, restored_path) {
                 shown = true;
                 report.included_count += 1;
             } else {
@@ -267,6 +298,9 @@ fn build_catalog_update(
         && (previous.instructions_sent || !draft.root_lines.is_empty())
     {
         previous.compact_paths_explained = true;
+    }
+    if !draft.skill_lines.is_empty() || usage_update.is_some() {
+        previous.pathless_host_skills = pathless_host_skills;
     }
     let mut body = draft.into_body(source);
     let mut withdrew = false;
@@ -336,7 +370,9 @@ impl UpdateDraft {
         skill: &CatalogSkill,
         snapshot: &mut CatalogSnapshot,
         remaining: &mut SkillMetadataBudget,
+        restored_path: Option<&str>,
     ) -> bool {
+        let line = restored_path.unwrap_or(&skill.line);
         let new_mapping = skill
             .root
             .as_ref()
@@ -345,7 +381,7 @@ impl UpdateDraft {
             })
             .map(|root| (root, root.line()));
         let cost = CatalogUsage::measure(|budget| {
-            let mut cost = metadata_line_cost(budget, &skill.line);
+            let mut cost = metadata_line_cost(budget, line);
             if let CatalogMessage::Update { heading } = &self.message
                 && self.skill_lines.is_empty()
             {
@@ -373,19 +409,18 @@ impl UpdateDraft {
             cost
         });
         let charge = cost.cost(*remaining);
-        if charge > remaining.limit() {
+        if restored_path.is_none() && charge > remaining.limit() {
             return false;
         }
-        *remaining = remaining.with_limit(remaining.limit() - charge);
-        snapshot.usage.tokens += cost.tokens;
-        snapshot.usage.characters += cost.characters;
+        *remaining = remaining.with_limit(remaining.limit().saturating_sub(charge));
+        snapshot.usage.add(cost);
         if let Some((root, line)) = new_mapping {
             snapshot
                 .roots
                 .insert(root.name.clone(), root.value.to_string());
             self.root_lines.push(line);
         }
-        self.skill_lines.push(skill.line.clone());
+        self.skill_lines.push(line.to_string());
         true
     }
 
@@ -398,7 +433,7 @@ impl UpdateDraft {
                 mut prompt,
                 include_usage,
             } => {
-                if self.root_lines.is_empty() {
+                if self.root_lines.is_empty() && !prompt.pathless_host_skills {
                     prompt.kind = SkillPromptKind::Unaliased;
                 }
                 listing_body(

@@ -20,6 +20,7 @@ use serde_json::json;
 
 use super::parse_claude_arguments;
 use super::rejected;
+use crate::environment_selection::ResolveEnvError;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
@@ -93,9 +94,21 @@ impl EnvironmentSelector {
             .map(|environment| environment.selection.environment_id.as_str());
         match environment_id {
             Some(environment_id) if only != Some(environment_id.as_str()) => {
-                Err(FunctionCallError::RespondToModel(format!(
-                    "{tool} environment selection is unavailable for this turn"
-                )))
+                // The turn's own environment that cannot be used yet is reported as Codex's
+                // tools report it; any other id is refused by the tool's own name.
+                match invocation
+                    .step_context
+                    .resolve_env(Some(environment_id.as_str()))
+                {
+                    Err(
+                        err @ (ResolveEnvError::Starting(_)
+                        | ResolveEnvError::Failed { .. }
+                        | ResolveEnvError::Unavailable(_)),
+                    ) => Err(err.into()),
+                    _ => Err(FunctionCallError::RespondToModel(format!(
+                        "{tool} environment selection is unavailable for this turn"
+                    ))),
+                }
             }
             _ => Ok((arguments, None)),
         }

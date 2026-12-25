@@ -192,7 +192,7 @@ fn session_servers(session: &Session, turn_context: &TurnContext) -> Option<Arc<
 /// for the server: a server may take long to start. `Write` and `Edit` call it as soon as
 /// they have written, before their `PostToolUse` hooks, as Claude Code's do.
 pub(super) fn file_edited(invocation: &ToolInvocation, file_path: &str) {
-    let Some(manager) = session_servers(&invocation.session, &invocation.turn) else {
+    let Some(manager) = session_servers(&invocation.session, &invocation.step_context.turn) else {
         return;
     };
     let Ok(target) = FileTarget::resolve(invocation, file_path) else {
@@ -382,7 +382,8 @@ impl LspHandler {
         let _permission =
             check_permission(&invocation, LSP, PermissionInput::ReadPath(&path)).await?;
 
-        let Some(servers) = session_servers(&invocation.session, &invocation.turn) else {
+        let Some(servers) = session_servers(&invocation.session, &invocation.step_context.turn)
+        else {
             return Err(failed("No LSP server is declared by the plugins in use."));
         };
         let cwd = target.cwd_display();

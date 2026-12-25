@@ -57,10 +57,7 @@ impl<'a> FileTarget<'a> {
         invocation: &'a ToolInvocation,
         file_path: &str,
     ) -> Result<Self, FunctionCallError> {
-        let environment = selected_executor(
-            &invocation.environments,
-            &invocation.step_context.environments,
-        )?;
+        let environment = selected_executor(&invocation.environments, &invocation.step_context)?;
         let cwd = super::shell_cwd::working_directory(invocation, environment);
         let uri = cwd.join(file_path).map_err(|err| {
             failed(format!(

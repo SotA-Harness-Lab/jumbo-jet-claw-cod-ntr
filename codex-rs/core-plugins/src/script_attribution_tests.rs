@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins
+// Modified by Tianyu (Sky) Lu in 2026: load Claude Code plugins; removed Windows-only code
 
 use super::*;
 use crate::LoadedPlugin;
@@ -254,20 +254,23 @@ fn recognizes_windows_executor_plugin_cache_root() {
     )
     .expect("Windows script URI");
 
-    assert!(executor_plugin_root_matches(
-        &script,
-        &trusted,
-        relative_path
-    ));
+    let script = ResolvedPluginScript::from_canonical_path(script).unwrap();
+    let [root] = script.roots.as_slice() else {
+        panic!("expected one plugin cache root");
+    };
+    assert!(root.matches_plugin(&trusted.plugin_id));
+    assert_eq!(root.relative_path, relative_path);
     let other_plugin = PathUri::parse(
         "file:///C:/Users/user/.codex/plugins/cache/openai-primary-runtime/documents/0.1.29/skills/presentations/container_tools/mark_artifact_operation_started.mjs",
     )
     .expect("other-plugin Windows script URI");
-    assert!(!executor_plugin_root_matches(
-        &other_plugin,
-        &trusted,
-        relative_path
-    ));
+    let other_plugin = ResolvedPluginScript::from_canonical_path(other_plugin).unwrap();
+    assert!(
+        !other_plugin
+            .roots
+            .iter()
+            .any(|root| root.matches_plugin(&trusted.plugin_id))
+    );
 }
 fn assert_untrusted(codex_home: &Path, config_name: &str, root: &Path) {
     assert!(
@@ -498,6 +501,11 @@ fn rejects_ambiguous_commands_overlaps_and_symlink_escapes() {
             roots.resolve_attribution(&command(&["python", "scripts/escape.py"]), &root),
             None
         );
+        std::os::unix::fs::symlink(temp.path(), root.join("link")).unwrap();
+        assert_eq!(
+            roots.resolve_attribution(&command(&["python", "link/../scripts/run.py"]), &root),
+            None
+        );
 
         for unsafe_name in [r"scripts\run.py", "C:run.py"] {
             let unsafe_script = root.join(unsafe_name);
@@ -637,32 +645,32 @@ async fn executor_aliases_use_canonical_plugin_paths() {
     assert_executor_resolution(&roots, &command, &cwd, &plugin_id).await;
 }
 
-struct UnusedConnectProvider;
+struct PendingConnectProvider;
 
-impl NoiseRendezvousConnectProvider for UnusedConnectProvider {
+impl NoiseRendezvousConnectProvider for PendingConnectProvider {
     fn connect_bundle(
         &self,
         _: NoiseChannelPublicKey,
     ) -> BoxFuture<'_, Result<NoiseRendezvousConnectBundle, ExecServerError>> {
-        panic!("unrelated script must not connect to the executor")
+        Box::pin(std::future::pending())
     }
 }
 
 #[tokio::test]
-async fn unrelated_scripts_skip_executor_lookup() -> anyhow::Result<()> {
+async fn executor_lookup_only_runs_for_plausible_plugin_paths() -> anyhow::Result<()> {
     let (_reference, roots) = reference_fixture(&[("sites", "2.0.0", "printf shared\\n\n")]);
     let manager = environment_manager_without_environments();
     let pending = manager.materialize_pending_noise_environment(
         "tools".to_string(),
-        Arc::new(UnusedConnectProvider),
+        Arc::new(PendingConnectProvider),
     )?;
     let fs = pending.get_filesystem();
     let cwd = PathUri::parse("file:///workspace")?;
-    let command = command(&["node", "build.js"]);
+    let unrelated = command(&["node", "../build.js"]);
     // An executor lookup waits for provisioning; unrelated scripts must finish immediately.
     assert_eq!(
         roots
-            .resolve_executor_attribution(&command, &cwd, fs.as_ref(), /*sandbox*/ None)
+            .resolve_executor_attribution(&unrelated, &cwd, fs.as_ref(), /*sandbox*/ None)
             .now_or_never(),
         Some(None),
     );

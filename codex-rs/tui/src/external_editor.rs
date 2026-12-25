@@ -9,6 +9,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Stdio;
 
+use codex_protocol::permissions::FileSystemPolicyProjection;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use color_eyre::eyre::Report;
 use color_eyre::eyre::Result;
@@ -44,7 +45,9 @@ pub(super) fn editor_directory(
     file_system_policy: &FileSystemSandboxPolicy,
     cwd: &Path,
 ) -> Result<PathBuf> {
-    let writable_roots = file_system_policy.get_writable_roots_with_cwd(cwd);
+    let writable_roots = file_system_policy
+        .resolve_for_enforcement(cwd, FileSystemPolicyProjection::Native)?
+        .writable_roots;
     let mut error = Report::msg("editor directory must not be writable");
     let mut rejected_writable = false;
 

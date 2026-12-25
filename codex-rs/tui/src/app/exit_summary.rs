@@ -6,6 +6,7 @@
 //! Exit output distinguishes a disconnected client from a stopped embedded server.
 //! After embedded shutdown, a parent-owned sub-agent can only be reopened through its root.
 
+use super::agents_overview::CLOUD_ARCHIVE_LOGIN_TIMEOUT;
 use super::*;
 use crate::RemoteAppServerEndpoint;
 use crate::exec_command::escape_command;
@@ -29,28 +30,38 @@ pub struct DisconnectInfo {
 
 impl App {
     /// Restore the displayed local conversation, including when its sidebar has focus.
-    pub(super) fn terminal_resume_candidate(&self) -> Option<&ThreadSessionState> {
-        let session = self.primary_session_configured.as_ref()?;
+    pub(super) async fn terminal_resume_candidate(
+        &self,
+    ) -> Option<(tokio::sync::MappedMutexGuard<'_, ThreadSessionState>, bool)> {
         let id = self.sidebar_parent()?;
         if self.app_server_target.uses_remote_workspace()
             || self.is_offline()
-            || id != session.thread_id
             || self.should_attach_live_thread_for_selection(id)
-            || self.threads.agent_navigation.is_parent_owned(id)
+            || self.agents().is_parent_owned(id)
             || self.chat_widget.thread_id() != self.current_displayed_thread_id()
-            || session.read_only_history
             || (self.chat_widget.thread_id() == Some(id) && self.chat_widget.is_read_only_view())
             || self.threads.overview.removed_threads.contains(&id)
-            || self.threads.overview.pending_archives.contains_key(&id)
-            || session
-                .default_environment_cwd
-                .as_ref()
-                .is_some_and(|cwd| !cwd.is_server_local)
+            || self.threads.overview.is_archiving(&id)
         {
             return None;
         }
-        session.rollout_path.as_ref()?;
-        Some(session)
+        // A worker can briefly hold the store. Contention must not withdraw
+        // a verified resume record or discard a pending save check.
+        let store = self.root_channel()?.store.lock().await;
+        let running = store.active_turn_id().is_some();
+        tokio::sync::MutexGuard::try_map(store, |store| {
+            store.session.as_mut().filter(|session| {
+                session.thread_id == id
+                    && !session.read_only_history
+                    && session.rollout_path.is_some()
+                    && session
+                        .default_environment_cwd
+                        .as_ref()
+                        .is_none_or(|cwd| cwd.is_server_local)
+            })
+        })
+        .ok()
+        .map(|session| (session, running))
     }
 
     pub(super) async fn finish_pending_archives(
@@ -58,9 +69,22 @@ impl App {
         deadline: tokio::time::Instant,
     ) -> Vec<String> {
         let mut warnings = Vec::new();
-        for (thread_id, outcome) in self.threads.overview.pending_archives.drain() {
-            match tokio::time::timeout_at(deadline, outcome).await {
-                Ok(Ok(Ok(()))) => {}
+        let now = tokio::time::Instant::now();
+        for (key, mut archive) in self.threads.overview.pending_archives.drain() {
+            let thread_id = key.thread_id;
+            // Reserve the remaining sign-in time once, even when several jobs drain together.
+            let deadline = if self.backend_registry.is_cloud(key.backend_id) {
+                let dispatch_by = archive.preflight_by + CLOUD_ARCHIVE_LOGIN_TIMEOUT;
+                deadline + dispatch_by.saturating_duration_since(now)
+            } else {
+                deadline
+            };
+            match tokio::time::timeout_at(deadline, archive.outcome).await {
+                Ok(Ok(Ok(detached))) => {
+                    archive.targets.extend(detached);
+                    let removed = archive.targets.difference(&archive.restored);
+                    self.threads.overview.removed_threads.extend(removed);
+                }
                 Ok(Ok(Err(error))) => {
                     warnings.push(tr!(
                         "Failed to archive thread {thread_id}: {error}",
@@ -80,40 +104,29 @@ impl App {
         warnings
     }
 
-    /// The thread the exit summary names, with its name and saved session file.
-    fn exit_thread(&self) -> (Option<ThreadId>, Option<String>, Option<PathBuf>) {
-        let displayed = self.chat_widget.thread_id().or(self.primary_thread_id);
-        if matches!(self.app_server_target, AppServerTarget::Embedded)
-            && displayed.is_some_and(|id| self.threads.agent_navigation.is_parent_owned(id))
-        {
-            // The thread store sees renames after startup. Fall back to the initial session
-            // if the store is busy during shutdown.
-            let store = self
-                .primary_thread_id
-                .and_then(|id| self.threads.thread_event_channels.get(&id))
-                .and_then(|channel| channel.store.try_lock().ok());
-            let primary = store
-                .as_ref()
-                .and_then(|store| store.session.as_ref())
-                .or(self.primary_session_configured.as_ref())
-                .filter(|session| {
-                    !self
-                        .threads
-                        .agent_navigation
-                        .is_parent_owned(session.thread_id)
-                });
-            (
-                self.primary_thread_id.or(displayed),
-                primary.and_then(|session| session.thread_name.clone()),
-                primary.and_then(|session| session.rollout_path.clone()),
-            )
-        } else {
-            (
-                displayed,
-                self.chat_widget.thread_name(),
-                self.chat_widget.rollout_path(),
-            )
-        }
+    /// The thread a forced exit names, with its saved session file. A busy store is not waited for.
+    fn forced_exit_thread(&self) -> (Option<ThreadId>, Option<PathBuf>) {
+        let displayed = self.chat_widget.thread_id().or(self.root_thread_id());
+        let (thread_id, rollout_path) =
+            if matches!(self.app_server_target, AppServerTarget::Embedded)
+                && displayed.is_some_and(|id| self.agents().is_parent_owned(id))
+            {
+                let store = self
+                    .root_channel()
+                    .and_then(|channel| channel.store.try_lock().ok());
+                let root = store
+                    .as_ref()
+                    .and_then(|store| store.session.as_ref())
+                    .filter(|session| !self.agents().is_parent_owned(session.thread_id));
+                (
+                    self.root_thread_id().or(displayed),
+                    root.and_then(|session| session.rollout_path.clone()),
+                )
+            } else {
+                (displayed, self.chat_widget.rollout_path())
+            };
+        let thread_id = thread_id.filter(|id| !self.threads.overview.removed_threads.contains(id));
+        (thread_id, rollout_path)
     }
 
     /// The command that reaches the server keeping this session, when it outlives the TUI.
@@ -144,7 +157,7 @@ impl App {
 
     /// Keep the session this view shows for the notice of a forced exit.
     pub(super) fn publish_forced_exit_resume_target(&self) {
-        let (thread_id, _, rollout_path) = self.exit_thread();
+        let (thread_id, rollout_path) = self.forced_exit_thread();
         crate::tui::input_sentinel::publish_resume_target(thread_id.map(|thread_id| {
             crate::tui::input_sentinel::ResumeTarget {
                 thread_id: thread_id.to_string(),
@@ -154,9 +167,29 @@ impl App {
         }));
     }
 
-    pub(super) fn exit_info(&self, exit_reason: ExitReason) -> AppExitInfo {
+    pub(super) async fn exit_info(&self, exit_reason: ExitReason) -> AppExitInfo {
         let displayed_thread_id = self.chat_widget.thread_id();
-        let (thread_id, thread_name, rollout_path) = self.exit_thread();
+        let displayed = displayed_thread_id.or(self.root_thread_id());
+        let (thread_id, thread_name, rollout_path) =
+            if matches!(self.app_server_target, AppServerTarget::Embedded)
+                && displayed.is_some_and(|id| self.agents().is_parent_owned(id))
+            {
+                let root = self
+                    .root_session()
+                    .await
+                    .filter(|session| !self.agents().is_parent_owned(session.thread_id));
+                let (name, path) = root
+                    .map(|session| (session.thread_name, session.rollout_path))
+                    .unwrap_or_default();
+                (self.root_thread_id().or(displayed), name, path)
+            } else {
+                (
+                    displayed,
+                    self.chat_widget.thread_name(),
+                    self.chat_widget.rollout_path(),
+                )
+            };
+        let thread_id = thread_id.filter(|id| !self.threads.overview.removed_threads.contains(id));
         let disconnect_info = thread_id.and_then(|thread_id| {
             let command = self.server_command()?;
             let turn_may_be_running = match exit_reason {

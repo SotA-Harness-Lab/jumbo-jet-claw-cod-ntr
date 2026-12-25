@@ -248,9 +248,10 @@ impl SendMessageHandler {
                 .await?
             }
             Delivery::V2 { followup_task } => {
-                let thread_id = resolve_agent_target(&invocation.session, &invocation.turn, to)
-                    .await
-                    .map_err(|_| failed(send_message::unknown_agent_text(to)))?;
+                let thread_id =
+                    resolve_agent_target(&invocation.session, &invocation.step_context.turn, to)
+                        .await
+                        .map_err(|_| failed(send_message::unknown_agent_text(to)))?;
                 let status = control.get_status(thread_id).await;
                 let running = is_running(&status);
                 let stopped = stopped_status(&status);

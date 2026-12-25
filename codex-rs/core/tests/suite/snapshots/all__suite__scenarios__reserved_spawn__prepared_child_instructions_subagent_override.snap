@@ -17,8 +17,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=d4d03eff1d220b49):
-        - namespace/functions; hash=233d085c07545493
+00:additional_tools/developer (2; hash=d7cccbbcb8a26490):
+        - namespace/functions; hash=fe8bd8f848e4b08e
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -62,10 +62,9 @@ Settings:
     </environment_context>
 05:message/user:
     Prepare a worker with my instructions.
-06:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-07:function_call/host_spawn:{}
-08:function_call_output:Done.
+06:function_call/host_spawn:{}
+07:function_call_output:Done.
 
 ## Window 2 (after request 2: input diverged at item 00)
 Settings: relative to window 1
@@ -73,8 +72,8 @@ Settings: relative to window 1
   prompt_cache_key: "<PROMPT_CACHE_KEY 2>"
   reasoning: {"context":"all_turns","effort":"medium"}
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=33caed02f90284ae):
-        - namespace/functions; hash=4788bb466ded8d8a
+00:additional_tools/developer (1; hash=a81bbed746675d1b):
+        - namespace/functions; hash=38a183a92f2a5d0b
           - custom/exec
           - function/wait
           - function/AskUserQuestion

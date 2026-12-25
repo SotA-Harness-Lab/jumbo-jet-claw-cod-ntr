@@ -1,0 +1,1 @@
+Read a skill's instructions by passing its name as `package`. Cloud and executor skills also accept package IDs and aliases. To read a supporting file, also pass its relative path as `resource`.

@@ -1588,7 +1588,7 @@ async fn allowing_network_policy_amendment_persists_context_and_bypasses_prompt(
         &server,
         "resp-network-amendment-1",
         "network-amendment-1",
-        network_fetch_args(LOCAL_ENVIRONMENT_ID),
+        network_amendment_fetch_args(),
     )
     .await?;
     submit_managed_network_turn(
@@ -1641,7 +1641,7 @@ async fn allowing_network_policy_amendment_persists_context_and_bypasses_prompt(
         &server,
         "resp-network-amendment-2",
         "network-amendment-2",
-        network_fetch_args(LOCAL_ENVIRONMENT_ID),
+        network_amendment_fetch_args(),
     )
     .await?;
     submit_managed_network_turn(
@@ -1737,7 +1737,7 @@ async fn failed_network_policy_amendment_denies_request_and_does_not_approve_hos
         &server,
         "resp-network-failed-amendment-1",
         "network-failed-amendment-1",
-        network_fetch_args(LOCAL_ENVIRONMENT_ID),
+        network_amendment_fetch_args(),
     )
     .await?;
     submit_managed_network_turn(
@@ -1773,7 +1773,7 @@ async fn failed_network_policy_amendment_denies_request_and_does_not_approve_hos
         &server,
         "resp-network-failed-amendment-2",
         "network-failed-amendment-2",
-        network_fetch_args(LOCAL_ENVIRONMENT_ID),
+        network_amendment_fetch_args(),
     )
     .await?;
     submit_managed_network_turn(
@@ -3538,6 +3538,14 @@ async fn mount_exec_network_turn(
         ]),
     ];
     Ok(mount_sse_sequence(server, responses).await)
+}
+
+fn network_amendment_fetch_args() -> Value {
+    // These turns finish after a single exec response, with no write_stdin
+    // poll. Give a cold Python process time to reach the approval proxy.
+    let mut args = network_fetch_args(LOCAL_ENVIRONMENT_ID);
+    args["yield_time_ms"] = json!(5_000);
+    args
 }
 
 fn network_fetch_args(environment_id: &str) -> Value {

@@ -18,6 +18,8 @@ use codex_core_plugins::PluginIdentity as CatalogPluginIdentity;
 use codex_core_plugins::PluginsManager;
 use codex_exec_server::ExecutorCapabilityDiscoverySnapshot;
 use codex_exec_server::ExecutorCapabilityDiscoveryV2Snapshot;
+use codex_exec_server::ExecutorFileSystem;
+use codex_exec_server::ResolvedSelectedCapabilityRoot;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionDataInit;
 use codex_extension_api::ExtensionRegistry;
@@ -236,9 +238,11 @@ impl McpManager {
         thread_store: &ExtensionData,
         identity: McpThreadIdentity<'_>,
         ready_selected_capability_roots: Vec<SelectedCapabilityRoot>,
+        resolved_roots: &[ResolvedSelectedCapabilityRoot],
         executor_capability_discovery: Option<&ExecutorCapabilityDiscoverySnapshot>,
         executor_capability_discovery_v2: Option<&[ExecutorCapabilityDiscoveryV2Snapshot]>,
     ) -> McpRuntimeProjection {
+        let file_systems = selected_root_file_systems(resolved_roots);
         let mut context = McpServerContributionContext::for_step(
             config,
             thread_init,
@@ -248,6 +252,7 @@ impl McpManager {
             executor_capability_discovery,
             executor_capability_discovery_v2,
         )
+        .with_selected_root_file_systems(&file_systems)
         .with_session_source(identity.session_source)
         .with_auth_changed(identity.auth_changed);
         if let McpEnvironmentScope::Selected(environments) = &identity.environments {
@@ -556,8 +561,7 @@ impl McpManager {
             && context
                 .thread_init()
                 .and_then(codex_extension_api::ExtensionDataInit::get::<SessionIsolation>)
-                .as_deref()
-                != Some(&SessionIsolation::Isolated)
+                .is_none_or(|isolation| *isolation == SessionIsolation::Inherit)
         {
             catalog.register(McpServerRegistration::from_compatibility(
                 CODEX_APPS_MCP_SERVER_NAME.to_string(),
@@ -655,6 +659,17 @@ fn legacy_thread_disables_plugin(
     plugin_id: &str,
 ) -> bool {
     context.executor_capability_discovery_v2().is_none() && !thread_plugins.allows_plugin(plugin_id)
+}
+
+pub(crate) fn selected_root_file_systems(
+    roots: &[ResolvedSelectedCapabilityRoot],
+) -> impl Fn(&SelectedCapabilityRoot) -> Option<Arc<dyn ExecutorFileSystem>> + Sync + Copy {
+    move |root| {
+        roots
+            .iter()
+            .find(|r| r.selected_root() == root)
+            .map(|r| r.environment().get_filesystem())
+    }
 }
 
 fn available_plugin_roots(context: McpServerContributionContext<'_, Config>) -> HashSet<String> {

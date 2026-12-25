@@ -193,6 +193,19 @@ impl<'a> ToolSwap<'a> {
         self.registry.remove(&name)
     }
 
+    /// As `take_named`, with how the Codex tool was shown to the model, for a Claude tool
+    /// that is to be shown the same way (found through tool search where the Codex tool was).
+    pub(crate) fn take_named_with_exposure(
+        &mut self,
+        name: ToolName,
+    ) -> Option<(
+        Arc<dyn CoreToolRuntime>,
+        crate::tools::registry::ToolExposure,
+    )> {
+        let exposure = self.registry.registered_tool(&name)?.exposure;
+        Some((self.registry.remove(&name)?, exposure))
+    }
+
     /// Whether the session's tool policy lets the model use the Codex tool `name`: a Claude
     /// tool that builds its own runtime for a missing Codex tool checks this first, so that
     /// a policy that removes a Codex tool removes its Claude counterpart too.

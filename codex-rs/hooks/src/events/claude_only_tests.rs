@@ -121,21 +121,21 @@ fn engine(tmp: &TempDir, bypass_hook_trust: bool) -> ClaudeHooksEngine {
         ThreadId::new(),
         result_sender,
     );
-    ClaudeHooksEngine::new_with_claude_settings(
-        /*enabled*/ true,
-        bypass_hook_trust,
-        /*config_layer_stack*/ None,
-        Vec::new(),
-        Vec::new(),
+    ClaudeHooksEngine::from_config(
+        &crate::HooksConfig {
+            feature_enabled: true,
+            bypass_hook_trust,
+            claude_settings: Some(ClaudeHookSettings {
+                user_dir: Some(absolute(&tmp.path().join("home/.claude"))),
+                home_dir: Some(absolute(&tmp.path().join("home"))),
+                project_dir: Some(absolute(&tmp.path().join("project"))),
+                entrypoint: Some("cli".to_string()),
+                plugins: Vec::new(),
+            }),
+            ..Default::default()
+        },
         runtime,
         Arc::new(NoMcp),
-        Some(&ClaudeHookSettings {
-            user_dir: Some(absolute(&tmp.path().join("home/.claude"))),
-            home_dir: Some(absolute(&tmp.path().join("home"))),
-            project_dir: Some(absolute(&tmp.path().join("project"))),
-            entrypoint: Some("cli".to_string()),
-            plugins: Vec::new(),
-        }),
     )
 }
 

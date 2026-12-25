@@ -71,11 +71,9 @@ fn collected(text: &str, policy: TruncationPolicy) -> ExecCommandToolOutput {
 
 async fn invocation(arguments: Value) -> ToolInvocation {
     let (session, turn) = make_session_and_context().await;
-    let turn = Arc::new(turn);
     ToolInvocation {
         session: Arc::new(session),
-        step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
+        step_context: StepContext::for_test(Arc::new(turn)),
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),

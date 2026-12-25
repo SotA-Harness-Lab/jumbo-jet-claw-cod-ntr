@@ -32,13 +32,11 @@ impl Collector {
         }
     }
 
-    pub(crate) fn metrics(&self, config: &mut Config) -> StatuslineMetrics {
-        config.otel.metrics_exporter = OtelExporterKind::OtlpGrpc {
-            endpoint: "http://localhost:4317".into(),
-            headers: Default::default(),
-            tls: None,
-        };
-        StatuslineMetrics::new(config, Some(self.client.clone()), "codex-tui")
+    pub(crate) fn metrics(&self) -> StatuslineMetrics {
+        StatuslineMetrics {
+            collector: Some(self.client.clone()),
+            ..Default::default()
+        }
     }
 
     pub(crate) fn snapshot(&self) -> Vec<String> {
@@ -64,15 +62,19 @@ impl Collector {
     }
 }
 
-#[tokio::test]
-async fn metrics_skip_changed_destinations() {
-    let mut app = crate::app::test_support::make_test_app().await;
+#[test]
+fn metrics_use_the_collector_configured_at_launch() {
     let collector = Collector::new();
-    let metrics = collector.metrics(&mut app.config);
-    metrics.record(&app.config, "codex.statusline.picker_opened", &[]);
-    app.config.otel.metrics_exporter = OtelExporterKind::None;
-    metrics.record(&app.config, "codex.statusline.picker_opened", &[]);
-    let metrics = StatuslineMetrics::new(&app.config, Some(collector.client.clone()), "codex-tui");
-    metrics.record(&app.config, "codex.statusline.picker_opened", &[]);
+    let mut otel = OtelConfig::default();
+    let metrics = StatuslineMetrics::new(&otel, Some(collector.client.clone()), "codex-tui");
+    otel.metrics_exporter = OtelExporterKind::OtlpGrpc {
+        endpoint: "http://localhost:4317".into(),
+        headers: Default::default(),
+        tls: None,
+    };
+    metrics.record("codex.statusline.picker_opened", &[]);
+    assert!(collector.snapshot().is_empty());
+    let restarted = StatuslineMetrics::new(&otel, Some(collector.client.clone()), "codex-tui");
+    restarted.record("codex.statusline.picker_opened", &[]);
     assert_eq!(collector.snapshot(), ["picker_opened 1"]);
 }

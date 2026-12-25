@@ -415,11 +415,19 @@ async fn granular_dangerous_command_approval_preserves_permissions(
     })
     .await;
 
+    let result = results_mock.single_request();
+    if !sentinel_survives {
+        let output = result
+            .function_call_output_text(call_id)
+            .expect("the approved command should return its result");
+        // `Bash` reports a command that ended well without printing anything so.
+        assert_eq!(output, "(Bash completed with no output)");
+    }
     assert_eq!(
         harness.path_exists("forced-rm-sentinel").await?,
         sentinel_survives
     );
-    assert_no_matched_rules_invariant(&results_mock.single_request().function_call_output(call_id));
+    assert_no_matched_rules_invariant(&result.function_call_output(call_id));
     Ok(())
 }
 

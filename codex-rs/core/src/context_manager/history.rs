@@ -28,7 +28,6 @@ use crate::context::ModelSwitchInstructions;
 use crate::context::is_guardian_context_message;
 use crate::context::world_state::PersistentModeState;
 use crate::context::world_state::WorldState;
-use crate::context::world_state::WorldStateSection;
 use crate::context::world_state::WorldStateSnapshot;
 use crate::context::world_state::WorldStateUpdate;
 use crate::context_manager::normalize;
@@ -60,6 +59,7 @@ use codex_history::RetainedContextEntry;
 use codex_history::RetainedContextEvent;
 use codex_history::RetainedInputSource;
 use codex_protocol::DEFAULT_FUNCTION_NAMESPACE;
+use codex_protocol::ThreadId;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::AudioReference;
@@ -77,9 +77,11 @@ use codex_protocol::protocol::TokenUsageInfo;
 use codex_protocol::protocol::TurnContextItem;
 use codex_protocol::protocol::WorldStateItem;
 use codex_thread_context_ids::ThreadContextIds;
+use codex_utils_audio::estimate_inline_audio_context_tokens;
 use codex_utils_audio::estimate_tool_audio_tokens;
 use codex_utils_cache::BlockingLruCache;
 use codex_utils_cache::sha1_digest;
+use codex_utils_image::parse_base64_image_data_url;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::approx_bytes_for_tokens;
 use codex_utils_output_truncation::approx_token_count;
@@ -88,6 +90,7 @@ use codex_utils_output_truncation::truncate_function_output_payload;
 use codex_utils_output_truncation::with_serialization_allowance;
 use codex_utils_string::serialized_json_bytes;
 use image::ImageReader;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::num::NonZeroUsize;
@@ -733,17 +736,17 @@ impl ContextManager {
 
     pub(crate) fn render_input_world_state(
         &self,
-        section: impl WorldStateSection,
+        state: &WorldState,
+        thread_id: ThreadId,
+        turn: &TurnContext,
     ) -> (
         WorldStateSnapshot,
         Vec<WorldStateUpdate>,
         Option<WorldStateItem>,
     ) {
-        let (snapshot, updates) = WorldState::render_section(
-            section,
-            self.world_state_baseline.as_ref(),
-            self.raw_items(),
-        );
+        let (mut snapshot, updates) =
+            state.render_input(self.world_state_baseline.as_ref(), self.raw_items());
+        snapshot.record_deferred_values(thread_id, turn);
         let rollout_item = self.world_state_item(&snapshot);
         (snapshot, updates, rollout_item)
     }
@@ -786,8 +789,8 @@ impl ContextManager {
 
     pub(crate) fn world_state_checkpoint(&self) -> Option<WorldStateItem> {
         self.world_state_baseline
-            .clone()
-            .map(|snapshot| WorldStateItem::full(snapshot.into_object()))
+            .as_ref()
+            .map(|snapshot| WorldStateItem::full(snapshot.comparison_state()))
     }
 
     pub(crate) fn set_token_usage_full(&mut self, context_window: i64) {
@@ -1538,7 +1541,7 @@ impl ContextManager {
     }
 
     // Keep failed or usage-less output in the estimate until a usable count covers it.
-    fn items_since_last_usage(
+    pub(crate) fn items_since_last_usage(
         &self,
     ) -> impl Clone + ExactSizeIterator<Item = &ResponseItem> + DoubleEndedIterator {
         self.items[self.last_server_reported_usage_item_count..]
@@ -1547,12 +1550,16 @@ impl ContextManager {
     }
 
     pub(crate) fn get_total_token_usage(&self) -> i64 {
+        self.total_token_usage_for_compaction(/*use_file_image_dimensions*/ false)
+    }
+
+    pub(crate) fn total_token_usage_for_compaction(&self, use_file_image_dimensions: bool) -> i64 {
         let last_tokens = self
             .token_info
             .as_ref()
             .map(|info| info.last_token_usage.total_tokens)
             .unwrap_or(0);
-        let unreported_tokens = self.estimated_tokens_since_last_usage();
+        let unreported_tokens = self.estimated_tokens_since_last_usage(use_file_image_dimensions);
         if self
             .token_info
             .as_ref()
@@ -1566,9 +1573,21 @@ impl ContextManager {
         }
     }
 
-    pub(crate) fn estimated_tokens_since_last_usage(&self) -> i64 {
-        self.items_since_last_usage()
-            .map(|item| estimate_item_token_count_with_audio(item, &self.file_audio_durations))
+    pub(crate) fn estimated_tokens_since_last_usage(&self, use_file_image_dimensions: bool) -> i64 {
+        self.items[self.last_server_reported_usage_item_count..]
+            .iter()
+            .map(|envelope| {
+                let image_dimensions = envelope
+                    .metadata
+                    .as_ref()
+                    .filter(|_| use_file_image_dimensions)
+                    .map(|metadata| &metadata.prepared_file_image_dimensions);
+                approx_tokens_from_byte_count_i64(estimate_response_item_model_visible_bytes(
+                    &envelope.item,
+                    &self.file_audio_durations,
+                    image_dimensions,
+                ))
+            })
             .fold(0i64, i64::saturating_add)
     }
 
@@ -1585,11 +1604,7 @@ impl ContextManager {
         // Paired outputs must have a corresponding call; named external outputs stand alone.
         normalize::remove_orphan_outputs(items);
 
-        // strip images when model does not support them
-        normalize::strip_images_when_unsupported(input_modalities, items);
-
-        // strip audio when model does not support it
-        normalize::strip_audio_when_unsupported(input_modalities, items);
+        normalize::strip_unsupported_media(input_modalities, items);
 
         self.last_model_output_item_count = items
             .iter()
@@ -1719,6 +1734,7 @@ pub(crate) fn estimate_item_token_count_with_audio(
     approx_tokens_from_byte_count_i64(estimate_response_item_model_visible_bytes(
         item,
         audio_durations,
+        /*image_dimensions*/ None,
     ))
 }
 
@@ -1737,6 +1753,7 @@ const ORIGINAL_IMAGE_PATCH_SIZE: u32 = 32;
 const ORIGINAL_IMAGE_MAX_PATCHES: usize = 10_000;
 const ORIGINAL_IMAGE_ESTIMATE_CACHE_SIZE: usize = 32;
 
+type FileImageDimensions = BTreeMap<String, (u32, u32)>;
 type OriginalImageEstimateCache = BlockingLruCache<[u8; 20], Arc<OnceLock<Option<i64>>>>;
 
 static ORIGINAL_IMAGE_ESTIMATE_CACHE: LazyLock<OriginalImageEstimateCache> = LazyLock::new(|| {
@@ -1748,6 +1765,7 @@ static ORIGINAL_IMAGE_ESTIMATE_CACHE: LazyLock<OriginalImageEstimateCache> = Laz
 fn estimate_response_item_model_visible_bytes(
     item: &ResponseItem,
     audio_durations: &FileAudioDurations,
+    image_dimensions: Option<&FileImageDimensions>,
 ) -> i64 {
     match item {
         ResponseItem::Message { content, .. } => content
@@ -1757,7 +1775,7 @@ fn estimate_response_item_model_visible_bytes(
                     text_bytes(text)
                 }
                 ContentItem::InputImage { image, detail } => {
-                    estimate_image_reference_bytes(image, *detail)
+                    estimate_image_reference_bytes(image, *detail, image_dimensions)
                 }
                 ContentItem::InputAudio { audio } => {
                     estimate_audio_reference_bytes(audio, audio_durations)
@@ -1819,7 +1837,7 @@ fn estimate_response_item_model_visible_bytes(
             namespace,
             output,
             ..
-        } => estimate_function_output_bytes(&output.body, audio_durations)
+        } => estimate_function_output_bytes(&output.body, audio_durations, image_dimensions)
             .saturating_add(text_bytes(call_id.as_deref().unwrap_or_default()))
             .saturating_add(text_bytes(name.as_deref().unwrap_or_default()))
             .saturating_add(text_bytes(namespace.as_deref().unwrap_or_default())),
@@ -1828,7 +1846,7 @@ fn estimate_response_item_model_visible_bytes(
             name,
             output,
             ..
-        } => estimate_function_output_bytes(&output.body, audio_durations)
+        } => estimate_function_output_bytes(&output.body, audio_durations, image_dimensions)
             .saturating_add(text_bytes(call_id))
             .saturating_add(text_bytes(name.as_deref().unwrap_or_default())),
         // These payloads are themselves JSON arguments, rather than transport envelopes
@@ -1876,34 +1894,10 @@ fn json_content_bytes(value: &(impl serde::Serialize + ?Sized)) -> i64 {
         .unwrap_or_default()
 }
 
-/// Extracts inline image bytes for the original-detail dimension estimate.
-fn parse_base64_image_data_url(url: &str) -> Option<&str> {
-    if !url
-        .get(.."data:".len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
-    {
-        return None;
-    }
-    let comma_index = url.find(',')?;
-    let metadata = &url[..comma_index];
-    let payload = &url[comma_index + 1..];
-    // Parse the media type and parameters without decoding. This keeps the
-    // estimator cheap while ensuring we only apply modality heuristics to
-    // appropriately typed base64 data URLs.
-    let metadata_without_scheme = &metadata["data:".len()..];
-    let mut metadata_parts = metadata_without_scheme.split(';');
-    let mime_type = metadata_parts.next().unwrap_or_default();
-    let has_base64_marker = metadata_parts.any(|part| part.eq_ignore_ascii_case("base64"));
-    if !mime_type
-        .get(.."image/".len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"))
-    {
-        return None;
-    }
-    if !has_base64_marker {
-        return None;
-    }
-    Some(payload)
+fn original_image_patches(width: u32, height: u32) -> usize {
+    let wide = width.div_ceil(ORIGINAL_IMAGE_PATCH_SIZE);
+    let high = height.div_ceil(ORIGINAL_IMAGE_PATCH_SIZE);
+    (wide.saturating_mul(high) as usize).min(ORIGINAL_IMAGE_MAX_PATCHES)
 }
 
 fn estimate_original_image_bytes(image_url: &str) -> Option<i64> {
@@ -1933,14 +1927,7 @@ fn estimate_original_image_bytes(image_url: &str) -> Option<i64> {
                 return None;
             }
         };
-        let width = i64::from(width);
-        let height = i64::from(height);
-        let patch_size = i64::from(ORIGINAL_IMAGE_PATCH_SIZE);
-        let patches_wide = width.saturating_add(patch_size.saturating_sub(1)) / patch_size;
-        let patches_high = height.saturating_add(patch_size.saturating_sub(1)) / patch_size;
-        let patch_count = patches_wide.saturating_mul(patches_high);
-        let patch_count = usize::try_from(patch_count).unwrap_or(usize::MAX);
-        let patch_count = patch_count.min(ORIGINAL_IMAGE_MAX_PATCHES);
+        let patch_count = original_image_patches(width, height);
         Some(i64::try_from(approx_bytes_for_tokens(patch_count)).unwrap_or(i64::MAX))
     })
 }
@@ -1955,16 +1942,22 @@ fn estimate_image_bytes(image_url: &str, detail: Option<ImageDetail>) -> i64 {
     }
 }
 
-/// Image estimate for callers that only have the reference. Original-detail file images use the
-/// maximum patch count because their dimensions are not available from the reference.
+/// Original-detail files without known dimensions use the maximum patch count.
 pub(crate) fn estimate_image_reference_bytes(
     image: &ImageReference,
     detail: Option<ImageDetail>,
+    image_dimensions: Option<&FileImageDimensions>,
 ) -> i64 {
     match image {
         ImageReference::Inline { image_url } => estimate_image_bytes(image_url, detail),
-        ImageReference::File { .. } if detail == Some(ImageDetail::Original) => {
-            i64::try_from(approx_bytes_for_tokens(ORIGINAL_IMAGE_MAX_PATCHES)).unwrap_or(i64::MAX)
+        ImageReference::File { file_id } if detail == Some(ImageDetail::Original) => {
+            let patches = match image_dimensions.and_then(|sizes| sizes.get(file_id)) {
+                Some(&(width, height)) if width > 0 && height > 0 => {
+                    original_image_patches(width, height)
+                }
+                _ => ORIGINAL_IMAGE_MAX_PATCHES,
+            };
+            i64::try_from(approx_bytes_for_tokens(patches)).unwrap_or(i64::MAX)
         }
         ImageReference::File { .. } => RESIZED_IMAGE_BYTES_ESTIMATE,
     }
@@ -1975,7 +1968,7 @@ fn estimate_audio_reference_bytes(
     audio_durations: &FileAudioDurations,
 ) -> i64 {
     let tokens = match audio {
-        AudioReference::Inline { .. } => estimate_tool_audio_tokens(audio),
+        AudioReference::Inline { audio_url } => estimate_inline_audio_context_tokens(audio_url),
         AudioReference::File { file_id } => audio_durations.tokens(file_id),
     };
     i64::try_from(approx_bytes_for_tokens(tokens)).unwrap_or(i64::MAX)
@@ -1984,6 +1977,7 @@ fn estimate_audio_reference_bytes(
 fn estimate_function_output_bytes(
     output: &FunctionCallOutputBody,
     audio_durations: &FileAudioDurations,
+    image_dimensions: Option<&FileImageDimensions>,
 ) -> i64 {
     match output {
         FunctionCallOutputBody::Text(text) => text_bytes(text),
@@ -1992,7 +1986,7 @@ fn estimate_function_output_bytes(
             .map(|part| match part {
                 FunctionCallOutputContentItem::InputText { text } => text_bytes(text),
                 FunctionCallOutputContentItem::InputImage { image, detail } => {
-                    estimate_image_reference_bytes(image, *detail)
+                    estimate_image_reference_bytes(image, *detail, image_dimensions)
                 }
                 FunctionCallOutputContentItem::InputAudio { audio } => {
                     estimate_audio_reference_bytes(audio, audio_durations)

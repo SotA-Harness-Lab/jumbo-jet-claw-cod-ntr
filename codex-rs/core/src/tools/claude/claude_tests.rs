@@ -298,7 +298,6 @@ async fn file_tool_hooks_get_an_absolute_file_path() {
     let invocation = |file_path: &str| ToolInvocation {
         session: Arc::clone(&session),
         step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn: Arc::clone(&turn),
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
@@ -355,11 +354,9 @@ fn file_tool(registry: &ToolRegistry, tool: &str) -> Arc<dyn CoreToolRuntime> {
 /// A call of `tool` with `arguments`, in a session that has read no file.
 async fn file_call(tool: &str, arguments: serde_json::Value) -> ToolInvocation {
     let (session, turn) = make_session_and_context().await;
-    let turn = Arc::new(turn);
     ToolInvocation {
         session: Arc::new(session),
-        step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
+        step_context: StepContext::for_test(Arc::new(turn)),
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),

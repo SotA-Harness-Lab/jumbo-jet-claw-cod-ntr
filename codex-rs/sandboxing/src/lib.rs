@@ -5,7 +5,6 @@
 
 #[cfg(target_os = "linux")]
 mod bwrap;
-mod denial;
 pub mod linux;
 mod linux_pid_namespace;
 #[cfg(unix)]
@@ -20,6 +19,8 @@ mod terminal_queries;
 mod violation;
 
 #[cfg(target_os = "linux")]
+pub use bwrap::ExecutableCandidate;
+#[cfg(target_os = "linux")]
 pub use bwrap::find_executable_in_search_paths;
 #[cfg(target_os = "linux")]
 pub use bwrap::find_pre_sandbox_executable_in_path;
@@ -29,8 +30,6 @@ pub use bwrap::find_system_bwrap_in_path;
 pub use bwrap::system_bwrap_warning;
 pub use codex_protocol::config_types::WindowsSandboxProxySettingsMode;
 pub use codex_protocol::permissions::compatibility_sandbox_policy_for_permission_profile;
-pub use denial::is_likely_executor_managed_sandbox_denied;
-pub use denial::is_likely_sandbox_denied;
 pub use linux_pid_namespace::LinuxSandboxPidNamespace;
 pub use manager::SandboxCommand;
 pub use manager::SandboxExecRequest;
@@ -52,14 +51,9 @@ pub use sandbox_integrity::SandboxIntegrityRequest;
 pub use spawn::SpawnOptions;
 pub use spawn::SpawnRequest;
 pub use spawn::spawn_process;
-pub use violation::FileSystemSandboxViolation;
-pub use violation::FileSystemSandboxViolationReason;
-pub use violation::NetworkSandboxViolation;
-pub use violation::SandboxViolationBackend;
-pub use violation::SandboxViolationEvent;
-pub use violation::record_filesystem_sandbox_violation;
+pub use violation::SandboxDenial;
+pub use violation::is_likely_executor_managed_sandbox_denied;
 pub use violation::record_network_sandbox_violation;
-pub use violation::record_sandbox_violation;
 
 use codex_protocol::error::CodexErr;
 

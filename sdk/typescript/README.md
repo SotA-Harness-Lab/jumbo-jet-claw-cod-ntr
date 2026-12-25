@@ -1,6 +1,6 @@
 # Codex SDK
 
-Embed the agent in your workflows and apps. The TypeScript SDK spawns `jjcn exec --experimental-json` and reads JSONL events from its stdout.
+Embed the agent in your workflows and apps. The TypeScript SDK starts `jjcn app-server` for each turn, exchanges JSON-RPC messages with it over standard input and output, then closes the process. It resumes the saved thread by ID on later calls, so you can keep using the same `Thread` object.
 
 ## Installation
 
@@ -43,9 +43,67 @@ Call `run()` again on the same `Thread` to continue the conversation. It throws 
 const nextTurn = await thread.run("Implement the fix");
 ```
 
+### Calling TypeScript functions (experimental)
+
+Pass `tools` on the first call to `run()` or `runStreamed()` to register your application's functions.
+The result still includes the assistant's final response, completed items and token usage when you
+use `run()`.
+
+```typescript
+import { Codex, type FunctionTool } from "@openai/codex-sdk";
+
+const quantity: FunctionTool = {
+  name: "quantity",
+  description: "Return the available quantity of an item as a decimal string.",
+  inputSchema: {
+    type: "object",
+    properties: { item: { type: "string" } },
+    required: ["item"],
+    additionalProperties: false,
+  },
+  execute(args) {
+    if (!args || typeof args !== "object" || !("item" in args) || args.item !== "bolts") {
+      throw new Error("Unknown item");
+    }
+    return "21";
+  },
+};
+
+const codex = new Codex({ config: { features: { code_mode: true } } });
+const thread = codex.startThread();
+const turn = await thread.run("Look up the quantity of bolts and double it.", {
+  tools: [quantity],
+  signal: AbortSignal.timeout(60_000),
+});
+console.log(turn.finalResponse);
+
+const resumed = codex.resumeThread(thread.id!);
+const { events } = await resumed.runStreamed("Check the quantity again.", { tools: [quantity] });
+for await (const event of events) {
+  if (event.type === "item.completed") console.log(event.item);
+}
+```
+
+Depending on the model's tool settings, the agent can call `quantity` directly or run
+`text(2 * Number(await tools.quantity({ item: "bolts" })))` in Code Mode. The script receives the
+string before it continues. A callback can also return a promise for a string.
+
+App Server saves the tool names, descriptions and schemas with the thread. Start a new thread to
+change them. On each later turn, including after `resumeThread()`, pass the definitions and callbacks
+you want to enable again. App Server restores the original definitions by name. It can still show an
+omitted tool to the model, but a call to that tool fails without running a previous callback.
+
+Callbacks run in your Node process with your application's permissions. Validate arguments and
+authorize side effects. Several calls can run concurrently. Use the second argument,
+`{ callId, signal }`, to identify a call and cancel pending work. If a callback throws, the model
+receives a generic tool failure and can continue the turn.
+
 ### Streaming responses
 
 `run()` buffers events until the turn finishes. `runStreamed()` returns an async generator of events instead.
+
+If a turn fails, the stream yields `turn.failed` and throws on the next read. To catch the
+failure, wrap the `for await` loop in `try/catch`. An `error` event alone can precede a retry.
 
 ```typescript
 const { events } = await thread.runStreamed("Diagnose the test failure and propose a fix");
@@ -91,7 +149,7 @@ const turn = await thread.run("Summarize repository status", {
 
 ### Attaching images
 
-Text entries are joined with blank lines into the prompt; each image path is passed to the CLI with `--image`.
+Text entries are joined with blank lines into one prompt, and the local image paths are sent alongside it.
 
 ```typescript
 const turn = await thread.run([
@@ -110,9 +168,11 @@ const thread = codex.resumeThread("<THREAD_ID>");
 await thread.run("Implement the fix");
 ```
 
+`resumeThread()` also takes a thread's title. Save `thread.id` rather than the title: a title can become ambiguous after a rename, and the SDK then rejects the turn before sending your prompt. If no title matches, it starts a new thread.
+
 ### Working directory
 
-The CLI runs in the current working directory and refuses one outside a Git repository unless `skipGitRepoCheck` is set.
+The agent runs in the current working directory. The SDK refuses one outside a Git repository unless `skipGitRepoCheck` is set.
 
 ```typescript
 const thread = codex.startThread({
@@ -135,14 +195,16 @@ controller.abort();
 
 | Option              | Meaning                                                                                                         |
 | ------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `codexPathOverride` | Path of the executable to spawn. Without it, the `jjcn` found on `PATH`; with `env`, on its `PATH`.             |
+| `codexPathOverride` | Path of the executable to spawn. Without it, the `jjcn` found on `PATH`; with `env`, on its `PATH`. A binary or wrapper named here must support `app-server --listen stdio://` and exchange JSON-RPC messages over standard input and output. |
 | `baseUrl`           | Passed as `--config openai_base_url=...`.                                                                       |
-| `apiKey`            | Set as `CODEX_API_KEY` in the CLI's environment.                                                                |
+| `apiKey`            | The API key to sign in with. It takes precedence over `CODEX_API_KEY` in the CLI's environment; without either, your saved login is used. |
 | `config`            | Object flattened into dotted paths and passed as repeated `--config key=value`, values as TOML literals.        |
 | `configOverrides`   | Raw `--config` strings, passed unchanged after `config`; for keys that dotted paths cannot express.             |
 | `env`               | The CLI's whole environment; `process.env` is then not inherited. `CODEX_API_KEY` from `apiKey` is still added. |
 
 On the command line, `config` comes first, then `configOverrides`, then `baseUrl` and the thread's options.
+
+The SDK keeps `apiKey` and `CODEX_API_KEY` in memory and leaves your saved login unchanged. If your organization blocks in-memory credential storage, the turn fails.
 
 ```typescript
 const codex = new Codex({
@@ -155,17 +217,27 @@ const codex = new Codex({
 
 | Option                  | Meaning                                                                                                                |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `model`                 | `--model`.                                                                                                             |
-| `threadSource`          | `--thread-source`, applied only when the thread is created.                                                            |
-| `sandboxMode`           | `--sandbox`: `"read-only"`, `"workspace-write"` or `"danger-full-access"`.                                             |
-| `workingDirectory`      | `--cd`.                                                                                                                |
-| `additionalDirectories` | One `--add-dir` each.                                                                                                  |
-| `skipGitRepoCheck`      | `--skip-git-repo-check`.                                                                                               |
-| `modelReasoningEffort`  | `model_reasoning_effort`: `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, `"ultra"` or `"persistent"`. |
-| `networkAccessEnabled`  | `sandbox_workspace_write.network_access`.                                                                              |
+| `model`                 | The model.                                                                                                             |
+| `threadSource`          | The thread's source classification, applied only when the thread is created. Default: `"user"`.                        |
+| `sandboxMode`           | `"read-only"`, `"workspace-write"` or `"danger-full-access"`.                                                          |
+| `workingDirectory`      | The directory the agent runs in.                                                                                       |
+| `additionalDirectories` | More workspace roots, relative to the working directory.                                                               |
+| `skipGitRepoCheck`      | Allows a working directory outside a Git repository.                                                                   |
+| `modelReasoningEffort`  | The reasoning effort: `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, `"ultra"` or `"persistent"`. |
+| `networkAccessEnabled`  | `sandbox_workspace_write.network_access`. With `false`, the SDK rejects the turn before sending your prompt when the effective sandbox still allows network access: set `sandboxMode` too. |
 | `webSearchMode`         | `web_search`: `"disabled"`, `"cached"`, `"indexed"` or `"live"`.                                                       |
 | `webSearchEnabled`      | `web_search` as `"live"` or `"disabled"`; ignored when `webSearchMode` is set.                                         |
 | `approvalPolicy`        | `approval_policy`: `"never"`, `"on-request"`, `"on-failure"` or `"untrusted"`.                                         |
+
+To resume a thread with workspace writes and no network access, use both options:
+
+```typescript
+const thread = codex.resumeThread("<THREAD_ID>", {
+  sandboxMode: "workspace-write",
+  networkAccessEnabled: false,
+});
+await thread.run("Run the tests using the installed dependencies");
+```
 
 `run(input, options)` and `runStreamed(input, options)`:
 
@@ -173,7 +245,8 @@ const codex = new Codex({
 | -------------------- | -------------------------------------------------------------------------------------------- |
 | `outputSchema`       | JSON schema of the final response.                                                           |
 | `signal`             | `AbortSignal` that cancels the turn.                                                         |
-| `cyberAccessProgram` | `--cyber-access-program`: `"standard"`, `"daybreak_blue"` or `"daybreak_red"`. Experimental. |
+| `tools`              | Functions of your application the agent may call. Experimental.                              |
+| `cyberAccessProgram` | `"standard"`, `"daybreak_blue"` or `"daybreak_red"`. Experimental. |
 
 ## Developing the SDK
 

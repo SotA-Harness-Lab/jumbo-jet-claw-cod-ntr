@@ -20,6 +20,7 @@ use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::FileSystemSandboxPolicyContext;
+use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConnectionEvent;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::TurnEnvironmentRequest;
@@ -43,6 +44,31 @@ use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_test::internal::MockWriter;
 
 use super::*;
+
+impl ThreadEnvironments {
+    /// Test fixtures inherit the entire snapshot without overriding the initial selections.
+    pub(crate) fn new(
+        environment_manager: Arc<EnvironmentManager>,
+        local_shell: Shell,
+        thread_defaults: ThreadEnvironmentDefaults,
+        shell_snapshot: ShellSnapshot,
+        mut inherited: TurnEnvironmentSnapshot,
+        non_blocking_snapshots: bool,
+        executor_discovery: Option<ExecutorDiscoveryPrewarm>,
+    ) -> Self {
+        inherited.retain_inheritable();
+        Self::from_selections(
+            environment_manager,
+            local_shell,
+            thread_defaults,
+            shell_snapshot,
+            &inherited.all_selections(),
+            inherited,
+            non_blocking_snapshots,
+            executor_discovery,
+        )
+    }
+}
 
 pub(super) fn test_environment_config() -> EnvironmentConfig {
     EnvironmentConfig {
@@ -899,7 +925,10 @@ async fn replacement_environment_events_follow_selected_environment() {
         )
         .expect("replace environment");
 
+    // Configuring the replacement does not displace a non-delegated turn binding.
+    environments.update_configured_selections(std::slice::from_ref(&selection));
     environments.update_selections(std::slice::from_ref(&selection));
+    environments.activate_selections(std::slice::from_ref(&selection));
     let reused_snapshot = environments.snapshot().await;
     environments.update_selections(&[TurnEnvironmentSelection {
         cwd: PathUri::from_abs_path(&cwd.join("changed")),
@@ -1010,9 +1039,7 @@ async fn inherited_environment_reuses_parent_handle_and_uses_child_config() {
         crate::shell::default_user_shell(),
         ThreadEnvironmentDefaults::new(child_config.clone(), child_config.windows_sandbox_type),
         ShellSnapshot::disabled(),
-        TurnEnvironmentSnapshot {
-            environments: vec![TurnEnvironmentState::Ready(inherited)],
-        },
+        TurnEnvironmentSnapshot::from_ready([inherited]),
         /*non_blocking_snapshots*/ false,
         /*executor_discovery*/ None,
     );
@@ -1148,6 +1175,54 @@ async fn owner_environment_config_is_inherited_and_reset_for_new_cwd() {
 }
 
 #[tokio::test]
+async fn single_local_environment_cwd_requires_exactly_one_local_environment() {
+    let cwd = AbsolutePathBuf::current_dir().expect("cwd");
+    let cwd_uri = PathUri::from_abs_path(&cwd);
+    let remote_cwd_uri = PathUri::from_abs_path(&cwd.join("remote-cwd"));
+    let local_manager = Arc::new(EnvironmentManager::default_for_tests());
+    let local = resolve_turn_environments(
+        Arc::clone(&local_manager),
+        &[TurnEnvironmentSelection {
+            selected_capability_roots: Default::default(),
+            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+            cwd: cwd_uri.clone(),
+            workspace_roots: Vec::new(),
+            config: EnvironmentConfigState::FromThread,
+        }],
+    )
+    .await;
+    let local = local.snapshot().await;
+    let remote_environment = Arc::new(
+        Environment::create_for_tests(Some("ws://127.0.0.1:8765".to_string()))
+            .expect("remote environment"),
+    );
+    let remote = TurnEnvironmentSnapshot::from_ready([TurnEnvironment::new(
+        TurnEnvironmentSelection {
+            selected_capability_roots: Default::default(),
+            environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+            cwd: remote_cwd_uri,
+            workspace_roots: Vec::new(),
+            config: EnvironmentConfigState::Ready(test_environment_config()),
+        },
+        EnvironmentConfigOrigin::Thread,
+        remote_environment,
+        /*shell*/ None,
+    )]);
+    let mut multiple = remote.clone();
+    multiple.push_ready(
+        local
+            .resolve_env(/*target*/ None)
+            .expect("local environment")
+            .clone(),
+    );
+
+    assert_eq!(local.single_local_environment_cwd(), Some(cwd.clone()));
+    assert_eq!(remote.single_local_environment_cwd(), None);
+    assert_eq!(multiple.single_local_environment_cwd(), None);
+    assert_eq!(multiple.local_environment_cwd(), Some(cwd));
+}
+
+#[tokio::test]
 async fn local_environment_cwd_uses_starting_local_selection() {
     let cwd = AbsolutePathBuf::current_dir()
         .expect("cwd")
@@ -1158,21 +1233,20 @@ async fn local_environment_cwd_uses_starting_local_selection() {
             Environment::create_for_tests(/*exec_server_url*/ None).expect("local environment"),
         ),
     );
-    let snapshot = TurnEnvironmentSnapshot {
-        environments: vec![TurnEnvironmentState::Starting(StartingTurnEnvironment {
-            selection: TurnEnvironmentSelection {
-                selected_capability_roots: Default::default(),
-                environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
-                cwd: PathUri::from_abs_path(&cwd),
-                workspace_roots: Vec::new(),
-                config: EnvironmentConfigState::Ready(test_environment_config()),
-            },
-            config_origin: EnvironmentConfigOrigin::Thread,
-            resolution: futures::future::pending().boxed().shared(),
-            attachment,
-            owner_config_result: None,
-        })],
-    };
+    let snapshot = TurnEnvironmentSnapshot::from_starting([StartingTurnEnvironment {
+        inherited_offline: false,
+        selection: TurnEnvironmentSelection {
+            selected_capability_roots: Default::default(),
+            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+            cwd: PathUri::from_abs_path(&cwd),
+            workspace_roots: Vec::new(),
+            config: EnvironmentConfigState::Ready(test_environment_config()),
+        },
+        config_origin: EnvironmentConfigOrigin::Thread,
+        resolution: futures::future::pending().boxed().shared(),
+        attachment,
+        owner_config_result: None,
+    }]);
 
     assert_eq!(snapshot.local_environment_cwd(), Some(cwd));
 }

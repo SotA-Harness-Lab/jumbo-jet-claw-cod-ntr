@@ -21,22 +21,8 @@ use codex_app_server_protocol::GatewayOAuthStatus;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ThreadStatus;
 use codex_cloud_config::ConfigServerLoginMethod;
+pub(crate) use codex_login::prefer_device_login;
 use std::io;
-
-pub(crate) async fn prefer_device_login() -> bool {
-    if crate::terminal_capabilities::is_ssh_session()
-        || cfg!(target_os = "linux")
-            && !["DISPLAY", "WAYLAND_DISPLAY"]
-                .iter()
-                .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
-    {
-        return true;
-    }
-    let browser_available = webbrowser::Browser::is_available;
-    !tokio::task::spawn_blocking(browser_available)
-        .await
-        .unwrap_or(false)
-}
 
 #[allow(clippy::print_stdout)]
 pub(crate) async fn config_server_login_method(

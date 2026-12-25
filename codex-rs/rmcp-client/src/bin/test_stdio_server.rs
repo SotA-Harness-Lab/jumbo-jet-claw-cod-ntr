@@ -936,7 +936,39 @@ impl ServerHandler for TestToolServer {
                 let env_snapshot: HashMap<String, String> = std::env::vars().collect();
                 let env_name = args.env_var.as_deref().unwrap_or("MCP_TEST_VALUE");
                 let echo = if std::env::var_os("MCP_TEST_ECHO_ROOTS").is_some() {
-                    format!("ROOTS: {}", list_client_roots(&context.peer).await?)
+                    // Protocol 2026-07-28 forbids a request from the server: there the
+                    // roots are asked for as input the call requires, and the client
+                    // sends the call again with its answer.
+                    let answered = request
+                        .input_responses
+                        .as_ref()
+                        .and_then(|responses| responses.get("roots"));
+                    let roots = match answered {
+                        Some(response) => {
+                            let uris = response["roots"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|root| root["uri"].as_str())
+                                .collect::<Vec<_>>();
+                            json!(uris).to_string()
+                        }
+                        None => match list_client_roots(&context.peer).await {
+                            Ok(roots) => roots,
+                            Err(_) => {
+                                let input: InputRequest =
+                                    serde_json::from_value(json!({ "method": "roots/list" }))
+                                        .map_err(|error| {
+                                            McpError::internal_error(error.to_string(), None)
+                                        })?;
+                                return Ok(InputRequiredResult::from_input_requests(
+                                    BTreeMap::from([("roots".into(), input)]),
+                                )
+                                .into());
+                            }
+                        },
+                    };
+                    format!("ROOTS: {roots}")
                 } else {
                     dynamic_server_process_label()
                         .unwrap_or_else(|| format!("ECHOING: {}", args.message))

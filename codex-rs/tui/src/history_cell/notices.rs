@@ -10,6 +10,7 @@ use crate::style::accent_color;
 use crate::terminal_hyperlinks::LineWrapPolicy;
 use crate::terminal_hyperlinks::remap_source_wrapped_line;
 use crate::wrapping::adaptive_wrap_line_to_width;
+use codex_utils_cli::sanitize_terminal_text;
 
 #[cfg_attr(not(test), allow(dead_code))]
 fn recap_heading() -> &'static str {
@@ -206,6 +207,12 @@ pub(crate) fn new_cyber_policy_error_event(
             ),
             vec![(tr!("Learn more"), SAFETY_ACCESS_BLOCK_LEARN_MORE_URL)],
         ),
+        Notice::SwitchModel(_) => (
+            tr!(
+                "This model doesn’t support Daybreak Blue. You can switch models for authorized security work. Some limits still apply."
+            ),
+            vec![(tr!("Learn more"), SAFETY_ACCESS_BLOCK_LEARN_MORE_URL)],
+        ),
         Notice::Astra => (
             tr!(
                 "Daybreak isn’t available for Astra. Some cybersecurity requests may still be limited."
@@ -393,10 +400,11 @@ impl HistoryCell for InterruptionNotice {
 }
 
 pub(crate) fn new_error_event(message: String) -> PlainHistoryCell {
-    // Use a hair space (U+200A) to create a subtle, near-invisible separation
-    // before the text. VS16 is intentionally omitted to keep spacing tighter
-    // in terminals like Ghostty.
-    let lines: Vec<Line<'static>> = vec![vec![format!("■ {message}").red()].into()];
+    let message = sanitize_terminal_text(message.into());
+    let lines = prefix_lines(Text::from(message).lines, "■ ".into(), "".into())
+        .into_iter()
+        .map(Line::red)
+        .collect();
     PlainHistoryCell { lines }
 }
 

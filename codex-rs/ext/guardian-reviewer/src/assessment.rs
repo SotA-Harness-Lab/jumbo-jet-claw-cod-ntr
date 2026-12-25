@@ -103,42 +103,26 @@ struct GuardianAssessmentPayload {
     rationale: Option<String>,
 }
 
+// Use the same schema in the reviewer instructions and the non-strict Responses format.
+const SCORED_SCHEMA: &str =
+    codex_prompt_texts::text!("ext/guardian-reviewer/assessment/scored_schema.json");
+
 /// JSON schema supplied as `final_output_json_schema` to guide a structured
 /// final answer from the guardian review session.
 ///
 /// Keep this next to `guardian_output_contract_prompt()` so the prompt text and
 /// output schema stay aligned.
 pub fn guardian_output_schema(deny_threshold_basis_points: Option<u16>) -> Value {
+    if deny_threshold_basis_points.is_some() {
+        #[expect(clippy::expect_used, reason = "the schema is a fixed JSON literal")]
+        return serde_json::from_str(SCORED_SCHEMA).expect("valid scored Guardian schema");
+    }
     let risk_level = serde_json::json!({
         "type": "string", "enum": ["low", "medium", "high", "critical"]
     });
     let user_authorization = serde_json::json!({
         "type": "string", "enum": ["unknown", "low", "medium", "high"]
     });
-    if deny_threshold_basis_points.is_some() {
-        return serde_json::json!({
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "risk_level": risk_level,
-                "user_authorization": user_authorization,
-                "rationale": {
-                    "description": "Required when p_deny is 90 or higher. Omit below 90.",
-                    "type": "string",
-                    "pattern": r"\S"
-                },
-                "p_deny": {"type": "integer", "minimum": 0, "maximum": 100}
-            },
-            "required": ["p_deny"],
-            "if": {"properties": {"p_deny": {"minimum": 90}}},
-            "then": {"required": ["rationale"]},
-            "else": {"not": {"required": ["rationale"]}},
-            "dependentRequired": {
-                "risk_level": ["user_authorization"],
-                "user_authorization": ["risk_level"]
-            }
-        });
-    }
     serde_json::json!({
         "type": "object",
         "additionalProperties": false,
@@ -152,23 +136,53 @@ pub fn guardian_output_schema(deny_threshold_basis_points: Option<u16>) -> Value
     })
 }
 
+const REVIEW_GUIDANCE: &str = "Do not execute the proposed action yourself.\n\
+    You may use read-only tool checks to gather any additional context you need before deciding.";
+
+const SCORE_RULES: &str =
+    codex_prompt_texts::text!("ext/guardian-reviewer/assessment/score_rules.md");
+
+const ASSESSMENT_FIELDS: &str =
+    codex_prompt_texts::text!("ext/guardian-reviewer/assessment/assessment_fields.md");
+
 /// Prompt fragment that describes the exact JSON contract paired with
 /// `guardian_output_schema()`.
 pub fn guardian_output_contract_prompt(deny_threshold_basis_points: Option<u16>) -> String {
     let contract = if deny_threshold_basis_points.is_some() {
-        codex_prompt_texts::text!(
-            "ext/guardian-reviewer/assessment/guardian_output_contract_probability.md"
+        format!(
+            "For every review, return exactly one JSON object matching the schema below. Do not include Markdown or text outside the object.\n\n{SCORED_SCHEMA}\n\n{SCORE_RULES}"
         )
     } else {
-        codex_prompt_texts::text!(
-            "ext/guardian-reviewer/assessment/guardian_output_contract_prompt.md"
+        format!(
+            r#"For low-risk actions, give the final answer directly: {{"outcome":"allow"}}.
+
+For anything else, use this JSON schema:
+{ASSESSMENT_FIELDS}"#
         )
     };
     format!(
         codex_prompt_texts::text!(
             "ext/guardian-reviewer/assessment/guardian_output_contract_lead.md"
         ),
+        REVIEW_GUIDANCE = REVIEW_GUIDANCE,
         contract = contract
+    )
+}
+
+/// A shared turn can submit several assessments through the host's verdict tool.
+pub fn tool_assessment_prompt(deny_threshold_basis_points: Option<u16>) -> String {
+    let contract = if deny_threshold_basis_points.is_some() {
+        format!("{SCORED_SCHEMA}\n\n{SCORE_RULES}")
+    } else {
+        format!(
+            r#"For low-risk actions, use {{"outcome":"allow"}} as the assessment.
+
+For anything else, use this JSON schema:
+{ASSESSMENT_FIELDS}"#
+        )
+    };
+    format!(
+        "{REVIEW_GUIDANCE} For each review_request, call the verdict tool with the exact review_id and an assessment object in this format.\n\n{contract}"
     )
 }
 

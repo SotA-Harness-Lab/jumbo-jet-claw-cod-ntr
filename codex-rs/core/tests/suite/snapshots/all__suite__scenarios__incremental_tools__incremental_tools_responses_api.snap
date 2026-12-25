@@ -15,11 +15,11 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (19; hash=7d21470a383aac0c):
+  tools (19; hash=9475b9f7023b40a1):
     - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=9226aa5c0caf3b05
     - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=6692d8f6c55be489
     - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, interactive, prefix_rule, run_in_background, timeout]; hash=7dc5ff771fa6eae3
-    - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.  exec tool decla...; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=e6405481b30a43c1
+    - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.  exec tool decla...; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=c503c63eead3d6a4
     - function/list_agent_models: List currently available Agent models, descriptions, supported reasoning efforts, defaults, and a...; args=[]; hash=03c0b97788e2d17c
     - function/Read: Reads a file from the local filesystem. You can access any file directly by using this tool. Assu...; args=[allow_large, file_path, limit, offset, pages]; hash=9ef29fa2f64d2cb3
     - function/Write: Writes a file to the local filesystem.  Usage: - This tool will overwrite the existing file if th...; args=[content, file_path]; hash=67a5918fc6d59a3b
@@ -55,7 +55,7 @@ Settings:
 ## Window 2 (after request 2)
 Settings: relative to window 1
   model: "updated-tools-model"
-  tools (19; hash=6be8af1d6f0ad8b2):
+  tools (19; hash=419cdda0552aa297):
     ~ custom/exec: Updated execution instructions.  Some deferred nested tools may be omitted from this description....; hash=7af6961848c10849
 -- request 3 (turn) --
 00:message/developer:

@@ -190,7 +190,7 @@ fn restore_into<'a>(
                     if let Some(stamp) = envelope
                         .metadata
                         .as_ref()
-                        .and_then(|metadata| metadata.partial_read)
+                        .and_then(|metadata| metadata.partial_read.as_deref().copied())
                         .filter(|_| tool == READ)
                     {
                         partial_reads.push((past.len(), stamp));

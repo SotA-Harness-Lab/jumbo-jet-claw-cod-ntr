@@ -90,6 +90,7 @@ fn only_a_prompt_hook_without_continue_on_block_ends_the_turn() {
 
 fn judge(agentic: bool, continue_on_block: bool) -> ConfiguredHandler {
     ConfiguredHandler {
+        include_workspace_roots: false,
         builtin: false,
         plugin_trust: None,
         event_name: HookEventName::PreToolUse,

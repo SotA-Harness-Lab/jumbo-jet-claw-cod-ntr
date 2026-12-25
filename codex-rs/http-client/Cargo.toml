@@ -35,6 +35,7 @@ url = { workspace = true }
 zstd = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rustls-platform-verifier = "0.7.0"
 system-configuration = { workspace = true }
 
 [lints]

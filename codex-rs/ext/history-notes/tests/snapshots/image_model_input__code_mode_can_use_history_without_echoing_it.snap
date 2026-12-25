@@ -1,0 +1,86 @@
+---
+source: ext/history-notes/tests/image_model_input.rs
+expression: "context_snapshot::format_request_history_snapshot(\"Code Mode reads four history matches, catches a rejected note write, and saves the second match at the corrected path.\",\n&calls,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
+---
+Scenario: Code Mode reads four history matches, catches a rejected note write, and saves the second match at the corrected path.
+
+## Window 1
+Settings:
+  include: ["reasoning.encrypted_content"]
+  model: "gpt-5.5"
+  parallel_tool_calls: true
+  prompt_cache_key: "<PROMPT_CACHE_KEY 1>"
+  reasoning: {"effort":"medium"}
+  store: false
+  stream: true
+  text: {"verbosity":"low"}
+  tool_choice: "auto"
+  tools (21; hash=285b045ace55653a):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=728d9b2f08f6221a
+    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=6692d8f6c55be489
+    - function/Bash: Executes a given bash command and returns its output.  The working directory carries over to the ...; args=[command, dangerouslyDisableSandbox, description, interactive, prefix_rule, run_in_background, timeout]; hash=7dc5ff771fa6eae3
+    - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.  exec tool decla...; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=c503c63eead3d6a4
+    - function/new_context: Start a new context window. Does not clear, reset, or otherwise affect environment state.; args=[]; hash=3de8f680e7545f1f
+    - function/get_context_remaining: Get the remaining tokens in the current context window.  exec tool declaration: ```ts declare con...; args=[]; hash=ee44a149c523f532
+    - function/list_agent_models: List currently available Agent models, descriptions, supported reasoning efforts, defaults, and a...; args=[]; hash=03c0b97788e2d17c
+    - function/Read: Reads a file from the local filesystem. You can access any file directly by using this tool. Assu...; args=[allow_large, file_path, limit, offset, pages]; hash=9ef29fa2f64d2cb3
+    - function/Write: Writes a file to the local filesystem.  Usage: - This tool will overwrite the existing file if th...; args=[content, file_path]; hash=67a5918fc6d59a3b
+    - function/Edit: Performs exact string replacements in files.  Usage: - You must use your `Read` tool at least onc...; args=[file_path, new_string, old_string, replace_all]; hash=41598fc1205be5d7
+    - function/NotebookEdit: Completely replaces the contents of a specific cell in a Jupyter notebook (.ipynb file) with new ...; args=[cell_id, cell_type, edit_mode, new_source, notebook_path]; hash=48107a7605312a69
+    - function/Glob: - Fast file pattern matching tool that works with any codebase size - Supports glob patterns like...; args=[path, pattern]; hash=70c780442e5037f1
+    - function/Grep: A powerful search tool built on ripgrep    Usage:   - ALWAYS use Grep for search tasks. NEVER inv...; args=[-A, -B, -C, -i, -n, context, glob, head_limit, multiline, offset, output_mode, path, pattern, type]; hash=42d6bf093aa66b45
+    - function/WebFetch: IMPORTANT: WebFetch WILL FAIL for authenticated or private URLs. Before using this tool, check if...; args=[prompt, url]; hash=461e56b42979868b
+    - function/TodoWrite: Use this tool to create and manage a structured task list for your current coding session. This h...; args=[todos]; hash=7afdf08c5bbefea9
+    - function/AskUserQuestion: Use this tool when you need to ask the user questions during execution. This allows you to: 1. Ga...; args=[questions]; hash=64a447c901d6980a
+    - function/Agent: Launch a new agent to handle complex, multi-step tasks autonomously.  The Agent tool launches spe...; args=[description, effort, model, prompt, run_in_background, subagent_type]; hash=c1f8fb56db12b7fd
+    - function/SendMessage: Send a message to another agent.  ```json {"to": "<agentId>", "summary": "also run the integratio...; args=[message, summary, to]; hash=76b4c7b30d45065b
+    - function/Skill: Execute a skill within the main conversation  When users ask you to perform tasks, check if any o...; args=[args, skill]; hash=2e09c21094d447b6
+    - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
+    - web_search; hash=f103e327c6870a46
+-- request 1 (turn) --
+00:message/developer:
+    <MODEL_INSTRUCTIONS>
+01:message/developer[3]:
+    [01] <context_window_guidance>
+        Save state before resetting context.
+        </context_window_guidance>
+    [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - multi_agent_v1: Tools for spawning and managing sub-agents.
+        </tools>
+02:function_call_output/agent.thread_hint:Agent name: /root
+    First context window id: <UUID 1>
+    Current context window id: <UUID 1>
+    recent-note-recent-note-recent-note-recent-note-recent-note-recent-note-recent-note-recent-note-recent-n...note-recent-note-recent-note-recent-note-recent-note- [hash=e56c7126d19bd2e5]
+03:message/user:
+    <ENVIRONMENT_CONTEXT>
+04:message/user:
+    Read the first four history matches and save the second to notes.
+-- request 2 (turn) --
+05:custom_tool_call/exec:
+    const memento = ALL_TOOLS.filter(t => /^(history|notes)__/.test(t.name));
+    if (memento.length !== 9) throw new Error("Missing history or notes tools");
+    for (const tool of memento) {
+        const signature = tool.signature ?? tool.description;
+        if (!signature.includes("Promise<{")) throw new Error(signature);
+    }
+    const query = "fixture";
+    const search = await tools.history__search_contents({query});
+    const items = [];
+    for (const {window_id, item_id} of search.results.slice(0, 4)) {
+        const item = await tools.history__read_item({window_id, item_id});
+        items.push(item.content);
+    }
+    try {
+        await tools.notes__write_file({path:"checkpoint/", text:items[1]});
+    } catch (error) {
+        text(String(error));
+    }
+    const saved = await tools.notes__write_file({path:"checkpoint", text:items[1]});
+    text("saved " + saved.new_line_count);
+
+06:custom_tool_call_output:Script completed
+    Wall time <DURATION> seconds
+    Output:
+     | Invalid path. Remove duplicate or trailing slashes. | saved 1

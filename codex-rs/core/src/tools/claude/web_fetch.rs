@@ -255,7 +255,7 @@ impl WebFetchHandler {
             Some(page) => page,
             None => {
                 let deadline_ms = web_fetch::deadline_ms(&crate::claude_env::claude_env_lookup(
-                    &invocation.turn.config,
+                    &invocation.step_context.turn.config,
                 ));
                 let fetched = tokio::time::timeout(
                     std::time::Duration::from_millis(deadline_ms),
@@ -334,10 +334,7 @@ impl WebFetchHandler {
         invocation: &ToolInvocation,
         mut target: Url,
     ) -> Result<Fetched, FunctionCallError> {
-        let environment = selected_executor(
-            &invocation.environments,
-            &invocation.step_context.environments,
-        )?;
+        let environment = selected_executor(&invocation.environments, &invocation.step_context)?;
         let shell = match environment.shell.as_ref().map(|shell| shell.shell_type) {
             Some(ShellType::PowerShell) => CommandShell::PowerShell,
             Some(ShellType::Cmd) => CommandShell::Cmd,
@@ -346,10 +343,15 @@ impl WebFetchHandler {
         // With a managed proxy, the sandbox lets the command reach the proxy, which applies
         // the network policy and asks for unknown hosts; escalating would bypass it. Without
         // one, a sandbox without network can only be left with the user's approval.
-        let escalate = !invocation.turn.network_sandbox_policy().is_enabled()
+        let escalate = !invocation
+            .step_context
+            .turn
+            .network_sandbox_policy()
+            .is_enabled()
             && invocation
+                .step_context
                 .turn
-                .network_for(&invocation.turn.permission_profile())
+                .network_for(&invocation.step_context.turn.permission_profile())
                 .is_none();
 
         // The body goes to a file of its own in the executor's temporary directory, since
@@ -552,7 +554,7 @@ async fn answer_prompt(
     instructions: &str,
     prompt: String,
 ) -> Result<String, FunctionCallError> {
-    let turn = &invocation.turn;
+    let turn = &invocation.step_context.turn;
     let model_info = turn.model_info();
     let request = Arc::new(Prompt {
         input: vec![ResponseItem::Message {

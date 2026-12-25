@@ -19,6 +19,7 @@ use codex_protocol::protocol::GranularApprovalConfig;
 
 #[derive(Default)]
 pub(crate) struct AppliedDefaults {
+    pub(crate) workspace_write: bool,
     pub(crate) approval_policy: Option<AskForApproval>,
 }
 
@@ -100,6 +101,7 @@ pub(crate) fn apply_defaults(
     {
         return applied;
     }
+    applied.workspace_write = true;
     let snapshot = PermissionProfileSnapshot::active(
         config.permissions.permission_profile().clone(),
         ActivePermissionProfile::new(BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string()),

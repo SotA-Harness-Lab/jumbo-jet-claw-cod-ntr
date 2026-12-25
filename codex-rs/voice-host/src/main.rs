@@ -5,6 +5,7 @@
 
 //! Same-build helper lifecycle with privately owned runtime, transport and opt-in local devices.
 //! Queued privacy controls take priority over starting another capture batch.
+//! The helper owns the voice lock until its media has been dropped.
 
 // Non-native helper targets negotiate transport but have no device backend to send audio.
 #[cfg_attr(
@@ -26,6 +27,7 @@ mod transport_runtime;
 use std::cell::Cell;
 use std::io;
 use std::io::Write;
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -104,6 +106,7 @@ fn run(
     let mut output = io::stdout().lock();
     output.write_all(&encode_frame(&Message::Ready {})?)?;
     output.flush()?;
+    let mut voice_lock = None;
     let mut runtime = None;
     let executor = tokio::runtime::Runtime::new()?;
     let mut transport: Option<transport::Transport> = None;
@@ -196,8 +199,14 @@ fn run(
                 }
                 Message::AudioControlsApplied {}
             }
-            Ok(Message::StartTransport {}) if transport.is_none() => {
+            Ok(Message::ClaimVoice { lock_path }) if voice_lock.is_none() => {
                 phase.set(HelperExitStage::Transport);
+                let file = codex_realtime_webrtc::open_voice_lock(Path::new(&lock_path))?;
+                file.lock()?;
+                voice_lock = Some(file);
+                Message::VoiceClaimed {}
+            }
+            Ok(Message::StartTransport {}) if voice_lock.is_some() && transport.is_none() => {
                 let peer = start_transport(&executor)?;
                 let sdp = executor.block_on(peer.offer()).map_err(io::Error::other)?;
                 transport = Some(peer);
@@ -205,13 +214,13 @@ fn run(
                     sdp: sdp.try_into().map_err(io::Error::other)?,
                 }
             }
-            Ok(Message::ApplyAnswer { sdp }) if !answered => {
+            Ok(Message::ApplyAnswer { sdp, bootstrap }) if !answered => {
                 phase.set(HelperExitStage::Transport);
                 let Some(peer) = transport.as_ref() else {
                     return Err(io::Error::other("voice transport not started"));
                 };
                 let outcome = executor
-                    .block_on(peer.apply_answer(sdp.into_sdp()))
+                    .block_on(peer.apply_answer_with_bootstrap(sdp.into_sdp(), bootstrap))
                     .map_err(io::Error::other)?;
                 if outcome == transport::AnswerOutcome::TimedOut {
                     // The client reaps this helper before considering a fresh negotiation.
@@ -245,6 +254,8 @@ fn run(
                 Message::Hello { .. }
                 | Message::Ready {}
                 | Message::RuntimeReady {}
+                | Message::ClaimVoice { .. }
+                | Message::VoiceClaimed {}
                 | Message::StartTransport {}
                 | Message::ApplyAnswer { .. }
                 | Message::Offer { .. }

@@ -1,0 +1,1 @@
+Read SKILL.md by name, package ID or alias. Use relative resource paths for other files. If the package is not provided, use skills.list to find it.

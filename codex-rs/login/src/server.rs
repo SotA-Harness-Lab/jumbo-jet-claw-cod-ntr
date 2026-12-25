@@ -30,10 +30,12 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
+use crate::auth::AddAccountLogin;
 use crate::auth::AuthDotJson;
 use crate::auth::AuthKeyringBackendKind;
+use crate::auth::SavedAccountPolicy;
 use crate::auth::WorkspaceLogin;
-use crate::auth::save_auth;
+use crate::auth::save_auth_with_policy;
 use crate::callback_params::LIFE_SCIENCES_OAUTH_STATE_SUFFIX;
 use crate::callback_params::LoginCallbackResult;
 use crate::callback_params::LoginOnboardingEntrypoint;
@@ -103,6 +105,9 @@ pub struct ServerOptions {
     pub open_browser: bool,
     pub force_state: Option<String>,
     pub workspace_login: Option<WorkspaceLogin>,
+    /// When set, a successful browser callback adds an independently saved login.
+    pub add_account_login: Option<AddAccountLogin>,
+    pub saved_accounts: SavedAccountPolicy,
     pub forced_chatgpt_workspace_id: Option<Vec<String>>,
     pub codex_streamlined_login: bool,
     pub login_success_page: LoginSuccessPage,
@@ -129,6 +134,8 @@ impl ServerOptions {
             open_browser: true,
             force_state: None,
             workspace_login: None,
+            add_account_login: None,
+            saved_accounts: SavedAccountPolicy::default(),
             forced_chatgpt_workspace_id,
             codex_streamlined_login: false,
             login_success_page: LoginSuccessPage::default(),
@@ -183,13 +190,43 @@ impl LoginServer {
 /// Handle used to signal the login server loop to exit.
 #[derive(Clone, Debug)]
 pub struct ShutdownHandle {
-    shutdown_notify: Arc<tokio::sync::Notify>,
+    shutdown_reason: tokio::sync::watch::Sender<LoginCancellation>,
+    add_account_callback: Option<Arc<std::sync::atomic::AtomicBool>>,
+    abort_unclaimed_request: Arc<tokio::sync::Notify>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LoginCancellation {
+    Client,
+    Loopback,
+}
+
+impl LoginCancellation {
+    fn error(self) -> io::Error {
+        match self {
+            Self::Client => io::Error::other("Login was not completed"),
+            Self::Loopback => io::Error::new(io::ErrorKind::Interrupted, "Login cancelled"),
+        }
+    }
 }
 
 impl ShutdownHandle {
     /// Signals the login loop to terminate.
     pub fn shutdown(&self) {
-        self.shutdown_notify.notify_one();
+        self.shutdown_with(LoginCancellation::Client);
+    }
+
+    fn shutdown_with(&self, reason: LoginCancellation) {
+        // If storage already claimed the callback, let its write finish before
+        // the server loop reconciles the result and observes this shutdown.
+        let unclaimed = self
+            .add_account_callback
+            .as_ref()
+            .is_some_and(|callback| callback.swap(false, std::sync::atomic::Ordering::AcqRel));
+        self.shutdown_reason.send_replace(reason);
+        if unclaimed {
+            self.abort_unclaimed_request.notify_one();
+        }
     }
 }
 
@@ -211,7 +248,7 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
     let server = Arc::new(server);
 
     let redirect_uri = format!("http://127.0.0.1:{actual_port}/auth/callback");
-    let auth_url = build_authorize_url(
+    let mut auth_url = build_authorize_url(
         &opts.issuer,
         &opts.client_id,
         &redirect_uri,
@@ -221,17 +258,52 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
         opts.workspace_login.as_ref(),
     )?;
 
+    if opts.add_account_login.is_some() {
+        let mut url = url::Url::parse(&auth_url).map_err(io::Error::other)?;
+        url.query_pairs_mut()
+            .append_pair("prompt", "select_account");
+        auth_url = url.to_string();
+    }
+
     if opts.open_browser {
         let _ = webbrowser::open(&auth_url);
     }
 
+    let (shutdown_reason, mut shutdown_requested) =
+        tokio::sync::watch::channel(LoginCancellation::Client);
+    let shutdown_handle = ShutdownHandle {
+        shutdown_reason,
+        add_account_callback: opts
+            .add_account_login
+            .as_ref()
+            .map(|login| Arc::clone(&login.accepts_callback)),
+        abort_unclaimed_request: Arc::new(tokio::sync::Notify::new()),
+    };
+
     // Map blocking reads from server.recv() to an async channel.
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Request>(16);
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
     let _server_handle = {
         let server = server.clone();
+        let shutdown = shutdown_handle.clone();
         thread::spawn(move || -> io::Result<()> {
             while let Ok(request) = server.recv() {
-                match tx.blocking_send(request) {
+                let request_url = url::Url::parse(&format!("http://localhost{}", request.url()));
+                // A second login can reclaim this port while the previous callback awaits I/O.
+                if shutdown.add_account_callback.is_some()
+                    && request_url
+                        .as_ref()
+                        .is_ok_and(|url| url.path() == "/cancel")
+                {
+                    shutdown.shutdown_with(LoginCancellation::Loopback);
+                    let _ = send_response_with_disconnect(
+                        request,
+                        StatusCode(200),
+                        Vec::new(),
+                        b"Cancellation requested".to_vec(),
+                    );
+                    continue;
+                }
+                match tx.blocking_send((request, request_url)) {
                     Ok(()) => {}
                     Err(error) => {
                         eprintln!("Failed to send request to channel: {error}");
@@ -243,17 +315,17 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
         })
     };
 
-    let shutdown_notify = Arc::new(tokio::sync::Notify::new());
     let (paste_tx, mut paste_rx) = tokio::sync::mpsc::channel::<(String, PastedCallbackReply)>(4);
     let server_handle = {
-        let shutdown_notify = shutdown_notify.clone();
+        let abort_unclaimed_request = Arc::clone(&shutdown_handle.abort_unclaimed_request);
         let server = server;
         let task = async move {
-            let mut callback_result = LoginCallbackResult::default();
+            let mut callback_result = None;
             let result = loop {
                 tokio::select! {
-                    _ = shutdown_notify.notified() => {
-                        break Err(io::Error::other("Login was not completed"));
+                    _ = shutdown_requested.changed() => {
+                        break callback_result.filter(|_| opts.add_account_login.is_some())
+                            .ok_or_else(|| shutdown_requested.borrow().error());
                     }
                     Some((input, reply)) = paste_rx.recv() => {
                         let (outcome, exit_result) = process_pasted_callback(
@@ -271,21 +343,17 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
                         }
                     }
                     maybe_req = rx.recv() => {
-                        let Some(req) = maybe_req else {
+                        let Some((req, request_url)) = maybe_req else {
                             break Err(io::Error::other("Login was not completed"));
                         };
 
-                        let url_raw = req.url().to_string();
-                        let response =
-                            process_request(
-                                &url_raw,
-                                &opts,
-                                &redirect_uri,
-                                &pkce,
-                                actual_port,
-                                &state,
-                            )
-                            .await;
+                        let response = tokio::select! {
+                            biased;
+                            _ = abort_unclaimed_request.notified(), if opts.add_account_login.is_some() => {
+                                break Err(shutdown_requested.borrow().error());
+                            }
+                            response = process_request(request_url, &opts, &redirect_uri, &pkce, actual_port, &state, callback_result.is_some()) => response,
+                        };
 
                         let exit_result = match response {
                             HandledRequest::Response(response) => {
@@ -293,9 +361,18 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
                                 None
                             }
                             HandledRequest::RedirectWithHeader { header, result } => {
-                                callback_result = result;
-                                let redirect = Response::empty(302).with_header(header);
-                                let _ = tokio::task::spawn_blocking(move || req.respond(redirect)).await;
+                                callback_result = Some(result);
+                                // The browser may follow the redirect on another socket.
+                                // Close this one before a later login reuses the callback port.
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    send_response_with_disconnect(
+                                        req,
+                                        StatusCode(302),
+                                        vec![header],
+                                        Vec::new(),
+                                    )
+                                })
+                                .await;
                                 None
                             }
                             HandledRequest::ResponseAndExit {
@@ -312,7 +389,7 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
                                     )
                                 })
                                 .await;
-                                Some(result.map(|()| callback_result))
+                                Some(result.map(|()| callback_result.take().unwrap_or_default()))
                             }
                             HandledRequest::RedirectAndExit { header, result } => {
                                 match tokio::task::spawn_blocking(move || {
@@ -356,7 +433,7 @@ pub fn run_login_server(opts: ServerOptions) -> io::Result<LoginServer> {
         auth_url,
         actual_port,
         server_handle,
-        shutdown_handle: ShutdownHandle { shutdown_notify },
+        shutdown_handle,
         callback_paster: CallbackPaster::new(paste_tx),
     })
 }
@@ -383,7 +460,18 @@ async fn process_pasted_callback(
         }
     };
     info!("received pasted login callback");
-    match process_request(&target, opts, redirect_uri, pkce, actual_port, state).await {
+    let request_url = url::Url::parse(&format!("http://localhost{target}"));
+    match process_request(
+        request_url,
+        opts,
+        redirect_uri,
+        pkce,
+        actual_port,
+        state,
+        /*callback_completed*/ false,
+    )
+    .await
+    {
         HandledRequest::RedirectWithHeader { result, .. }
         | HandledRequest::RedirectAndExit { result, .. } => (Ok(()), Some(Ok(result))),
         HandledRequest::ResponseAndExit { result, .. } => match result {
@@ -416,14 +504,15 @@ enum HandledRequest {
 }
 
 async fn process_request(
-    url_raw: &str,
+    request_url: Result<url::Url, url::ParseError>,
     opts: &ServerOptions,
     redirect_uri: &str,
     pkce: &PkceCodes,
     actual_port: u16,
     state: &str,
+    callback_completed: bool,
 ) -> HandledRequest {
-    let parsed_url = match url::Url::parse(&format!("http://localhost{url_raw}")) {
+    let parsed_url = match request_url {
         Ok(u) => u,
         Err(e) => {
             eprintln!("URL parse error: {e}");
@@ -568,6 +657,12 @@ async fn process_request(
                     )
                 }
             }
+        }
+        "/success" if opts.add_account_login.is_some() && !callback_completed => {
+            // A browser can arrive from a previous login that used this loopback port.
+            HandledRequest::Response(
+                Response::from_string("Sign-in has not completed").with_status_code(409),
+            )
         }
         "/success" => {
             let use_streamlined_success = parsed_url
@@ -908,12 +1003,37 @@ pub(crate) async fn persist_tokens_async(
 ) -> io::Result<()> {
     // Reuse existing synchronous logic but run it off the async runtime.
     let codex_home = opts.codex_home.clone();
+    let saved_accounts = opts.saved_accounts.clone();
     let auth_credentials_store_mode = opts.cli_auth_credentials_store_mode;
     let keyring_backend_kind = opts.auth_keyring_backend_kind;
     let id_token = exchanged.id_token.clone();
     let access_token = exchanged.access_token.clone();
     let refresh_token = exchanged.refresh_token.clone();
     let workspace_login = opts.workspace_login.clone();
+    let add_account_login = opts.add_account_login.clone();
+    let membership_loader = add_account_login.as_ref().map(|login| &login.memberships);
+    let workspaces = if let Some(loader) = membership_loader {
+        let id = parse_chatgpt_jwt_claims(&id_token).map_err(io::Error::other)?;
+        let access = parse_chatgpt_jwt_claims(&access_token).map_err(io::Error::other)?;
+        let workspace = id
+            .chatgpt_account_id
+            .as_deref()
+            .ok_or_else(|| io::Error::other("Missing workspace in the new login"))?;
+        if id.chatgpt_account_is_fedramp
+            || id.chatgpt_user_id.is_none()
+            || id.chatgpt_user_id != access.chatgpt_user_id
+            || access.chatgpt_account_id.as_deref() != Some(workspace)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "This login cannot be added to the saved accounts",
+            ));
+        }
+        loader.load(&access_token, workspace).await?
+    } else {
+        Vec::new()
+    };
+
     let provenance = AccountOAuthProvenance {
         issuer: opts.issuer.clone(),
         client_id: opts.client_id.clone(),
@@ -948,14 +1068,18 @@ pub(crate) async fn persist_tokens_async(
                 bedrock_api_key: None,
                 bedrock_access_keys: None,
             };
+            if let Some(login) = add_account_login {
+                return login.save(auth, workspaces);
+            }
             if let Some(login) = workspace_login {
                 return login.save(auth);
             }
-            save_auth(
+            save_auth_with_policy(
                 &codex_home,
                 &auth,
                 auth_credentials_store_mode,
                 keyring_backend_kind,
+                saved_accounts,
             )
         })
     });

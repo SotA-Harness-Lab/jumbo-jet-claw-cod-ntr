@@ -88,6 +88,10 @@ bench *args:
 bench-smoke:
     just bench -- --test
 
+# Regenerate the UI extensions manifest and bundled provider references.
+write-ui-extensions-versioning:
+    npm exec --yes --ignore-scripts --package=typescript@5.9.2 -- node tui/tests/fixtures/ui_tree/write-references.cjs
+
 # Regenerate the json schema for config.toml from the current config types.
 write-config-schema:
     cargo run -p codex-config-schema --bin codex-write-config-schema

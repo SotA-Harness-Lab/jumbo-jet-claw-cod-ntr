@@ -41,10 +41,15 @@ Run the tests with `just test -p codex-mermaid --lib`.
 - Flowchart node and edge labels may be double-quoted, which protects
   brackets, pipes and semicolons. They take `<br>`, `<br/>` and `<br />` as line
   breaks, and literal ampersands.
+- Flowcharts accept single-node `style` statements such as
+  `style A fill:#10a37f,color:#fff`. The renderer ignores `fill`, `stroke` and
+  `color` with 3-, 4-, 6- or 8-digit hex values and uses the terminal theme. A
+  style counts as a reference to its target node and must be the last statement
+  on its line.
 
 Everything else returns `Unsupported`: compound states, nested flowchart
 subgraphs, edges to subgraph IDs, subgraph-local directions, other shapes,
-sequence activation and parallel fragments, styling, front matter, directives,
+sequence activation and parallel fragments, other styling, front matter, directives,
 other HTML, entity escapes, combining and zero-width characters, and ligatures
 with non-additive widths.
 

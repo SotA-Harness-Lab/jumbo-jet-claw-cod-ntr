@@ -28,6 +28,7 @@ const PROACTIVE_MULTI_AGENT_MODE_TEXT: &str = codex_prompt_texts::text!(
 #[derive(Debug, Clone, Copy)]
 pub struct ResolvedMultiAgentMessages<'a> {
     pub role_version: MultiAgentVersion,
+    pub tools_in_code_mode: Option<bool>,
     pub root: ResolvedMessage<'a>,
     pub subagent: ResolvedMessage<'a>,
     pub explicit: ResolvedMessage<'a>,
@@ -45,7 +46,10 @@ impl<'a> ResolvedMultiAgentMessages<'a> {
             })
             .and_then(|model| model.model_messages.as_ref())
             .and_then(|messages| messages.multi_agent.as_ref());
-        Self::new(messages, version)
+        Self {
+            tools_in_code_mode: model.and_then(|model| model.multi_agent_tools_in_code_mode),
+            ..Self::new(messages, version)
+        }
     }
 
     pub(crate) fn new(
@@ -71,6 +75,7 @@ impl<'a> ResolvedMultiAgentMessages<'a> {
         };
         Self {
             role_version,
+            tools_in_code_mode: None,
             root: ResolvedMessage::new(role.and_then(|role| role.root.as_deref()), root),
             subagent: ResolvedMessage::new(
                 role.and_then(|role| role.subagent.as_deref()),

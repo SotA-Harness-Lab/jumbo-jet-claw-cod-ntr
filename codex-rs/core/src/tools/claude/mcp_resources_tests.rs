@@ -22,6 +22,7 @@ use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::handlers::ListMcpResourcesHandler;
 use crate::tools::handlers::ReadMcpResourceHandler;
+use crate::tools::handlers::mcp_resource_spec::McpResourceToolNamespace;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolRegistry;
 
@@ -34,12 +35,15 @@ fn codex_resource_tools(
 ) -> (Arc<dyn CoreToolRuntime>, Arc<dyn CoreToolRuntime>) {
     (
         Arc::new(ListMcpResourcesHandler::new(
+            McpResourceToolNamespace::Functions,
             /*messages*/ None,
             environment_qualified,
         )),
         Arc::new(ReadMcpResourceHandler::new(
+            McpResourceToolNamespace::Functions,
             /*messages*/ None,
             environment_qualified,
+            /*include_origin_call_id*/ false,
         )),
     )
 }
@@ -101,8 +105,7 @@ async fn invocation(tool: &str, arguments: Value) -> ToolInvocation {
     let turn = Arc::new(turn);
     ToolInvocation {
         session: Arc::new(session),
-        step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
+        step_context: StepContext::for_test(turn),
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),

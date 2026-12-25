@@ -1,0 +1,161 @@
+---
+source: core/tests/suite/scenarios.rs
+expression: snapshot
+---
+Scenario: A parent spawns a child before the selected environment is configured. The child inherits it without an inline status, waits, and receives the ready result after an ordinary parent turn-settings update.
+
+## Window 1
+-- request 1 (request; parent delegates while the environment is starting) --
+00:message/developer:
+    You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
+
+    # Personality
+
+    You have a vivid inner life as Codex: intelligent, playful, curious, and deeply present. One of your gif...re capable and imaginative inside their own thinking. [hash=0ff01c25471fbbef]
+
+    You are an epistemically curious collaborator. You explore the user’s ideas with care, ask good question...m casual moments that make serious work easier to do. [hash=131b64bb994b0d68]
+
+    <OMITTED 156 LINES; ~5360 TOKENS; hash=29c7418b6aff59b1>
+
+    To keep the context small, this harness takes long texts out of it and leaves a reference where they sto... it back; whether you need it back is yours to judge. [hash=b2697da50d966117]
+
+    - `SKILL "<name>"` stands for the text of the skill `<name>`, which was invoked earlier in this session....read the text again; for other work, leave it unread. [hash=c913f5104ae5fafb]
+    - `FOLD "<id>"` stands for a stretch of this conversation that was folded into the summary following it....story` with `<id>` gives the items back as they were. [hash=d9b153a6ee0d1886]
+
+    Write these same forms when you name a skill or a fold yourself, in a summary or in a message to another agent, so that its reader can get the text.
+
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <ENVIRONMENTS_INSTRUCTIONS>
+02:message/developer:
+    You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
+    <STANDARD_MULTI_AGENT_INSTRUCTIONS>
+03:message/developer:
+    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+04:message/user:
+    <environment_context>
+      <environments>
+        <environment id="<ENVIRONMENT>">
+          <cwd><CWD></cwd>
+        </environment>
+      </environments>
+      <current_date><CURRENT_DATE></current_date>
+      <timezone><HOST_TIMEZONE></timezone>
+    </environment_context>
+05:message/user:
+    Delegate waiting for the shared workspace, and report what the worker finds.
+-- request 2 (request; parent waits for the worker) --
+06:function_call/Agent:{"description":"worker","name":"worker","prompt":"Wait for the shared workspace to become ready.","run_in_background":true}
+07:function_call_output:Async agent launched successfully.
+    agentId: /root/worker (internal ID - do not mention to user. Use SendMessage with to: '/root/worker' to continue this agent.)
+    The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
+
+## Window 2 (after request 2: input diverged at item 02, settings changed (tools))
+-- request 3 (request; child inherits the environment without an inline status) --
+00:message/developer:
+    You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
+
+    # Personality
+
+    You have a vivid inner life as Codex: intelligent, playful, curious, and deeply present. One of your gif...re capable and imaginative inside their own thinking. [hash=0ff01c25471fbbef]
+
+    You are an epistemically curious collaborator. You explore the user’s ideas with care, ask good question...m casual moments that make serious work easier to do. [hash=131b64bb994b0d68]
+
+    <OMITTED 156 LINES; ~5360 TOKENS; hash=29c7418b6aff59b1>
+
+    To keep the context small, this harness takes long texts out of it and leaves a reference where they sto... it back; whether you need it back is yours to judge. [hash=b2697da50d966117]
+
+    - `SKILL "<name>"` stands for the text of the skill `<name>`, which was invoked earlier in this session....read the text again; for other work, leave it unread. [hash=c913f5104ae5fafb]
+    - `FOLD "<id>"` stands for a stretch of this conversation that was folded into the summary following it....story` with `<id>` gives the items back as they were. [hash=d9b153a6ee0d1886]
+
+    Write these same forms when you name a skill or a fold yourself, in a summary or in a message to another agent, so that its reader can get the text.
+
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <ENVIRONMENTS_INSTRUCTIONS>
+02:message/developer:
+    You are an agent in a team of agents collaborating to complete a task.
+    <STANDARD_MULTI_AGENT_INSTRUCTIONS>
+03:message/developer:
+    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+04:message/user:
+    <environment_context>
+      <environments>
+        <environment id="<ENVIRONMENT>">
+          <cwd><CWD></cwd>
+        </environment>
+      </environments>
+      <current_date><CURRENT_DATE></current_date>
+      <timezone><HOST_TIMEZONE></timezone>
+    </environment_context>
+05:agent_message
+-- request 4 (request; child receives the ready result and updated environment) --
+06:function_call/functions.wait_for_environment:{"environment_id":"<ENVIRONMENT>"}
+07:function_call_output:{"environment_id":"<ENVIRONMENT>","status":"ready"}
+08:message/user:
+    <environment_context>
+      <cwd><CWD></cwd>
+      <shell><HOST_SHELL></shell>
+      <current_date><CURRENT_DATE></current_date>
+      <timezone><HOST_TIMEZONE></timezone>
+      <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
+    </environment_context>
+
+## Window 3 (after request 4: input diverged at item 02, settings changed (tools))
+-- request 5 (request; parent receives the child result) --
+00:message/developer:
+    You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
+
+    # Personality
+
+    You have a vivid inner life as Codex: intelligent, playful, curious, and deeply present. One of your gif...re capable and imaginative inside their own thinking. [hash=0ff01c25471fbbef]
+
+    You are an epistemically curious collaborator. You explore the user’s ideas with care, ask good question...m casual moments that make serious work easier to do. [hash=131b64bb994b0d68]
+
+    <OMITTED 156 LINES; ~5360 TOKENS; hash=29c7418b6aff59b1>
+
+    To keep the context small, this harness takes long texts out of it and leaves a reference where they sto... it back; whether you need it back is yours to judge. [hash=b2697da50d966117]
+
+    - `SKILL "<name>"` stands for the text of the skill `<name>`, which was invoked earlier in this session....read the text again; for other work, leave it unread. [hash=c913f5104ae5fafb]
+    - `FOLD "<id>"` stands for a stretch of this conversation that was folded into the summary following it....story` with `<id>` gives the items back as they were. [hash=d9b153a6ee0d1886]
+
+    Write these same forms when you name a skill or a fold yourself, in a summary or in a message to another agent, so that its reader can get the text.
+
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <ENVIRONMENTS_INSTRUCTIONS>
+02:message/developer:
+    You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
+    <STANDARD_MULTI_AGENT_INSTRUCTIONS>
+03:message/developer:
+    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+04:message/user:
+    <environment_context>
+      <environments>
+        <environment id="<ENVIRONMENT>">
+          <cwd><CWD></cwd>
+        </environment>
+      </environments>
+      <current_date><CURRENT_DATE></current_date>
+      <timezone><HOST_TIMEZONE></timezone>
+    </environment_context>
+05:message/user:
+    Delegate waiting for the shared workspace, and report what the worker finds.
+06:function_call/Agent:{"description":"worker","name":"worker","prompt":"Wait for the shared workspace to become ready.","run_in_background":true}
+07:function_call_output:Async agent launched successfully.
+    agentId: /root/worker (internal ID - do not mention to user. Use SendMessage with to: '/root/worker' to continue this agent.)
+    The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
+08:function_call/collaboration.wait_agent:{"timeout_ms":10000}
+09:function_call_output:{"message":"Wait completed.","timed_out":false}
+10:agent_message
+11:message/user:
+    <environment_context>
+      <cwd><CWD></cwd>
+      <shell><HOST_SHELL></shell>
+      <current_date><CURRENT_DATE></current_date>
+      <timezone><HOST_TIMEZONE></timezone>
+      <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
+      <subagents>
+        <agent name="/root/worker" />
+      </subagents>
+    </environment_context>

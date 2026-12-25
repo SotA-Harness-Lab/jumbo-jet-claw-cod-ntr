@@ -58,6 +58,8 @@ pub use info::recent_commits;
 pub use operations::decode_git_path;
 pub use operations::git_config_override_env;
 pub use platform::create_symlink;
+pub use trust::GitCheckout;
+pub use trust::discover_git_checkout;
 pub use trust::resolve_root_git_project_for_trust;
 pub use trust::resolve_root_git_project_uri_for_trust;
 pub use worktree::RepositoryIdentity;

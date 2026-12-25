@@ -111,7 +111,7 @@ impl ClientAttendance {
             .thread_extension_data
             .get::<Self>()
             .map_or_else(
-                || Self::of(&invocation.turn.session_source).0,
+                || Self::of(&invocation.step_context.turn.session_source).0,
                 |attendance| attendance.0,
             )
     }
@@ -293,10 +293,7 @@ impl CoreToolRuntime for BashHandler {
         &self,
         invocation: &ToolInvocation,
     ) -> Result<Option<PathUri>, FunctionCallError> {
-        let environment = selected_executor(
-            &invocation.environments,
-            &invocation.step_context.environments,
-        )?;
+        let environment = selected_executor(&invocation.environments, &invocation.step_context)?;
         if environment.environment().is_remote() {
             return Ok(None);
         }
@@ -554,6 +551,7 @@ impl BashHandler {
         args: &BashArgs,
     ) -> Result<ExecCall<'a>, FunctionCallError> {
         let background_on_timeout = invocation
+            .step_context
             .turn
             .config
             .mod_config
@@ -573,10 +571,7 @@ impl BashHandler {
             }
             _ => (&self.foreground, BashRun::Foreground),
         };
-        let environment = selected_executor(
-            &invocation.environments,
-            &invocation.step_context.environments,
-        )?;
+        let environment = selected_executor(&invocation.environments, &invocation.step_context)?;
         let tracking = Tracking::for_call(invocation, environment);
         let mut arguments =
             exec_command_arguments(args, run, start_directory(tracking.as_ref()), &self.limits);

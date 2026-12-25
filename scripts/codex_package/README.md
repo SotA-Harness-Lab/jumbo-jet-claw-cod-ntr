@@ -54,13 +54,17 @@ Every binary without a prebuilt file is built in one `cargo build` command. A
 package of binaries already signed or notarized takes them through the prebuilt
 options, so that it holds those exact files.
 
-Before it builds the entrypoint, the code-mode host or the executor, the builder
-downloads and verifies the matching prebuilt V8 pair and sets `RUSTY_V8_ARCHIVE` and
-`RUSTY_V8_SRC_BINDING_PATH`. If both variables are already set, it uses them. Set
-`V8_FROM_SOURCE=1` to build V8 from source.
+Without `--rg-bin`, `rg` comes from the DotSlash manifest `scripts/codex_package/rg`. The
+archive is cached under `<TMPDIR>/codex-package/<TARGET>-rg` and reused only after its recorded
+size and SHA-256 digest have been verified.
 
-Without `--rg-bin`, `rg` comes from the DotSlash manifest `scripts/codex_package/rg`.
-Both downloads are cached under `<TMPDIR>/codex-package/` and reused once verified.
+## V8
+
+When the builder compiles `codex-code-mode-host`, Cargo needs a V8 archive and its Rust bindings.
+Set `RUSTY_V8_ARCHIVE` and `RUSTY_V8_SRC_BINDING_PATH` together (`scripts/fetch-rusty-v8.sh`
+prints both for a prebuilt pair), or set `V8_FROM_SOURCE=1` to compile V8 from source. With neither,
+the builder stops before Cargo starts and names that script. `--code-mode-host-bin` skips all of
+this, even when Cargo builds other binaries.
 
 ## Stripping
 

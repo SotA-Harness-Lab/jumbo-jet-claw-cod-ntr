@@ -11,6 +11,7 @@ mod metadata_batch;
 mod nfs;
 
 use bytes::Bytes;
+use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::config_types::WindowsSandboxProxySettingsMode;
 use codex_protocol::models::ManagedFileSystemPermissions;
@@ -47,6 +48,7 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
 
@@ -600,6 +602,10 @@ impl WireFileSystemSandboxContext {
 }
 
 pub type FileSystemResult<T> = io::Result<T>;
+
+/// Looks up the filesystem captured for a selected capability root.
+pub type SelectedRootFileSystemLookup<'a> =
+    &'a (dyn Fn(&SelectedCapabilityRoot) -> Option<Arc<dyn ExecutorFileSystem>> + Sync);
 
 /// Future returned by [`ExecutorFileSystem`] operations.
 pub type ExecutorFileSystemFuture<'a, T> =

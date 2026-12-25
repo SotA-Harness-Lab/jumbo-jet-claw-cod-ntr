@@ -4,7 +4,7 @@
 // Modified by Tianyu (Sky) Lu in 2026: made the interface translatable; keys timed from when they were read
 
 //! Closing a tab keeps saved chats in the picker. Archiving also removes the saved entry.
-//! Confirmation belongs to the parent and does not select the target tab.
+//! Tab-close confirmation belongs to the parent and does not select the target tab.
 
 use super::*;
 use crate::app_server_session::SideChatStorage;
@@ -18,7 +18,6 @@ use unicode_width::UnicodeWidthStr;
 pub(super) use crate::app_event::SideChatRemoval as Action;
 
 pub(super) struct Confirmation {
-    action: Action,
     pub(super) target: ThreadId,
     message: String,
     confirm: bool,
@@ -33,10 +32,7 @@ impl Confirmation {
         let body = area.inner(Margin::new(1, 0));
         let lines = textwrap::wrap(&self.message, usize::from(body.width));
         let offset = lines.len() + 2;
-        let accept = match self.action {
-            Action::CloseTab => tr!(" Close "),
-            Action::Archive => tr!(" Archive "),
-        };
+        let accept = tr!(" Close ");
         if body.width < 10 + accept.width() as u16 || offset >= usize::from(area.height) {
             Line::from(tr!("Resize to review · Esc to cancel")).render(body, buf);
             return Default::default();
@@ -66,7 +62,7 @@ impl Confirmation {
                 .render_row(
                     [
                         footer_hint::Hint::key("←/→", tr!("choose")),
-                        footer_hint::Hint::key("Enter", tr!("confirm")),
+                        footer_hint::Hint::key("Enter", tr!("select")),
                         footer_hint::Hint::key("Esc", tr!("cancel")),
                     ],
                     footer.width,
@@ -116,7 +112,7 @@ async fn removal_losses(
     losses
 }
 
-/// The slash command uses the composer popup even when the sidebar is hidden.
+/// Ctrl+C and /archive share the active chat’s composer popup.
 pub(super) async fn confirm_archive(app: &mut App, target: ThreadId) {
     if app.current_displayed_thread_id() != Some(target) {
         return;
@@ -139,7 +135,6 @@ pub(super) async fn request(
     tui: &mut tui::Tui,
     server: &mut AppServerSession,
     target: ThreadId,
-    action: Action,
 ) -> Result<()> {
     let Some(side) = app.threads.side_threads.get(&target) else {
         return Ok(());
@@ -147,9 +142,9 @@ pub(super) async fn request(
     if side.close_request.is_some() {
         return Ok(());
     }
-    let losses = removal_losses(app, target, side, action).await;
+    let losses = removal_losses(app, target, side, Action::CloseTab).await;
     if losses.is_empty() {
-        return execute(app, tui, server, target, action).await;
+        return execute(app, tui, server, target, Action::CloseTab).await;
     }
     let Some(pane) = app.sidebar() else {
         return Ok(());
@@ -163,19 +158,13 @@ pub(super) async fn request(
         .map(str::to_owned)
         .unwrap_or_else(|| tr!("Side chat {index}", index = ordinal + 1));
     app.conversation_frame.close_buttons = Default::default();
-    let verb = match action {
-        Action::CloseTab => tr!("Close"),
-        Action::Archive => tr!("Archive"),
-    };
     let pane = app.sidebar_mut();
     pane.cancel_hidden_document_primary(/*visible*/ false);
     pane.close = Some(Confirmation {
         target,
-        action,
         message: tr!(
-            "This will {losses}. {verb} “{title}”?",
+            "This will {losses}. Close “{title}”?",
             losses = losses.join(tr!(in "sidebar-close", " and ")),
-            verb,
             title = crate::line_truncation::truncate_line_with_ellipsis_if_overflow(
                 title.into(),
                 /*max_width*/ 24
@@ -238,10 +227,9 @@ pub(super) async fn handle(
         _ => return false,
     };
     let target = confirmation.target;
-    let action = confirmation.action;
     pane.close = None;
     tui.frame_requester().schedule_frame();
-    if accept && let Err(err) = execute(app, tui, server, target, action).await {
+    if accept && let Err(err) = execute(app, tui, server, target, Action::CloseTab).await {
         app.chat_widget.add_error_message(err.to_string());
     }
     if let TuiEvent::Key(key) = event {

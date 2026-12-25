@@ -110,7 +110,11 @@ async fn archive(session: &Session) -> Archive {
 /// The stored history of the thread that started this one as a subagent, when `wanted` is
 /// that thread's namespace: a subagent reads its parent's items by the parent's ids.
 async fn parent_archive(invocation: &ToolInvocation, wanted: &str) -> Option<Archive> {
-    let parent: ThreadId = invocation.turn.session_source.parent_thread_id()?;
+    let parent: ThreadId = invocation
+        .step_context
+        .turn
+        .session_source
+        .parent_thread_id()?;
     if namespace(parent) != wanted {
         return None;
     }
@@ -297,7 +301,12 @@ impl ToolExecutor<ToolInvocation> for ReadHistoryHandler {
                 .map(|(_, part)| part.as_str())
                 .collect::<Vec<&str>>()
                 .join("\n");
-            let policy: TruncationPolicy = invocation.turn.model_info().truncation_policy.into();
+            let policy: TruncationPolicy = invocation
+                .step_context
+                .turn
+                .model_info()
+                .truncation_policy
+                .into();
             if body.len() <= policy.byte_budget() {
                 return Ok(text(body));
             }

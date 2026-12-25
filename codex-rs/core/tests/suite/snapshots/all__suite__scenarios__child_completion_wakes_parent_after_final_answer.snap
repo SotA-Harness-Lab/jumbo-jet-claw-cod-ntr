@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=c7c4b0a61cd4bba1):
-        - namespace/functions; hash=8d6399a340d2e0b8
+00:additional_tools/developer (3; hash=7ad3d2b9a9635172):
+        - namespace/functions; hash=1df4530b5a828efb
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -27,7 +27,7 @@ Settings:
           - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=28d0f34aae02c8ae
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
@@ -42,22 +42,21 @@ Settings:
     <MULTI_AGENT_MODE>
 05:message/user:
     Ask a worker to check the release, then finish your turn.
-06:configuration_update:reasoning={"effort":"medium"}
 -- request 2 (turn) --
-07:function_call/Agent:{"description":"Check the release","name":"worker","prompt":"Check whether the release is ready.","run_in_background":true}
-08:function_call_output:Async agent launched successfully.
+06:function_call/Agent:{"description":"Check the release","name":"worker","prompt":"Check whether the release is ready.","run_in_background":true}
+07:function_call_output:Async agent launched successfully.
     agentId: /root/worker (internal ID - do not mention to user. Use SendMessage with to: '/root/worker' to continue this agent.)
     The agent is working in the background. Its result is added to the conversation when it completes; to wa...ng tasks, or briefly tell the user what you launched. [hash=7db1f59a30346d34]
 -- request 3 (turn) --
-09:message/assistant:
+08:message/assistant:
     I have delegated the release check.
-10:agent_message
+09:agent_message
 
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (3; hash=df2d70bd41332c9c):
-        - namespace/functions; hash=3515bf71e7e03e41
+00:additional_tools/developer (3; hash=6bee002ac1660e2d):
+        - namespace/functions; hash=bc11bc474e43bd6a
           - custom/exec
           - function/wait
           - function/list_agent_models
@@ -66,7 +65,7 @@ Settings: same as window 1
           - function/SendMessage
         - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
           - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=8cb2a6024a93f17a
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=28d0f34aae02c8ae
           - function/interrupt_agent
           - function/list_agents
           - function/send_message
@@ -80,10 +79,9 @@ Settings: same as window 1
 04:message/developer:
     <MULTI_AGENT_MODE>
 05:agent_message
-06:configuration_update:reasoning={"effort":"medium"}
 -- request 5 (turn) --
-07:function_call/check_release:{}
-08:function_call_output:All release checks passed.
+06:function_call/check_release:{}
+07:function_call_output:All release checks passed.
 
 Woken parent mailbox:
 [

@@ -17,6 +17,8 @@ const DEFAULT_MULTI_AGENT_V2_MODEL_OVERRIDE_USAGE_HINT_TEXT: &str = codex_prompt
 );
 const DEFAULT_MULTI_AGENT_V2_WAIT_AGENT_USAGE_HINT_TEXT: &str =
     "When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.";
+const DIRECT_ONLY_USAGE_HINT: &str =
+    codex_prompt_texts::text!("templates/multi_agent_instructions/direct_only_usage_hint.md");
 const DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT: &str = codex_prompt_texts::text!(
     "templates/multi_agent_instructions/default_multi_agent_v2_shared_usage_hint_text.md"
 );
@@ -33,6 +35,7 @@ pub enum MultiAgentRoleInstructions {
         omit_update_plan_instructions: bool,
         max_concurrency: usize,
         config_tools_enabled: bool,
+        tools_in_code_mode: bool,
         wait_agent_enabled: bool,
         expose_model_overrides: bool,
     },
@@ -76,6 +79,7 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
                 omit_update_plan_instructions,
                 max_concurrency,
                 config_tools_enabled,
+                tools_in_code_mode,
                 wait_agent_enabled,
                 expose_model_overrides,
             } => {
@@ -95,6 +99,13 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
                 } else {
                     String::new()
                 };
+                let direct_only = if *version == codex_protocol::protocol::MultiAgentVersion::V2
+                    && !tools_in_code_mode
+                {
+                    DIRECT_ONLY_USAGE_HINT
+                } else {
+                    ""
+                };
                 let shared = if *version == codex_protocol::protocol::MultiAgentVersion::V3 {
                     codex_prompt_texts::text!(
                         "templates/multi_agent_instructions/concurrency_slots/v3_shared_usage_hint.md"
@@ -108,6 +119,7 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
                         "templates/multi_agent_instructions/concurrency_slots/base_shared_wait_agent_guidance.md"
                     ),
                     base = base,
+                    direct_only = direct_only,
                     shared = shared,
                     wait_agent_guidance = wait_agent_guidance,
                     concurrency = concurrency

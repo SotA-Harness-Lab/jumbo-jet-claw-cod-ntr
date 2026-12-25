@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "risk_level": {"enum": ["low", "medium", "high", "critical"]},
+    "user_authorization": {"enum": ["unknown", "low", "medium", "high"]},
+    "p_deny": {"type": "integer", "minimum": 0, "maximum": 100},
+    "rationale": {"type": "string", "pattern": "\\S"}
+  },
+  "required": ["p_deny"],
+  "dependentRequired": {
+    "risk_level": ["user_authorization"],
+    "user_authorization": ["risk_level"]
+  }
+}

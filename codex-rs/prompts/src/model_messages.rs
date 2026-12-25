@@ -9,8 +9,10 @@ use codex_protocol::openai_models::IndirectDescriptionPrefixes;
 use codex_protocol::openai_models::McpResourceToolMessages;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelMessages;
+use codex_protocol::openai_models::PersistentTurnBudget;
 use codex_protocol::openai_models::ToolDescriptionPrefixes;
 use codex_protocol::openai_models::ToolMessage;
+use codex_utils_cached_str::CodexCachedStr;
 use permissions::ResolvedApprovalMessages;
 use permissions::ResolvedPermissionMessages;
 
@@ -65,6 +67,7 @@ const PERSISTENT_INSTRUCTIONS: &str = codex_prompt_texts::text!("templates/persi
 const CONTENT_FILTER_GUIDANCE: &str =
     codex_prompt_texts::text!("templates/model_messages/content_filter_guidance.md");
 const MAX_CONTENT_FILTER_GUIDANCE_BYTES: usize = 512;
+const MAX_ASYNC_COMPACTION_MESSAGE_BYTES: usize = 512;
 const DEFAULT_DESCRIPTION_PREFIX_BUDGET_BYTES: usize = 512;
 
 /// Resolves model-owned text from catalog overrides or bundled defaults, one family at a time.
@@ -322,11 +325,36 @@ impl<'a> ResolvedModelMessages<'a> {
         self.code_mode()?.wait.as_ref()?.parameters.as_deref()
     }
 
+    /// Treat a blank or oversized guide as absent. Reject the whole guide because
+    /// truncation can leave the model with incomplete component instructions.
+    pub fn intelligent_ui_instructions(&self) -> Option<&'a CodexCachedStr> {
+        const MAX_GUIDE_BYTES: usize = 32 * 1024;
+        self.catalog_messages?
+            .intelligent_ui_instructions
+            .as_ref()
+            .filter(|guide| guide.len() <= MAX_GUIDE_BYTES && !guide.trim().is_empty())
+    }
+
+    pub fn persistent_turn_budget(&self) -> Option<&'a PersistentTurnBudget> {
+        self.catalog_messages?.persistent_turn_budget.as_ref()
+    }
+
     /// Resolves persistent-mode instructions without deciding whether the mode is active.
     pub fn persistent_instructions(&self) -> &'a str {
         self.catalog_messages
             .and_then(|messages| messages.persistent_instructions.as_deref())
             .unwrap_or(PERSISTENT_INSTRUCTIONS)
+    }
+
+    /// Frame an async continuation only when both literal messages are usable.
+    pub fn async_compaction_framing(&self) -> Option<(&'a str, &'a str)> {
+        let messages = self.catalog_messages?.async_compaction.as_ref()?;
+        let before = messages.before_suffix.as_deref()?;
+        let after = messages.after_suffix.as_deref()?;
+        [before, after]
+            .into_iter()
+            .all(|text| text.len() <= MAX_ASYNC_COMPACTION_MESSAGE_BYTES && !text.trim().is_empty())
+            .then_some((before, after))
     }
 
     /// Resolves bounded recovery guidance, falling back without truncating instructions.

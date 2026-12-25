@@ -10,6 +10,7 @@ use codex_extension_api::ToolExecutor;
 use codex_extension_api::ToolExecutorFuture;
 use codex_extension_api::ToolName;
 use codex_extension_api::ToolSpec;
+use codex_tools::ToolExposure;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
@@ -19,6 +20,7 @@ use crate::aliases::SkillLocator;
 use super::InstallationLocation;
 use super::InstallationSource;
 use super::MAX_HANDLE_BYTES;
+use super::PackageLookup;
 use super::SkillToolAuthoritySelector;
 use super::SkillToolContext;
 use super::parse_args;
@@ -59,6 +61,10 @@ impl ToolExecutor for InstallationsTool {
         skill_tool_name(TOOL_NAME)
     }
 
+    fn exposure(&self) -> ToolExposure {
+        self.context.exposure
+    }
+
     fn supports_parallel_tool_calls(&self) -> bool {
         true
     }
@@ -66,7 +72,11 @@ impl ToolExecutor for InstallationsTool {
     fn spec(&self) -> ToolSpec {
         skill_function_tool::<InstallationsArgs, InstallationsResponse>(
             TOOL_NAME,
-            codex_prompt_texts::text!("ext/skills/tools/installations/description.md"),
+            if self.context.short_descriptions {
+                codex_prompt_texts::text!("ext/skills/tools/installations/short_description.md")
+            } else {
+                codex_prompt_texts::text!("ext/skills/tools/installations/description.md")
+            },
         )
     }
 
@@ -91,7 +101,7 @@ impl ToolExecutor for InstallationsTool {
                 }
                 let matches = self
                     .context
-                    .matching_packages(&args.package)
+                    .matching_packages(&args.package, PackageLookup::Installations)
                     .inspect_err(|_| outcome = "ambiguous_name")?;
                 let (entry, _) = matches.first().ok_or_else(|| {
                     outcome = if args.package.alias_source().is_some()

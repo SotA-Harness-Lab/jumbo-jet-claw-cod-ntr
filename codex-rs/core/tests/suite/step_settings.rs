@@ -388,7 +388,7 @@ async fn tool_result_history_keeps_originating_model_across_switch_and_replay() 
     let content_items = vec![
         DynamicToolCallOutputContentItem::InputText { text: text.clone() },
         DynamicToolCallOutputContentItem::InputImage {
-            image_url: data_url_from_bytes("image/png", &png.into_inner()),
+            image_url: Arc::from(data_url_from_bytes("image/png", &png.into_inner())),
         },
     ];
     let response = DynamicToolResponse {
@@ -1172,6 +1172,8 @@ async fn active_model_switch_updates_core_context_from_captured_settings(
                     (initial_model || destination_has_guidance).then(|| ModelTokenBudgetConfig {
                     enabled: false,
                     use_history_notes_extension: false,
+                    history_notes_tools_in_code_mode: false,
+                    history_notes_api_version: None,
                     reminder_threshold_tokens: if initial_model { 8_000 } else { 2_000 },
                     reminder_message_template: format!(
                         "Reminder for {slug}: {{n_remaining}} tokens remain."
@@ -1617,6 +1619,120 @@ async fn mcp_confirmation_policy_follows_step_model_changes() -> Result<()> {
             (json!("no-policy"), json!({})),
         ],
     );
+    Ok(())
+}
+
+#[test_case(false; "initial submission")]
+#[test_case(true; "steer")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn additional_context_selection_lasts_until_the_next_submission(steer: bool) -> Result<()> {
+    use codex_core::TurnInputSubmission;
+    use codex_protocol::protocol::AdditionalContextEntry;
+    use codex_protocol::protocol::AdditionalContextKind;
+    use std::time::Duration;
+
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let mut responses = vec![paused_response("a", "first"), sse_completed("done")];
+    if steer {
+        responses.insert(0, paused_response("start", "before"));
+    }
+    let mock = mount_sse_sequence(&server, responses).await;
+    let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = gate.local_addr()?.port();
+    let test = direct_tool_settings_test()
+        .with_pre_build_hook(move |home| {
+            let python = "python3";
+            let command = format!(
+                r#"{python} -c "import socket, sys; 'Review the page.' in sys.stdin.read() and socket.create_connection(('127.0.0.1', {port})).recv(1)""#
+            );
+            let hooks = json!({"hooks": {"UserPromptSubmit": [{"hooks": [
+                {"type": "command", "command": command, "async": false}
+            ]}]}});
+            std::fs::write(home.join("hooks.json"), hooks.to_string()).expect("write submit hook");
+        })
+        .with_config(core_test_support::hooks::trust_discovered_hooks)
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::AdditionalContextGetter)
+                .expect("enable additional context reads");
+        })
+        .with_model_info_override(MODEL_B, |model| {
+            model.injected_additional_context_keys = Some(vec!["page".into()]);
+        })
+        .with_model(MODEL_A)
+        .build(&server)
+        .await?;
+    let active = if steer {
+        Some(start_paused_turn(&test.codex).await?)
+    } else {
+        None
+    };
+    let entry =
+        AdditionalContextEntry::new("page content".into(), AdditionalContextKind::Application);
+    let submission = test
+        .codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "Review the page.".into(),
+                text_elements: Vec::new(),
+            }])
+            .with_additional_context(std::collections::BTreeMap::from([("page".into(), entry)])),
+        )
+        .await?;
+    let turn_id = match (active, submission) {
+        (None, TurnInputSubmission::Started { turn_id, .. }) => turn_id,
+        (Some(pause), TurnInputSubmission::Steered { turn_id, .. }) => {
+            answer_paused_turn(&test.codex, &pause).await?;
+            turn_id
+        }
+        _ => anyhow::bail!("unexpected submission for steer={steer}"),
+    };
+    // Switch models while the submission is held in UserPromptSubmit.
+    let (hook, _) = tokio::time::timeout(Duration::from_secs(10), gate.accept()).await??;
+    apply_turn_settings(
+        &test.codex,
+        &turn_id,
+        TurnSettingsUpdate {
+            model: Some(MODEL_B.into()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    drop(hook);
+    let pause = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::RequestUserInput(request) => Some(request.clone()),
+        _ => None,
+    })
+    .await;
+    answer_paused_turn(&test.codex, &pause).await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    let requests = mock.requests();
+    let requests = &requests[usize::from(steer)..];
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].body_json()["model"], MODEL_A);
+    assert_eq!(requests[1].body_json()["model"], MODEL_B);
+    for request in requests {
+        assert!(!request.body_contains_text("page content"));
+        let keys = request
+            .inputs_of_type("function_call_output")
+            .into_iter()
+            .filter(|item| item["name"] == "deferred_world_state_keys")
+            .map(|item| item["output"].clone())
+            .collect::<Vec<_>>();
+        let output = keys
+            .last()
+            .and_then(Value::as_str)
+            .expect("deferred key index");
+        let index: Value = serde_json::from_str(output)?;
+        let keys = index["keys"].as_array().expect("deferred keys");
+        assert!(keys.contains(&json!("page")));
+    }
     Ok(())
 }
 
@@ -2594,6 +2710,77 @@ async fn persistent_instructions_follow_mid_turn_model_changes() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_deadline_returns_to_the_turn_start_for_a_fixed_budget_model() -> Result<()> {
+    use codex_protocol::openai_models::PersistentTurnBudget;
+
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_function_call_with_namespace(
+                    "wait",
+                    "clock",
+                    "sleep",
+                    r#"{"duration_ms":3600000}"#,
+                ),
+                ev_completed("resp-1"),
+            ]),
+            paused_response("resp-2", "switch-after-renewal"),
+            sse_completed("resp-3"),
+        ],
+    )
+    .await;
+    let test = super::current_time_reminder::with_sleep_clock(direct_tool_settings_test())
+        .with_config(|config| {
+            config.model_reasoning_effort = Some(ReasoningEffort::Persistent);
+            for model in &mut config.model_catalog.as_mut().expect("test models").models {
+                model
+                    .supported_reasoning_levels
+                    .push(ReasoningEffortPreset {
+                        effort: ReasoningEffort::Persistent,
+                        description: ReasoningEffort::Persistent.to_string(),
+                    });
+                let messages = model.model_messages.get_or_insert_default();
+                messages.persistent_turn_budget = Some(PersistentTurnBudget {
+                    instructions: "Check the report.".into(),
+                    deadline_template: "Finish by {{ deadline }}.".into(),
+                    budget_seconds: 86_400,
+                    refresh_interval_seconds: (model.slug == MODEL_A).then_some(3600),
+                });
+            }
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let paused = start_paused_turn(&test.codex).await?;
+    apply_turn_settings(
+        &test.codex,
+        &paused.turn_id,
+        TurnSettingsUpdate {
+            model: Some(MODEL_B.to_string()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    answer_paused_turn(&test.codex, &paused).await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    assert_eq!(
+        super::current_time_reminder::persistent_deadlines(&responses.requests()[2]),
+        [
+            "2026-06-18 17:34:15",
+            "2026-06-18 18:34:15",
+            "2026-06-18 17:34:15"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn turn_settings_rejection_preserves_independent_future_settings() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -3048,7 +3235,7 @@ impl ToolLifecycleContributor for SettingsEcho {
                 && input.tool_name.name == "extension_settings"
             {
                 *self.sampling_model.lock().expect("sampling model lock") =
-                    Some(input.sampling_model.to_owned());
+                    Some(input.sampling_model.slug.clone());
             }
         })
     }

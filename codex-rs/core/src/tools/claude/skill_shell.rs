@@ -222,7 +222,6 @@ impl SkillShell {
         };
         let mut invocation = ToolInvocation {
             session: Arc::clone(&self.session),
-            turn: Arc::clone(&self.step_context.turn),
             step_context: Arc::clone(&self.step_context),
             cancellation_token: self.cancellation_token.clone(),
             tracker: Default::default(),

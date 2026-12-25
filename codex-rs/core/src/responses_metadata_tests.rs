@@ -20,7 +20,7 @@ fn turn_metadata() -> CodexResponsesMetadata {
 #[test]
 fn client_metadata_carries_request_identity_without_installation_or_attribution() {
     let metadata = turn_metadata();
-    let body = metadata.client_metadata();
+    let body = metadata.client_metadata("test");
     assert_eq!(body[SESSION_ID_KEY], "session");
     assert_eq!(body[THREAD_ID_KEY], "thread");
     assert_eq!(body[TURN_ID_KEY], "turn");
@@ -55,7 +55,7 @@ fn compatibility_header_matches_client_metadata_without_tool_inventory() {
             functions: BTreeMap::new(),
         },
     )]));
-    let body = metadata.client_metadata();
+    let body = metadata.client_metadata("test");
     let canonical = &body[X_CODEX_TURN_METADATA_HEADER];
     assert!(canonical.is_ascii());
     let actual: Value = serde_json::from_str(canonical).unwrap();

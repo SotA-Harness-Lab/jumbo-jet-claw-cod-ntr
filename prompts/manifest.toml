@@ -1266,7 +1266,7 @@ synced = "7d495d156d3a8767"
 [[text]]
 path = "core-plugins/command_migration/command_skill.md"
 origin = "upstream"
-source = "codex-rs/core-plugins/src/command_migration.rs"
+source = "codex-rs/plugin-materialization/src/command_migration.rs"
 item = "render_command_skill"
 synced = "f2fa9fa5db245a2f"
 
@@ -1352,7 +1352,14 @@ path = "core/context/environments_instructions/body.md"
 origin = "upstream"
 source = "codex-rs/core/src/context/environments_instructions.rs"
 item = "body"
-synced = "7f940dfdacd7a290"
+synced = "650cf0073cb34d6f"
+
+[[text]]
+path = "core/context/environments_instructions/wait_for_environment_recovery.md"
+origin = "ccn"
+source = "codex-rs/core/src/context/environments_instructions.rs"
+item = "WAIT_FOR_ENVIRONMENT_RECOVERY"
+synced = "a87cfa7b77520fcd"
 
 [[text]]
 path = "core/context/guardian_approved_action/body.md"
@@ -1634,6 +1641,13 @@ item = "PERMISSION_REWRITE_PENDING"
 synced = "d7d0de422ad763cf"
 
 [[text]]
+path = "core/mcp_tool_call/human_approval_unavailable_in_subagent.md"
+origin = "ccn"
+source = "codex-rs/core/src/mcp_tool_call.rs"
+item = "model_app_approval"
+synced = "5d30ceeb7576aabe"
+
+[[text]]
 path = "core/realtime_context/notes_section.md"
 origin = "upstream"
 source = "codex-rs/core/src/realtime_context.rs"
@@ -1736,14 +1750,14 @@ path = "core/tools/handlers/config/read_description.md"
 origin = "ccn"
 source = "codex-rs/core/src/tools/handlers/config.rs"
 item = "spec"
-synced = "0a627891341f348b"
+synced = "199ae25890d192bd"
 
 [[text]]
 path = "core/tools/handlers/config/update_description.md"
 origin = "ccn"
 source = "codex-rs/core/src/tools/handlers/config.rs"
 item = "spec"
-synced = "7bd78319a8224d53"
+synced = "8dc21bea1cde1278"
 
 [[text]]
 path = "core/tools/handlers/cron/create_description.md"
@@ -1772,6 +1786,13 @@ origin = "jjcn"
 source = "codex-rs/core/src/tools/handlers/cron.rs"
 item = "handle"
 synced = "1f0efe60c7c3f0c0"
+
+[[text]]
+path = "core/tools/handlers/get_additional_context/description.md"
+origin = "ccn"
+source = "codex-rs/core/src/tools/handlers/get_additional_context.rs"
+item = "spec"
+synced = "62115850097fb4ba"
 
 [[text]]
 path = "core/tools/handlers/history_fold/bad_id.md"
@@ -2239,7 +2260,7 @@ synced = "56f25e7ff41b6679"
 path = "core/tools/handlers/send_message_to_user_async/description.md"
 origin = "upstream"
 source = "codex-rs/core/src/tools/handlers/send_message_to_user_async.rs"
-item = "spec"
+item = "new"
 synced = "be3cbbe88b008d78"
 
 [[text]]
@@ -2338,7 +2359,14 @@ path = "core/tools/handlers/wait_for_environment/default_tool_description.md"
 origin = "upstream"
 source = "codex-rs/core/src/tools/handlers/wait_for_environment.rs"
 item = "DEFAULT_TOOL_DESCRIPTION"
-synced = "05ba05bd7a40d772"
+synced = "2289f4666b97921b"
+
+[[text]]
+path = "core/tools/spec_plan/send_message_wake_description.md"
+origin = "ccn"
+source = "codex-rs/core/src/tools/spec_plan.rs"
+item = "SEND_MESSAGE_WAKE_DESCRIPTION"
+synced = "c0e803da7831a80d"
 
 [[text]]
 path = "core/tools/spec_plan/v3_send_message_description.md"
@@ -2485,25 +2513,32 @@ item = "handle_update"
 synced = "e4faffb1d4f11f52"
 
 [[text]]
+path = "ext/guardian-reviewer/assessment/assessment_fields.md"
+origin = "ccn"
+source = "codex-rs/ext/guardian-reviewer/src/assessment.rs"
+item = "ASSESSMENT_FIELDS"
+synced = "8387e4ce8a386a87"
+
+[[text]]
 path = "ext/guardian-reviewer/assessment/guardian_output_contract_lead.md"
 origin = "upstream"
 source = "codex-rs/ext/guardian-reviewer/src/assessment.rs"
 item = "guardian_output_contract_prompt"
-synced = "fd82d39538b2353e"
+synced = "8986512865703d48"
 
 [[text]]
-path = "ext/guardian-reviewer/assessment/guardian_output_contract_probability.md"
-origin = "upstream"
+path = "ext/guardian-reviewer/assessment/score_rules.md"
+origin = "ccn"
 source = "codex-rs/ext/guardian-reviewer/src/assessment.rs"
-item = "guardian_output_contract_prompt"
-synced = "1531fab76118e45f"
+item = "SCORE_RULES"
+synced = "bb60380f372e9494"
 
 [[text]]
-path = "ext/guardian-reviewer/assessment/guardian_output_contract_prompt.md"
-origin = "upstream"
+path = "ext/guardian-reviewer/assessment/scored_schema.json"
+origin = "ccn"
 source = "codex-rs/ext/guardian-reviewer/src/assessment.rs"
-item = "guardian_output_contract_prompt"
-synced = "aacec0035be673e3"
+item = "SCORED_SCHEMA"
+synced = "c3f23f500e68b341"
 
 [[text]]
 path = "ext/guardian-reviewer/instructions/guardian_conversation_history_prompt.md"
@@ -2545,28 +2580,28 @@ path = "ext/guardian-v3/housekeeper_sampler/default_routing_instructions.md"
 origin = "ccn"
 source = "codex-rs/ext/guardian-v3/src/housekeeper_sampler.rs"
 item = "new"
-synced = "5749447cfd8c599e"
+synced = "c7adfd216a555264"
 
 [[text]]
 path = "ext/guardian-v3/housekeeper_sampler/housekeeper_instructions.md"
 origin = "ccn"
 source = "codex-rs/ext/guardian-v3/src/housekeeper_sampler.rs"
 item = "new"
-synced = "d0042de1f4fadb34"
+synced = "2dee7436ad333c47"
 
 [[text]]
 path = "ext/guardian-v3/lib/board_retrieval_strategy.md"
 origin = "jjcn"
 source = "codex-rs/ext/guardian-v3/src/lib.rs"
-item = "board_retrieval"
-synced = "5e3a0c14de63f6aa"
+item = "board_instructions"
+synced = "c2413d017de24421"
 
 [[text]]
 path = "ext/guardian-v3/lib/board_rules.md"
 origin = "jjcn"
 source = "codex-rs/ext/guardian-v3/src/lib.rs"
-item = "board_retrieval"
-synced = "6a30a34af1afbaa2"
+item = "board_instructions"
+synced = "a72148b78a577426"
 
 [[text]]
 path = "ext/guardian-v3/retrieval_tools/live_description.md"
@@ -2611,11 +2646,18 @@ item = "NOTES"
 synced = "984753fe9bb5ac36"
 
 [[text]]
+path = "ext/history-notes/tools/offset_chars_description.md"
+origin = "ccn"
+source = "codex-rs/ext/history-notes/src/tools.rs"
+item = "add_note_offset"
+synced = "48feaaa7d151a20c"
+
+[[text]]
 path = "ext/image-generation/artifact/image_generation_output_hint.md"
 origin = "upstream"
 source = "codex-rs/ext/image-generation/src/artifact.rs"
 item = "image_generation_output_hint"
-synced = "894208e3180989a1"
+synced = "dd27297e6a0205f9"
 
 [[text]]
 path = "ext/image-generation/imagegen_description.md"
@@ -2699,6 +2741,13 @@ item = "COMPACT_HOST_PATHS"
 synced = "f14f380d7c874d89"
 
 [[text]]
+path = "ext/skills/catalog_prompt/direct_read.md"
+origin = "ccn"
+source = "codex-rs/ext/skills/src/catalog_prompt.rs"
+item = "usage_instructions"
+synced = "950e4f02b8579b11"
+
+[[text]]
 path = "ext/skills/catalog_prompt/resource_alias_instructions.md"
 origin = "upstream"
 source = "codex-rs/ext/skills/src/catalog_prompt.rs"
@@ -2720,39 +2769,46 @@ item = "render_available_skills_body"
 synced = "cfc6202c85983d85"
 
 [[text]]
+path = "ext/skills/catalog_prompt/skills_how_to_use_with_direct_read.md"
+origin = "ccn"
+source = "codex-rs/ext/skills/src/catalog_prompt.rs"
+item = "usage_instructions"
+synced = "f82c96eb7be8770e"
+
+[[text]]
 path = "ext/skills/catalog_prompt/skills_how_to_use_with_host_aliases.md"
 origin = "upstream"
 source = "codex-rs/ext/skills/src/catalog_prompt.rs"
 item = "SKILLS_HOW_TO_USE_WITH_HOST_ALIASES"
-synced = "a542ff08e01add36"
+synced = "319d9754283c515f"
 
 [[text]]
 path = "ext/skills/catalog_prompt/skills_how_to_use_with_source_locators.md"
 origin = "upstream"
 source = "codex-rs/ext/skills/src/catalog_prompt.rs"
 item = "SKILLS_HOW_TO_USE_WITH_SOURCE_LOCATORS"
-synced = "57619bb7be4fd6a9"
+synced = "805a7af367a5c580"
 
 [[text]]
 path = "ext/skills/catalog_prompt/skills_intro_with_host_aliases.md"
 origin = "upstream"
 source = "codex-rs/ext/skills/src/catalog_prompt.rs"
 item = "SKILLS_INTRO_WITH_HOST_ALIASES"
-synced = "1e24ced81a2ad9e9"
+synced = "12247587f26e4e4b"
 
 [[text]]
 path = "ext/skills/catalog_prompt/skills_intro_with_resource_aliases.md"
 origin = "upstream"
 source = "codex-rs/ext/skills/src/catalog_prompt.rs"
 item = "SKILLS_INTRO_WITH_RESOURCE_ALIASES"
-synced = "0b1879e639891c69"
+synced = "3593d3a8d52f8b72"
 
 [[text]]
 path = "ext/skills/catalog_prompt/skills_intro_with_source_locators.md"
 origin = "upstream"
 source = "codex-rs/ext/skills/src/catalog_prompt.rs"
 item = "SKILLS_INTRO_WITH_SOURCE_LOCATORS"
-synced = "fbbf22e992dd5c52"
+synced = "d04e41ccab940591"
 
 [[text]]
 path = "ext/skills/tools/installations/description.md"
@@ -2762,11 +2818,18 @@ item = "spec"
 synced = "a1acd704b0da4a7d"
 
 [[text]]
+path = "ext/skills/tools/installations/short_description.md"
+origin = "ccn"
+source = "codex-rs/ext/skills/src/tools/installations.rs"
+item = "spec"
+synced = "8fd2d428b227a1ae"
+
+[[text]]
 path = "ext/skills/tools/list/description.md"
 origin = "upstream"
 source = "codex-rs/ext/skills/src/tools/list.rs"
 item = "spec"
-synced = "4f5d7d953f9aaced"
+synced = "0663e0f34610fc60"
 
 [[text]]
 path = "ext/skills/tools/read/description.md"
@@ -2781,6 +2844,34 @@ origin = "upstream"
 source = "codex-rs/ext/skills/src/tools/read.rs"
 item = "spec"
 synced = "0ad9252987831651"
+
+[[text]]
+path = "ext/skills/tools/read/host_description.md"
+origin = "ccn"
+source = "codex-rs/ext/skills/src/tools/read.rs"
+item = "spec"
+synced = "6b4083e490cbabe9"
+
+[[text]]
+path = "ext/skills/tools/read/host_short_description.md"
+origin = "ccn"
+source = "codex-rs/ext/skills/src/tools/read.rs"
+item = "spec"
+synced = "99b73c092e22da71"
+
+[[text]]
+path = "ext/skills/tools/read/short_description.md"
+origin = "ccn"
+source = "codex-rs/ext/skills/src/tools/read.rs"
+item = "spec"
+synced = "31cefcacebc2833c"
+
+[[text]]
+path = "ext/skills/tools/read/short_description_v2.md"
+origin = "ccn"
+source = "codex-rs/ext/skills/src/tools/read.rs"
+item = "spec"
+synced = "13824a6381dff020"
 
 [[text]]
 path = "ext/skills/world_state/hidden_cloud_skills_body.md"
@@ -2852,7 +2943,7 @@ path = "guardian-context/action/native_tool_call_notice.md"
 origin = "upstream"
 source = "codex-rs/guardian-context/src/action.rs"
 item = "render_content"
-synced = "b19963a9e2c0896c"
+synced = "207a8652df9ecca8"
 
 [[text]]
 path = "guardian-context/action/network_no_trigger_notice.md"
@@ -3012,7 +3103,7 @@ synced = "e85a67a314a8a5c9"
 path = "guardian-context/reviews/trusted_reviews_intro.md"
 origin = "upstream"
 source = "codex-rs/guardian-context/src/reviews.rs"
-item = "into_annotated_message"
+item = "INTRO"
 synced = "9904e3b5875adbd5"
 
 [[text]]
@@ -3420,7 +3511,7 @@ path = "templates/multi_agent_instructions/concurrency_slots/base_shared_wait_ag
 origin = "upstream"
 source = "codex-rs/prompts/src/multi_agent_instructions.rs"
 item = "body"
-synced = "1502920cad3ddada"
+synced = "550c3b362b881d98"
 
 [[text]]
 path = "templates/multi_agent_instructions/concurrency_slots/concurrency_slots.md"
@@ -3462,7 +3553,14 @@ path = "templates/multi_agent_instructions/default_multi_agent_v2_shared_usage_h
 origin = "upstream"
 source = "codex-rs/prompts/src/multi_agent_instructions.rs"
 item = "DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT"
-synced = "33396c4271dc7246"
+synced = "0efbd25729ab7036"
+
+[[text]]
+path = "templates/multi_agent_instructions/direct_only_usage_hint.md"
+origin = "ccn"
+source = "codex-rs/prompts/src/multi_agent_instructions.rs"
+item = "DIRECT_ONLY_USAGE_HINT"
+synced = "3cffe5ad738b4ab5"
 
 [[text]]
 path = "templates/permissions/approval_policy/never.md"
@@ -3667,7 +3765,7 @@ path = "tui/app/thread_title/recent_conversation_prompt.md"
 origin = "upstream"
 source = "codex-rs/tui/src/app/thread_title.rs"
 item = "recent_conversation_thread_title_prompt"
-synced = "cf3344c00ca59228"
+synced = "47f26f6c71092e4d"
 
 [[text]]
 path = "tui/app/thread_title/thread_title_instructions.md"

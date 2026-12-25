@@ -1,0 +1,1 @@
+Zero-based character offset within the selected lines. Pass next_offset_chars with the same path and line range until absent. Concatenate text exactly. Restart if the file changes.

@@ -37,6 +37,31 @@ with Codex(CodexConfig(codex_bin="<JJCN_BINARY>")) as codex:
 `<JJCN_BINARY>` is `codex-rs/target/debug/jjcn` after
 `cargo build -p codex-cli --bin jjcn`.
 
+## Structured output
+
+Pass a Pydantic model class to `thread.run()` to request a JSON response and
+validate it locally. The original reply stays available as `final_response`.
+
+```python
+from pydantic import BaseModel
+
+from openai_codex import Codex, Sandbox
+
+
+class Review(BaseModel):
+    summary: str
+    issues: list[str]
+
+
+with Codex() as codex:
+    thread = codex.thread_start(sandbox=Sandbox.read_only)
+    result = thread.run("Review the current diff.", output_type=Review)
+    print(result.parsed.issues)
+```
+
+See [structured output](https://github.com/openai/codex/blob/main/sdk/python/docs/api-reference.md#structured-output)
+for supported models and error handling.
+
 ## Authentication
 
 The login stored in `$CODEX_HOME` (`~/.codex`) is reused. To log in from code:

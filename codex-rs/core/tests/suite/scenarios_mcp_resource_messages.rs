@@ -245,6 +245,67 @@ async fn mcp_resource_messages(tool_mode: ToolMode) -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resource_helpers_yield_namespace_to_mcp_server() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let command = remote_aware_stdio_server_bin()?;
+    let test = test_codex()
+        .with_config(move |config| {
+            super::configure_scenario_catalog(config);
+            config.tool_registry.error_on_tool_collisions = true;
+            config
+                .features
+                .enable(Feature::NonPrefixedMcpToolNames)
+                .unwrap();
+            config.non_prefixed_mcp_tool_servers = Some(vec!["mcp_utils".to_string()]);
+            config
+                .mcp_servers
+                .set(HashMap::from([(
+                    "mcp_utils".to_string(),
+                    serde_json::from_value(json!({
+                        "command": command,
+                        "environment_id": remote_aware_environment_id(),
+                        "cwd": config.cwd,
+                        "enabled_tools": ["echo"],
+                    }))
+                    .expect("MCP fixture"),
+                )]))
+                .expect("configure MCP server");
+        })
+        .with_model_info_override("gpt-6-astra", |model| {
+            model.tool_mode = Some(ToolMode::Direct);
+            model.supports_search_tool = false;
+            model.use_responses_lite = false;
+            model
+                .experimental_supported_tools
+                .push("deferred_mcp_resource_tools".to_string());
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    wait_for_mcp_server(&test.codex, "mcp_utils").await?;
+    let mock = responses::mount_sse_once(&server, responses::sse_completed("done")).await;
+    test.submit_turn("Inspect available tools.").await?;
+
+    let request = mock.single_request();
+    assert!(request.tool_by_name("mcp_utils", "echo").is_some());
+    let body = request.body_json();
+    let tools = body["tools"].as_array().expect("request tools");
+    // Two of the helpers are offered under Claude Code's names.
+    for name in [
+        "ListMcpResourcesTool",
+        "list_mcp_resource_templates",
+        "ReadMcpResourceTool",
+    ] {
+        assert!(
+            tools.iter().any(|tool| tool["name"] == name),
+            "missing {name}"
+        );
+        assert!(request.tool_by_name("mcp_utils", name).is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resource_helpers_across_server_changes() -> Result<()> {
     let server = responses::start_mock_server().await;
     let mcp = responses::start_mock_server().await;

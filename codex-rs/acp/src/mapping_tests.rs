@@ -91,6 +91,7 @@ fn message_deltas_stream_and_the_completed_item_adds_nothing() {
         turn_id: "turn".to_string(),
         item_id: "msg-1".to_string(),
         delta: "Hel".to_string(),
+        delta_encoded: None,
     });
     assert_eq!(
         send(&mut mapper, delta),

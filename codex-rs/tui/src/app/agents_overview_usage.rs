@@ -58,6 +58,7 @@ impl App {
                 .chat_widget
                 .current_plan_type()
                 .is_some_and(PlanType::supports_thread_usage)
+            || crate::analytics::member_usage_hidden()
         {
             return;
         }
@@ -152,10 +153,14 @@ impl App {
                     usage.estimate = Some(estimate);
                 }
                 Ok(ThreadUsageOutcome::Disabled) => {
-                    let owner = self.app_server_backend_id;
+                    let owner = self.selected_backend_id();
                     self.agents_overview.usage_disabled = true;
                     for (id, usage) in &mut self.threads.overview.usage {
-                        if self.backend_registry.owner(*id).or(owner) == owner {
+                        if self
+                            .backend_registry
+                            .owner(*id)
+                            .is_none_or(|backend| backend == owner)
+                        {
                             usage.estimate = None;
                         }
                     }
@@ -203,7 +208,9 @@ pub(super) fn usage_lines(
     if !tokens.is_empty() {
         lines.push(vec![tr!("Tokens: ").dim(), tokens.join(" · ").into()].into());
     }
-    if let Some(estimate) = &usage.estimate {
+    if let Some(estimate) = &usage.estimate
+        && !crate::analytics::member_usage_hidden()
+    {
         let mut values = Vec::new();
         if !plan_type.is_some_and(PlanType::has_native_usd_thread_usage)
             && estimate.estimated_usage_credits_micros >= 0

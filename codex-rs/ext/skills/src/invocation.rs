@@ -45,12 +45,20 @@ pub enum SkillInvocationLocation {
 impl SkillCatalogEntry {
     /// Uses merged identity and scope, with plugin attribution from the route actually used.
     pub(crate) fn invocation(&self, source: &SkillSourceLocation) -> SkillInvocation {
-        SkillInvocation {
-            skill_name: self.name.clone(),
-            location: SkillInvocationLocation::Resource {
+        let location = if source.authority.kind == SkillSourceKind::Host
+            && let Some(scope) = self.invocation_scope
+            && let Ok(path) = PathUri::from_host_native_path(source.main_prompt.as_str())
+        {
+            SkillInvocationLocation::Host { path, scope }
+        } else {
+            SkillInvocationLocation::Resource {
                 id: self.main_prompt.as_str().to_owned(),
                 scope: self.invocation_scope,
-            },
+            }
+        };
+        SkillInvocation {
+            skill_name: self.name.clone(),
+            location,
             plugin_id: source.plugin_id.clone(),
         }
     }

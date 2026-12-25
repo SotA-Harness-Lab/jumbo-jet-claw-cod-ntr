@@ -977,7 +977,7 @@ async fn local_attachments_are_snapshotted_before_enqueue_and_update() -> anyhow
         "queued attachments",
         UserInput::Image {
             image: ImageReference::Inline {
-                image_url: TINY_PNG_DATA_URL.to_string(),
+                image_url: Arc::from(TINY_PNG_DATA_URL),
             },
             detail: Some(ImageDetail::Original),
         },
@@ -1023,7 +1023,7 @@ async fn local_attachments_are_snapshotted_before_enqueue_and_update() -> anyhow
         "edited attachments",
         UserInput::Image {
             image: ImageReference::Inline {
-                image_url: TINY_PNG_DATA_URL.to_string(),
+                image_url: Arc::from(TINY_PNG_DATA_URL),
             },
             detail: Some(ImageDetail::High),
         },

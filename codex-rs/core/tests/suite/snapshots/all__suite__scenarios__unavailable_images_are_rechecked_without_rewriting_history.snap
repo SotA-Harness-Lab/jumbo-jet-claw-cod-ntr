@@ -6,8 +6,8 @@ Scenario: Available file references pass through. A later request replaces missi
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=4aeef2617cb66339):
-        - namespace/functions; hash=3451055f09bb3b5c
+00:additional_tools/developer (3; hash=3adb2a960f8c8be8):
+        - namespace/functions; hash=f14288452aac04c7
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -38,12 +38,11 @@ Scenario: Available file references pass through. A later request replaces missi
     [03] <input_image:file_id>
     [04] <input_image:file_id>
     [05] <input_image:file_id>
-07:configuration_update:reasoning={"effort":"low"}
 
 ## Window 2 (after request 1: input diverged at item 06)
 -- request 2 (turn) --
-00:additional_tools/developer (3; hash=4aeef2617cb66339):
-        - namespace/functions; hash=3451055f09bb3b5c
+00:additional_tools/developer (3; hash=3adb2a960f8c8be8):
+        - namespace/functions; hash=f14288452aac04c7
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -74,8 +73,7 @@ Scenario: Available file references pass through. A later request replaces missi
     [03] <input_image:file_id>
     [04] [image unavailable]
     [05] <input_image:file_id>
-07:configuration_update:reasoning={"effort":"low"}
-08:message/assistant:
+07:message/assistant:
     The images are available.
-09:message/user:
+08:message/user:
     Compare them again.

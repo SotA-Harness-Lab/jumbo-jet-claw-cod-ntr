@@ -95,7 +95,7 @@ fn daemon_launch_telemetry_records_once_on_connection_update_or_early_return() {
         let observations = std::cell::RefCell::new(Vec::new());
         let launch = daemon_telemetry::Launch(Some(|actual| {
             observations.borrow_mut().push(actual);
-            Vec::new()
+            Default::default()
         }));
         if let Some(mode) = mode {
             launch.record(mode);
@@ -121,6 +121,7 @@ async fn daemon_feature_compatibility_respects_required_and_optional_attachment(
     for allow_embedded_fallback in [false, true] {
         for scenario in [
             "matching",
+            "search preference",
             "unreachable daemon",
             "conflicting client",
             "explicit enable",
@@ -133,6 +134,7 @@ async fn daemon_feature_compatibility_respects_required_and_optional_attachment(
         ] {
             let cli_overrides = codex_utils_cli::CliConfigOverrides {
                 raw_overrides: match scenario {
+                    "search preference" => vec!["features.prefer_search_mcp=true"],
                     "matching" => vec![
                         "features.instant_interrupt=true",
                         "features.remote_compaction_v2=true",
@@ -181,7 +183,8 @@ async fn daemon_feature_compatibility_respects_required_and_optional_attachment(
             if cli_overrides.is_empty() {
                 drop(listener);
                 let result =
-                    daemon_startup::compatibility_warning(&target, &config, &cli_overrides).await;
+                    daemon_startup::compatibility_warning(&target, &config.cwd, &cli_overrides)
+                        .await;
                 assert!(matches!(
                     (allow_embedded_fallback, result),
                     (true, Ok(Some(_))) | (false, Err(_))
@@ -232,9 +235,12 @@ async fn daemon_feature_compatibility_respects_required_and_optional_attachment(
                 }
             });
             let result =
-                daemon_startup::compatibility_warning(&target, &config, &cli_overrides).await;
+                daemon_startup::compatibility_warning(&target, &config.cwd, &cli_overrides).await;
             server.await?;
-            if matches!(scenario, "matching" | "managed" | "legacy managed") {
+            if matches!(
+                scenario,
+                "matching" | "search preference" | "managed" | "legacy managed"
+            ) {
                 assert_eq!(result?, None);
                 continue;
             }
@@ -292,10 +298,11 @@ async fn daemon_startup_falls_back_only_for_implicit_endpoints() -> color_eyre::
         "required daemon",
     ] {
         let home = TempDir::new()?;
-        let config = ConfigBuilder::default()
+        let mut config = ConfigBuilder::default()
             .codex_home(home.path().to_path_buf())
             .build()
             .await?;
+        config.sqlite = codex_state::SqliteConfig::new_for_testing(config.codex_home.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = if scenario == "missing socket" {
             RemoteAppServerEndpoint::UnixSocket {
@@ -321,20 +328,24 @@ async fn daemon_startup_falls_back_only_for_implicit_endpoints() -> color_eyre::
             }
         };
         let original_target = target.clone();
-        let mut state_db = None;
+        let state_path = config.sqlite_config().state_db_path();
+        let settings = LocalSettings::from_layers(&config.codex_home, &config.config_layer_stack)?;
         let result = start_app_server(
             &mut target,
+            &settings,
             Arg0DispatchPaths::default(),
-            config,
+            || {
+                assert!(matches!(scenario, "missing socket" | "failed handshake"));
+                Ok(config)
+            },
             Vec::new(),
             LoaderOverrides::default(),
             /*strict_config*/ false,
             CloudConfigBundleLoader::default(),
             codex_feedback::CodexFeedback::new(),
-            /*log_db*/ None,
-            &mut state_db,
             Arc::new(EnvironmentManager::default_for_tests()),
             Default::default(),
+            &mut codex_app_server_client::EmbeddedStorage::default(),
         )
         .await;
         reject_handshake.abort();
@@ -346,7 +357,7 @@ async fn daemon_startup_falls_back_only_for_implicit_endpoints() -> color_eyre::
                 assert!(message.contains("failed to connect to remote app server"));
             }
             assert_eq!(target, original_target);
-            assert!(state_db.is_none());
+            assert!(!state_path.exists());
         } else {
             let server = AppServerSession::new(
                 crate::backend_id::BackendId::new(),
@@ -355,7 +366,7 @@ async fn daemon_startup_falls_back_only_for_implicit_endpoints() -> color_eyre::
             );
             assert!(server.uses_embedded_app_server());
             assert_eq!(target, AppServerTarget::Embedded);
-            assert!(state_db.is_some());
+            assert!(state_path.is_file());
             server.shutdown().await?;
         }
     }

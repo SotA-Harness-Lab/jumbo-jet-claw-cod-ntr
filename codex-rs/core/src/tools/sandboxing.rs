@@ -3,11 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: no local Windows sandbox
 
-//! Shared approvals and sandboxing traits used by tool runtimes.
-//!
-//! Consolidates the approval flow primitives (`ApprovalDecision`, `ApprovalStore`,
-//! `Approvable`) together with the sandbox orchestration traits
-//! and helpers (`Sandboxable`, `ToolRuntime`, `SandboxAttempt`, etc.).
+//! Shared approval policy and sandbox attempts for tool runtimes.
 
 use crate::sandboxing::ExecOptions;
 use crate::sandboxing::SandboxPermissions;
@@ -58,6 +54,10 @@ pub(crate) struct ApprovalStore {
 }
 
 impl ApprovalStore {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
     pub fn get<K>(&self, key: &K) -> Option<ReviewDecision>
     where
         K: Serialize,
@@ -354,14 +354,6 @@ pub(crate) trait Approvable<Req> {
         SandboxPermissions::UseDefault
     }
 
-    fn should_bypass_approval(&self, policy: AskForApproval, already_approved: bool) -> bool {
-        if already_approved {
-            // We do not ask one more time
-            return true;
-        }
-        matches!(policy, AskForApproval::Never)
-    }
-
     /// Return `Some(_)` to specify a custom exec approval requirement, or `None`
     /// to fall back to policy-based default.
     fn exec_approval_requirement(&self, _req: &Req) -> Option<ExecApprovalRequirement> {
@@ -381,13 +373,6 @@ pub(crate) trait Approvable<Req> {
     fn approval_action(&self, req: &Req, call_id: &str) -> std::io::Result<ApprovalAction>;
 }
 
-pub(crate) trait Sandboxable {
-    fn sandbox_preference(&self) -> SandboxablePreference;
-    fn escalate_on_failure(&self) -> bool {
-        true
-    }
-}
-
 pub(crate) struct ToolCtx {
     pub session: Arc<Session>,
     pub step_context: Arc<StepContext>,
@@ -402,7 +387,7 @@ pub(crate) enum ToolError {
     Codex(CodexErr),
 }
 
-pub(crate) trait ToolRuntime<Req, Out>: Approvable<Req> + Sandboxable {
+pub(crate) trait ToolRuntime<Req, Out>: Approvable<Req> {
     fn command_approval(&mut self) -> Option<&mut CommandApproval> {
         None
     }
@@ -560,6 +545,7 @@ impl<'a> SandboxAttempt<'a> {
             effective_permission_profile(self.exec_server_permissions, additional_permissions);
         let request = SandboxExecRequest {
             native_program: None,
+            attached_fds: Vec::new(),
             command: argv,
             cwd,
             env,

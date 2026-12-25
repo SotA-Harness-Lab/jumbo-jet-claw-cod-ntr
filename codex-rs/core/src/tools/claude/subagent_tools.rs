@@ -66,7 +66,8 @@ pub(crate) fn restrict_to_subagent_tools(turn_context: &TurnContext, registry: &
 /// would change the tool definitions twice in a conversation, and a model provider caches a
 /// request only as far as it repeats the one before. `None` when no skill forbids the tool.
 pub(crate) fn refuse_skill_denied_tool(invocation: &ToolInvocation) -> Option<FunctionCallError> {
-    let denied = codex_skills_extension::denied_skill_tools(&invocation.turn.extension_data);
+    let denied =
+        codex_skills_extension::denied_skill_tools(&invocation.step_context.turn.extension_data);
     if denied.is_empty() {
         return None;
     }

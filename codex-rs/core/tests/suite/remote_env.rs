@@ -50,6 +50,9 @@ use codex_extension_api::ExtensionRegistryBuilder;
 use codex_extension_api::RenderedWorldStateFragment;
 use codex_extension_api::ThreadLifecycleContributor;
 use codex_extension_api::ThreadStartInput;
+use codex_extension_api::ToolName;
+use codex_extension_api::ToolPolicy;
+use codex_extension_api::ToolRestriction;
 use codex_extension_api::WorldStateContributionInput;
 use codex_extension_api::WorldStateSectionContribution;
 use codex_features::Feature;
@@ -878,6 +881,66 @@ async fn step_world_state_gates_deferred_prompt_independently_of_host_config() -
     Ok(())
 }
 
+#[test_case(true; "wait tool exposed")]
+#[test_case(false; "wait tool filtered out")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn initial_environment_guidance_matches_wait_tool_exposure(
+    wait_available: bool,
+) -> Result<()> {
+    let server = start_mock_server().await;
+    let response = mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_assistant_message("msg-1", "done"),
+            ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    let extensions =
+        ExtensionRegistryBuilder::new().build_with_tool_policy(Some(Arc::new(move |_, _, _| {
+            (!wait_available).then(|| {
+                ToolRestriction::Remove(Arc::new(ToolPolicy {
+                    allowed_tools: Some(vec![ToolName::plain("exec_command")]),
+                    ..Default::default()
+                }))
+            })
+        })));
+    let mut builder = test_codex()
+        .with_extensions(Arc::new(extensions))
+        .with_config(|config| {
+            assert!(config.features.enable(Feature::DeferredExecutor).is_ok());
+            assert!(
+                config
+                    .features
+                    .enable(Feature::TruthfulEnvironmentStatus)
+                    .is_ok()
+            );
+        });
+    let test = builder.build(&server).await?;
+    test.submit_turn("report the environment").await?;
+
+    let request = response.single_request();
+    assert_eq!(
+        tool_names(&request.body_json()).contains(&"wait_for_environment".to_string()),
+        wait_available,
+    );
+    let developer = request.message_input_texts("developer");
+    let guidance = developer
+        .iter()
+        .find(|text| text.contains(ENVIRONMENTS_INSTRUCTIONS_OPEN_TAG))
+        .context("missing execution environment guidance")?;
+    let expected_status = if wait_available {
+        "A listed environment may still be starting or become unavailable between turns."
+    } else {
+        "A listed environment may be offline."
+    };
+    assert!(guidance.contains(expected_status));
+    assert_eq!(guidance.contains("wait_for_environment"), wait_available);
+    assert_eq!(guidance.contains("Wait only when"), wait_available);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settings_update_does_not_retarget_active_turn_environment() -> Result<()> {
     let server = start_mock_server().await;
@@ -1196,6 +1259,12 @@ async fn deferred_executor_updates_only_its_own_context_when_startup_completes()
             assert!(
                 config
                     .features
+                    .enable(Feature::TruthfulEnvironmentStatus)
+                    .is_ok()
+            );
+            assert!(
+                config
+                    .features
                     .enable(Feature::DefaultModeRequestUserInput)
                     .is_ok()
             );
@@ -1247,7 +1316,7 @@ async fn deferred_executor_updates_only_its_own_context_when_startup_completes()
         .context("starting environment context")?;
     assert!(initial_context.contains("<environment id=\"local\">"));
     assert!(initial_context.contains("<environment id=\"remote\">"));
-    assert!(initial_context.contains("<status>starting</status>"));
+    assert!(!initial_context.contains("<status>"));
     assert!(
         requests[1]
             .tool_by_name("mcp__deferred", "calendar_list_events")
@@ -1316,10 +1385,7 @@ async fn deferred_executor_updates_only_its_own_context_when_startup_completes()
             "ambiguous-command",
             "environment_id is required when multiple environments are selected.",
         ),
-        (
-            "unavailable-command",
-            "Selected environment `remote` is unavailable.",
-        ),
+        ("unavailable-command", "Environment `remote` is starting."),
     ] {
         let (output, _) = requests[2]
             .function_call_output_content_and_success(id)
@@ -1348,9 +1414,11 @@ async fn deferred_executor_updates_only_its_own_context_when_startup_completes()
             _ => None,
         })
         .find(|patch| {
-            patch.pointer("/environments/environments/remote/status") == Some(&json!("available"))
+            patch
+                .pointer("/environments/environments/remote/shell")
+                .is_some_and(Value::is_string)
         })
-        .context("environment readiness patch")?;
+        .context("first discovered shell")?;
     assert_eq!(
         world_state_patch.pointer("/environments/environments/local"),
         None
@@ -1956,6 +2024,12 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
             assert!(
                 config
                     .features
+                    .enable(Feature::TruthfulEnvironmentStatus)
+                    .is_ok()
+            );
+            assert!(
+                config
+                    .features
                     .enable(Feature::RequestPermissionsTool)
                     .is_ok()
             );
@@ -2160,8 +2234,8 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         }]))
         .await?;
     wait_for_response_request_count(&response_mock, /*expected_count*/ 4).await;
-    let unavailable = format!(
-        "Selected environment `{}` is unavailable.",
+    let starting = format!(
+        "Environment `{}` is starting.",
         pending_selection.environment_id
     );
     let pending_requests = response_mock.requests();
@@ -2174,7 +2248,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         let (output, _) = pending_requests[3]
             .function_call_output_content_and_success(call_id)
             .context("premature tool output should be model visible")?;
-        assert_eq!(output.as_deref(), Some(unavailable.as_str()));
+        assert_eq!(output.as_deref(), Some(starting.as_str()));
     }
 
     independent
@@ -2284,7 +2358,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         .function_call_output_content_and_success(READY_EXEC_CALL_ID)
         .context("command output should be model visible once the environment is ready")?;
     assert_ne!(ready_succeeded, Some(false), "{ready_output:?}");
-    assert_ne!(ready_output.as_deref(), Some(unavailable.as_str()));
+    assert_ne!(ready_output.as_deref(), Some(starting.as_str()));
     assert_eq!(
         ready_request
             .message_input_texts("user")
@@ -2311,6 +2385,10 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
+    let failure = format!(
+        "Environment `{}` failed to start: configuration unavailable",
+        pending_selection.environment_id
+    );
     let failed_requests = response_mock.requests();
     assert_eq!(
         tool_names(&failed_requests[6].body_json()),
@@ -2320,7 +2398,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         let (output, _) = failed_requests[7]
             .function_call_output_content_and_success(call_id)
             .context("tool output should be model visible after startup failed")?;
-        assert_eq!(output.as_deref(), Some(unavailable.as_str()));
+        assert_eq!(output.as_deref(), Some(failure.as_str()));
     }
     for request in [
         &empty_requests[1],
@@ -2551,6 +2629,12 @@ async fn active_environment_update_wakes_the_old_wait_with_the_new_selection() -
     let server = start_mock_server().await;
     let mut builder = test_codex_with_wait_for_environment().with_config(|config| {
         assert!(config.features.enable(Feature::DeferredExecutor).is_ok());
+        assert!(
+            config
+                .features
+                .enable(Feature::TruthfulEnvironmentStatus)
+                .is_ok()
+        );
         assert!(config.features.disable(Feature::StepModelSwitching).is_ok());
     });
     let test = builder.build_with_auto_env(&server).await?;
@@ -2657,7 +2741,8 @@ async fn active_environment_update_wakes_the_old_wait_with_the_new_selection() -
             "<cwd>{}</cwd>",
             selection.cwd.inferred_native_path_string()
         )));
-        assert_eq!(context.contains("<status>starting</status>"), is_starting);
+        assert!(!context.contains("<status>"));
+        assert_eq!(context.contains("<shell>"), !is_starting);
     }
     Ok(())
 }
@@ -2672,6 +2757,7 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
     owner_provided: bool,
 ) -> Result<()> {
     const WAIT_CALL_ID: &str = "wait-ready-before-selection";
+    const COMMAND_ID: &str = "ready-command";
 
     let rendezvous = TcpListener::bind("127.0.0.1:0").await?;
     let rendezvous_url = format!("ws://{}", rendezvous.local_addr()?);
@@ -2700,7 +2786,11 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
 
     let runtime_paths = ExecServerRuntimeOptions::new(
         core_test_support::exec_server_helper_exe()?,
-        /*codex_linux_sandbox_exe*/ None,
+        #[cfg(target_os = "linux")]
+        Some(core_test_support::find_codex_linux_sandbox_exe()?),
+        #[cfg(not(target_os = "linux"))]
+        /*codex_linux_sandbox_exe*/
+        None,
     )?;
     let remote_config = RemoteEnvironmentConfig::new(
         registry.uri(),
@@ -2747,6 +2837,11 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
                 ev_completed("ready-first-wait"),
             ]),
             sse(vec![
+                ev_response_created("ready-first-exec"),
+                ev_bash_call_with_args(COMMAND_ID, &json!({"command": "echo ready"})),
+                ev_completed("ready-first-exec"),
+            ]),
+            sse(vec![
                 ev_response_created("ready-first-done"),
                 ev_assistant_message("ready-first-message", "done"),
                 ev_completed("ready-first-done"),
@@ -2765,6 +2860,18 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
         .with_config(|config| {
             config.project_doc_max_bytes = 0;
             assert!(config.features.enable(Feature::DeferredExecutor).is_ok());
+            assert!(
+                config
+                    .features
+                    .enable(Feature::TruthfulEnvironmentStatus)
+                    .is_ok()
+            );
+            // The in-process executor inherits the test runner's Seatbelt sandbox.
+            #[cfg(target_os = "macos")]
+            config
+                .permissions
+                .set_permission_profile(PermissionProfile::Disabled)
+                .expect("avoid nesting Seatbelt in the test executor");
         });
     let test = builder.build(&server).await?;
     let refreshed_root = SelectedCapabilityRoot {
@@ -2875,10 +2982,40 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
             text_elements: Vec::new(),
         }]))
         .await?;
-    wait_for_event(&resumed.thread, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    let mut turn_done = false;
+    let mut command_done = false;
+    while !turn_done || !command_done {
+        match wait_for_event(&resumed.thread, |_| true).await {
+            // Windows can require approval even for echo in a read-only workspace.
+            EventMsg::ExecApprovalRequest(request) => {
+                assert_eq!(request.call_id, COMMAND_ID);
+                resumed
+                    .thread
+                    .submit(Op::ExecApproval {
+                        id: request.effective_approval_id(),
+                        turn_id: Some(request.turn_id),
+                        decision: ReviewDecision::Approved,
+                    })
+                    .await?;
+            }
+            EventMsg::ItemCompleted(completed) => {
+                let codex_protocol::items::TurnItem::CommandExecution(command) = completed.item
+                else {
+                    continue;
+                };
+                assert_eq!(command.id, COMMAND_ID);
+                assert_eq!(
+                    command.exit_code,
+                    Some(0),
+                    "{:?}",
+                    command.aggregated_output
+                );
+                command_done = true;
+            }
+            EventMsg::TurnComplete(_) => turn_done = true,
+            _ => {}
+        }
+    }
 
     assert_eq!(
         resumed.thread.environment_selections().await,
@@ -2893,7 +3030,7 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
     );
 
     let requests = response_mock.requests();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
     assert_eq!(provider.calls.load(Ordering::Relaxed), 2);
     // Provisioning was reported ready before selection, but selection materialization remains
     // nonblocking while the transport starts.
@@ -2909,13 +3046,11 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
     let first_has_ready_root = first_user_context
         .iter()
         .any(|text| text.contains("<ready_capability_roots>ready-first-root"));
-    // Tool availability no longer distinguishes Starting from Ready.
-    if first_environment_context.contains("<status>starting</status>") {
-        assert!(!first_has_ready_root);
-    } else {
-        assert!(first_environment_context.contains("<shell>"));
-        assert!(first_has_ready_root);
-    }
+    assert!(!first_environment_context.contains("<status>"));
+    assert_eq!(
+        first_environment_context.contains("<shell>"),
+        first_has_ready_root
+    );
 
     let (_, wait_succeeded) = requests[1]
         .function_call_output_content_and_success(WAIT_CALL_ID)
@@ -2951,8 +3086,12 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
     Ok(())
 }
 
+#[test_case(false; "legacy_tool_error")]
+#[test_case(true; "truthful_tool_error")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deferred_executor_stays_pending_after_materialization() -> Result<()> {
+async fn deferred_executor_stays_pending_after_materialization(
+    truthful_status: bool,
+) -> Result<()> {
     let server = start_mock_server().await;
     let wait_call_id = "wait-for-startup";
     let response_mock = mount_sse_sequence(
@@ -2964,6 +3103,11 @@ async fn deferred_executor_stays_pending_after_materialization() -> Result<()> {
                     "status",
                     "environment_info",
                     &json!({ "environment_id": REMOTE_ENVIRONMENT_ID }).to_string(),
+                ),
+                // `Bash` keeps the environment selection of Codex's tools and its errors.
+                core_test_support::responses::ev_bash_call_with_args(
+                    "read-preview",
+                    &json!({"environment_id": REMOTE_ENVIRONMENT_ID, "command": "cat preview.png"}),
                 ),
                 ev_completed("lookup"),
             ]),
@@ -2982,13 +3126,17 @@ async fn deferred_executor_stays_pending_after_materialization() -> Result<()> {
         ],
     )
     .await;
-    let mut builder = test_codex_with_wait_for_environment().with_config(|config| {
-        config.features.enable(Feature::DeferredExecutor).unwrap();
-        config
-            .features
-            .enable(Feature::DeferEnvironmentContext)
-            .unwrap();
-    });
+    let mut builder = test_codex_with_wait_for_environment()
+        .with_model_info_override("gpt-5.5", |model| model.defer_environment_context = true)
+        .with_config(move |config| {
+            assert!(config.features.enable(Feature::DeferredExecutor).is_ok());
+            assert!(
+                config
+                    .features
+                    .set_enabled(Feature::TruthfulEnvironmentStatus, truthful_status)
+                    .is_ok()
+            );
+        });
     let test = expect_startup(builder.build(&server)).await;
     let environment_manager = test.thread_manager.environment_manager();
     let provider = Arc::new(FailingNoiseConnectProvider::default());
@@ -3038,6 +3186,15 @@ async fn deferred_executor_stays_pending_after_materialization() -> Result<()> {
             "status": "starting",
         })
     );
+    let (error, _) = requests[1]
+        .function_call_output_content_and_success("read-preview")
+        .context("the targeted call should return while the executor is still starting")?;
+    let expected_error = if truthful_status {
+        format!("Environment `{REMOTE_ENVIRONMENT_ID}` is starting.")
+    } else {
+        format!("Selected environment `{REMOTE_ENVIRONMENT_ID}` is unavailable.")
+    };
+    assert_eq!(error, Some(expected_error));
     let starting_request_body = requests[0].body_json();
     let starting_tools = tool_names(&starting_request_body);
     assert!(starting_tools.contains(&"wait_for_environment".to_string()));
@@ -3540,8 +3697,8 @@ async fn stall_agents_md_and_skills(listener: TcpListener, delay: Duration) {
     .await;
 }
 
-#[test_case(11, "looking for project instructions"; "discovery stalls")]
-#[test_case(6, "AGENTS.md`"; "discovery and read share the deadline")]
+#[test_case(301, "looking for project instructions"; "discovery stalls")]
+#[test_case(151, "AGENTS.md`"; "discovery and read share the deadline")]
 #[tokio::test]
 async fn thread_start_times_out_loading_agents_md(delay_secs: u64, expected: &str) -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -3557,7 +3714,7 @@ async fn thread_start_times_out_loading_agents_md(delay_secs: u64, expected: &st
         _ = executor => panic!("executor stopped during startup"),
     };
     let message = err.to_string();
-    assert!(message.contains("Timed out after 10s"), "{message}");
+    assert!(message.contains("Timed out after 300s"), "{message}");
     assert!(message.contains(expected), "{message}");
     Ok(())
 }
@@ -3593,19 +3750,19 @@ async fn turn_times_out_loading_agents_md_when_executor_becomes_ready() -> Resul
         .await?;
     wait_for_response_request_count(&response, /*expected_count*/ 1).await;
 
-    let executor = stall_agents_md_and_skills(listener, Duration::from_secs(6));
-    // Discovery and reading advance the clock by 12s, past the default 10s event wait.
+    let executor = stall_agents_md_and_skills(listener, Duration::from_secs(151));
+    // Allow for both 151s advances of the mock clock.
     let completion = wait_for_event_with_timeout(
         &test.codex,
         |event| matches!(event, EventMsg::TurnComplete(_)),
-        Duration::from_secs(30),
+        Duration::from_secs(330),
     );
     let error = tokio::select! {
         EventMsg::TurnComplete(turn) = completion => turn.error.context("turn must fail")?,
         _ = executor => panic!("executor stopped during turn"),
     };
     assert!(
-        error.message.contains("Timed out after 10s reading"),
+        error.message.contains("Timed out after 300s reading"),
         "{error:?}"
     );
     assert_eq!(response.requests().len(), 1);
@@ -3740,6 +3897,12 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
             assert!(
                 config
                     .features
+                    .enable(Feature::TruthfulEnvironmentStatus)
+                    .is_ok()
+            );
+            assert!(
+                config
+                    .features
                     .enable(Feature::DefaultModeRequestUserInput)
                     .is_ok()
             );
@@ -3782,17 +3945,21 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
     let requests = response_mock.requests();
     assert_eq!(requests.len(), 3);
     let initial_context = requests[0].message_input_texts("user");
+    let registration = initial_context
+        .iter()
+        .rfind(|s| s.contains("<environment_context>"))
+        .context("no environment registration before compaction")?;
     assert!(
-        initial_context
-            .iter()
-            .any(|text| text.contains("<status>starting</status>"))
+        registration.contains("<cwd>")
+            && !registration.contains("<status>")
+            && !registration.contains("<shell>")
     );
 
     let post_compaction_context = requests[2].message_input_texts("user");
     assert_eq!(
         post_compaction_context
             .iter()
-            .filter(|text| text.contains("<status>starting</status>"))
+            .filter(|text| *text == registration)
             .count(),
         1
     );
@@ -3805,12 +3972,12 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
     );
     let starting_index = post_compaction_context
         .iter()
-        .position(|text| text.contains("<status>starting</status>"))
+        .position(|text| text == registration)
         .expect("compaction should preserve the prior environment state");
     let ready_index = post_compaction_context
         .iter()
         .position(|text| text.contains("<shell>zsh</shell>"))
-        .expect("the next sampling step should report that the environment is ready");
+        .expect("the next sampling step should publish the newly discovered shell");
     assert!(starting_index < ready_index);
 
     test.codex.ensure_rollout_materialized().await;
@@ -3835,12 +4002,12 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
         vec![true, true, false]
     );
     assert_eq!(
-        world_state_items[0].state["environments"].pointer("/environments/remote/status"),
-        Some(&json!("starting"))
+        world_state_items[0].state["environments"].pointer("/environments/remote/shell"),
+        None
     );
     assert_eq!(
         world_state_items[2].state["environments"].pointer("/environments/remote/status"),
-        Some(&json!("available"))
+        None
     );
     assert_eq!(
         world_state_items[2].state["environments"].pointer("/environments/remote/shell"),

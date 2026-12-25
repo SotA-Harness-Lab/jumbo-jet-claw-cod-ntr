@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: ThreadManager::new takes no usage-data client
 
+use codex_core_plugins::CompositePluginProvider;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
@@ -53,6 +54,7 @@ fn test_thread_manager(
         config,
         startup,
         codex_core::CodexAppsToolsCache::default(),
+        Arc::new(CompositePluginProvider::local_and_remote()),
         codex_protocol::protocol::SessionSource::Exec,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         codex_extension_api::empty_extension_registry(),

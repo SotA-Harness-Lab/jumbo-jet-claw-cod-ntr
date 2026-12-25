@@ -40,6 +40,7 @@ use std::task::Poll;
 use std::time::Instant;
 
 use crossterm::event::Event;
+use crossterm::event::MouseEventKind;
 use tokio::sync::broadcast;
 use tokio::sync::watch;
 use tokio_stream::Stream;
@@ -51,6 +52,8 @@ use super::TuiEvent;
 #[cfg(unix)]
 use super::palette_source::PaletteSource;
 use super::size_monitor::SizeMonitor;
+#[cfg(unix)]
+use crate::terminal_capabilities::LivePalette;
 
 /// Result type produced by an event source.
 pub type EventResult = std::io::Result<Event>;
@@ -101,14 +104,21 @@ struct BrokerInput<S: EventSource> {
     // The first non-drag report (or end of input) belongs to the next poll, even
     // if a different stream takes over the shared terminal.
     lookahead: Lookahead,
-    // Deliver focus changes captured during a thread transition before newer input.
-    pending_focus: VecDeque<Event>,
+    // Replay deferred input in order. Only focus changes survive a handoff.
+    pending_input: VecDeque<TerminalInput<Event>>,
     // Read by the sentinel while no stream polled; delivered before newer input.
     unread: VecDeque<UnreadEvent>,
     next_unread_seq: u64,
     // The task of the stream that last polled, woken when the sentinel queues input for it.
     input_waker: Option<std::task::Waker>,
     drain_failed: bool,
+}
+
+/// Buffered accept keys may complete a mention but must never reach submission.
+#[derive(Debug)]
+pub(crate) enum TerminalInput<E = TuiEvent> {
+    Event(E),
+    SelectMention,
 }
 
 type Lookahead = Poll<Option<EventResult>>;
@@ -118,16 +128,23 @@ impl<S: EventSource> BrokerInput<S> {
     fn discard_unread(&mut self) {
         for unread in self.unread.drain(..) {
             if matches!(unread.event, Event::FocusGained | Event::FocusLost) {
-                self.pending_focus.push_back(unread.event);
+                self.pending_input
+                    .push_back(TerminalInput::Event(unread.event));
             }
         }
     }
 
     fn discard_lookahead(&mut self) {
+        self.pending_input.retain(|e| {
+            matches!(
+                e,
+                TerminalInput::Event(Event::FocusGained | Event::FocusLost)
+            )
+        });
         if let Poll::Ready(Some(Ok(event @ (Event::FocusGained | Event::FocusLost)))) =
             std::mem::replace(&mut self.lookahead, Poll::Pending)
         {
-            self.pending_focus.push_back(event);
+            self.pending_input.push_back(TerminalInput::Event(event));
         }
     }
 }
@@ -176,7 +193,7 @@ impl<S: EventSource + Default> EventBroker<S> {
                 source: EventBrokerState::Start,
                 #[cfg(unix)]
                 palette: None,
-                pending_focus: VecDeque::new(),
+                pending_input: VecDeque::new(),
                 unread: VecDeque::new(),
                 next_unread_seq: 0,
                 input_waker: None,
@@ -251,6 +268,15 @@ impl<S: EventSource + Default> EventBroker<S> {
             .discard_unread();
     }
 
+    pub(super) fn pause_for_input_drain(&self) {
+        let mut state = self.pause();
+        state.discard_lookahead();
+        #[cfg(unix)]
+        if let Some(palette) = &mut state.palette {
+            palette.before_input_drain();
+        }
+    }
+
     fn pause(&self) -> std::sync::MutexGuard<'_, BrokerInput<S>> {
         if let Some(monitor) = &self.size_monitor {
             monitor.set_active(/*active*/ false);
@@ -269,13 +295,17 @@ impl<S: EventSource + Default> EventBroker<S> {
 
     pub(super) fn pause_for_handoff(&self) -> std::io::Result<()> {
         let mut state = self.pause();
+
         #[cfg(unix)]
         if let Some(palette) = &mut state.palette {
-            palette.handoff(crate::terminal_probe::DEFAULT_TIMEOUT)?;
-            // A key decoded while waiting for the marker belongs to the old
-            // screen. In particular, Enter must never submit the edited draft.
-            // On timeout the caller resumes with those keys still available.
-            crossterm::event::discard_buffered_input()?;
+            if palette.needs_handoff() {
+                palette.handoff(crate::terminal_probe::DEFAULT_TIMEOUT)?;
+                // Keys decoded while waiting belong to the old screen. On timeout
+                // the caller resumes with those keys still available.
+                crossterm::event::discard_buffered_input()?;
+            } else {
+                palette.request_refresh();
+            }
         }
         state.discard_unread();
         state.discard_lookahead();
@@ -289,7 +319,11 @@ impl<S: EventSource + Default> EventBroker<S> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.discard_unread();
-        let result = super::input_boundary::drain_pending_input(Some(&mut state.pending_focus));
+        let mut focus = VecDeque::new();
+        let result = super::input_boundary::drain_pending_input(Some(&mut focus));
+        state
+            .pending_input
+            .extend(focus.into_iter().map(TerminalInput::Event));
         state.drain_failed = result
             .as_ref()
             .is_err_and(|err| err.kind() != std::io::ErrorKind::TimedOut);
@@ -343,7 +377,7 @@ impl EventBroker {
         }
     }
 
-    pub(super) fn enable_palette_source(&self, frames: super::FrameRequester) {
+    pub(super) fn enable_palette_source(&self, frames: super::FrameRequester, mode: LivePalette) {
         let mut state = self
             .state
             .lock()
@@ -352,7 +386,7 @@ impl EventBroker {
             if matches!(state.source, EventBrokerState::Running(_)) {
                 state.source = EventBrokerState::Start;
             }
-            state.palette = Some(PaletteSource::new(frames));
+            state.palette = Some(PaletteSource::new(frames, mode));
         }
     }
 }
@@ -377,6 +411,12 @@ impl EventSource for CrosstermEventSource {
 
 // Bound the amount of input consumed before the event loop can service a draw or backend event.
 const MAX_DRAG_REPORTS_PER_POLL: usize = 64;
+
+// A pane can report wheel input independently of capture. Keep scrolling, but
+// discard queued button events that could resume a cancelled pointer gesture.
+fn should_forward_mouse(kind: MouseEventKind, capture_disabled: bool) -> bool {
+    !capture_disabled || matches!(kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown)
+}
 
 fn is_left_drag(event: &Event) -> bool {
     matches!(event, Event::Mouse(mouse) if mouse.kind == crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left))
@@ -436,12 +476,148 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
         self.read_at
     }
 
+    /// Consume only a key that successfully withdraws the submission. Keep
+    /// other events for the normal input loop, even if this future is dropped.
+    pub(crate) async fn wait_for_cancel(
+        &mut self,
+        cancel: impl Fn(crossterm::event::KeyEvent) -> bool,
+        sends: impl Fn(crossterm::event::KeyEvent) -> bool,
+    ) {
+        self.wait_for_cancel_key(|key, _| cancel(key), sends).await;
+    }
+
+    /// Never let Escape overtake an earlier Enter or paste and replay it into the old editor.
+    pub(crate) async fn wait_for_selection_escape(&mut self) {
+        use crossterm::event::KeyCode;
+        use crossterm::event::KeyEventKind;
+
+        self.wait_for_cancel_key(
+            |key, pending| {
+                key.kind == KeyEventKind::Press
+                    && crate::key_hint::plain(KeyCode::Esc).is_press(key)
+                    && pending.iter().all(|input| match input {
+                        TerminalInput::Event(Event::Key(key)) => key.kind == KeyEventKind::Release,
+                        TerminalInput::Event(Event::Mouse(mouse)) => {
+                            mouse.kind == MouseEventKind::Moved
+                        }
+                        TerminalInput::Event(
+                            Event::FocusGained
+                            | Event::FocusLost
+                            | Event::Resize(..)
+                            | Event::CellSize(..),
+                        ) => true,
+                        TerminalInput::Event(Event::Paste(_)) | TerminalInput::SelectMention => {
+                            false
+                        }
+                    })
+            },
+            |_| false,
+        )
+        .await;
+    }
+
+    async fn wait_for_cancel_key(
+        &mut self,
+        cancel: impl Fn(crossterm::event::KeyEvent, &VecDeque<TerminalInput<Event>>) -> bool,
+        sends: impl Fn(crossterm::event::KeyEvent) -> bool,
+    ) {
+        std::future::poll_fn(|cx| {
+            self.broker
+                .last_input_poll
+                .store(input_clock_now(), Ordering::Relaxed);
+            let mut state = self
+                .broker
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !state
+                .input_waker
+                .as_ref()
+                .is_some_and(|waker| waker.will_wake(cx.waker()))
+            {
+                state.input_waker = Some(cx.waker().clone());
+            }
+            // Limit work per poll, never how far away the interrupt key may be.
+            for _ in 0..128 {
+                if state.drain_failed {
+                    return Poll::Pending;
+                }
+                // What the sentinel read is older than what the terminal still holds.
+                let unread = if matches!(state.source, EventBrokerState::Paused) {
+                    None
+                } else {
+                    state.unread.pop_front()
+                };
+                let event = match unread {
+                    Some(unread) => Some(unread.event),
+                    None => {
+                        let Some((events, next)) = state.active() else {
+                            return Poll::Pending;
+                        };
+                        if next.is_pending() {
+                            *next = Pin::new(events).poll_next(cx);
+                        }
+                        if !matches!(next, Poll::Ready(Some(Ok(_)))) {
+                            return Poll::Pending;
+                        }
+                        match std::mem::replace(next, Poll::Pending) {
+                            Poll::Ready(Some(Ok(event))) => Some(event),
+                            _ => None,
+                        }
+                    }
+                };
+                if let Some(event) = event {
+                    if matches!(event, Event::Key(key) if cancel(key, &state.pending_input)) {
+                        // A previous Enter must not submit the restored draft.
+                        state.pending_input.retain_mut(|e| {
+                            let TerminalInput::Event(Event::Key(key)) = e else {
+                                return true;
+                            };
+                            if !sends(*key) {
+                                return true;
+                            }
+                            if key.modifiers.is_empty()
+                                && matches!(
+                                    key.code,
+                                    crossterm::event::KeyCode::Enter
+                                        | crossterm::event::KeyCode::Tab
+                                )
+                            {
+                                *e = TerminalInput::SelectMention;
+                                return true;
+                            }
+                            false
+                        });
+                        return Poll::Ready(());
+                    }
+                    // Collapse repeated motion and resize reports without losing keystrokes.
+                    let redundant = match (state.pending_input.back(), &event) {
+                        (Some(TerminalInput::Event(Event::Resize(..))), Event::Resize(..)) => true,
+                        (Some(TerminalInput::Event(Event::Mouse(prev))), Event::Mouse(next)) => {
+                            prev.kind == next.kind
+                                && prev.modifiers == next.modifiers
+                                && next.kind == crossterm::event::MouseEventKind::Moved
+                        }
+                        _ => false,
+                    };
+                    if redundant {
+                        state.pending_input.pop_back();
+                    }
+                    state.pending_input.push_back(TerminalInput::Event(event));
+                }
+            }
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        })
+        .await
+    }
+
     /// Poll the shared crossterm stream for the next mapped `TuiEvent`.
     ///
     /// This skips events we don't use and keeps polling until it yields
     /// a mapped event, hits `Pending`, or sees EOF/error. When the broker is paused, it drops
     /// the underlying stream and returns `Pending` to fully release stdin.
-    pub fn poll_crossterm_event(&mut self, cx: &mut Context<'_>) -> Poll<Option<TuiEvent>> {
+    fn poll_crossterm_event(&mut self, cx: &mut Context<'_>) -> Poll<Option<TerminalInput>> {
         // Some crossterm events map to None (e.g. mouse); loop so we keep polling
         // until we return a mapped event, hit Pending, or see EOF/error.
         loop {
@@ -465,15 +641,23 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
                     if state.drain_failed {
                         return Poll::Ready(None);
                     }
-                    if let Some(event) = state.pending_focus.pop_front() {
+                    if let Some(event) = state.pending_input.pop_front() {
                         drop(state);
-                        return Poll::Ready(self.map_crossterm_event(event));
+                        let TerminalInput::Event(event) = event else {
+                            return Poll::Ready(Some(TerminalInput::SelectMention));
+                        };
+                        if let Some(event) = self.map_crossterm_event(event) {
+                            return Poll::Ready(Some(TerminalInput::Event(event)));
+                        }
+                        continue;
                     }
                     if let Some(unread) = state.unread.pop_front() {
                         drop(state);
                         self.read_at = Some(unread.at);
                         match self.map_crossterm_event(unread.event) {
-                            Some(mapped) => return Poll::Ready(Some(mapped)),
+                            Some(mapped) => {
+                                return Poll::Ready(Some(TerminalInput::Event(mapped)));
+                            }
                             None => continue,
                         }
                     }
@@ -511,13 +695,6 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
                                 }
                             }
                         }
-                        #[cfg(unix)]
-                        if matches!(event, Event::FocusGained)
-                            && !self.terminal_focused.load(Ordering::Relaxed)
-                            && let Some(palette) = &mut state.palette
-                        {
-                            palette.request_refresh();
-                        }
                         Some(event)
                     }
                     Poll::Ready(Some(Err(_))) | Poll::Ready(None) => {
@@ -539,15 +716,21 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
             if let Some(event) = poll_result {
                 self.read_at = Some(Instant::now());
                 if let Some(mapped) = self.map_crossterm_event(event) {
-                    return Poll::Ready(Some(mapped));
+                    return Poll::Ready(Some(TerminalInput::Event(mapped)));
                 }
             }
         }
     }
 
-    /// Await the next terminal or draw event.
-    pub(crate) async fn next_event(&mut self) -> Option<TuiEvent> {
-        tokio_stream::StreamExt::next(self).await
+    /// Await a frame without consuming input during a pending terminal handoff.
+    pub(crate) async fn next_event(&mut self, draw_only: bool) -> Option<TerminalInput> {
+        if draw_only {
+            std::future::poll_fn(|cx| self.poll_draw_event(cx))
+                .await
+                .map(TerminalInput::Event)
+        } else {
+            std::future::poll_fn(|cx| self.poll_input(cx)).await
+        }
     }
 
     /// Poll the draw broadcast stream for the next draw event. Draw events are used to trigger a redraw of the TUI.
@@ -607,6 +790,17 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
             Event::CellSize(_, _) => None,
             Event::Paste(pasted) => Some(TuiEvent::Paste(pasted)),
             Event::FocusGained => {
+                #[cfg(unix)]
+                if !self.terminal_focused.load(Ordering::Relaxed)
+                    && let Some(palette) = &mut self
+                        .broker
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .palette
+                {
+                    palette.request_refresh();
+                }
                 self.terminal_focused.store(true, Ordering::Relaxed);
                 Some(TuiEvent::FocusGained)
             }
@@ -614,19 +808,14 @@ impl<S: EventSource + Default + Unpin> TuiEventStream<S> {
                 self.terminal_focused.store(false, Ordering::Relaxed);
                 Some(TuiEvent::FocusLost)
             }
-            // A report queued before capture stopped can precede the cleanup draw.
-            Event::Mouse(_) if super::mouse_capture_disabled() => None,
-            Event::Mouse(mouse) => Some(TuiEvent::Mouse(mouse)),
+            Event::Mouse(mouse) => {
+                should_forward_mouse(mouse.kind, super::mouse_capture_disabled())
+                    .then_some(TuiEvent::Mouse(mouse))
+            }
         }
     }
-}
 
-impl<S: EventSource + Default + Unpin> Unpin for TuiEventStream<S> {}
-
-impl<S: EventSource + Default + Unpin> Stream for TuiEventStream<S> {
-    type Item = TuiEvent;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+    fn poll_input(&mut self, cx: &mut Context<'_>) -> Poll<Option<TerminalInput>> {
         self.read_at = None;
         // approximate fairness + no starvation via round-robin.
         let draw_first = self.poll_draw_first;
@@ -634,7 +823,7 @@ impl<S: EventSource + Default + Unpin> Stream for TuiEventStream<S> {
 
         if draw_first {
             if let Poll::Ready(event) = self.poll_draw_event(cx) {
-                return Poll::Ready(event);
+                return Poll::Ready(event.map(TerminalInput::Event));
             }
             if let Poll::Ready(event) = self.poll_crossterm_event(cx) {
                 return Poll::Ready(event);
@@ -644,11 +833,27 @@ impl<S: EventSource + Default + Unpin> Stream for TuiEventStream<S> {
                 return Poll::Ready(event);
             }
             if let Poll::Ready(event) = self.poll_draw_event(cx) {
-                return Poll::Ready(event);
+                return Poll::Ready(event.map(TerminalInput::Event));
             }
         }
 
         Poll::Pending
+    }
+}
+
+impl<S: EventSource + Default + Unpin> Unpin for TuiEventStream<S> {}
+
+impl<S: EventSource + Default + Unpin> Stream for TuiEventStream<S> {
+    type Item = TuiEvent;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.poll_input(cx).map(|input| {
+            input.map(|input| match input {
+                TerminalInput::Event(event) => event,
+                // Nested views cannot complete a composer mention.
+                TerminalInput::SelectMention => TuiEvent::Draw,
+            })
+        })
     }
 }
 
@@ -660,7 +865,6 @@ mod tests {
     use crossterm::event::KeyEvent;
     use crossterm::event::KeyModifiers;
     use crossterm::event::MouseEvent;
-    use crossterm::event::MouseEventKind;
     use pretty_assertions::assert_eq;
     use std::task::Context;
     use std::task::Poll;
@@ -752,6 +956,89 @@ mod tests {
         (broker, handle, draw_tx, draw_rx, terminal_focused)
     }
 
+    #[test]
+    fn wheel_scrolls_without_capture_but_queued_gestures_are_ignored() {
+        use MouseEventKind as Kind;
+        use crossterm::event::MouseButton::Left;
+
+        let mut reports = vec![
+            Kind::Down(Left),
+            Kind::ScrollUp,
+            Kind::Drag(Left),
+            Kind::ScrollDown,
+            Kind::Up(Left),
+        ];
+        reports.retain(|kind| should_forward_mouse(*kind, /*capture_disabled*/ true));
+        assert_eq!(reports, [Kind::ScrollUp, Kind::ScrollDown]);
+    }
+
+    #[tokio::test]
+    async fn selection_escape_does_not_overtake_input() {
+        use crossterm::event::KeyEventKind;
+        use futures::FutureExt;
+
+        let (broker, handle, _draw_tx, draw_rx, focused) = setup();
+        let mut stream = make_stream(broker, draw_rx, focused);
+        let mut release = KeyEvent::from(KeyCode::Enter);
+        release.kind = KeyEventKind::Release;
+        let escape = KeyEvent::from(KeyCode::Esc);
+        handle.send(Ok(Event::Key(release)));
+        handle.send(Ok(Event::Key(escape)));
+        assert_eq!(stream.wait_for_selection_escape().now_or_never(), Some(()));
+        assert!(matches!(stream.next().await, Some(TuiEvent::Key(k)) if k == release));
+
+        for event in [
+            Event::Key(KeyCode::Enter.into()),
+            Event::Paste("draft".into()),
+        ] {
+            handle.send(Ok(event.clone()));
+            handle.send(Ok(Event::Key(escape)));
+            assert_eq!(stream.wait_for_selection_escape().now_or_never(), None);
+            match (event, stream.next().await) {
+                (Event::Key(expected), Some(TuiEvent::Key(actual))) => assert_eq!(expected, actual),
+                (Event::Paste(expected), Some(TuiEvent::Paste(actual))) => {
+                    assert_eq!(expected, actual)
+                }
+                _ => panic!("lost input before Escape"),
+            }
+            assert!(matches!(stream.next().await, Some(TuiEvent::Key(k)) if k == escape));
+        }
+    }
+
+    #[tokio::test]
+    async fn canceling_a_download_preserves_other_input() {
+        let (broker, handle, _draw_tx, draw_rx, focused) = setup();
+        let mut stream = make_stream(broker, draw_rx, focused);
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        handle.send(Ok(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        ))));
+        handle.send(Ok(Event::Key(KeyCode::Tab.into())));
+        for _ in 0..1100 {
+            handle.send(Ok(Event::Key(key)));
+        }
+        handle.send(Ok(Event::Key(KeyEvent::new(
+            KeyCode::Esc,
+            KeyModifiers::NONE,
+        ))));
+        stream
+            .wait_for_cancel(
+                |key| key.code == KeyCode::Esc,
+                |key| matches!(key.code, KeyCode::Enter | KeyCode::Tab),
+            )
+            .await;
+        for _ in 0..2 {
+            assert!(matches!(
+                stream.next_event(/*draw_only*/ false).await,
+                Some(TerminalInput::SelectMention)
+            ));
+        }
+        for _ in 0..1100 {
+            assert!(matches!(stream.next().await, Some(TuiEvent::Key(k)) if k == key));
+        }
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn input_read_while_unpolled_comes_first_with_its_read_instant() {
         let (broker, handle, _draw_tx, draw_rx, terminal_focused) = setup();
@@ -810,7 +1097,7 @@ mod tests {
         assert!(woken.0.load(Ordering::SeqCst));
         assert!(matches!(
             stream.poll_crossterm_event(&mut cx),
-            Poll::Ready(Some(TuiEvent::Key(key))) if key.code == KeyCode::Char('a')
+            Poll::Ready(Some(TerminalInput::Event(TuiEvent::Key(key)))) if key.code == KeyCode::Char('a')
         ));
     }
 
@@ -833,7 +1120,10 @@ mod tests {
         let mut state = broker.state.lock().unwrap();
         state.discard_unread();
         assert!(state.unread.is_empty());
-        assert_eq!(state.pending_focus, VecDeque::from([Event::FocusLost]));
+        assert!(matches!(
+            state.pending_input.make_contiguous(),
+            [TerminalInput::Event(Event::FocusLost)]
+        ));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -871,6 +1161,22 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         };
         let drag = |column| mouse(MouseEventKind::Drag(left), column);
+        // Replay a selection made while a skill prompt was waiting to send.
+        for column in [8, 9] {
+            handle.send(Ok(Event::Mouse(drag(column))));
+        }
+        handle.send(Ok(Event::FocusLost));
+        handle.send(Ok(Event::FocusGained));
+        handle.send(Ok(Event::Key(KeyCode::Esc.into())));
+        stream
+            .wait_for_cancel(|key| key.code == KeyCode::Esc, |_| false)
+            .await;
+        for column in [8, 9] {
+            assert!(matches!(stream.next().await, Some(TuiEvent::Mouse(m)) if m == drag(column)));
+        }
+        assert!(matches!(stream.next().await, Some(TuiEvent::FocusLost)));
+        assert!(matches!(stream.next().await, Some(TuiEvent::FocusGained)));
+
         for column in [10, 11, 12, 13] {
             handle.send(Ok(Event::Mouse(drag(column))));
         }

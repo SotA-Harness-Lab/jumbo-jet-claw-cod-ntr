@@ -55,8 +55,10 @@ cancellation, noise suppression and gain control (Sonora), and sent as 20 ms
 Opus frames over RTP.
 
 Device callbacks are requested at 80 ms on Linux at 48 kHz, 50 ms on Linux at
-other rates, and 10 ms elsewhere, within what the device supports and at most
-8,192 frames. A device that supports no size in that range is rejected.
+other rates, and 10 ms elsewhere. Before capture starts, the helper checks the
+opened stream's reported period against the 8,192-frame limit and the
+processing deadline. A device whose range is unknown or incompatible is
+rejected.
 
 After unmute, capture starts with the first buffer recorded wholly after the
 change, so the first moments of speech can be lost.

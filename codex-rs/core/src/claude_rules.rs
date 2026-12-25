@@ -123,6 +123,7 @@ pub(crate) async fn record_for_tool(invocation: &ToolInvocation) {
         return;
     }
     let Some(environment) = invocation
+        .step_context
         .turn
         .initial_environments
         .turn_environments()
@@ -145,12 +146,18 @@ pub(crate) async fn record_for_tool(invocation: &ToolInvocation) {
     let home_dir = dirs::home_dir();
     let claude_home = codex_claude_compat::user_config_dir();
     let user_rules_dir = claude_home.as_ref().map(|dir| dir.join("rules"));
-    let include_project = !invocation.turn.config.active_project.is_untrusted();
+    let include_project = !invocation
+        .step_context
+        .turn
+        .config
+        .active_project
+        .is_untrusted();
     let source = codex_claude_compat::InstructionExcludes::load(
         &LocalFiles,
         claude_home.as_deref(),
         home_dir.as_deref(),
         invocation
+            .step_context
             .turn
             .config
             .active_project
@@ -190,7 +197,7 @@ pub(crate) async fn record_for_tool(invocation: &ToolInvocation) {
 
     let tokens_left = crate::session::context_window::context_window_token_status(
         invocation.session.as_ref(),
-        invocation.turn.as_ref(),
+        invocation.step_context.turn.as_ref(),
     )
     .await
     .base_window_tokens_remaining;
@@ -225,7 +232,7 @@ pub(crate) async fn record_for_tool(invocation: &ToolInvocation) {
     };
     crate::claude_instructions_loaded::loaded_for_files(
         &invocation.session,
-        &invocation.turn,
+        &invocation.step_context.turn,
         new.iter()
             .filter_map(|instruction| {
                 let trigger = triggers.remove(&instruction.path)?;
@@ -244,7 +251,7 @@ pub(crate) async fn record_for_tool(invocation: &ToolInvocation) {
     }
     record_additional_contexts(
         &invocation.session,
-        &invocation.turn,
+        &invocation.step_context.turn,
         vec![codex_hooks::HookContext::harness(text)],
     )
     .await;

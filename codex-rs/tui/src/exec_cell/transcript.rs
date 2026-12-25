@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: made the interface translatable
+
 //! Expanded command history with source-backed selection and chronological activity details.
 //! Raw history omits transcript-only reasoning while retaining full command output.
 
@@ -48,14 +53,15 @@ impl ExecCell {
                         ));
                     }
                 }
-                if call.duration.is_some() || output.exit_code != 0 {
-                    let mut result: Line = if output.exit_code == 0 {
+                if call.is_declined() {
+                    lines.push(tr!("Declined").into());
+                } else if let Some(code) = output.exit_code
+                    && (call.duration.is_some() || code != 0)
+                {
+                    let mut result: Line = if code == 0 {
                         Line::from("✓".green().bold())
                     } else {
-                        Line::from(vec![
-                            "✗".red().bold(),
-                            format!(" ({})", output.exit_code).into(),
-                        ])
+                        Line::from(vec!["✗".red().bold(), format!(" ({code})").into()])
                     };
                     if let Some(duration) = call.duration {
                         let duration = format_duration(duration);

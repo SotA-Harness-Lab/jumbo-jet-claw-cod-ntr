@@ -111,8 +111,15 @@ own `~/.claude` does not change what they see.
 
 ## Logging
 
-`RUST_LOG` sets what jjcn logs. The terminal interface writes a plain-text log only when `log_dir`
-is set:
+`RUST_LOG` sets what jjcn logs.
+
+Each launch of the interface writes its own plaintext diagnostics under `$CODEX_HOME/log/tui/`. Each
+run keeps its two most recent files, up to 1 MiB each, and at startup the interface removes runs that
+have been inactive for 72 hours. These files exclude embedded app-server events and spans and use a
+fixed filter, so `RUST_LOG=off` does not disable them.
+
+Setting `log_dir` moves these files to `<LOG_DIR>/tui/` and adds a `codex-tui.log` that honors
+`RUST_LOG`:
 
 ```shell
 jjcn -c log_dir=<LOG_DIR>

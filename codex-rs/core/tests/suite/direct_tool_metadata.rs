@@ -67,7 +67,6 @@ pub(super) fn tool_call_metadata(mut item: Value) -> Value {
     metadata
 }
 
-#[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[test_case(false; "http")]
 #[test_case(true; "websocket")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -131,7 +130,7 @@ async fn connector_capture_does_not_publish_shell_metadata(websocket: bool) -> R
         None
     };
     let test = if let Some(server) = &websocket_server {
-        builder.build_with_websocket_server(server).await?
+        builder.build_with_prewarmed_websocket(server).await?
     } else {
         builder
             .build_with_auto_env(http_server.as_ref().expect("HTTP test server"))
@@ -153,6 +152,9 @@ async fn connector_capture_does_not_publish_shell_metadata(websocket: bool) -> R
         assert_eq!(requests.len(), 3);
         requests[2].body_json()
     };
+    let metadata = core_test_support::responses::canonical_turn_metadata(&request)?;
+    assert!(metadata.get("sampling_request_id").is_none());
+    assert!(metadata.get("predecessor_response_ids").is_none());
     let outputs = request["input"]
         .as_array()
         .expect("follow-up input")
@@ -260,7 +262,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
         None
     };
     let test = if let Some(server) = &websocket_server {
-        builder.build_with_websocket_server(server).await?
+        builder.build_with_prewarmed_websocket(server).await?
     } else {
         builder
             .build_with_auto_env(http_server.as_ref().expect("HTTP test server"))

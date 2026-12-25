@@ -177,10 +177,28 @@ impl<H: ReviewHost> ReviewRequest<'_, H> {
             }
         });
         let (outcome, summary, evidence) = if let Some(async_approval) = async_approval {
+            let validate = async |scored: &CachedApprovalContext| {
+                let current = self.host.cached_approval_context(&prepared).await;
+                if current.as_ref() != Some(scored) || self.cancellation.is_cancelled() {
+                    return Some(GuardianReviewOutcome::Error(GuardianReviewError::Cancelled));
+                }
+                if deadline.is_elapsed() {
+                    return Some(GuardianReviewOutcome::Error(GuardianReviewError::Timeout));
+                }
+                // A model switch invalidates only the score. Let the original review finish.
+                self.thread_store
+                    .is_current(&self.model)
+                    .then_some(GuardianReviewOutcome::CachedApproval)
+            };
+            let validated_approval = async {
+                let scored = async_approval.await;
+                let outcome = validate(&scored).await?;
+                Some((scored, outcome))
+            };
             tokio::select! {
                 biased;
                 result = &mut review => result,
-                scored = async_approval => {
+                Some((scored, mut outcome)) = validated_approval => {
                     cancellation.cancel();
                     let summary = if let Some(runtime) = self.thread_store.get::<crate::ReviewerTasks>() {
                         // Keep driving the same attempt: its pool reservation stays held
@@ -192,17 +210,14 @@ impl<H: ReviewHost> ReviewRequest<'_, H> {
                             ..GuardianReviewSummary::without_session()
                         }
                     } else {
-                        // Hosts without a lifetime tracker must finish cleanup here.
+                        // Inline cleanup can invalidate a previously valid approval.
                         let (_, summary, _) = review.await;
+                        if matches!(outcome, GuardianReviewOutcome::CachedApproval) {
+                            outcome = validate(&scored).await.unwrap_or(
+                                GuardianReviewOutcome::Error(GuardianReviewError::Cancelled),
+                            );
+                        }
                         summary
-                    };
-                    let outcome = if self.host.cached_approval_context(&prepared).await != Some(scored)
-                        || self.cancellation.is_cancelled() {
-                        GuardianReviewOutcome::Error(GuardianReviewError::Cancelled)
-                    } else if deadline.is_elapsed() {
-                        GuardianReviewOutcome::Error(GuardianReviewError::Timeout)
-                    } else {
-                        GuardianReviewOutcome::CachedApproval
                     };
                     (outcome, summary, None)
                 }
@@ -289,7 +304,7 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
             }
             let (completed, elapsed) = report.complete(
                 outcome,
-                self.model,
+                &self.model,
                 self.require_guardian,
                 summary,
                 i64::try_from(crate::reporting::now_unix_millis()).unwrap_or_default(),
@@ -303,7 +318,7 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                 turn_id = self.turn_id,
                 call_id = self.tool_call_id,
                 review_id = self.approval_id,
-                model = self.sampling_model,
+                model = self.model.slug.as_str(),
                 guardian_context_mode = completed.summary.guardian_context_mode.unwrap_or("not_reported"),
                 sync_outcome = if cached_approval { "async_approval" } else if completed.assessment_outcome.is_some() { "completed" } else { "failure" },
                 sync_decision = match completed.assessment_outcome {

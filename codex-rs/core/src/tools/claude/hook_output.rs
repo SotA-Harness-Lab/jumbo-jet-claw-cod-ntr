@@ -64,7 +64,7 @@ fn content_items(blocks: &[Value]) -> Option<Vec<FunctionCallOutputContentItem>>
                     .as_str()?;
                 Some(FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: format!("data:{mime};base64,{data}"),
+                        image_url: format!("data:{mime};base64,{data}").into(),
                     },
                     detail: None,
                 })
@@ -110,7 +110,7 @@ mod tests {
                 text("a"),
                 FunctionCallOutputContentItem::InputImage {
                     image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,QQ==".to_string(),
+                        image_url: "data:image/png;base64,QQ==".into(),
                     },
                     detail: None,
                 },

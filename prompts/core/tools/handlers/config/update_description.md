@@ -1,1 +1,1 @@
-Propose one or more settings together. The user chooses whether to keep current settings, apply for this session, or also save as defaults. Yield the cell to keep working. Check the result before relying on the changes.
+Propose settings for the user to approve. On hosted sessions, request a subagent limit increase separately. The user can decline, apply for this session, or save where offered. Yield the cell to keep working. Check the result for the scope and any save failure.

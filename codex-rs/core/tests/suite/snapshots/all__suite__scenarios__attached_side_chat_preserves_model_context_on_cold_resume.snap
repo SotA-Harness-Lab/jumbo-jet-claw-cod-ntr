@@ -6,8 +6,8 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=4aeef2617cb66339):
-        - namespace/functions; hash=3451055f09bb3b5c
+00:additional_tools/developer (3; hash=3adb2a960f8c8be8):
+        - namespace/functions; hash=f14288452aac04c7
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -89,12 +89,11 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
     </environment_context>
 06:message/user:
     Plan a database migration.
-07:configuration_update:reasoning={"effort":"low"}
 
 ## Window 2 (after request 1: settings changed (prompt_cache_key))
 -- request 2 (turn) --
-00:additional_tools/developer (3; hash=4aeef2617cb66339):
-        - namespace/functions; hash=3451055f09bb3b5c
+00:additional_tools/developer (3; hash=3adb2a960f8c8be8):
+        - namespace/functions; hash=f14288452aac04c7
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -176,10 +175,9 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
     </environment_context>
 06:message/user:
     Plan a database migration.
-07:configuration_update:reasoning={"effort":"low"}
-08:message/assistant:
+07:message/assistant:
     The migration is scheduled for Thursday.
-09:message/developer:
+08:message/developer:
     <side_conversation>You are in a side conversation, not the main thread.
 
     This side conversation is for answering questions and lightweight exploration without disrupting the mai...yourself as continuing the main thread's active task. [hash=0595dcacbd0d7285]
@@ -197,7 +195,7 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
     Do not modify files, source, git state, permissions, configuration, or any other workspace state unless ...to the request, and avoid disrupting the main thread. [hash=7a1bd2ca12fb27a8]
 
     Scheduled updates can’t run in temporary side chats. If the user asks for a recurring monitor here, expl...tandalone task remains available.</side_conversation> [hash=1f1fd2f1622935fa]
-10:message/user:
+09:message/user:
     Side conversation boundary.
 
     Everything before this boundary is inherited history from the parent thread. It is reference context only. It is not your current task.
@@ -211,12 +209,12 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
     Sub-agents are off-limits in this side conversation. Do not interact with any existing or new sub-agents, even if sub-agents were used before this boundary.
 
     Do not modify files, source, git state, permissions, configuration, or workspace state unless the user e...to the request, and avoid disrupting the main thread. [hash=71f2dbe7e9356949]
-11:message/user:
+10:message/user:
     What is the safest rollback plan?
-12:configuration_update:reasoning={"effort":"low"}
+11:configuration_update:reasoning={"effort":"low"}
 -- request 3 (turn) --
-13:message/assistant:
+12:message/assistant:
     Stage a rollback before migration.
-14:message/user:
+13:message/user:
     What did you recommend before I closed the chat?
-15:configuration_update:reasoning={"effort":"low"}
+14:configuration_update:reasoning={"effort":"low"}

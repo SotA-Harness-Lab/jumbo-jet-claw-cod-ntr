@@ -37,17 +37,17 @@ async fn only_continuous_successful_writes_can_publish() -> Result<()> {
         "type":"webSearch","id":"search","query":"one",
         "action":{"type":"search","queries":["one"]}
     }))?;
-    let change = ThreadHistoryChangeSet {
+    let change = |payload| ThreadHistoryChangeSet {
         changed_items: vec![ThreadHistoryItemChange {
             turn_id: "turn".into(),
-            item: ThreadItem::untimed(search),
+            item: ThreadItem::untimed(payload),
         }],
         ..Default::default()
     };
     let update = |rollout, range| TurnChange::Updated {
         rollout,
         range,
-        changes: vec![(1, change.clone())],
+        changes: vec![(1, change(search.clone()))],
     };
     cache.apply(&local, &mut active, update(gap, 1..2)).await;
     cache.apply(&local, &mut active, update(failed, 0..1)).await;
@@ -96,6 +96,41 @@ async fn only_continuous_successful_writes_can_publish() -> Result<()> {
             .await?,
         0
     );
+
+    // A patch after the final snapshot must invalidate it.
+    let patch = serde_json::from_value(json!({
+        "type":"fileChange","id":"patch","status":"completed",
+        "changes":[{"path":"/repo/file","kind":{"type":"add"},"diff":""}]
+    }))?;
+    active.insert(good, turn());
+    cache
+        .apply(
+            &local,
+            &mut active,
+            TurnChange::FileEdits {
+                rollout: good,
+                turn_id: "turn".into(),
+                edits: Vec::new(),
+            },
+        )
+        .await;
+    cache
+        .apply(
+            &local,
+            &mut active,
+            TurnChange::Updated {
+                rollout: good,
+                range: 0..1,
+                changes: vec![(1, change(patch))],
+            },
+        )
+        .await;
+    assert!(
+        cache
+            .save(good, &active[&good], Vec::new(), Some((2, None)))
+            .await
+            .is_err()
+    );
     Ok(())
 }
 
@@ -104,7 +139,7 @@ async fn reader_recovers_after_cache_creation_and_stays_available_during_writes(
     let dir = tempfile::tempdir()?;
     let cache = TurnCache::new(SqliteConfig::new_for_testing(dir.path().abs()));
     let turns = [StoredTurn {
-        metadata_position: Some(1),
+        metadata_source: Some((ThreadId::default(), 1)),
         cursor: None,
         turn_id: "turn".into(),
         client_turn_id: None,
@@ -126,5 +161,52 @@ async fn reader_recovers_after_cache_creation_and_stays_available_during_writes(
     drop(reader);
     assert!(cache.open_reader(&turns).await.is_some());
     tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn image_facts_keep_public_attachment_coordinates_without_pixels() -> Result<()> {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7n8AAAAASUVORK5CYII=";
+    let inputs = [
+        json!({"type":"userMessage","id":"steer","clientId":"upload","content":[
+            {"type":"text","text":"Compare"},
+            {"type":"image","fileId":"first"},
+            {"type":"image","url":format!("data:image/png;base64,{png}"),"detail":"high"}
+        ]}),
+        json!({"type":"imageGeneration","id":"generated","status":"completed","result":png}),
+        json!({"type":"userMessage","id":"long-client-id","clientId":"x".repeat(257),"content":[
+            {"type":"image","url":format!("data:image/png;base64,{png}")},
+            {"type":"image","url":format!("data:image/png;base64,{png}")}
+        ]}),
+    ];
+    let items = inputs
+        .into_iter()
+        .map(|value| {
+            Ok(TurnItem {
+                ordinal: 1,
+                in_summary: false,
+                payload: serde_json::from_value(value)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let facts = extract_item_metadata(items, "turn").await?;
+    let legacy: Vec<serde_json::Value> = serde_json::from_str(&facts[2].records)?;
+    assert_eq!(legacy.len(), 2);
+    assert!(
+        legacy
+            .iter()
+            .all(|r| r["type"] == "steerInlineImage" && r["imageRef"].is_null())
+    );
+    for (fact, index, key) in [(&facts[0], 2, Some("upload:1")), (&facts[1], 0, None)] {
+        assert!(!fact.records.contains(png));
+        let records: serde_json::Value = serde_json::from_str(&fact.records)?;
+        assert_eq!(
+            records[index]["imageRef"],
+            json!({
+                "turnId":"turn","itemId":fact.item_id,"index":index,
+                "width":1,"height":1,"sourceKey":key
+            })
+        );
+    }
     Ok(())
 }

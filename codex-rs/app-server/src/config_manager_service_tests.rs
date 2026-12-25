@@ -715,6 +715,50 @@ personality = true
 }
 
 #[tokio::test]
+async fn search_mcp_preference_uses_effective_thread_settings() -> Result<()> {
+    use serde_json::json;
+
+    let tmp = tempdir()?;
+    let manager = ConfigManager::without_managed_config_for_tests(tmp.path().to_path_buf());
+    std::fs::write(
+        tmp.path().join(CONFIG_TOML_FILE),
+        r#"
+tools.web_search.allowed_domains = ["example.org"]
+openai_base_url = "https://example.org"
+chatgpt_base_url = "https://chatgpt.com/backend-api"
+mcp_servers.codex_apps.url = "https://example.org/mcp"
+"#,
+    )?;
+
+    for (setting, value, expected) in [
+        ("web_search", json!("cached"), true),
+        ("web_search", json!("indexed"), true),
+        ("web_search", json!("disabled"), false),
+        ("mcp_servers.codex_apps.enabled", json!(false), true),
+        ("chatgpt_base_url", json!("https://example.org"), false),
+        ("tools.web_search.location.city", json!("Paris"), false),
+        ("tools.web_search.context_size", json!("high"), false),
+        (
+            "apps.connector_openai_search_service.tools.web_run.enabled",
+            json!(false),
+            false,
+        ),
+    ] {
+        let config = manager
+            .load_with_overrides(
+                Some([(setting.to_string(), value)].into_iter().collect()),
+                codex_core::config::ConfigOverrides {
+                    use_search_mcp: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(config.use_search_mcp, Some(expected), "{setting}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn psp_feature_configures_first_party_routing() -> Result<()> {
     let tmp = tempdir()?;
     let service = ConfigManager::new_for_tests(
@@ -946,6 +990,7 @@ async fn write_value_supports_nested_app_paths() -> Result<()> {
     let read = service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -1003,6 +1048,7 @@ async fn write_value_supports_custom_mcp_server_default_tool_approval_mode() -> 
     let read = service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -1041,6 +1087,7 @@ async fn read_includes_origins_and_layers() {
     let response = service
         .read(ConfigReadParams {
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -1171,6 +1218,7 @@ async fn write_value_reports_override() {
     let read_after = service
         .read(ConfigReadParams {
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -2000,6 +2048,7 @@ exporter = "none"
 trace_exporter = "none"
 metrics_exporter = "none"
 span_attributes = { "service.name" = "managed-service" }
+resource_attributes = { "deployment.team.name" = "platform" }
 tracestate = { managed = { tenant = "enterprise" }, empty = {} }"#,
         ),
     );
@@ -2012,6 +2061,9 @@ tracestate = { managed = { tenant = "enterprise" }, empty = {} }"#,
         ("otel.trace_exporter.otlp-grpc.endpoint", true),
         ("otel.metrics_exporter.otlp-http.headers", true),
         ("otel.span_attributes.\"service.name\"", true),
+        ("otel.resource_attributes", true),
+        ("otel.resource_attributes.\"deployment.team.name\"", true),
+        ("otel.resource_attributes.\"deployment.region\"", false),
         ("otel.tracestate.managed.tenant", true),
         ("otel.environment", false),
         ("otel.tool_result.max_bytes", true),
@@ -2074,6 +2126,7 @@ allow_login_shell = false
         let response = service
             .read(ConfigReadParams {
                 include_layers: false,
+                exclude_origins: None,
                 cwd: None,
             })
             .await
@@ -2107,6 +2160,7 @@ log_user_prompt = true
 environment = "user"
 exporter = { otlp-grpc = { endpoint = "http://127.0.0.1:4317" } }
 span_attributes = { "service.name" = "user-service", "service.version" = "user-version" }
+resource_attributes = { "deployment.team.name" = "user-team", "deployment.region" = "us" }
 tracestate = { managed = { tenant = "user-tenant", region = "us" }, local = { tenant = "preserved" }, empty = { tenant = "also-preserved" } }"#,
     )
     .expect("write user config");
@@ -2119,12 +2173,14 @@ tracestate = { managed = { tenant = "user-tenant", region = "us" }, local = { te
 log_user_prompt = false
 exporter = "none"
 span_attributes = { "service.name" = "managed-service" }
+resource_attributes = { "deployment.team.name" = "platform" }
 tracestate = { managed = { tenant = "enterprise" }, empty = {} }"#,
         ),
     );
     let response = service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -2152,6 +2208,7 @@ tracestate = { managed = { tenant = "enterprise" }, empty = {} }"#,
                 "service.name": "managed-service",
                 "service.version": "user-version",
             },
+            "resource_attributes": { "deployment.team.name": "platform", "deployment.region": "us" },
             "tracestate": {
                 "managed": { "tenant": "enterprise", "region": "us" },
                 "local": { "tenant": "preserved" },
@@ -2163,6 +2220,8 @@ tracestate = { managed = { tenant = "enterprise" }, empty = {} }"#,
         ("otel.log_user_prompt", false),
         ("otel.exporter", false),
         ("otel.span_attributes.service.name", false),
+        ("otel.resource_attributes.deployment.team.name", false),
+        ("otel.resource_attributes.deployment.region", true),
         ("otel.tracestate.managed.tenant", false),
         ("otel.tracestate.managed.region", true),
         ("otel.environment", true),
@@ -2199,6 +2258,7 @@ tool_result = { max_bytes = 4096 }"#,
     let response = service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -2228,6 +2288,7 @@ environment = "user""#,
     let response = service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -2252,6 +2313,7 @@ async fn read_materializes_default_allow_login_shell() {
     let response = service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -2324,6 +2386,7 @@ async fn read_reports_managed_overrides_user_and_session_flags() {
     let response = service
         .read(ConfigReadParams {
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -2532,6 +2595,7 @@ span_attributes = { "service.name" = "managed-service" }"#,
     let read = service
         .read(ConfigReadParams {
             include_layers: true,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -2604,6 +2668,7 @@ async fn managed_feature_boolean_owns_toggle_origin_and_overrides(key_path: &str
     let read = service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await
@@ -3073,6 +3138,7 @@ custom = true
         service
             .read(ConfigReadParams {
                 include_layers: false,
+                exclude_origins: None,
                 cwd: None,
             })
             .await?;
@@ -3115,6 +3181,7 @@ async fn clear_shell_environment_filter_ignores_ascii_case() -> Result<()> {
     service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -3188,6 +3255,7 @@ set = { KEEP = "1", OTHER = "2", GH_HOST = "github.stale.example" } # keep this 
     service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -3243,6 +3311,7 @@ set = { KEEP = "1", OTHER = "2" } # keep this inline table
     service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await?;
@@ -3374,6 +3443,7 @@ exclude = ["AWS_*"]
         service
             .read(ConfigReadParams {
                 include_layers: false,
+                exclude_origins: None,
                 cwd: None,
             })
             .await?;
@@ -3504,6 +3574,7 @@ async fn cloud_desktop_storage_requirements_control_reads_and_writes() {
     let response = service
         .read(ConfigReadParams {
             include_layers: false,
+            exclude_origins: None,
             cwd: None,
         })
         .await

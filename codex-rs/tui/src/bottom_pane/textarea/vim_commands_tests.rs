@@ -50,6 +50,17 @@ fn counted_motions_and_multiplied_operators() {
     for (input, command, expected, cursor, mode, killed) in [
         ("abc", "02x", "c", 0, "Normal", "ab"),
         ("abcde", "2x.", "e", 0, "Normal", "cd"),
+        ("a1! Bz", "5~", "A1! bz", 5, "Normal", ""),
+        ("12aBc", "2~.", "12Abc", 4, "Normal", ""),
+        ("abcdefghijkl", "2~3..", "ABCDEFGHijkl", 8, "Normal", ""),
+        ("a", "i~\x1b", "~a", 0, "Normal", ""),
+        ("aBहि\nnext", "9~", "Abहि\nnext", 2, "Normal", ""),
+        ("abc\n\nabc", "~j2.G0.", "Abc\n\nAbc", 6, "Normal", ""),
+        ("a\r\nb", "3~", "A\r\nb", 0, "Normal", ""),
+        ("\nnext", "~", "\nnext", 0, "Normal", ""),
+        ("हि👩‍💻éßZ", "4~", "हि👩‍💻ÉẞZ", "हि👩‍💻Éẞ".len(), "Normal", ""),
+        ("ᾀᾈᾳᾼﬃz", "5~", "ᾈᾀᾼᾳﬃz", "ᾈᾀᾼᾳﬃ".len(), "Normal", ""),
+        ("ᾐᾠῃῳz", "2~.", "ᾘᾨῌῼz", "ᾘᾨῌῼ".len(), "Normal", ""),
         ("a👩‍💻\nb", "9x", "\nb", 0, "Normal", "a👩‍💻"),
         ("", "2s", "", 0, "Insert", ""),
         ("abc", "2s", "c", 0, "Insert", "ab"),
@@ -268,7 +279,7 @@ fn replace_mode_uses_configured_binding_and_respects_unbinding() {
         vec![crate::key_hint::plain(KeyCode::F(2))];
     textarea.set_keymap_bindings(&keymap);
     assert!(std::sync::Arc::ptr_eq(
-        &textarea.vim_normal_keymap,
+        &textarea.keymap.vim_normal,
         &keymap.vim_normal,
     ));
 
@@ -284,7 +295,7 @@ fn replace_mode_uses_configured_binding_and_respects_unbinding() {
         .enter_replace_mode
         .clear();
     assert_eq!(
-        textarea.vim_normal_keymap.enter_replace_mode,
+        textarea.keymap.vim_normal.enter_replace_mode,
         vec![crate::key_hint::plain(KeyCode::F(2))]
     );
     textarea.set_keymap_bindings(&keymap);
@@ -528,7 +539,7 @@ fn repeat_replays_literal_tab_insertions() {
 #[test]
 fn repeat_replays_literal_newlines_with_custom_editor_bindings() {
     let mut textarea = vim_textarea("", /*cursor*/ 0);
-    std::sync::Arc::make_mut(&mut textarea.editor_keymap).insert_newline =
+    std::sync::Arc::make_mut(&mut textarea.keymap.editor).insert_newline =
         vec![crate::key_hint::plain(KeyCode::Char('n'))];
     keys(&mut textarea, "i");
     textarea.insert_str("\n");
@@ -635,7 +646,7 @@ fn change_accepts_word_line_and_repeated_operator_motions() {
     }
 
     let mut textarea = vim_textarea("hello world", /*cursor*/ 0);
-    textarea.vim_operator_keymap.motion_word_forward =
+    textarea.keymap.vim_operator.motion_word_forward =
         vec![crate::key_hint::plain(KeyCode::Char('c'))];
     keys(&mut textarea, "cc");
     assert_eq!(textarea.text(), " world");
@@ -876,20 +887,23 @@ fn pending_replacement_owns_escape_before_turn_interruption() {
 fn editor_commands_have_visual_snapshot_coverage() {
     let mut textarea = vim_textarea("alpha beta\ngamma delta", /*cursor*/ 0);
     let mut states = Vec::new();
-    for command in ["rZ", "cw"] {
+    for command in ["rZ", "~", "cw"] {
         keys(&mut textarea, command);
         states.push(format!(
             "{command}: {}\n{}^",
             textarea.text().replace('\n', "\\n"),
-            " ".repeat(textarea.cursor())
+            " ".repeat(command.len() + 2 + textarea.cursor())
         ));
     }
     insta::assert_snapshot!(states.join("\n\n"), @r###"
     rZ: Zlpha beta\ngamma delta
-    ^
+        ^
 
-    cw:  beta\ngamma delta
-    ^
+    ~: zlpha beta\ngamma delta
+        ^
+
+    cw: z beta\ngamma delta
+         ^
     "###);
 }
 
@@ -990,7 +1004,7 @@ fn search_motions_compose_with_operators_and_repeat() {
 }
 
 #[test]
-fn search_skips_atomic_elements_and_partial_graphemes() {
+fn search_and_toggle_case_preserve_elements_and_graphemes() {
     let mut area = vim_textarea("é e\u{301}\n", /*cursor*/ 0);
     area.insert_element("[photo.png]");
     keys(&mut area, "/photo\n");
@@ -999,6 +1013,11 @@ fn search_skips_atomic_elements_and_partial_graphemes() {
     assert_eq!(area.cursor(), "[photo.png]".len());
     keys(&mut area, "/e\u{301}\n");
     assert_eq!(area.cursor(), "[photo.png]é ".len());
+    let elements = area.text_element_snapshots();
+    keys(&mut area, "04");
+    area.input(KeyEvent::new(KeyCode::Char('~'), KeyModifiers::SHIFT));
+    assert_eq!(area.text(), "[photo.png]É E\u{301}\n");
+    assert_eq!(area.text_element_snapshots(), elements);
 }
 
 #[test]

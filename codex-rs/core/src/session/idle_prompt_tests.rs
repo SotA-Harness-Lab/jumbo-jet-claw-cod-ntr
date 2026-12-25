@@ -102,17 +102,8 @@ async fn a_new_turn_cancels_the_idle_prompt() {
         .await;
     // The user starts another turn within the wait and interrupts it: the session is idle
     // again when the wait ends, but the user did not leave it waiting.
-    session
-        .spawn_task(
-            Arc::clone(&turn),
-            Vec::new(),
-            NeverEndingTask {
-                kind: TaskKind::Regular,
-                listen_to_cancellation_token: true,
-            },
-        )
-        .await;
-    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+    session.spawn_cancellable_turn(Arc::clone(&turn)).await;
+    session.abort_turn(TurnAbortReason::Interrupted).await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
 
     assert_eq!(saved.exists(), false);

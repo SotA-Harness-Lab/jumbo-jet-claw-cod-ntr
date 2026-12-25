@@ -545,7 +545,7 @@ pub struct SyncPreparation<'a> {
 /// Fixed image admission uses the existing framed-cost checks. Elastic images stay
 /// whole for configured group allocation and final request admission.
 pub async fn prepare_sync_context_with_facts(
-    context: CollectedContext,
+    context: Cow<'_, CollectedContext>,
     profile: &ContextProfile,
     entry_number_offset: usize,
     presentation: ContextPresentation<'_>,
@@ -562,7 +562,7 @@ pub async fn prepare_sync_context_with_facts(
         ContextBudgeting::Fixed
     };
     let mut context = prepare_context_with_caps(
-        Cow::Owned(context),
+        context,
         profile,
         entry_number_offset,
         presentation,

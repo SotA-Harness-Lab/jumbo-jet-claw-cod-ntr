@@ -265,13 +265,13 @@ impl OtelProvider {
         }
 
         // Provider setup installs process-global OTEL state that cannot be
-        // rolled back. Validate trace metadata before any setup path can
-        // mutate those globals, and keep span attribute checks aligned with
-        // config loading when traces are exported.
+        // rolled back. Validate configured metadata before any setup path can
+        // mutate those globals, keeping checks aligned with config loading.
         if trace_enabled {
             crate::config::validate_span_attributes(&settings.span_attributes)?;
         }
         crate::trace_context::validate_tracestate_entries(&settings.tracestate)?;
+        crate::validate_resource_attributes(&settings.resource_attributes)?;
 
         let helper_config = settings
             .headers_helper
@@ -307,6 +307,7 @@ impl OtelProvider {
                 settings.metrics_exporter.clone(),
             )
             .with_http_client_factory(settings.http_client_factory.clone());
+            config = config.with_resource_attributes(settings.resource_attributes.clone());
             if helper_for_metrics {
                 config.headers_helper = headers_helper.clone();
             }
@@ -476,6 +477,19 @@ fn resource_attributes(
         && let Some(host_name) = host_name.and_then(normalize_host_name)
     {
         attributes.push(KeyValue::new(HOST_NAME_ATTRIBUTE, host_name));
+    }
+    let exporter = match kind {
+        ResourceKind::Logs => &settings.exporter,
+        ResourceKind::Traces => &settings.trace_exporter,
+    };
+    if matches!(
+        exporter,
+        OtelExporter::OtlpHttp { .. } | OtelExporter::OtlpGrpc { .. }
+    ) {
+        return crate::resource_attributes::merge_resource_attributes(
+            attributes,
+            &settings.resource_attributes,
+        );
     }
     attributes
 }
@@ -818,12 +832,14 @@ mod tests {
             ))?);
         let cached = crate::metrics::global().expect("initial global metrics client");
         initial.disable_global_recording();
+        assert!(!cached.is_active());
         let custom = crate::metrics::install_global(MetricsClient::new(MetricsConfig::in_memory(
             "test",
             "custom",
             env!("CARGO_PKG_VERSION"),
             InMemoryMetricExporter::default(),
         ))?);
+        assert!(cached.is_active());
         custom.shutdown()?;
 
         let exporter = InMemoryMetricExporter::default();
@@ -897,6 +913,7 @@ mod tests {
             trace_exporter: OtelExporter::None,
             metrics_exporter: OtelExporter::None,
             runtime_metrics: false,
+            resource_attributes: Default::default(),
             span_attributes: HashMap::new(),
             tracestate: BTreeMap::new(),
         }

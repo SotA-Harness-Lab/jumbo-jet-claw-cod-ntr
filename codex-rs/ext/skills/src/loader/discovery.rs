@@ -5,20 +5,23 @@
 
 use std::collections::HashSet;
 use std::io;
+use std::time::Duration;
 
 use codex_exec_server::EnvironmentAccess;
+use codex_exec_server::EnvironmentAccessExt;
+use codex_exec_server::FileMetadata;
 use codex_exec_server::GetMetadataOptions;
+use codex_exec_server::ReadFileOptions;
 use codex_exec_server::WalkEntryKind;
 use codex_exec_server::WalkOptions;
 use codex_utils_path_uri::PathUri;
 use codex_utils_plugins::DISCOVERABLE_PLUGIN_MANIFEST_PATHS;
-use codex_utils_plugins::SkillDiscoveryMode;
 
 use super::MAX_SCAN_DEPTH;
 use super::MAX_SKILLS_DIRS_PER_ROOT;
 use super::SKILLS_FILENAME;
 
-/// The suffix of Claude Code's command files (see [`SkillDiscoveryMode::CommandFiles`]).
+/// The suffix of Claude Code's command files (see [`SkillDiscoveryLayout::CommandFiles`]).
 const COMMAND_FILE_SUFFIX: &str = ".md";
 use super::SKILLS_METADATA_DIR;
 use super::SKILLS_METADATA_FILENAME;
@@ -26,20 +29,14 @@ use super::SKILLS_METADATA_FILENAME;
 const MAX_SKILLS_ENTRIES_PER_ROOT: usize = 20_000;
 pub(crate) const MAX_CONCURRENT_SKILL_LOADS: usize = 64;
 
-pub(super) enum DirectorySymlinkPolicy {
-    Follow,
-    Ignore,
-}
-
-pub(super) enum HiddenDirectoryPolicy {
-    Include,
-    Skip,
-}
-
-pub(super) struct SkillDiscoveryOptions {
-    pub directory_symlinks: DirectorySymlinkPolicy,
-    pub hidden_directories: HiddenDirectoryPolicy,
-    pub mode: SkillDiscoveryMode,
+#[derive(PartialEq, Eq)]
+pub(super) enum SkillDiscoveryLayout {
+    Host,
+    AgentPlugin,
+    System,
+    Environment,
+    /// Claude Code's custom slash commands: every Markdown file under the root is a command.
+    CommandFiles,
 }
 
 pub(super) struct SkillDiscovery {
@@ -61,10 +58,31 @@ pub(super) enum SkillMetadataDiscovery {
     Probe(PathUri),
 }
 
+// Each filesystem operation gets its own deadline during discovery.
+pub(super) async fn with_discovery_timeout<T>(
+    operation: impl Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+    tokio::time::timeout(Duration::from_secs(/*secs*/ 60), operation).await?
+}
+
+pub(super) async fn read_discovery_file(
+    file_system: &dyn EnvironmentAccess,
+    path: &PathUri,
+) -> io::Result<String> {
+    with_discovery_timeout(file_system.read_file_text(path, ReadFileOptions::default())).await
+}
+
+pub(super) async fn get_discovery_metadata(
+    file_system: &dyn EnvironmentAccess,
+    path: &PathUri,
+) -> io::Result<FileMetadata> {
+    with_discovery_timeout(file_system.get_metadata(path, GetMetadataOptions::default())).await
+}
+
 pub(super) async fn discover_skills(
     file_system: &dyn EnvironmentAccess,
     root: &PathUri,
-    options: SkillDiscoveryOptions,
+    layout: SkillDiscoveryLayout,
 ) -> SkillDiscovery {
     let empty_discovery = || SkillDiscovery {
         skills: Vec::new(),
@@ -74,12 +92,11 @@ pub(super) async fn discover_skills(
         error: None,
     };
     // A plugin's manifest may name a single command file rather than a directory.
-    if options.mode == SkillDiscoveryMode::CommandFiles
+    if layout == SkillDiscoveryLayout::CommandFiles
         && root
             .basename()
             .is_some_and(|name| name.ends_with(COMMAND_FILE_SUFFIX))
-        && file_system
-            .get_metadata(root, GetMetadataOptions::default())
+        && get_discovery_metadata(file_system, root)
             .await
             .is_ok_and(|metadata| metadata.is_file)
     {
@@ -93,10 +110,9 @@ pub(super) async fn discover_skills(
         };
     }
     // The root of a Claude Code plugin that is its own skill names its SKILL.md.
-    if options.mode != SkillDiscoveryMode::CommandFiles
+    if layout != SkillDiscoveryLayout::CommandFiles
         && root.basename().as_deref() == Some(SKILLS_FILENAME)
-        && file_system
-            .get_metadata(root, GetMetadataOptions::default())
+        && get_discovery_metadata(file_system, root)
             .await
             .is_ok_and(|metadata| metadata.is_file)
     {
@@ -109,29 +125,25 @@ pub(super) async fn discover_skills(
             ..empty_discovery()
         };
     }
-    let walk = match file_system
-        .walk(
-            root,
-            WalkOptions {
-                max_depth: match options.mode {
-                    SkillDiscoveryMode::Recursive | SkillDiscoveryMode::CommandFiles => {
-                        MAX_SCAN_DEPTH
-                    }
-                    SkillDiscoveryMode::DirectChildren => 2,
-                },
-                max_directories: MAX_SKILLS_DIRS_PER_ROOT,
-                max_entries: MAX_SKILLS_ENTRIES_PER_ROOT,
-                follow_directory_symlinks: matches!(
-                    options.directory_symlinks,
-                    DirectorySymlinkPolicy::Follow
-                ),
-                prune_hidden_directories: matches!(
-                    options.hidden_directories,
-                    HiddenDirectoryPolicy::Skip
-                ),
+    let skip_hidden = layout != SkillDiscoveryLayout::Environment;
+    let walk = match with_discovery_timeout(file_system.walk(
+        root,
+        WalkOptions {
+            max_depth: match layout {
+                SkillDiscoveryLayout::Host
+                | SkillDiscoveryLayout::Environment
+                | SkillDiscoveryLayout::CommandFiles => MAX_SCAN_DEPTH,
+                SkillDiscoveryLayout::AgentPlugin => 2,
+                // Bundled skills have a fixed layout. Probe agents/openai.yaml directly.
+                SkillDiscoveryLayout::System => 1,
             },
-        )
-        .await
+            max_directories: MAX_SKILLS_DIRS_PER_ROOT,
+            max_entries: MAX_SKILLS_ENTRIES_PER_ROOT,
+            follow_directory_symlinks: layout != SkillDiscoveryLayout::System,
+            prune_hidden_directories: skip_hidden,
+        },
+    ))
+    .await
     {
         Ok(walk) => walk,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return empty_discovery(),
@@ -164,7 +176,10 @@ pub(super) async fn discover_skills(
         ));
     }
 
-    let skip_hidden = matches!(options.hidden_directories, HiddenDirectoryPolicy::Skip);
+    let direct_children = matches!(
+        layout,
+        SkillDiscoveryLayout::AgentPlugin | SkillDiscoveryLayout::System
+    );
     let mut skill_files = Vec::new();
     let mut file_paths = HashSet::new();
     let mut metadata_directory_parents = HashSet::new();
@@ -193,7 +208,7 @@ pub(super) async fn discover_skills(
             }
             WalkEntryKind::File => {
                 file_paths.insert(entry.path.clone());
-                if options.mode == SkillDiscoveryMode::CommandFiles {
+                if layout == SkillDiscoveryLayout::CommandFiles {
                     if entry
                         .path
                         .basename()
@@ -202,7 +217,7 @@ pub(super) async fn discover_skills(
                         skill_files.push(entry.path);
                     }
                 } else if entry.path.basename().as_deref() == Some(SKILLS_FILENAME)
-                    && (options.mode == SkillDiscoveryMode::Recursive
+                    && (!direct_children
                         || entry
                             .path
                             .parent()
@@ -218,13 +233,13 @@ pub(super) async fn discover_skills(
     let skills = skill_files
         .into_iter()
         .filter(|path| {
-            options.mode != SkillDiscoveryMode::CommandFiles
+            layout != SkillDiscoveryLayout::CommandFiles
                 || !is_command_package_support_file(path, root, &file_paths)
         })
         .map(|path| DiscoveredSkill {
             // A command file has no `agents/openai.yaml` of its own: its directory holds
             // other commands.
-            metadata: if options.mode == SkillDiscoveryMode::CommandFiles {
+            metadata: if layout == SkillDiscoveryLayout::CommandFiles {
                 SkillMetadataDiscovery::Absent
             } else {
                 discover_skill_metadata(

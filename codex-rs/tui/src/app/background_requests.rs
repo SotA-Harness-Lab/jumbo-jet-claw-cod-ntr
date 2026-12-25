@@ -13,6 +13,7 @@
 use super::plugin_mentions::fetch_plugin_mentions;
 use super::*;
 use crate::app_event::ConnectorsSnapshot;
+use crate::app_event::RateLimitReadError;
 use crate::app_info::app_info_from_api;
 use crate::chatwidget::ThreadUsageOutcome;
 use crate::config_update::format_config_error;
@@ -96,18 +97,91 @@ impl App {
         });
     }
 
+    pub(super) fn fetch_mcp_server_names(
+        &self,
+        app_server: &AppServerSession,
+        request_id: Uuid,
+        environment_id: Option<String>,
+    ) {
+        let tx = self.chat_widget.event_sender().clone();
+        // A login always targets the active session. Never fall back to global inventory.
+        let Some(thread) = self.mcp_inventory_request_thread_id(self.chat_widget.thread_id())
+        else {
+            tx.send(AppEvent::McpServerNamesLoaded {
+                request_id,
+                names: None,
+            });
+            return;
+        };
+        let handle = app_server.request_handle();
+        let tui_tools = matches!(
+            app_server.thread_tool_transport(),
+            crate::dynamic_tools_mcp::ThreadToolTransport::Mcp(_)
+        );
+        tokio::spawn(async move {
+            let names = fetch_all_mcp_server_statuses(
+                handle,
+                McpServerStatusDetail::ToolsAndAuthOnly,
+                Some(thread),
+            )
+            .await
+            .ok()
+            .map(|rows| {
+                let mut names: Vec<_> = rows
+                    .into_iter()
+                    .filter(|row| environment_id.is_none() || row.environment_id == environment_id)
+                    .filter(|row| {
+                        !tui_tools
+                            || row.environment_id.is_some()
+                            || row.name != crate::dynamic_tools::NAMESPACE
+                    })
+                    .map(|row| row.name)
+                    .filter(|name| !name.trim().is_empty() && !name.contains(char::is_control))
+                    .collect();
+                names.sort_unstable();
+                names.dedup();
+                names
+            });
+            tx.send(AppEvent::McpServerNamesLoaded { request_id, names });
+        });
+    }
+
     fn mcp_inventory_request_thread_id(&self, thread_id: Option<ThreadId>) -> Option<ThreadId> {
         thread_id.filter(|thread_id| {
             self.active_thread_id() == Some(*thread_id)
                 && self
-                    .threads
-                    .agent_navigation
+                    .agents()
                     .get(thread_id)
                     .is_none_or(|entry| !entry.is_closed)
         })
     }
 
-    /// Spawns a background task to fetch account rate limits and deliver the
+    /// A displayed transcript can outlive the server thread that supplied its provider.
+    fn live_rate_limit_thread_id(&self) -> Option<ThreadId> {
+        self.active_thread_id().filter(|&id| {
+            self.chat_widget.thread_id() == Some(id)
+                && !self.should_attach_live_thread_for_selection(id)
+        })
+    }
+
+    pub(super) fn rate_limit_source(&self) -> Option<RateLimitSource> {
+        self.chat_widget
+            .rate_limit_source()
+            .filter(|source| match source {
+                RateLimitSource::Account => true,
+                RateLimitSource::Provider { thread_id, .. } => {
+                    self.live_rate_limit_thread_id() == Some(*thread_id)
+                }
+            })
+    }
+
+    pub(super) fn rate_limit_poll_deadline(&self) -> Option<std::time::Instant> {
+        let source = self.rate_limit_source()?;
+        self.rate_limit_refresh_state
+            .poll_deadline(self.chat_widget.rate_limit_refresh_interval(&source))
+    }
+
+    /// Spawns a background task to fetch rate limits and deliver the
     /// result as a `RateLimitsLoaded` event.
     ///
     /// Recovery requests are coalesced and bounded by the reset-request timeout. The origin
@@ -118,6 +192,26 @@ impl App {
         app_server: &AppServerSession,
         origin: RateLimitRefreshOrigin,
     ) {
+        let active_source = self.rate_limit_source();
+        let account_selected = active_source == Some(RateLimitSource::Account);
+        let source = match origin {
+            // Reset credits and recovery always belong to the signed-in account.
+            RateLimitRefreshOrigin::StartupPrefetch { .. }
+            | RateLimitRefreshOrigin::UsageMenu { .. }
+            | RateLimitRefreshOrigin::ResetPicker { .. }
+            | RateLimitRefreshOrigin::ResetConsume { .. }
+            | RateLimitRefreshOrigin::Recovery => Some(RateLimitSource::Account),
+            RateLimitRefreshOrigin::Periodic | RateLimitRefreshOrigin::StatusCommand { .. } => {
+                active_source
+            }
+        };
+        let Some(source) = source else {
+            if let RateLimitRefreshOrigin::StatusCommand { request_id } = origin {
+                self.chat_widget
+                    .finish_status_rate_limit_refresh(request_id, Vec::new());
+            }
+            return;
+        };
         if matches!(
             origin,
             RateLimitRefreshOrigin::Recovery | RateLimitRefreshOrigin::ResetConsume { .. }
@@ -131,11 +225,24 @@ impl App {
         else {
             return;
         };
-        self.chat_widget.start_usage_notice_read(request_id);
+        let thread_id = match &source {
+            RateLimitSource::Provider { thread_id, .. } => Some(*thread_id),
+            RateLimitSource::Account => {
+                self.chat_widget.start_usage_notice_read(request_id);
+                // A live first-party override can select ChatGPT even when the default is a gateway.
+                self.live_rate_limit_thread_id()
+                    .filter(|_| account_selected)
+            }
+        };
+        let params = GetAccountRateLimitsParams {
+            thread_id: thread_id.map(|id| id.to_string()),
+            supports_luna_reserve: true,
+            exclude_reset_credit_details: origin == RateLimitRefreshOrigin::Periodic,
+        };
         let request_handle = app_server.request_handle();
         let app_event_tx = self.app_event_tx.clone();
         tokio::spawn(async move {
-            let request = fetch_account_rate_limits(request_handle, origin);
+            let request = fetch_account_rate_limits(request_handle, params, &source);
             let result = match origin {
                 RateLimitRefreshOrigin::Recovery
                 | RateLimitRefreshOrigin::Periodic
@@ -143,19 +250,21 @@ impl App {
                 | RateLimitRefreshOrigin::ResetPicker { .. } => {
                     tokio::time::timeout(RATE_LIMIT_RESET_REQUEST_TIMEOUT, request)
                         .await
-                        .map_err(|_| "account/rateLimits/read timed out in TUI".to_string())
-                        .and_then(|result| result.map_err(|err| err.to_string()))
+                        .unwrap_or_else(|_| {
+                            Err(RateLimitReadError::Failed(
+                                "account/rateLimits/read timed out in TUI".into(),
+                            ))
+                        })
                 }
                 RateLimitRefreshOrigin::StartupPrefetch { .. }
                 | RateLimitRefreshOrigin::StatusCommand { .. }
-                | RateLimitRefreshOrigin::UsageMenu { .. } => {
-                    request.await.map_err(|err| err.to_string())
-                }
+                | RateLimitRefreshOrigin::UsageMenu { .. } => request.await,
             };
             app_event_tx.send(AppEvent::RateLimitsLoaded {
                 request_id,
                 origin,
                 hard_stop_generation,
+                source,
                 result,
             });
         });
@@ -271,10 +380,16 @@ impl App {
     /// app-server RPC finishes. User-initiated skills refreshes still use the blocking app command path so
     /// callers that explicitly asked for fresh skill state do not race ahead of their own refresh.
     pub(super) fn refresh_startup_skills(&mut self, app_server: &AppServerSession) {
+        if app_server.thread_params_mode() == crate::ThreadParamsMode::Cloud {
+            self.skill_load_warnings.startup_complete = true;
+            if self.pending_startup_thread_start {
+                self.refresh_cloud_account_skills(app_server);
+            }
+            return;
+        }
         // A remote session refreshes its skills when thread/start supplies its cwd.
-        if app_server.thread_params_mode() == crate::ThreadParamsMode::Cloud
-            || (app_server.thread_params_mode() == crate::ThreadParamsMode::Remote
-                && self.chat_widget.thread_id().is_none())
+        if app_server.thread_params_mode() == crate::ThreadParamsMode::Remote
+            && self.chat_widget.thread_id().is_none()
         {
             self.skill_load_warnings.startup_complete = true;
             return;
@@ -295,6 +410,28 @@ impl App {
             .await
             .map_err(|err| format!("{err:#}"));
             app_event_tx.send(AppEvent::SkillsListLoaded { cwd, result });
+        });
+    }
+
+    pub(super) fn refresh_cloud_account_skills(&mut self, app_server: &AppServerSession) {
+        let backend = app_server.backend_id();
+        let Some(request_id) = self.backend_registry.begin_skill_lookup(backend) else {
+            return;
+        };
+        let request_handle = app_server.request_handle();
+        let app_event_tx = self.backend_completion_sender(backend);
+        tokio::spawn(async move {
+            // Bound credential reads as well as HTTP so later editors can retry.
+            let timeout = std::time::Duration::from_secs(/*secs*/ 60);
+            let result = tokio::time::timeout(timeout, request_handle.cloud_account_skills())
+                .await
+                .map_err(|_| "Cloud skill discovery timed out".to_string())
+                .and_then(|result| result.map_err(|error| error.to_string()));
+            app_event_tx.send(AppEvent::CloudAccountSkillsLoaded {
+                backend,
+                request_id,
+                result,
+            });
         });
     }
 
@@ -524,97 +661,6 @@ impl App {
         });
     }
 
-    pub(super) fn set_plugin_enabled(
-        &mut self,
-        app_server: &AppServerSession,
-        cwd: PathBuf,
-        plugin_id: String,
-        enabled: bool,
-    ) {
-        if let Some(queued_enabled) = self.pending_plugin_enabled_writes.get_mut(&plugin_id) {
-            *queued_enabled = Some(enabled);
-            return;
-        }
-
-        self.pending_plugin_enabled_writes
-            .insert(plugin_id.clone(), None);
-        self.spawn_plugin_enabled_write(app_server, cwd, plugin_id, enabled);
-    }
-
-    pub(super) fn spawn_plugin_enabled_write(
-        &mut self,
-        app_server: &AppServerSession,
-        cwd: PathBuf,
-        plugin_id: String,
-        enabled: bool,
-    ) {
-        let owner = app_server.backend_id();
-        let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
-        tokio::spawn(async move {
-            let cwd_for_event = cwd.clone();
-            let plugin_id_for_event = plugin_id.clone();
-            let result = write_plugin_enabled(request_handle, plugin_id, enabled)
-                .await
-                .map(|_| ())
-                .map_err(|err| {
-                    tr!(
-                        "Failed to update plugin config: {err}",
-                        err = err.to_string()
-                    )
-                });
-            app_event_tx.send(AppEvent::PluginEnabledSet {
-                owner,
-                cwd: cwd_for_event,
-                plugin_id: plugin_id_for_event,
-                enabled,
-                result,
-            });
-        });
-    }
-
-    pub(super) fn set_hook_enabled(
-        &mut self,
-        app_server: &AppServerSession,
-        key: String,
-        enabled: bool,
-    ) {
-        if let Some(queued_enabled) = self.pending_hook_enabled_writes.get_mut(&key) {
-            *queued_enabled = Some(enabled);
-            return;
-        }
-
-        self.pending_hook_enabled_writes.insert(key.clone(), None);
-        self.spawn_hook_enabled_write(app_server, key, enabled);
-    }
-
-    pub(super) fn spawn_hook_enabled_write(
-        &mut self,
-        app_server: &AppServerSession,
-        key: String,
-        enabled: bool,
-    ) {
-        let request_handle = app_server.request_handle();
-        let app_event_tx = self.app_event_tx.clone();
-        tokio::spawn(async move {
-            let key_for_event = key.clone();
-            let result = write_hook_enabled(request_handle, key, enabled)
-                .await
-                .map(|_| ())
-                .map_err(|err| {
-                    tr!(
-                        "Failed to update hook config: {error}",
-                        error = format_config_error(&err)
-                    )
-                });
-            app_event_tx.send(AppEvent::HookEnabledSet {
-                key: key_for_event,
-                enabled,
-                result,
-            });
-        });
-    }
-
     pub(super) fn trust_hook(
         &mut self,
         app_server: &AppServerSession,
@@ -658,9 +704,9 @@ impl App {
         });
     }
 
-    pub(super) fn refresh_plugin_mentions(&mut self, app_server: &mut AppServerSession) {
+    pub(super) fn refresh_plugin_mentions(&mut self, app_server: &AppServerSession) {
         let request_id = Uuid::new_v4();
-        app_server.pending_plugin_mentions_refresh = Some(request_id);
+        self.chat_widget.pending_plugin_mentions_refresh = Some(request_id);
         let cwd = self.config.cwd.to_path_buf();
         let request_handle = app_server.request_handle();
         let app_event_tx = self.chat_widget.event_sender().clone();
@@ -678,10 +724,19 @@ impl App {
             return;
         }
 
+        let account_tx = (mode == crate::ThreadParamsMode::Cloud)
+            .then(|| self.backend_completion_sender(backend));
         tokio::spawn(async move {
             let result = fetch_plugin_mentions(request_handle, request_id, cwd.clone(), mode)
                 .await
                 .map(Some);
+            if let Some(tx) = account_tx
+                && result
+                    .as_ref()
+                    .is_err_and(ChatWidget::cloud_sign_in_changed)
+            {
+                tx.send(AppEvent::CloudAccountAccessLost { backend });
+            }
             app_event_tx.send(AppEvent::PluginMentionsLoaded {
                 generation,
                 backend,
@@ -821,37 +876,58 @@ pub(super) async fn fetch_all_mcp_server_statuses(
     Ok(statuses)
 }
 
-pub(super) async fn fetch_account_rate_limits(
+async fn fetch_account_rate_limits(
     request_handle: AppServerRequestHandle,
-    origin: RateLimitRefreshOrigin,
-) -> Result<GetAccountRateLimitsResponse> {
+    params: GetAccountRateLimitsParams,
+    source: &RateLimitSource,
+) -> Result<GetAccountRateLimitsResponse, RateLimitReadError> {
     let request_id = RequestId::String(format!("account-rate-limits-{}", Uuid::new_v4()));
-    let result = request_handle
-        .request_typed(ClientRequest::GetAccountRateLimits {
-            request_id: request_id.clone(),
-            params: Some(GetAccountRateLimitsParams {
-                thread_id: None,
-                supports_luna_reserve: true,
-                exclude_reset_credit_details: origin == RateLimitRefreshOrigin::Periodic,
-            }),
-        })
-        .await;
-    // Older remote app servers accept only null params. Keep their usage reads working
-    // without opting them into exposure or pretending that they support the new capability.
-    if matches!(
-        &result,
-        Err(codex_app_server_client::TypedRequestError::Server { source, .. })
-            if matches!(source.code, -32600 | -32602)
-    ) {
-        return request_handle
-            .request_typed(ClientRequest::GetAccountRateLimits {
-                request_id,
-                params: None,
-            })
-            .await
-            .wrap_err("account/rateLimits/read failed in TUI");
+    let read = |params| {
+        crate::app_server_session::account::read_rate_limits(
+            &request_handle,
+            request_id.clone(),
+            params,
+        )
+    };
+    let response = match read(Some(params)).await {
+        Err(TypedRequestError::Server { source: error, .. })
+            if matches!(source, RateLimitSource::Provider { .. })
+                && error
+                    .data
+                    .as_ref()
+                    .and_then(|data| data.get("reason"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("usageUnavailable") =>
+        {
+            return Err(RateLimitReadError::UsageUnavailable);
+        }
+        // Legacy servers expect null params. Never drop threadId for a provider or a routing error.
+        Err(TypedRequestError::Server { source: error, .. })
+            if matches!(request_handle, AppServerRequestHandle::Remote(_))
+                && matches!(source, RateLimitSource::Account)
+                && matches!(error.code, -32600 | -32602)
+                && error.message.contains("invalid type: map, expected unit") =>
+        {
+            read(None).await
+        }
+        result => result,
     }
-    result.wrap_err("account/rateLimits/read failed in TUI")
+    .map_err(|_| RateLimitReadError::Failed("account/rateLimits/read failed in TUI".into()))?;
+    let RateLimitSource::Provider { provider_id, .. } = source else {
+        return Ok(response);
+    };
+    // Older servers can ignore threadId and return the default ChatGPT account.
+    if response.rate_limits.limit_id.as_deref() != Some(provider_id.as_str())
+        || response.account_id.is_some()
+        || response.rate_limits.plan_type.is_some()
+        || response.rate_limits.limit_name.is_none()
+        || response.rate_limits.individual_limit.is_none()
+    {
+        return Err(RateLimitReadError::Failed(
+            "usage unavailable for this provider".into(),
+        ));
+    }
+    Ok(response)
 }
 
 pub(super) async fn fetch_thread_usage(
@@ -1240,55 +1316,6 @@ pub(super) async fn fetch_plugin_uninstall(
         .wrap_err("plugin/uninstall failed in TUI")
 }
 
-pub(super) async fn write_plugin_enabled(
-    request_handle: AppServerRequestHandle,
-    plugin_id: String,
-    enabled: bool,
-) -> Result<ConfigWriteResponse> {
-    let request_id = RequestId::String(format!("plugin-enable-{}", Uuid::new_v4()));
-    request_handle
-        .request_typed(ClientRequest::ConfigValueWrite {
-            request_id,
-            params: ConfigValueWriteParams {
-                key_path: format!("plugins.{plugin_id}"),
-                value: serde_json::json!({ "enabled": enabled }),
-                merge_strategy: MergeStrategy::Upsert,
-                file_path: None,
-                expected_version: None,
-            },
-        })
-        .await
-        .wrap_err("config/value/write failed while updating plugin enablement in TUI")
-}
-
-pub(super) async fn write_hook_enabled(
-    request_handle: AppServerRequestHandle,
-    key: String,
-    enabled: bool,
-) -> Result<ConfigWriteResponse> {
-    let request_id = RequestId::String(format!("hooks-config-write-{}", Uuid::new_v4()));
-    request_handle
-        .request_typed(ClientRequest::ConfigBatchWrite {
-            request_id,
-            params: ConfigBatchWriteParams {
-                edits: vec![codex_app_server_protocol::ConfigEdit {
-                    key_path: "hooks.state".to_string(),
-                    value: serde_json::json!({
-                        key: {
-                            "enabled": enabled,
-                        }
-                    }),
-                    merge_strategy: MergeStrategy::Upsert,
-                }],
-                file_path: None,
-                expected_version: None,
-                reload_user_config: true,
-            },
-        })
-        .await
-        .wrap_err("config/batchWrite failed while updating hook enablement in TUI")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1334,7 +1361,6 @@ mod tests {
             &crate::AppServerTarget::Embedded,
             app.cli_kv_overrides.clone(),
             app.loader_overrides.clone(),
-            /*state_db*/ None,
             app.environment_manager.clone(),
         )
         .await
@@ -1539,7 +1565,7 @@ mod tests {
         let mut app = make_test_app().await;
         let thread_id = ThreadId::new();
         app.bind_thread_view(Some(thread_id));
-        app.threads.agent_navigation.upsert(
+        app.agents_mut().upsert(
             thread_id, /*agent_nickname*/ None, /*agent_role*/ None,
             /*is_closed*/ false,
         );
@@ -1549,7 +1575,7 @@ mod tests {
             Some(thread_id)
         );
 
-        app.threads.agent_navigation.mark_closed(thread_id);
+        app.agents_mut().mark_closed(thread_id);
 
         assert_eq!(app.mcp_inventory_request_thread_id(Some(thread_id)), None);
     }

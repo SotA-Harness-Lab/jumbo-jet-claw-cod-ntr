@@ -11,14 +11,20 @@
 
 use super::*;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
+use crate::tool_output::MAX_PREVIEW_LINE_BYTES;
 
 use codex_protocol::mcp::is_node_repl_backed_server;
+use codex_utils_cli::sanitize_terminal_text;
 
 #[path = "mcp_result.rs"]
 mod result;
 
 #[path = "mcp_preview.rs"]
 mod preview;
+
+#[path = "mcp_active.rs"]
+mod active;
+pub(crate) use active::ActiveMcpCalls;
 
 #[path = "computer_activity.rs"]
 mod computer_activity;
@@ -58,9 +64,11 @@ fn mcp_auth_status_label(status: McpAuthStatus) -> &'static str {
 pub(crate) struct McpToolCallCell {
     call_id: String,
     invocation: McpInvocation,
+    progress: Option<String>,
     start_time: Instant,
     duration: Option<Duration>,
     result: Option<Result<McpToolResult, String>>,
+    frozen: bool,
     animations_enabled: bool,
 }
 
@@ -101,9 +109,11 @@ impl McpToolCallCell {
         Self {
             call_id,
             invocation,
+            progress: None,
             start_time: Instant::now(),
             duration: None,
             result: None,
+            frozen: false,
             animations_enabled,
         }
     }
@@ -112,12 +122,27 @@ impl McpToolCallCell {
         &self.call_id
     }
 
+    pub(crate) fn update_progress(&mut self, message: String) -> bool {
+        let mut message = sanitize_terminal_text(message.into()).replace(['\n', '\t'], " ");
+        // Status is a transient preview. Bound it once before wrapping on every redraw.
+        if message.len() > MAX_PREVIEW_LINE_BYTES {
+            message.truncate(message.floor_char_boundary(MAX_PREVIEW_LINE_BYTES - '…'.len_utf8()));
+            message.push('…');
+        }
+        if self.frozen || self.result.is_some() || self.progress.as_ref() == Some(&message) {
+            return false;
+        }
+        self.progress = Some(message);
+        true
+    }
+
     pub(crate) fn complete(
         &mut self,
         duration: Duration,
         result: Result<codex_protocol::mcp::CallToolResult, String>,
     ) {
         let result = result.map(|result| McpToolResult::new(result, self.result_kind()));
+        self.progress = None;
         self.duration = Some(duration);
         self.result = Some(result);
     }
@@ -132,11 +157,13 @@ impl McpToolCallCell {
 
     pub(crate) fn mark_failed(&mut self) {
         let elapsed = self.start_time.elapsed();
+        self.progress = None;
         self.duration = Some(elapsed);
         self.result = Some(Err("interrupted".to_string()));
     }
 
     pub(crate) fn freeze_snapshot(&mut self) {
+        self.frozen = true;
         self.animations_enabled = false;
     }
 
@@ -283,8 +310,12 @@ impl McpToolCallCell {
                     }
                 }
             }
-            Some(Err(error)) => {
-                let text = tr!("Error: {error}", error = error.to_string());
+            other => {
+                let text = if let Some(Err(error)) = other {
+                    Cow::Owned(tr!("Error: {error}", error = error.to_string()))
+                } else {
+                    Cow::Borrowed(self.progress.as_deref().unwrap_or_default())
+                };
                 for segment in text.lines() {
                     if mode == McpToolCallRenderMode::Display {
                         preview.push_line(Line::from(segment.dim()));
@@ -297,7 +328,6 @@ impl McpToolCallCell {
                     }
                 }
             }
-            None => {}
         }
         if mode == McpToolCallRenderMode::Display {
             preview.finish_hyperlink_lines()
@@ -363,7 +393,12 @@ impl HistoryCell for McpToolCallCell {
             Some(false) => tr!("Failed"),
             None => tr!("Calling"),
         };
-        vec![tr!("{verb} {name}", verb, name = self.compact_tool_name())]
+        let mut label = tr!("{verb} {name}", verb, name = self.compact_tool_name());
+        if let Some(progress) = &self.progress {
+            label.push_str(" · ");
+            label.push_str(progress);
+        }
+        vec![label]
     }
 
     fn activity_ids(&self) -> Vec<String> {
@@ -412,6 +447,8 @@ impl HistoryCell for McpToolCallCell {
                 }
                 Err(err) => lines.push(Line::from(tr!("Error: {error}", error = err.to_string()))),
             }
+        } else if let Some(message) = &self.progress {
+            lines.extend(raw_lines_from_source(message));
         }
 
         lines

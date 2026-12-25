@@ -64,15 +64,14 @@ pub(crate) fn image_generation_artifact_path(
         .join(format!("{}.{extension}", sanitize(call_id)))
 }
 
+pub(crate) const IMAGE_DISPLAY_HINT: &str = "The generated image is already displayed to the user. There is no need to render it in the final response as a Markdown image or file link.";
+
 /// Returns the model-facing generated-image path hint, or omits it if it is too large.
-pub(crate) fn image_generation_output_hint(
-    image_output_dir: impl Display,
-    image_output_path: impl Display,
-) -> Option<String> {
+pub(crate) fn image_generation_output_hint(location: impl Display) -> Option<String> {
     let hint = format!(
         codex_prompt_texts::text!("ext/image-generation/artifact/image_generation_output_hint.md"),
-        image_output_dir = image_output_dir,
-        image_output_path = image_output_path
+        location = location,
+        IMAGE_DISPLAY_HINT = IMAGE_DISPLAY_HINT
     );
     (hint.len() <= MAX_IMAGE_GENERATION_OUTPUT_HINT_BYTES).then_some(hint)
 }

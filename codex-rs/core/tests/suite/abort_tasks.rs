@@ -26,6 +26,7 @@ use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use core_test_support::ThreadIdle;
+use core_test_support::responses::assert_predecessors;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -377,6 +378,7 @@ async fn root_turn_suspension_preserves_unfinished_turn_history(fail_child_write
             .await
             .expect("recover the unfinished turn"),
         codex_core::StartIfIdleSubmission::Started {
+            user_item_uuid: None,
             root_turn_id: turn_id.clone(),
             turn_id: turn_id.clone()
         },
@@ -618,9 +620,10 @@ async fn graceful_suspend_preserves_a_finishing_child_result(
         root
     };
     wait_for_event(&parent, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    let request = response.single_request();
+    assert_predecessors(&request.body_json(), /*expected*/ None)?;
     assert_eq!(
-        response
-            .single_request()
+        request
             .inputs_of_type("agent_message")
             .into_iter()
             .filter(|item| item["author"] == sender)

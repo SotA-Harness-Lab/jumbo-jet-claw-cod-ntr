@@ -44,3 +44,4 @@ PATH="<JJCN_CHECKOUT>/codex-rs/target/debug:$PATH" python examples/01_quickstart
 | `14_turn_controls/`                 | `steer()` and `interrupt()`.                                                    |
 | `15_login_and_account/`             | Browser login handle, cancellation, and account state.                          |
 | `16_external_message/`              | An `ExternalMessage` after the user's task is set.                              |
+| `17_structured_output/`             | A final response validated with a Pydantic model, and its original text.        |

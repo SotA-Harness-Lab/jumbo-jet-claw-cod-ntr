@@ -27,9 +27,7 @@ impl ChatWidget {
         mode: ManagedWorktreeMode,
         name: Option<String>,
     ) {
-        if mode == ManagedWorktreeMode::New
-            && self.config.features.enabled(Feature::TuiMultiBackend)
-        {
+        if mode == ManagedWorktreeMode::New && self.has_alternate_backend {
             self.app_event_tx
                 .send(AppEvent::ChooseNewSessionCheckout { name });
             return;
@@ -85,6 +83,9 @@ impl ChatWidget {
                 },
                 SelectionItem {
                     name: "Create new Git worktree".to_string(),
+                    disabled_reason: self
+                        .is_user_turn_pending_or_running()
+                        .then(|| "Reopen this menu after the turn ends".to_string()),
                     description: Some(
                         "Create a separate checkout of this repository in another directory"
                             .to_string(),
@@ -101,6 +102,7 @@ impl ChatWidget {
             ],
             ..SelectionViewParams::fixed_choices()
         });
+        self.input_queue.wait_for_picker = true;
         self.request_redraw();
     }
 

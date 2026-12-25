@@ -8,6 +8,7 @@ pub mod cache;
 mod catalog;
 pub mod collaboration_mode_presets;
 pub(crate) mod config;
+mod etag;
 mod lookup;
 pub mod manager;
 pub mod model_info;
@@ -19,6 +20,7 @@ pub use catalog::CatalogModel;
 pub use catalog::ModelOrigin;
 pub use codex_protocol::auth::AuthMode;
 pub use config::ModelsManagerConfig;
+pub use etag::EtagHint;
 pub use lookup::CatalogLookupPurpose;
 pub use originator::ModelCatalogOriginator;
 

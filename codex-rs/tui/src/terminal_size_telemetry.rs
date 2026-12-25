@@ -9,7 +9,11 @@ use crate::legacy_core::config::Config;
 use codex_config::types::OtelExporterKind;
 use ratatui::layout::Size;
 
-pub(crate) type LaunchTags = Vec<(&'static str, &'static str)>;
+/// Launch tags are empty when startup did not install a metrics exporter.
+#[derive(Clone, Default)]
+pub(crate) struct LaunchTags {
+    pub(crate) labels: Vec<(&'static str, &'static str)>,
+}
 
 /// Whether the configuration names an OTLP collector for metrics.
 pub(crate) fn enabled(config: &Config) -> bool {
@@ -55,10 +59,10 @@ pub(crate) fn read_size() -> Size {
 }
 
 pub(crate) fn record(context: &LaunchTags, reason: &'static str, size: Size) {
-    if !context.is_empty()
+    if !context.labels.is_empty()
         && let Some(metrics) = codex_otel::global()
     {
-        let mut labels = context.clone();
+        let mut labels = context.labels.clone();
         labels.extend(tags(size));
         labels.push(("observation_reason", reason));
         let _ = metrics.counter("codex.tui.terminal_size", /*inc*/ 1, &labels);

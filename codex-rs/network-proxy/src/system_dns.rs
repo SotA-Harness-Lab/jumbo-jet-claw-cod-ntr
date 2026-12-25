@@ -1,10 +1,11 @@
-//! This macOS-only module implements DNS resolution
-//! using macOS's native system resolver. We have to
-//! do this rather than relying on the default behavior
-//! (which reads /etc/resolv.conf) since default behavior
-//! breaks Codex's ability to interact with network paths
-//! that are provided by applications that modify / hook
-//! into macOS DNS behavior (i.e. proxies, VPNs, etc)
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows-only code
+
+//! Use the OS resolver for macOS split DNS and to avoid explicit UDP port
+//! binds that trigger Windows Firewall prompts during outbound lookups.
+
 use rama_dns::DnsResolver;
 use rama_net::address::Domain;
 use std::io;
@@ -13,8 +14,6 @@ use std::net::Ipv4Addr;
 use std::net::Ipv6Addr;
 use tokio::net::lookup_host;
 
-/// Resolve TCP destinations through macOS's native resolver, including supplemental
-/// resolvers and VPN split DNS that are not represented in `/etc/resolv.conf`.
 #[derive(Clone)]
 pub(crate) struct SystemDnsResolver;
 
@@ -22,7 +21,7 @@ impl DnsResolver for SystemDnsResolver {
     type Error = io::Error;
 
     async fn ipv4_lookup(&self, domain: Domain) -> io::Result<Vec<Ipv4Addr>> {
-        Ok(lookup_host((domain.as_str(), 0))
+        Ok(lookup_host((lookup_name(&domain), 0))
             .await?
             .filter_map(|addr| match addr.ip() {
                 IpAddr::V4(ip) => Some(ip),
@@ -32,7 +31,7 @@ impl DnsResolver for SystemDnsResolver {
     }
 
     async fn ipv6_lookup(&self, domain: Domain) -> io::Result<Vec<Ipv6Addr>> {
-        Ok(lookup_host((domain.as_str(), 0))
+        Ok(lookup_host((lookup_name(&domain), 0))
             .await?
             .filter_map(|addr| match addr.ip() {
                 IpAddr::V4(_) => None,
@@ -49,6 +48,11 @@ impl DnsResolver for SystemDnsResolver {
             "the system address resolver does not support TXT lookups",
         ))
     }
+}
+
+#[cfg(target_os = "macos")]
+fn lookup_name(domain: &Domain) -> &str {
+    domain.as_str()
 }
 
 #[cfg(test)]

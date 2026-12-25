@@ -1,0 +1,1 @@
+This action requires human approval, which is unavailable in this subagent. The action was not executed. Report the proposed action and target account to the user-facing root agent so it can request approval and perform the action if permitted. Do not retry this action yourself.

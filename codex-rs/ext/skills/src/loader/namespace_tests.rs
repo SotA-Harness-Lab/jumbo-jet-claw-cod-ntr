@@ -65,7 +65,7 @@ async fn namespaces_for(
 
     skill_paths
         .iter()
-        .map(|path| resolver.for_skill(&root, path).qualify("skill"))
+        .map(|path| resolver.for_skill(&root, path).qualify("skill").unwrap())
         .collect()
 }
 
@@ -215,12 +215,23 @@ async fn ancestor_symlink_roots_preserve_inherited_plugin_namespace() {
 #[test]
 fn a_name_that_already_has_the_plugin_prefix_keeps_it_once() {
     let namespace = ResolvedSkillNamespace::Plugin("acme".to_string());
-    assert_eq!(namespace.qualify("acme:review"), "acme:review");
-    assert_eq!(namespace.qualify("review"), "acme:review");
-    assert_eq!(namespace.qualify("acmereview"), "acme:acmereview");
-    assert_eq!(namespace.qualify("other:review"), "acme:other:review");
     assert_eq!(
-        ResolvedSkillNamespace::Plain.qualify("acme:review"),
-        "acme:review"
+        namespace.qualify("acme:review").as_deref(),
+        Ok("acme:review")
+    );
+    assert_eq!(namespace.qualify("review").as_deref(), Ok("acme:review"));
+    assert_eq!(
+        namespace.qualify("acmereview").as_deref(),
+        Ok("acme:acmereview")
+    );
+    assert_eq!(
+        namespace.qualify("other:review").as_deref(),
+        Ok("acme:other:review")
+    );
+    assert_eq!(
+        ResolvedSkillNamespace::Plain
+            .qualify("acme:review")
+            .as_deref(),
+        Ok("acme:review")
     );
 }

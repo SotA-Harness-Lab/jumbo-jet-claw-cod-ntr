@@ -70,6 +70,7 @@ const OUTPUT_GRACE_AFTER_EXIT: Duration = Duration::from_millis(200);
 /// Owns command execution and bounded asynchronous work for one session.
 #[derive(Clone)]
 pub(crate) struct CommandHookRuntime {
+    pub(super) thread_id: ThreadId,
     pub(crate) environment_executor: Option<Arc<dyn crate::HookEnvironmentExecutor>>,
     shell: CommandShell,
     environment: Arc<Vec<(OsString, OsString)>>,
@@ -110,6 +111,7 @@ impl CommandHookRuntime {
         let rewake_cap = crate::block_cap::stop_hook_block_cap_in(environment.as_slice());
         Self {
             environment_executor: None,
+            thread_id,
             shell,
             environment,
             result_sender,
@@ -131,6 +133,7 @@ impl CommandHookRuntime {
     pub(crate) fn reconfigured(&self, shell: CommandShell) -> Self {
         Self {
             environment_executor: self.environment_executor.clone(),
+            thread_id: self.thread_id,
             shell,
             environment: Arc::clone(&self.environment),
             result_sender: self.result_sender.clone(),
@@ -344,6 +347,12 @@ impl CommandHookRuntime {
             };
             task.await;
         });
+    }
+
+    pub(crate) fn has_pending_tasks(&self) -> bool {
+        let mut state = self.lock_state();
+        while state.tasks.try_join_next().is_some() {}
+        !state.tasks.is_empty()
     }
 
     pub(crate) async fn shutdown(&self) {

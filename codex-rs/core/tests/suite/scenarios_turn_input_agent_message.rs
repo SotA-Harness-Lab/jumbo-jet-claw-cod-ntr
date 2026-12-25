@@ -257,6 +257,13 @@ async fn agent_followup_preserves_native_boundaries(
         .map(|body| serde_json::from_slice::<Value>(body))
         .collect::<serde_json::Result<Vec<_>>>()?;
     assert_eq!(requests.len(), 3);
+    // A remote parent dispatched the task but provided no issuing response ID.
+    for request in [&requests[0], &requests[2]] {
+        let metadata = responses::canonical_turn_metadata(request)?;
+        // The sampling step's id stays inside the harness.
+        assert!(metadata.get("sampling_request_id").is_none());
+        assert!(metadata.get("predecessor_response_ids").is_none());
+    }
     let first_mail = requests[0]["input"]
         .as_array()
         .expect("input array")

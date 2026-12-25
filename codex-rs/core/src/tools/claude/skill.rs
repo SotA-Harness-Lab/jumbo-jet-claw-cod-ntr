@@ -148,7 +148,7 @@ pub(super) async fn preloaded_skills(
         .await;
     let snapshot = invocation
         .session
-        .host_skills_for_step(&invocation.turn, &environments)
+        .host_skills_for_step(&invocation.step_context.turn, &environments)
         .await;
     let outcome = snapshot.outcome();
     let invocable = outcome
@@ -222,7 +222,7 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
         .await;
     let snapshot = invocation
         .session
-        .host_skills_for_step(&invocation.turn, &environments)
+        .host_skills_for_step(&invocation.step_context.turn, &environments)
         .await;
     let outcome = snapshot.outcome();
     let Some(found) = outcome
@@ -291,7 +291,7 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
     }
     register_skill_hooks(
         &invocation.session,
-        &invocation.turn,
+        &invocation.step_context.turn,
         &found.name,
         &path,
         found.scope,
@@ -303,8 +303,11 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
     apply_skill_effort(&invocation, &frontmatter).await;
     // The skill's `allowed-tools` run without asking for the rest of this turn, and its
     // `disallowed-tools` are taken away from the next request on.
-    codex_skills_extension::deny_skill_tools(&invocation.turn.extension_data, &contents);
-    codex_skills_extension::grant_skill_tools(&invocation.turn.extension_data, grants);
+    codex_skills_extension::deny_skill_tools(
+        &invocation.step_context.turn.extension_data,
+        &contents,
+    );
+    codex_skills_extension::grant_skill_tools(&invocation.step_context.turn.extension_data, grants);
     Ok(boxed_tool_output(
         ClaudeToolOutput::new(
             skill::result_text(&name, &expanded),
@@ -415,7 +418,7 @@ pub(crate) async fn apply_skill_turn_settings(
 async fn apply_skill_effort(invocation: &ToolInvocation, frontmatter: &SkillFrontmatter) {
     apply_skill_turn_settings(
         &invocation.session,
-        &invocation.turn,
+        &invocation.step_context.turn,
         frontmatter,
         /*with_model*/ false,
     )
@@ -431,7 +434,7 @@ fn runs_in_background(invocation: &ToolInvocation, frontmatter: &SkillFrontmatte
     frontmatter.background != Some(false)
         && ClientAttendance::of_invocation(invocation) == bash::Attendance::Attended
         && !matches!(
-            invocation.turn.session_source,
+            invocation.step_context.turn.session_source,
             codex_protocol::protocol::SessionSource::VSCode
         )
         && !codex_claude_compat::background_tasks_disabled(
@@ -489,6 +492,7 @@ async fn run_forked(
     }
     if let Some(model) = frontmatter.model.as_deref().and_then(|model| {
         invocation
+            .step_context
             .turn
             .config
             .mod_config
@@ -522,8 +526,12 @@ async fn run_forked(
             .post_tool_use_response(/*call_id*/ "", &payload)
             .and_then(|response| Some(response.get("agentId")?.as_str()?.to_string()));
         if let Some(agent_id) = agent_id
-            && let Ok(agent) =
-                resolve_agent_target(&invocation.session, &invocation.turn, &agent_id).await
+            && let Ok(agent) = resolve_agent_target(
+                &invocation.session,
+                &invocation.step_context.turn,
+                &agent_id,
+            )
+            .await
         {
             RUNNING_FORKS.started(invocation.session.session_id(), name, agent);
         }

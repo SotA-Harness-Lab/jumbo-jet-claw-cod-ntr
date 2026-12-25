@@ -42,6 +42,9 @@ pub(super) const LIST_VIEW: &str = "model_provider_list";
 pub(crate) fn create_custom_provider() -> &'static str {
     tr!("Create a custom provider or gateway")
 }
+pub(crate) fn model_list_restart_hint() -> &'static str {
+    tr!("Restart Codex to refresh /model. Use /exit, then run ccn again.")
+}
 
 #[derive(Debug)]
 pub(crate) enum Event {
@@ -166,7 +169,7 @@ pub(super) fn handle(app: &mut App, tui: &mut Tui, server: &AppServerSession, ev
                     Arc::new(Catalog { backend, page }),
                     server.client_provider_override_for_new_chats(&app.config),
                     &app.keymap.list,
-                    notice,
+                    notice.or_else(|| chat.model_picker_unavailable()),
                 ),
                 Err(error) => load_error(tr!("Model providers"), error),
             };

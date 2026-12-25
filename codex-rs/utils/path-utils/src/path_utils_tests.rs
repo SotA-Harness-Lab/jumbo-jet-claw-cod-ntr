@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: no Windows code
 
+use super::RegularFileMode;
+use super::open_regular_file;
 use super::replace_path_and_deduplicate;
 use super::symlink_metadata_if_exists;
 use pretty_assertions::assert_eq;
@@ -135,14 +137,42 @@ mod path_comparison {
     }
 
     #[test]
+    fn matches_relative_paths_in_the_current_directory() -> std::io::Result<()> {
+        assert!(paths_match_after_normalization(".", "."));
+        assert!(paths_match_after_normalization(
+            ".",
+            std::env::current_dir()?
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn falls_back_to_raw_equality_when_paths_cannot_be_normalized() {
         assert!(paths_match_after_normalization(
             PathBuf::from("missing"),
-            PathBuf::from("missing"),
+            PathBuf::from("missing").join("."),
         ));
         assert!(!paths_match_after_normalization(
             PathBuf::from("missing-a"),
             PathBuf::from("missing-b"),
         ));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn only_no_follow_reads_reject_a_final_symlink() -> std::io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let target = directory.path().join("target");
+    let link = directory.path().join("link");
+    std::fs::write(&target, "contents")?;
+    std::os::unix::fs::symlink(&target, &link)?;
+
+    assert!(open_regular_file(&link, RegularFileMode::ReadNoFollow).is_err());
+    let file = open_regular_file(&link, RegularFileMode::Read)?;
+    assert_eq!(std::io::read_to_string(file)?, "contents");
+
+    drop(open_regular_file(&link, RegularFileMode::Replace)?);
+    assert_eq!(std::fs::read_to_string(target)?, "");
+    Ok(())
 }

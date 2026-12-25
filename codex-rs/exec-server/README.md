@@ -29,7 +29,7 @@ jjcn exec-server forward --connect ws://<HOST>:<PORT> --remote <URL> --environme
 | Option | Meaning |
 | --- | --- |
 | `--listen <URL>` | `ws://IP:PORT` (default `ws://127.0.0.1:0`), `stdio`, `stdio://` or `stdio-mux`. With `--remote`: only `ws://IP:PORT`, Noise transport, no `forward`. |
-| `--concurrent-requests <COUNT>` | Requests processed at once on a connection (default `1`). |
+| `--concurrent-requests <COUNT>` | Requests processed at once on a connection (default `32`). |
 | `--strict-config` | Fail on fields of `config.toml` that are not recognized. |
 | `--remote <URL>` | Register as a remote environment at this registry; needs `--environment-id <ID>`. |
 | `--name <NAME>` | Human-readable environment name. |
@@ -170,6 +170,11 @@ Each connection follows this sequence:
 3. Send `initialized`.
 4. Call process or filesystem RPCs.
 
+Filesystem mutations on the same connection run in arrival order, including
+`fs/open` in `replace` mode and individual `fs/writeBlock` requests. Reads and
+`fs/close` can still run concurrently. Wait for a write to finish before reading
+back its contents.
+
 If the server receives any notification other than `initialized`, it replies
 with an error using request id `-1`.
 
@@ -229,6 +234,59 @@ Handshake acknowledgement notification sent by the client after a successful
 `initialize` response.
 
 Params are ignored.
+
+### `plugin/reconcile`
+
+Executors registered with `--remote` using local ChatGPT auth advertise
+`environmentInfo.capabilities.pluginReconcile` when plugins are enabled, required
+managed configuration is loaded, and Plugin Service authentication is configured.
+Reconciliation uses account settings and ignores the launch directory's project config.
+Startup and DiscoveryV2 do not fetch plugins.
+
+The RPC accepts no credentials. Inventory and signing-key requests use
+the configured residency requirement and registration account. On managed CaaS
+containers, the proxy can supply credentials for the local placeholder.
+By default, Plugin Service receives the ChatGPT bearer and account ID.
+When runtime authentication applies, `dual_header` adds a signed assertion and
+`assertion_only` replaces the bearer with the assertion. A failed assertion
+never falls back to the bearer. Bundle downloads omit these credentials.
+
+Both outbound and inbound Noise connections use the registration account.
+Restart and register again after switching accounts.
+Standalone stdio and WebSocket listeners and other registration credentials
+do not expose this RPC. Forwarding delegates to the destination server.
+
+An executor registration serializes reconciliation across its connections.
+App-server coordinates its remote writers independently. Both stage a complete
+plugin directory with its receipt, move the old entry aside, and publish only
+if the destination is still absent. Cleanup touches only the detached entry.
+A reader can briefly miss a plugin. A crash during replacement can leave it
+missing until a later successful reconcile. Concurrent updates can leave an
+older version active. Older clients that prune live versions can still race.
+
+Send `{}`. The executor reads the full installed inventory for the account and
+product. An explicit `release.requires_executor: false` leaves cached files
+untouched. If the flag is true or omitted, the shared reconciler reuses a
+matching remote ID and version or downloads and verifies the bundle. Release
+metadata can omit an implicit `.mcp.json`.
+
+Both servers assume local and image-baked plugins have distinct `name@marketplace`
+IDs from remote plugins. For an eligible release with a matching ID and no
+receipt, they write the receipt if the version matches and download the bundle
+if it differs. In remote marketplaces, both servers prune unlisted bundles with
+valid or malformed receipts and preserve unlisted bundles without receipts.
+Config and hook trust are left alone.
+The result is `{ "changed": true, "failedRemotePluginIds": [] }`. A listing
+error fails the RPC before changing installed bundles. Bundle failures are reported by ID.
+For the same marketplace and plugin name, the last successfully prepared
+executor bundle in service order wins. A required bundle with a malformed
+receipt is reinstalled even if the version matches.
+
+On explicit refresh, invalidate DiscoveryV2 after `Environment::reconcile_plugins()`
+even if it returns `changed: false`.
+Discovery continues while inventory and bundles are downloaded and staged.
+It waits across sessions while the executor commits cache changes. Use concurrent
+request dispatch for unrelated work on the same connection during reconciliation.
 
 ### `process/start`
 
@@ -348,6 +406,9 @@ Response:
 - `unknownProcess`
 - `starting`: the process has not finished starting
 - `stdinClosed`: a non-PTY process started without `pipeStdin`
+
+On one connection, writes to the same process run in arrival order, even with
+concurrent dispatch.
 
 ### `process/signal`
 
@@ -472,6 +533,9 @@ callers must convert them to `file:` URIs before sending requests:
 `fs/open.mode` is `read` (default) or `replace` (create or truncate for writing).
 Writable handles require `fileWriteStreaming`; `fs/writeBlock` writes a nonempty
 base64 `chunk` of up to 1 MiB at an explicit `offset`.
+
+`fs/writeFile` requires a regular file. On Unix, `fs/copy` checks for an
+existing FIFO destination before starting a file copy.
 
 Path-based filesystem requests accept an optional `sandbox` object. When its
 `permissions` restrict the operation, it runs in a sandboxed

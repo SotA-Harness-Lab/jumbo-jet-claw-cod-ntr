@@ -25,7 +25,7 @@ pub(crate) fn user_input(blocks: &[acp::ContentBlock]) -> Result<Vec<UserInput>,
             acp::ContentBlock::Text(content) => input.push(text(content.text.clone())),
             acp::ContentBlock::Image(image) => input.push(UserInput::Image {
                 image: ImageReference::Inline {
-                    url: format!("data:{};base64,{}", image.mime_type, image.data),
+                    url: format!("data:{};base64,{}", image.mime_type, image.data).into(),
                 },
                 detail: None,
             }),

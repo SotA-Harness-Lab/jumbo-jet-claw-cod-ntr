@@ -82,9 +82,10 @@ fn stale_monthly_limit_marks_fresh_rolling_snapshot_stale() {
         credits: None,
         individual_limit: Some(SpendControlLimitSnapshotDisplay {
             captured_at: now - ChronoDuration::minutes(20),
-            percent_remaining: 68.0,
-            used: "8,000".to_string(),
-            limit: "25,000".to_string(),
+            percent_remaining: Some(68.0),
+            details: "8,000 of 25,000 credits used".to_string(),
+            label: "Monthly credit limit",
+            less_than_one_percent_left: false,
             resets_at: Some("later".to_string()),
         }),
     };
@@ -384,7 +385,6 @@ async fn status_snapshot_shows_chatgpt_plan_without_email() {
         &crate::AppServerTarget::Embedded,
         Vec::new(),
         loader_overrides,
-        /*state_db*/ None,
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
     )
     .await
@@ -770,7 +770,7 @@ async fn status_uses_server_provider_id_and_auth_requirement() {
         &config,
         config.model.clone().unwrap_or_default(),
         /*confirmed_permissions*/ None,
-        /*requires_openai_auth*/ false,
+        /*uses_chatgpt_quota*/ false,
         Some("server-ollama"),
         /*remote_connection*/ None,
         test_status_account_display().as_ref(),
@@ -803,7 +803,7 @@ async fn status_uses_server_provider_id_and_auth_requirement() {
         &config,
         config.model.clone().unwrap_or_default(),
         /*confirmed_permissions*/ None,
-        /*requires_openai_auth*/ true,
+        /*uses_chatgpt_quota*/ true,
         Some("server-openai"),
         /*remote_connection*/ None,
         test_status_account_display().as_ref(),
@@ -1033,6 +1033,77 @@ async fn status_snapshot_includes_monthly_limit() {
 }
 
 #[tokio::test]
+async fn status_snapshot_provider_monthly_spend() {
+    let home = TempDir::new().expect("temp home");
+    let mut config = test_config(&home).await;
+    config.model_provider_id = "gateway".into();
+    config.model_provider.requires_openai_auth = false;
+    set_workspace_cwd(&mut config, test_path_buf("/workspace/tests").abs());
+    let now = Local
+        .with_ymd_and_hms(
+            /*year*/ 2024, /*month*/ 5, /*day*/ 6, /*hour*/ 7, /*min*/ 8,
+            /*sec*/ 9,
+        )
+        .single()
+        .unwrap();
+    let mut samples = Vec::new();
+    for (used, limit, remaining, reached, width) in [
+        ("3.35168735", "5", 33, false, 92),
+        ("0.000000001", "1.5", 100, false, 92),
+        ("99.999999999", "100.00", 0, false, 58),
+        ("0.00", "0.00", 0, true, 92),
+        ("1.005", "unlimited", 100, false, 92),
+    ] {
+        let snapshot = RateLimitSnapshot {
+            limit_id: Some("gateway".into()),
+            limit_name: Some("Gateway".into()),
+            normal_model_slug: None,
+            primary: None,
+            secondary: None,
+            credits: None,
+            individual_limit: Some(SpendControlLimitSnapshot {
+                unit: SpendControlUnit::Usd,
+                used: used.into(),
+                limit: limit.into(),
+                remaining_percent: remaining,
+                resets_at: reset_at_from(&now, /*seconds*/ 86_400),
+            }),
+            spend_control_reached: Some(reached),
+            plan_type: None,
+            rate_limit_reached_type: None,
+        };
+        let display = super::rate_limits::rate_limit_snapshot_display_for_limit(
+            &snapshot,
+            "Gateway".into(),
+            now,
+            ClockFormat::TwentyFourHour,
+        );
+        let report = new_status_output(
+            &config,
+            /*account_display*/ None,
+            /*token_info*/ None,
+            &TokenUsage::default(),
+            &None,
+            /*thread_name*/ None,
+            /*forked_from*/ None,
+            Some(&display),
+            /*quota_plan*/ None,
+            now,
+            "test-model",
+            /*collaboration_mode*/ None,
+            /*reasoning_effort_override*/ None,
+        );
+        let lines = render_lines(&report.display_lines(width));
+        let start = lines
+            .iter()
+            .position(|line| line.contains("Monthly spend"))
+            .expect("spend row");
+        samples.push(lines[start..].join("\n"));
+    }
+    assert_snapshot!(samples.join("\n\n"));
+}
+
+#[tokio::test]
 async fn status_snapshot_includes_enterprise_monthly_credit_limit() {
     let temp_home = TempDir::new().expect("temp home");
     let mut config = test_config(&temp_home).await;
@@ -1100,6 +1171,15 @@ async fn status_snapshot_includes_enterprise_monthly_credit_limit() {
         "status_snapshot_wraps_enterprise_monthly_credit_details_in_narrow_terminal",
         sanitized
     );
+
+    crate::test_support::HIDE_MEMBER_USAGE.sync_scope((), || {
+        let [overview, ..] = composite.tabs(/*width*/ 92);
+        assert_snapshot!(
+            "status_enterprise_member_usage_hidden",
+            render_lines(&overview.lines).join("\n")
+        );
+        assert!(!composite.copy_text().contains("Monthly credit limit"));
+    });
 }
 
 #[tokio::test]
@@ -1293,7 +1373,7 @@ async fn status_wraps_long_paths_and_session_ids_without_losing_text() {
         &config,
         config.model.clone().unwrap_or_default(),
         /*confirmed_permissions*/ None,
-        /*requires_openai_auth*/ true,
+        /*uses_chatgpt_quota*/ true,
         /*model_provider_id*/ None,
         /*remote_connection*/ None,
         /*account_display*/ None,
@@ -1552,7 +1632,7 @@ async fn status_snapshot_uses_default_reasoning_when_config_empty() {
             &config,
             config.model.clone().unwrap_or_default(),
             /*confirmed_permissions*/ None,
-            /*requires_openai_auth*/ true,
+            /*uses_chatgpt_quota*/ true,
             /*model_provider_id*/ None,
             remote_connection.as_ref(),
             account_display.as_ref(),

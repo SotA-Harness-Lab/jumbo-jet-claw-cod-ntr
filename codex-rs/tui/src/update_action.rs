@@ -110,6 +110,7 @@ mod tests {
                 UpdateAction::from_install_context(&InstallContext {
                     method,
                     package_layout: None,
+                    executable_stamp: None,
                 }),
                 None
             );

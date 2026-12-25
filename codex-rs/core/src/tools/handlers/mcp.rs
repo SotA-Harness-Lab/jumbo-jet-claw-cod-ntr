@@ -27,6 +27,7 @@ use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
+use crate::tools::context::mcp_output_mode;
 use crate::tools::flat_tool_name;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::lifecycle::notify_tool_start;
@@ -69,7 +70,7 @@ const MAX_MCP_NAMESPACE_DESCRIPTION_BYTES: usize = 512 * 1024;
 pub(crate) struct McpHandlerDefinition {
     exposure: McpServerExposure,
     tool_info: ToolInfo,
-    agent_plugin: bool,
+    agent_plugin_spec_bytes: Option<usize>,
     schema_max_bytes: Option<usize>,
     spec: Arc<ToolSpec>,
 }
@@ -89,7 +90,9 @@ impl McpHandlerDefinition {
         Ok(Self {
             exposure,
             tool_info,
-            agent_plugin,
+            agent_plugin_spec_bytes: agent_plugin.then(|| {
+                codex_utils_string::serialized_json_bytes(spec.as_ref()).unwrap_or(usize::MAX)
+            }),
             schema_max_bytes,
             spec,
         })
@@ -104,7 +107,7 @@ impl McpHandlerDefinition {
     ) -> bool {
         self.tool_info == *tool_info
             && self.exposure == exposure
-            && self.agent_plugin == agent_plugin
+            && self.agent_plugin_spec_bytes.is_some() == agent_plugin
             && self.schema_max_bytes == schema_max_bytes
     }
 }
@@ -156,10 +159,6 @@ impl McpHandler {
 
     pub(crate) fn tool_info(&self) -> &ToolInfo {
         &self.definition.tool_info
-    }
-
-    pub(crate) fn model_spec_bytes(&self) -> Result<usize, serde_json::Error> {
-        serde_json::to_vec(&self.definition.spec).map(|spec| spec.len())
     }
 
     fn hook_tool_name(&self) -> HookToolName {
@@ -291,6 +290,7 @@ impl ToolExecutor<ToolInvocation> for McpHandler {
     }
 
     fn search_info(&self) -> Option<ToolSearchInfo> {
+        let agent_plugin = self.definition.agent_plugin_spec_bytes.is_some();
         let source_name = self
             .definition
             .tool_info
@@ -311,17 +311,14 @@ impl ToolExecutor<ToolInvocation> for McpHandler {
         };
         let source_info = (!source_name.is_empty()).then(|| ToolSearchSourceInfo {
             name: source_name.to_string(),
-            description: effective_namespace_description(
-                &self.definition.tool_info,
-                self.definition.agent_plugin,
-            )
-            .map(str::trim)
-            .filter(|description| !description.is_empty())
-            .map(str::to_string),
+            description: effective_namespace_description(&self.definition.tool_info, agent_plugin)
+                .map(str::trim)
+                .filter(|description| !description.is_empty())
+                .map(str::to_string),
         });
 
         ToolSearchInfo::from_shared_spec(
-            build_mcp_search_text(&self.definition.tool_info, self.definition.agent_plugin),
+            build_mcp_search_text(&self.definition.tool_info, agent_plugin),
             Arc::clone(&self.definition.spec),
             source_info,
         )
@@ -354,6 +351,7 @@ impl McpHandler {
             McpToolContext::from_prepared_call(
                 call,
                 invocation
+                    .step_context
                     .turn
                     .config
                     .mcp_servers
@@ -361,11 +359,11 @@ impl McpHandler {
                     .get(call.server_name()),
             )
         });
-        notify_tool_start(&invocation, mcp_tool.as_ref()).await;
+        let conversation_history = notify_tool_start(&invocation, mcp_tool.as_ref()).await;
 
         let originating_call = invocation.originating_call().await;
         let max_output_tokens = codex_claude_compat::max_mcp_output_tokens(
-            &crate::claude_env::claude_env_lookup(&invocation.turn.config),
+            &crate::claude_env::claude_env_lookup(&invocation.step_context.turn.config),
         );
         let ToolInvocation {
             session,
@@ -461,6 +459,7 @@ impl McpHandler {
             originating_call,
             &self.definition.tool_info,
             prepared_mcp_call,
+            conversation_history,
             self.hook_tool_name(),
             tool_name,
             &source,
@@ -491,6 +490,7 @@ impl McpHandler {
         };
         Ok(boxed_tool_output(McpToolOutput {
             result,
+            output_mode: mcp_output_mode(&step_context.turn.config.features),
             tool_input,
             wall_time: started.elapsed(),
             original_image_detail_supported: can_request_original_image_detail(
@@ -557,12 +557,18 @@ impl CoreToolRuntime for McpHandler {
         true
     }
 
+    fn agent_plugin_spec_bytes(&self) -> Option<usize> {
+        self.definition.agent_plugin_spec_bytes
+    }
+
     fn mcp_tool_info(&self) -> Option<&ToolInfo> {
         Some(self.tool_info())
     }
 
     fn on_tool_result_accepted(&self, invocation: &ToolInvocation, result: &dyn ToolOutput) {
-        let evidence_mode = node_repl_review_evidence_mode(&invocation.turn);
+        let features = &invocation.step_context.turn.config.features;
+        let model_info = &invocation.step_context.settings.model_info;
+        let evidence_mode = node_repl_review_evidence_mode(features, model_info);
         let cell_id = match &invocation.source {
             ToolCallSource::CodeMode { cell_id, .. } => Some(cell_id.as_str()),
             ToolCallSource::Direct if evidence_mode == NodeReplReviewEvidenceMode::Multimodal => {
@@ -595,7 +601,7 @@ impl CoreToolRuntime for McpHandler {
                 if direct
                     && structured_content.is_some()
                     && output
-                        .as_function_call_output_payload()
+                        .as_function_call_output_payload(mcp_output_mode(features))
                         .content_items()
                         .is_none()
                 {
@@ -629,8 +635,7 @@ impl CoreToolRuntime for McpHandler {
                 .and_then(Value::as_bool)
                 == Some(true)
         };
-        let model_info = &invocation.step_context.settings.model_info;
-        let mode = ImagePreparationMode::for_model(&invocation.turn.config.features, model_info);
+        let mode = ImagePreparationMode::for_model(features, model_info);
         let mut captured_image_bytes = 0_usize;
         let mut items = content
             .iter()
@@ -698,7 +703,9 @@ impl CoreToolRuntime for McpHandler {
                         }
                         captured_image_bytes = next_image_bytes;
                         Some(UserInput::Image {
-                            image: codex_protocol::models::ImageReference::Inline { image_url },
+                            image: codex_protocol::models::ImageReference::Inline {
+                                image_url: Arc::from(image_url),
+                            },
                             detail,
                         })
                     }
@@ -956,7 +963,6 @@ mod tests {
             handler.pre_tool_use_payload(&ToolInvocation {
                 session: session.into(),
                 step_context: StepContext::for_test(Arc::clone(&turn)),
-                turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
                 tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                 call_id: "call-mcp-pre".into(),
@@ -992,7 +998,6 @@ mod tests {
             handler.pre_tool_use_payload(&ToolInvocation {
                 session: session.into(),
                 step_context: StepContext::for_test(Arc::clone(&turn)),
-                turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
                 tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                 call_id: "call-mcp-pre-builtin-like".into(),
@@ -1024,7 +1029,6 @@ mod tests {
                 &ToolInvocation {
                     session: session.into(),
                     step_context: StepContext::for_test(Arc::clone(&turn)),
-                    turn,
                     cancellation_token: tokio_util::sync::CancellationToken::new(),
                     tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                     call_id: "call-mcp-rewrite-builtin-like".into(),
@@ -1050,6 +1054,7 @@ mod tests {
             arguments: json!({ "path": "/tmp/notes.txt" }).to_string(),
         };
         let output = McpToolOutput {
+            output_mode: Default::default(),
             result: codex_protocol::mcp::CallToolResult {
                 content: vec![json!({
                     "type": "text",
@@ -1075,7 +1080,6 @@ mod tests {
         let invocation = ToolInvocation {
             session: session.into(),
             step_context: StepContext::for_test(Arc::clone(&turn)),
-            turn,
             cancellation_token: tokio_util::sync::CancellationToken::new(),
             tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
             call_id: "call-mcp-post".into(),

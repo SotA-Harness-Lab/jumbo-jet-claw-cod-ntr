@@ -20,12 +20,16 @@ use crate::ExecServerRuntimeOptions;
 use crate::ProcessId;
 use crate::discover_v2::capability_manager::CapabilityManager;
 use crate::protocol::ExecParams;
+use crate::protocol::FS_CLOSE_METHOD;
+use crate::protocol::FS_OPEN_METHOD;
 use crate::protocol::InitializeParams;
+use crate::protocol::JSONRPCRequest;
 use crate::protocol::ReadParams;
 use crate::protocol::ReadResponse;
 use crate::protocol::TerminateParams;
 use crate::protocol::TerminateResponse;
 use crate::rpc::RpcNotificationSender;
+use crate::rpc::RpcServerOutboundMessage;
 use crate::server::session_registry::SessionRegistry;
 
 fn exec_params(process_id: &str) -> ExecParams {
@@ -100,6 +104,59 @@ async fn initialized_handler() -> Arc<ExecServerHandler> {
     Uuid::parse_str(&initialize_response.session_id).expect("session id should be a UUID");
     handler.initialized().expect("initialized");
     handler
+}
+
+/// Closing an open before admission must skip the filesystem operation, including truncation.
+#[tokio::test]
+async fn close_cancels_open_before_dispatch_admission() {
+    let handler = initialized_handler().await;
+    let router = crate::server::registry::build_router(handler.has_account_plugin_access());
+    let file = tempfile::NamedTempFile::new().expect("temp file");
+    std::fs::write(file.path(), b"original").expect("write original contents");
+    let path = PathUri::from_host_native_path(file.path()).expect("file URI");
+    let (_, open_route) = router.request_route(FS_OPEN_METHOD).expect("open route");
+    let open = open_route(
+        Arc::clone(&handler),
+        JSONRPCRequest {
+            id: RequestId::Integer(1),
+            method: FS_OPEN_METHOD.to_string(),
+            params: Some(serde_json::json!({
+                "handleId": "queued",
+                "mode": "replace",
+                "path": path,
+                "sandbox": null
+            })),
+            trace: None,
+        },
+    );
+    let (_, close_route) = router.request_route(FS_CLOSE_METHOD).expect("close route");
+    let close = close_route(
+        Arc::clone(&handler),
+        JSONRPCRequest {
+            id: RequestId::Integer(2),
+            method: FS_CLOSE_METHOD.to_string(),
+            params: Some(serde_json::json!({ "handleId": "queued" })),
+            trace: None,
+        },
+    )
+    .await;
+    assert_eq!(
+        close,
+        Some(RpcServerOutboundMessage::Response {
+            request_id: RequestId::Integer(2),
+            result: serde_json::json!({}),
+        })
+    );
+    assert_eq!(
+        open.await,
+        Some(RpcServerOutboundMessage::Error {
+            request_id: RequestId::Integer(1),
+            error: crate::rpc::invalid_request(
+                "file handle `queued` was closed while opening".to_string()
+            ),
+        })
+    );
+    assert_eq!(std::fs::read(file.path()).expect("read file"), b"original");
 }
 
 #[tokio::test]
@@ -382,4 +439,19 @@ async fn read_process_until_closed(
             "process should close within 5s"
         );
     }
+}
+
+#[tokio::test]
+async fn plugin_reconcile_requires_registration_config() {
+    let handler = initialized_handler().await;
+    let info = handler.environment_info().unwrap();
+    let router = crate::server::registry::build_router(handler.has_account_plugin_access());
+    assert!(!info.capabilities.plugin_reconcile);
+    assert!(
+        router
+            .request_route(crate::PLUGIN_RECONCILE_METHOD)
+            .is_none()
+    );
+    assert_eq!(handler.plugin_reconcile().await.unwrap_err().code, -32600);
+    handler.shutdown().await;
 }

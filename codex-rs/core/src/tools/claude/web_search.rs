@@ -163,7 +163,7 @@ impl WebSearchHandler {
         let _permission = check_permission(&invocation, WEB_SEARCH, PermissionInput::Tool).await?;
         // Past the session's cap the search is not run, and the model is told to go on.
         let cap = web_search::max_searches_per_session(&crate::claude_env::claude_env_lookup(
-            &invocation.turn.config,
+            &invocation.step_context.turn.config,
         ));
         let made = invocation
             .session

@@ -14,6 +14,7 @@ use futures::FutureExt;
 
 use super::InstallerHttp;
 use super::InstallerMode;
+use super::UpdateTrigger;
 use super::fetch_installer_script;
 use super::run_installer_script;
 use super::selected_release;
@@ -25,8 +26,13 @@ use crate::client;
 use crate::install_lock::acquire_install_lock;
 use crate::managed_install;
 
-pub(super) async fn run(http: &impl InstallerHttp, legacy: &Daemon) -> Result<UpdateOutput> {
+pub(super) async fn run(
+    http: &impl InstallerHttp,
+    legacy: &Daemon,
+    trigger: UpdateTrigger<'_>,
+) -> Result<UpdateOutput> {
     let _operation_lock = legacy.acquire_operation_lock().await?;
+    super::ensure_allowed(legacy, trigger).await?;
     let previous = selected_release(legacy)?;
     anyhow::ensure!(
         previous.0.ends_with("standalone") && super::manual_update::supported(legacy)?,
@@ -43,26 +49,18 @@ pub(super) async fn run(http: &impl InstallerHttp, legacy: &Daemon) -> Result<Up
     if running.is_none() && client::probe(&legacy.socket_path).await.is_ok() {
         return super::manual_update::unsupported(legacy).await;
     }
-    #[cfg(unix)]
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let cancellation = async {
-        #[cfg(unix)]
-        tokio::select! {
-            _ = terminate.recv() => {},
-            _ = tokio::signal::ctrl_c() => {},
-        }
-        Some(())
+    let mut cancellation = std::pin::pin!(super::foreground_cancellation()?);
+    let script = tokio::select! {
+        result = fetch_installer_script(http) => result?,
+        _ = &mut cancellation => return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into()),
     };
-    let mut cancellation = std::pin::pin!(cancellation);
-
-    let script = fetch_installer_script(http).await?;
     anyhow::ensure!(
         script
             .windows(b"CODEX_INSTALL_DEFER_SELECTION".len())
             .any(|window| window == b"CODEX_INSTALL_DEFER_SELECTION"),
         "the published installer does not support daemon migration yet; the legacy installation was left unchanged"
     );
-    crate::update_policy::ensure_allowed(legacy).await?;
+    super::ensure_allowed(legacy, trigger).await?;
     eprintln!("Preparing the daemon update in {}...", root.display());
     #[cfg(unix)]
     {
@@ -70,6 +68,7 @@ pub(super) async fn run(http: &impl InstallerHttp, legacy: &Daemon) -> Result<Up
             run_installer_script(
                 &script,
                 InstallerMode::Migration,
+                trigger,
                 &root,
                 cancellation.as_mut()
             )
@@ -109,6 +108,7 @@ pub(super) async fn run(http: &impl InstallerHttp, legacy: &Daemon) -> Result<Up
         .await,
         "the latest production release does not support daemon migration yet; the legacy daemon was left running"
     );
+    super::ensure_allowed(legacy, trigger).await?;
     anyhow::ensure!(
         selected_release(legacy)? == previous,
         "daemon selection changed; retry the update"
@@ -116,7 +116,6 @@ pub(super) async fn run(http: &impl InstallerHttp, legacy: &Daemon) -> Result<Up
     if cancellation.as_mut().now_or_never().is_some() {
         return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
     }
-    crate::update_policy::ensure_allowed(legacy).await?;
     let cutover = async {
         backend::pid_update_loop_backend(legacy.backend_paths(&settings))
             .stop()
