@@ -6,11 +6,14 @@
 //! flag, `-c`) and what an administrator's managed configuration sets still come first. Also
 //! which definition is used where both define a thing of the same name: Claude Code's.
 
+use codex_agent_roles::AgentRoleConfig;
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerDisabledReason;
 use codex_protocol::openai_models::ReasoningEffort;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use toml::Value as TomlValue;
 
@@ -114,6 +117,21 @@ pub(super) fn claude_server_replaces(codex: Option<&McpServerConfig>) -> bool {
             )
         )
     })
+}
+
+/// Adds `role`, a subagent read from Claude Code's files, under `name`. It takes the place of
+/// Codex's own role of that name. Among Claude Code's subagents of one name the first one
+/// added stays, so they are added from the source of highest precedence down; `claude_names`
+/// holds the names added so far.
+pub(super) fn add_claude_role(
+    agent_roles: &mut BTreeMap<String, AgentRoleConfig>,
+    claude_names: &mut BTreeSet<String>,
+    name: String,
+    role: AgentRoleConfig,
+) {
+    if claude_names.insert(name.clone()) {
+        agent_roles.insert(name, role);
+    }
 }
 
 #[cfg(test)]

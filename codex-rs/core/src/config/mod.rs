@@ -4362,7 +4362,9 @@ impl Config {
             load_agent_roles(fs, &cfg, &config_layer_stack, &mut startup_warnings).await?;
         // Claude Code subagents: the managed ones over those of `--agents`, those over the
         // project's, the project's over those of added directories and the user's, and the
-        // nearest project directory's over those above it; Codex's own roles win.
+        // nearest project directory's over those above it. Each takes the place of Codex's own
+        // role of the same name.
+        let mut claude_role_names = std::collections::BTreeSet::new();
         if !cfg!(test) && codex_claude_compat::enabled() {
             let mut agents_dirs = claude_code_agents_dirs(
                 dirs::home_dir(),
@@ -4408,7 +4410,12 @@ impl Config {
                 }
             }
             for (name, role) in claude_roles {
-                agent_roles.entry(name).or_insert(role);
+                claude_precedence::add_claude_role(
+                    &mut agent_roles,
+                    &mut claude_role_names,
+                    name,
+                    role,
+                );
             }
         }
         // The fork's own settings, kept out of config.toml.
@@ -4429,8 +4436,9 @@ impl Config {
             } else {
                 Vec::new()
             };
-        // The agents these plugins bring, known as `<plugin>:<name>`. Every other role of the
-        // same name comes first, as in Claude Code.
+        // The agents these plugins bring, known as `<plugin>:<name>`. Every other Claude Code
+        // subagent of the same name comes first, as in Claude Code; Codex's own role of that
+        // name gives way.
         for plugin in &claude_plugins {
             let Some(variables) =
                 codex_claude_compat::PluginVariables::load(plugin.install_path.as_path())
@@ -4451,7 +4459,12 @@ impl Config {
                 {
                     Ok(roles) => {
                         for (name, role) in roles {
-                            agent_roles.entry(name).or_insert(role);
+                            claude_precedence::add_claude_role(
+                                &mut agent_roles,
+                                &mut claude_role_names,
+                                name,
+                                role,
+                            );
                         }
                     }
                     Err(err) => startup_warnings.push(format!(
@@ -4474,7 +4487,12 @@ impl Config {
                 )
                 .await
                 {
-                    agent_roles.entry(name).or_insert(role);
+                    claude_precedence::add_claude_role(
+                        &mut agent_roles,
+                        &mut claude_role_names,
+                        name,
+                        role,
+                    );
                 }
             }
         }

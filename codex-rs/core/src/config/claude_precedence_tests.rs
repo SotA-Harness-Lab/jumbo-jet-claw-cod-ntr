@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 
+use codex_agent_roles::AgentRoleConfig;
 use codex_config::ConfigLayerEntry;
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
@@ -9,9 +10,12 @@ use codex_config::types::McpServerConfig;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use toml::Value as TomlValue;
 
+use super::add_claude_role;
 use super::add_env;
 use super::claude_server_replaces;
 use super::codex_env_set;
@@ -216,6 +220,44 @@ fn claude_code_cap_on_subagents_wins_over_the_cap_of_codex_files() {
     assert_eq!(
         concurrent_subagents_cap(/*codex_set_above_config_files*/ false, || None),
         None
+    );
+}
+
+fn role(description: &str) -> AgentRoleConfig {
+    AgentRoleConfig {
+        description: Some(description.to_string()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_claude_code_subagent_replaces_codex_s_role_and_yields_to_an_earlier_claude_code_one() {
+    let mut agent_roles = BTreeMap::from([
+        ("reviewer".to_string(), role("Codex's reviewer")),
+        ("writer".to_string(), role("Codex's writer")),
+    ]);
+    let mut claude_names = BTreeSet::new();
+
+    for (name, description) in [
+        ("reviewer", "the project's reviewer"),
+        ("reviewer", "a plugin's reviewer"),
+        ("tester", "a plugin's tester"),
+    ] {
+        add_claude_role(
+            &mut agent_roles,
+            &mut claude_names,
+            name.to_string(),
+            role(description),
+        );
+    }
+
+    assert_eq!(
+        agent_roles,
+        BTreeMap::from([
+            ("reviewer".to_string(), role("the project's reviewer")),
+            ("tester".to_string(), role("a plugin's tester")),
+            ("writer".to_string(), role("Codex's writer")),
+        ])
     );
 }
 
