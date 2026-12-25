@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; read Claude Code's configuration in place; added Claude Code's tool set; load Claude Code plugins; Full Access runs what Codex would ask about and still asks for the user's rules; an allow rule taken from Claude Code's settings does not lift the sandbox
+// Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code; read Claude Code's configuration in place; added Claude Code's tool set; load Claude Code plugins; Full Access runs what Codex would ask about and still asks for the user's rules; an allow rule taken from Claude Code's settings does not lift the sandbox; a Claude Code allow rule outranks the user's forbidden and prompt command rules
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -50,6 +50,7 @@ use codex_shell_command::bash::parse_shell_lc_plain_commands;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use shlex::try_join as shlex_try_join;
 
+mod claude_allow;
 mod executable_identity;
 mod inheritance;
 mod model_policy;

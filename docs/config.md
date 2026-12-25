@@ -60,7 +60,7 @@ A `config.toml` that is not valid TOML stops `jjcn`. An unknown key is ignored w
 | `language` | `developer_instructions` | Both. The model gets `developer_instructions`, then the instruction to reply in `language`. |
 | `hooks` | `[hooks]`, `hooks.json` | Both run. |
 | `skillOverrides` | `[[skills.config]]` | A skill turned off in either is off. |
-| `permissions.allow`, `ask`, `deny` | `~/.codex/rules/*.rules` | A `deny` of either refuses. A command a Codex rule forbids is refused under a Claude Code `allow` too. |
+| `permissions.allow`, `ask`, `deny` | `~/.codex/rules/*.rules` | Claude Code's. A command a Claude Code `allow` rule covers runs, in the sandbox, although a `forbidden` or `prompt` rule of a `.rules` file covers it too; a Claude Code `deny` refuses a command a Codex rule allows. [Managed rules](./execpolicy.md#managed-rules) are not outranked. |
 | An MCP server, a subagent or a plugin | One of the same name | Codex's. |
 
 ## Changing a setting for one run

@@ -30,10 +30,13 @@ The first row that fits decides:
 
 | The call | Read Only, Ask for approval | Approve for me | Full Access |
 | --- | --- | --- | --- |
-| A Claude Code `deny` rule, a `forbidden` command rule or a hook that blocks covers it | stopped | stopped | stopped |
+| A Claude Code `deny` rule, a managed `forbidden` command rule or a hook that blocks covers it | stopped | stopped | stopped |
 | A Claude Code `ask` rule or a hook's `ask` covers it | you are asked | you are asked | you are asked |
+| A managed `prompt` command rule covers it | you are asked | the reviewer decides | you are asked |
+| A Claude Code `allow` rule covers it | runs in the sandbox | runs in the sandbox | runs |
+| A `forbidden` command rule covers it | stopped | stopped | stopped |
 | A `prompt` command rule covers it | you are asked | the reviewer decides | you are asked |
-| A Claude Code `allow` rule or a hook's `allow` covers it | runs in the sandbox | runs in the sandbox | runs |
+| A hook's `allow` covers it | runs in the sandbox | runs in the sandbox | runs |
 | It stays inside the sandbox | runs | runs | runs |
 | It asks to leave the sandbox, writes outside the writable directories, or is a forced `rm` (`rm -rf`) | you are asked | the reviewer decides | runs |
 | The sandbox stopped it | fails; the model may send it again asking to leave the sandbox | the reviewer decides a retry outside the sandbox | (no sandbox) |
@@ -51,7 +54,10 @@ checked before every tool call, and a `PreToolUse` hook's `permissionDecision` c
 - `ask`: you are asked, in every mode, and the answer is not remembered. An `ask` rule still asks
   about a call that a hook allows.
 - `allow`: a `Bash`, `Write` or `Edit` call that would be asked about runs without asking, in the
-  sandbox, and an MCP tool call skips its approval.
+  sandbox, and an MCP tool call skips its approval. Where a [command rule](./execpolicy.md) of
+  your `.rules` files forbids or asks about the same command, the `allow` rule wins; a managed
+  command rule is not outranked. A skill's `allowed-tools` and a hook's `allow` do not outrank a
+  command rule.
 - A call that asks to leave the sandbox (`dangerouslyDisableSandbox`) does so unasked only for an
   `allow` rule of your own `~/.claude/settings.json`. For a rule of the project's files, a
   skill's `allowed-tools` or a hook's `allow`, you are asked.

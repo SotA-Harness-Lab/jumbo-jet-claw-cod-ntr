@@ -68,6 +68,7 @@ pub(crate) use file_state::restore as restore_read_files;
 pub(crate) use hook_output::replacement_tool_output;
 pub(crate) use permissions::PermissionGuard;
 pub(crate) use permissions::PermissionInput;
+pub(crate) use permissions::allow_rule_covers;
 pub(crate) use permissions::apply_hook_permission;
 pub(crate) use permissions::apply_hook_permission_updates;
 pub(crate) use permissions::apply_rule_decision;

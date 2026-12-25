@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: keep a command running past its timeout and its long output on disk,
 // record where a Claude Bash command ends up, run a Claude Bash command under zsh without `=` expansion,
-// take a request to leave the sandbox in Full Access, and have listed commands leave it from the start;
+// take a request to leave the sandbox in Full Access, have listed commands leave it from the start, and
+// check a command a Claude Code allow rule covers without the user's forbidden and prompt command rules;
 // no local Windows sandbox
 
 //! Resolves exec arguments against the selected environment and effective turn permissions.
@@ -83,6 +84,7 @@ impl PreparedExecCommand {
         &self,
         session: &Session,
         step: &StepContext,
+        call_id: &str,
     ) -> ExecApprovalRequirement {
         let environment = &self.turn_environment;
         let session_shell = session.user_shell();
@@ -97,9 +99,14 @@ impl PreparedExecCommand {
         let approval_policy = step.settings.approval_policy();
         let profile = environment.permission_profile();
         let sandbox_permissions = self.permissions.sandbox_permissions;
-        let requirement = session
-            .services
-            .exec_policy
+        // A Claude Code `allow` rule that covers the call outranks the user's own `forbidden`
+        // and `prompt` command rules.
+        let claude_allowed = crate::tools::claude::allow_rule_covers(session, call_id)
+            .then(|| session.services.exec_policy.for_claude_allowed_command());
+        let exec_policy = claude_allowed
+            .as_ref()
+            .unwrap_or(session.services.exec_policy.as_ref());
+        let requirement = exec_policy
             .create_exec_approval_requirement_for_shell(
                 ExecApprovalRequest {
                     command: &self.resolved.command,

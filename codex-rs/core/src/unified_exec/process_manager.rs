@@ -1590,7 +1590,7 @@ impl UnifiedExecProcessManager {
         let mut orchestrator = ToolOrchestrator::new();
         let mut runtime = UnifiedExecRuntime::new(self);
         let exec_approval_requirement = prepared
-            .approval_requirement(&context.session, &context.step_context)
+            .approval_requirement(&context.session, &context.step_context, &context.call_id)
             .await;
         let req = UnifiedExecToolRequest {
             prepared,

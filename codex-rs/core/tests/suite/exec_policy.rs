@@ -20,6 +20,7 @@ use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
+use codex_protocol::config_types::TrustLevel;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::PermissionProfile;
@@ -563,6 +564,92 @@ async fn execpolicy_blocks_shell_invocation() -> Result<()> {
         .expect("forbidden command should produce a tool response");
     assert!(
         output.contains("policy forbids commands starting with `'bAſh'`"),
+        "unexpected output: {output}"
+    );
+
+    Ok(())
+}
+
+// A Claude Code `allow` permission rule outranks the user's own command rule that forbids the
+// same command; without it the command rule stops the command.
+#[test_case::test_case(true; "with an allow rule")]
+#[test_case::test_case(false; "without one")]
+#[tokio::test]
+async fn claude_allow_rule_runs_what_a_forbidden_command_rule_stops(allowed: bool) -> Result<()> {
+    let mut builder = test_codex()
+        .with_config(|config| {
+            let policy_path = config.codex_home.join("rules").join("policy.rules");
+            fs::create_dir_all(
+                policy_path
+                    .parent()
+                    .expect("policy directory must have a parent"),
+            )
+            .expect("create policy directory");
+            fs::write(
+                &policy_path,
+                r#"prefix_rule(pattern=["touch"], decision="forbidden")"#,
+            )
+            .expect("write policy file");
+            config.active_project.trust_level = Some(TrustLevel::Trusted);
+        })
+        .with_workspace_setup(move |cwd, _fs| async move {
+            if allowed {
+                let claude_dir = cwd.as_path().join(".claude");
+                fs::create_dir_all(&claude_dir)?;
+                fs::write(
+                    claude_dir.join("settings.json"),
+                    json!({ "permissions": { "allow": ["Bash(touch *)"] } }).to_string(),
+                )?;
+            }
+            Ok(())
+        });
+    let server = start_mock_server().await;
+    let test = builder.build(&server).await?;
+
+    let call_id = "claude-allow-over-forbidden";
+    let marker = "claude-allowed-marker";
+    let args = json!({ "command": format!("touch {marker}") });
+    mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_bash_call_with_args(call_id, &args),
+            ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    let results_mock = mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-1", "done"),
+            ev_completed("resp-2"),
+        ]),
+    )
+    .await;
+
+    submit_user_turn(
+        &test,
+        "run shell command",
+        AskForApproval::Never,
+        PermissionProfile::Disabled,
+        /*collaboration_mode*/ None,
+    )
+    .await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    let output = results_mock
+        .single_request()
+        .function_call_output_text(call_id)
+        .expect("the command should produce a tool response");
+    assert_eq!(
+        (
+            test.cwd_path().join(marker).exists(),
+            output.contains("policy forbids commands starting with `touch`"),
+        ),
+        (allowed, !allowed),
         "unexpected output: {output}"
     );
 

@@ -13,7 +13,12 @@
 //!   ask about runs without asking. A rule of the user's own settings file also decides a
 //!   request to leave the sandbox (Bash's `dangerouslyDisableSandbox`); a rule of the
 //!   project's files, a skill's grant and a hook's `allow` do not, since a sandboxed command
-//!   can write what they come from. MCP calls skip their approval.
+//!   can write what they come from. MCP calls skip their approval. A rule of the settings
+//!   files also outranks the user's own Codex command rules: a `Bash` command it covers is
+//!   checked without the `forbidden` and `prompt` rules of the `.rules` files (required
+//!   rules stay), since Claude Code's configuration wins where the two disagree. A skill's
+//!   grant and a hook's `allow` are no permission rules and leave the command rules as they
+//!   are.
 //! - Ask: for a tool Codex asks about, the orchestrator asks even where Codex would not,
 //!   with the rule as the reason and no approval remembered for later calls, and asks the
 //!   user, also where approvals are reviewed automatically. A tool Codex
@@ -106,10 +111,13 @@ enum RuleDecision {
     /// Allowed by a rule of the user's own settings file, which a sandboxed command cannot
     /// write: the last word, on leaving the sandbox too.
     Allow,
-    /// Allowed by a rule of the project's settings files, by a skill's `allowed-tools` or by
-    /// a hook. A sandboxed command can write those files, so this allow skips the question
-    /// for a call that stays in the sandbox and decides nothing about leaving it.
+    /// Allowed by a rule of the project's settings files or one a hook set for the session. A
+    /// sandboxed command can write those files, so this allow skips the question for a call
+    /// that stays in the sandbox and decides nothing about leaving it.
     AllowInSandbox,
+    /// Allowed by a skill's `allowed-tools` or by a hook: as `AllowInSandbox`, and being no
+    /// permission rule it does not outrank a Codex command rule.
+    GrantInSandbox,
     Ask {
         reason: String,
     },
@@ -378,6 +386,8 @@ pub(crate) async fn check_permission(
         &invocation.session,
         &invocation.call_id,
     ));
+    // The permission rules alone, without the skills' grants.
+    let file_rules = Arc::clone(&rules);
     let rules = if granted.is_empty() {
         rules
     } else {
@@ -449,12 +459,20 @@ pub(crate) async fn check_permission(
                         .evaluate_with_arguments(tool, tool_input, arguments),
                     RuleVerdict::Allow { .. }
                 );
+                // Is it a permission rule that allows it, or only a skill's grant?
+                let by_rule = granted.is_empty()
+                    || matches!(
+                        file_rules.evaluate_with_arguments(tool, tool_input, arguments),
+                        RuleVerdict::Allow { .. }
+                    );
                 guard.record(
                     &invocation.call_id,
                     if users_own {
                         RuleDecision::Allow
-                    } else {
+                    } else if by_rule {
                         RuleDecision::AllowInSandbox
+                    } else {
+                        RuleDecision::GrantInSandbox
                     },
                 );
             }
@@ -616,7 +634,22 @@ async fn ask_user(
 pub(crate) fn rule_allows(session: &Session, call_id: &str) -> bool {
     matches!(
         CallDecisions::of(session).get(call_id),
-        Some(RuleDecision::Allow | RuleDecision::AllowInSandbox | RuleDecision::Approved)
+        Some(
+            RuleDecision::Allow
+                | RuleDecision::AllowInSandbox
+                | RuleDecision::GrantInSandbox
+                | RuleDecision::Approved
+        )
+    )
+}
+
+/// Whether a Claude Code `allow` permission rule covers the call `call_id`. Such a rule
+/// outranks the user's own Codex command rules that forbid the command or ask about it
+/// (`ExecPolicyManager::for_claude_allowed_command`).
+pub(crate) fn allow_rule_covers(session: &Session, call_id: &str) -> bool {
+    matches!(
+        CallDecisions::of(session).get(call_id),
+        Some(RuleDecision::Allow | RuleDecision::AllowInSandbox)
     )
 }
 
@@ -647,7 +680,7 @@ pub(crate) async fn apply_hook_permission(
         codex_hooks::PreToolUsePermission::Allow => {
             // A hook's script may lie in the workspace, where a sandboxed command can
             // rewrite it.
-            guard.record(&invocation.call_id, RuleDecision::AllowInSandbox);
+            guard.record(&invocation.call_id, RuleDecision::GrantInSandbox);
         }
         codex_hooks::PreToolUsePermission::Ask { reason } => {
             let reason =
@@ -748,8 +781,10 @@ pub(crate) fn apply_hook_permission_updates(
 
 /// Codex's approval requirement for a call, after the Claude Code rule recorded for it:
 /// an allow rule runs without asking what Codex would ask about, and one of the user's own
-/// settings file also outside the sandbox where the call asks to leave it (a managed rule
-/// that wants a person and a forbidden command keep Codex's requirement), an ask rule asks
+/// settings file also outside the sandbox where the call asks to leave it (a required rule
+/// that wants a person and a forbidden command keep Codex's requirement; the user's own
+/// command rules that forbid or ask were already left out for an allow rule, when the
+/// requirement was made), an ask rule asks
 /// even where Codex would not,
 /// in Full Access too. A skill's shell command asks nobody: what would be asked is refused.
 pub(crate) fn apply_rule_decision(
@@ -793,16 +828,20 @@ fn rule_requirement(
             bypass_sandbox: sandbox_permissions.requires_escalated_permissions(),
             proposed_execpolicy_amendment: None,
         },
-        (RuleDecision::AllowInSandbox, ExecApprovalRequirement::NeedsApproval { .. })
-            if !sandbox_permissions.requires_escalated_permissions() =>
-        {
+        (
+            RuleDecision::AllowInSandbox | RuleDecision::GrantInSandbox,
+            ExecApprovalRequirement::NeedsApproval { .. },
+        ) if !sandbox_permissions.requires_escalated_permissions() => {
             ExecApprovalRequirement::Skip {
                 bypass_sandbox: false,
                 proposed_execpolicy_amendment: None,
             }
         }
         (
-            RuleDecision::Allow | RuleDecision::AllowInSandbox | RuleDecision::Approved,
+            RuleDecision::Allow
+            | RuleDecision::AllowInSandbox
+            | RuleDecision::GrantInSandbox
+            | RuleDecision::Approved,
             requirement,
         ) => requirement,
         // Full Access still asks, and asks a person.

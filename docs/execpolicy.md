@@ -345,8 +345,18 @@ The `permissions.allow`, `ask` and `deny` rules of Claude Code's settings files
 file: [Permission modes](./permissions.md#claude-codes-rules-and-hooks) says how they are
 applied. For a command that `Bash` runs, both kinds apply:
 
-- A `forbidden` command rule still refuses the command, and an `allow` command rule still runs it
-  without a question and outside the sandbox.
-- A Claude Code `allow` rule, or a `PreToolUse` hook's `allow`, takes away the question of a
-  `prompt` rule or of the dangerous list, and the command runs in the sandbox.
+- Where the two disagree, Claude Code's rule wins. A command that a Claude Code `allow` rule
+  covers is checked without the `forbidden` and `prompt` rules of your `.rules` files: it runs
+  without a question, in the sandbox. Claude Code's own `deny` and `ask` rules come before its
+  `allow` rules, as in Claude Code.
+- [Managed rules](#managed-rules) are not outranked: a command they forbid is refused, and one
+  they ask about is asked about.
+- An `allow` command rule runs its command without a question and outside the sandbox, unless
+  a Claude Code `deny` or `ask` rule covers it.
+- A Claude Code `allow` rule does not lift the sandbox or the question about leaving it (see
+  [Permission modes](./permissions.md#claude-codes-rules-and-hooks)); it takes away the
+  question of the dangerous list.
+- A skill's `allowed-tools` and a `PreToolUse` hook's `allow` are not permission rules: they
+  take away the question of a `prompt` rule or of the dangerous list, and a `forbidden` rule
+  refuses the command all the same.
 - `--ignore-rules` does not switch Claude Code's rules off.
