@@ -23,13 +23,16 @@ use serde_json::Value;
 
 use crate::marketplace::EntryManifest;
 use crate::marketplace::entry_manifest;
-use crate::marketplace::manifest_dependencies;
+use crate::marketplace::manifest_dependency_ranges;
 use crate::marketplace::marketplace_entry;
 use crate::mod_config::MOD_CONFIG_FILE;
 use crate::plugin_manifest::clear_manifest_override;
 use crate::plugin_manifest::read_claude_manifest;
 use crate::plugin_manifest::read_manifest_file;
 use crate::plugin_manifest::set_manifest_override;
+use crate::plugin_versions::in_range;
+use crate::plugin_versions::is_semantic;
+use crate::plugin_versions::without_commit_suffix;
 use crate::settings::read_settings;
 use crate::settings::settings_paths;
 
@@ -282,20 +285,71 @@ pub fn installed_plugin_ids(claude_home: &Path) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// The plugins whose `dependencies` are all among the plugins kept, as Claude Code checks them
-/// when it loads plugins: a plugin with a dependency that is not is left out with a warning,
-/// and so, in turn, is every plugin that depends on it. `installed` (see
-/// [`installed_plugin_ids`]) and the plugins given tell a dependency that is installed but not
-/// used from one that is not installed.
+/// The version recorded for each installed plugin in `installed_plugins.json` under
+/// `claude_home` (`~/.claude`): that of the first installation recorded for the id.
+pub fn installed_plugin_versions(claude_home: &Path) -> BTreeMap<String, String> {
+    let installed = read_settings(&claude_home.join(INSTALLED_PLUGINS_FILE))
+        .ok()
+        .flatten();
+    let Some(plugins) = installed
+        .as_ref()
+        .and_then(|installed| installed.get("plugins"))
+        .and_then(Value::as_object)
+    else {
+        return BTreeMap::new();
+    };
+    plugins
+        .iter()
+        .filter_map(|(id, installations)| {
+            let version = installations
+                .as_array()?
+                .first()?
+                .get("version")?
+                .as_str()?;
+            (!version.is_empty()).then(|| (id.clone(), version.to_string()))
+        })
+        .collect()
+}
+
+/// The version of the installed plugin a dependency's range is checked against, as Claude
+/// Code picks it: the version recorded for the installation when it is a semantic version
+/// (for a dependency resolved from a git tag, the tag's, the commit after it left out), else
+/// the `version` of its `plugin.json`; `None` when the plugin states none.
+fn dependency_version(
+    plugin: &ClaudePlugin,
+    versions: &BTreeMap<String, String>,
+) -> Option<String> {
+    let recorded = versions
+        .get(&plugin.id)
+        .map(String::as_str)
+        .map(without_commit_suffix);
+    if let Some(recorded) = recorded
+        && is_semantic(recorded)
+    {
+        return Some(recorded.to_string());
+    }
+    read_claude_manifest(&plugin.install_path)
+        .and_then(|manifest| Some(manifest.get("version")?.as_str()?.trim().to_string()))
+        .filter(|version| !version.is_empty())
+}
+
+/// The plugins whose `dependencies` are all among the plugins kept, each in the version
+/// range asked of it, as Claude Code checks them when it loads plugins: a plugin with a
+/// dependency that is not is left out with a warning, and so, in turn, is every plugin that
+/// depends on it. `installed` (see [`installed_plugin_ids`]) and the plugins given tell a
+/// dependency that is installed but not used from one that is not installed; `versions` (see
+/// [`installed_plugin_versions`]) are the versions recorded for the installed plugins. A
+/// plugin's `optionalDependencies` are not checked: it loads without them.
 pub fn with_dependencies_met(
     plugins: Vec<ClaudePlugin>,
     installed: &BTreeSet<String>,
+    versions: &BTreeMap<String, String>,
 ) -> (Vec<ClaudePlugin>, Vec<String>) {
     let dependencies = plugins
         .iter()
         .map(|plugin| {
             read_claude_manifest(&plugin.install_path)
-                .map(|manifest| manifest_dependencies(&manifest, &plugin.id))
+                .map(|manifest| manifest_dependency_ranges(&manifest, &plugin.id))
                 .unwrap_or_default()
         })
         .collect::<Vec<_>>();
@@ -318,14 +372,54 @@ pub fn with_dependencies_met(
             if !kept[index] {
                 continue;
             }
-            let unmet = dependencies[index].iter().find(|dependency| {
-                if dependency.contains('@') {
-                    !kept_ids.contains(*dependency)
-                } else {
-                    !kept_names.contains(*dependency)
-                }
-            });
+            let unmet = dependencies[index]
+                .iter()
+                .map(|(dependency, _)| dependency)
+                .find(|dependency| {
+                    if dependency.contains('@') {
+                        !kept_ids.contains(*dependency)
+                    } else {
+                        !kept_names.contains(*dependency)
+                    }
+                });
             let Some(dependency) = unmet else {
+                // Every dependency is used: each has to be in the range asked of it.
+                let outside = dependencies[index].iter().find_map(|(dependency, range)| {
+                    let range = range.as_deref()?;
+                    let used = plugins.iter().zip(&kept).find(|(used, kept)| {
+                        **kept
+                            && if dependency.contains('@') {
+                                used.id == *dependency
+                            } else {
+                                name_of(used.id.as_str()) == *dependency
+                            }
+                    })?;
+                    let version = dependency_version(used.0, versions);
+                    match in_range(range, version.as_deref().unwrap_or_default()) {
+                        Some(true) => None,
+                        Some(false) => Some(format!(
+                            "Requires \"{dependency}\" {range}, installed {}",
+                            version.as_deref().unwrap_or("unknown")
+                        )),
+                        None => {
+                            tracing::warn!(
+                                "the version range {range:?} that plugin {} asks of \
+                                 {dependency} cannot be read",
+                                plugin.id
+                            );
+                            None
+                        }
+                    }
+                });
+                if let Some(outside) = outside {
+                    warnings.push(format!(
+                        "Claude Code plugin {} disabled: {outside}",
+                        plugin.id
+                    ));
+                    kept[index] = false;
+                    changed = true;
+                    break;
+                }
                 continue;
             };
             let mut known_ids = installed
@@ -339,7 +433,7 @@ pub fn with_dependencies_met(
             let hint = if known {
                 "disabled — enable it or remove the dependency"
             } else {
-                "not found in any configured marketplace"
+                "not installed"
             };
             warnings.push(format!(
                 "Claude Code plugin {} disabled: Dependency \"{dependency}\" is {hint}",

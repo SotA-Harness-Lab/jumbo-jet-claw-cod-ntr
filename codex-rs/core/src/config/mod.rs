@@ -6057,6 +6057,7 @@ fn claude_code_plugins(
     let (plugins, warnings) = codex_claude_compat::with_dependencies_met(
         plugins,
         &codex_claude_compat::installed_plugin_ids(&claude_home),
+        &codex_claude_compat::installed_plugin_versions(&claude_home),
     );
     startup_warnings.extend(warnings);
     plugins

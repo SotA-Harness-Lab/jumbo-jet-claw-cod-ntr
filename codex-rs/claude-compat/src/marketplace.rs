@@ -228,11 +228,24 @@ fn add_to_map(map: &mut Map<String, Value>, value: &Value) {
     }
 }
 
-/// The plugin ids a manifest's `dependencies` name, each qualified with the declaring plugin's
-/// marketplace when it names none, as Claude Code reads them: `"name"`,
-/// `"name@marketplace"` (a trailing `@^<version>` dropped) or an object with `name` and an
-/// optional `marketplace`, whose other fields are ignored.
+/// The plugin ids a manifest's `dependencies` name (see [`manifest_dependency_ranges`]).
 pub fn manifest_dependencies(manifest: &Value, plugin_id: &str) -> Vec<String> {
+    manifest_dependency_ranges(manifest, plugin_id)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// The plugin ids a manifest's `dependencies` name, each qualified with the declaring plugin's
+/// marketplace when it names none, and each with the version range it asks for, as Claude
+/// Code reads them: `"name"`, `"name@marketplace"` (a trailing `@^<version>` is the range)
+/// or an object with `name`, an optional `marketplace` and an optional `version`, whose
+/// other fields are ignored. `optionalDependencies` are not among them: a plugin loads
+/// whether or not those are installed and enabled.
+pub fn manifest_dependency_ranges(
+    manifest: &Value,
+    plugin_id: &str,
+) -> Vec<(String, Option<String>)> {
     let own_marketplace = plugin_id
         .rsplit_once('@')
         .map(|(_, marketplace)| marketplace);
@@ -242,33 +255,37 @@ pub fn manifest_dependencies(manifest: &Value, plugin_id: &str) -> Vec<String> {
     entries
         .iter()
         .filter_map(|entry| {
-            let (name, marketplace) = match entry {
+            let (name, marketplace, range) = match entry {
                 Value::String(text) => {
-                    let text = match text.rfind("@^") {
-                        Some(index) => &text[..index],
-                        None => text.as_str(),
+                    let (text, range) = match text.rfind("@^") {
+                        Some(index) => (&text[..index], Some(&text[index + 1..])),
+                        None => (text.as_str(), None),
                     };
                     match text.split_once('@') {
-                        Some((name, marketplace)) => (name, Some(marketplace)),
-                        None => (text, None),
+                        Some((name, marketplace)) => (name, Some(marketplace), range),
+                        None => (text, None, range),
                     }
                 }
                 Value::Object(fields) => (
                     fields.get("name")?.as_str()?,
                     fields.get("marketplace").and_then(Value::as_str),
+                    fields.get("version").and_then(Value::as_str),
                 ),
                 _ => return None,
             };
+            let range = range
+                .map(str::trim)
+                .filter(|range| !range.is_empty())
+                .map(str::to_string);
             let name = name.trim();
             if name.is_empty() {
                 return None;
             }
-            match marketplace.or(own_marketplace) {
-                Some(marketplace) if !marketplace.is_empty() => {
-                    Some(format!("{name}@{marketplace}"))
-                }
-                _ => Some(name.to_string()),
-            }
+            let id = match marketplace.or(own_marketplace) {
+                Some(marketplace) if !marketplace.is_empty() => format!("{name}@{marketplace}"),
+                _ => name.to_string(),
+            };
+            Some((id, range))
         })
         .collect()
 }

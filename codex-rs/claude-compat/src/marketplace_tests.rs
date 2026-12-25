@@ -12,6 +12,7 @@ use serde_json::json;
 use super::EntryManifest;
 use super::entry_manifest;
 use super::manifest_dependencies;
+use super::manifest_dependency_ranges;
 use super::marketplace_entry;
 use crate::plugin_manifest::EntryHooks;
 
@@ -226,5 +227,30 @@ fn dependencies_take_the_declaring_plugins_marketplace() {
     assert_eq!(
         manifest_dependencies(&json!({}), "deploy@tools"),
         Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_dependency_comes_with_the_range_it_asks_for_and_optional_ones_are_left_out() {
+    let manifest = json!({
+        "dependencies": [
+            "audit",
+            "pinned@m@^1.2",
+            {"name": "db", "version": "~2.1.0"},
+            {"name": "cache", "marketplace": "shared", "version": " "},
+            {"name": "queue", "version": 3}
+        ],
+        "optionalDependencies": ["extras", {"name": "themes", "version": "^1"}]
+    });
+
+    assert_eq!(
+        manifest_dependency_ranges(&manifest, "deploy@tools"),
+        vec![
+            ("audit@tools".to_string(), None),
+            ("pinned@m".to_string(), Some("^1.2".to_string())),
+            ("db@tools".to_string(), Some("~2.1.0".to_string())),
+            ("cache@shared".to_string(), None),
+            ("queue@tools".to_string(), None),
+        ]
     );
 }

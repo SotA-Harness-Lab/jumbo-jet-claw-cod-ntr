@@ -17,6 +17,7 @@ use super::enabled_plugin_ids;
 use super::incompatibility;
 use super::installed_enabled_plugins;
 use super::installed_plugin_paths;
+use super::installed_plugin_versions;
 use super::load_claude_plugins;
 use super::load_claude_plugins_for;
 use super::with_dependencies_met;
@@ -637,6 +638,7 @@ fn a_plugin_whose_dependency_is_not_used_is_left_out_and_so_are_its_dependents()
             uses_missing,
         ],
         &installed,
+        &BTreeMap::new(),
     );
 
     assert_eq!(kept, vec![base, uses_base]);
@@ -649,9 +651,142 @@ fn a_plugin_whose_dependency_is_not_used_is_left_out_and_so_are_its_dependents()
             "Claude Code plugin uses-dependent@m disabled: Dependency \"uses-disabled@m\" is \
              disabled — enable it or remove the dependency"
                 .to_string(),
-            "Claude Code plugin uses-missing@m disabled: Dependency \"gone@other\" is not found \
-             in any configured marketplace"
+            "Claude Code plugin uses-missing@m disabled: Dependency \"gone@other\" is not \
+             installed"
                 .to_string(),
         ]
+    );
+}
+
+#[test]
+fn a_dependency_outside_the_range_asked_of_it_leaves_the_plugin_out() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let plugin = |name: &str, manifest: Value| {
+        let root = tmp.path().join(name);
+        write(
+            &root.join(".claude-plugin/plugin.json"),
+            &manifest.to_string(),
+        );
+        ClaudePlugin {
+            id: format!("{name}@m"),
+            install_path: root,
+            enabled_by_user: true,
+        }
+    };
+    // Its version is the one recorded for a git tag, whatever its `plugin.json` says.
+    let vault = plugin("vault", json!({"name": "vault", "version": "9.9.9"}));
+    // Its recorded version is a commit, so its `plugin.json` gives the version.
+    let logger = plugin("logger", json!({"name": "logger", "version": "3.0.0"}));
+    let unversioned = plugin("unversioned", json!({"name": "unversioned"}));
+    let in_range = plugin(
+        "in-range",
+        json!({"name": "in-range", "dependencies": [
+            {"name": "vault", "version": "~2.1.0"},
+            "logger@m@^3.0",
+            "unversioned",
+            {"name": "logger", "version": "not a range"}
+        ]}),
+    );
+    let too_new = plugin(
+        "too-new",
+        json!({"name": "too-new", "dependencies": [{"name": "logger", "version": "~2.1.0"}]}),
+    );
+    let needs_version = plugin(
+        "needs-version",
+        json!({"name": "needs-version", "dependencies": [
+            {"name": "unversioned", "version": ">=1.0"}
+        ]}),
+    );
+    let on_too_new = plugin(
+        "on-too-new",
+        json!({"name": "on-too-new", "dependencies": ["too-new"]}),
+    );
+    let installed = BTreeSet::new();
+    let versions = BTreeMap::from([
+        ("vault@m".to_string(), "2.1.4-8713c5b11005".to_string()),
+        ("logger@m".to_string(), "8713c5b11005".to_string()),
+    ]);
+
+    let (kept, warnings) = with_dependencies_met(
+        vec![
+            in_range.clone(),
+            logger.clone(),
+            needs_version,
+            on_too_new,
+            too_new,
+            unversioned.clone(),
+            vault.clone(),
+        ],
+        &installed,
+        &versions,
+    );
+
+    assert_eq!(kept, vec![in_range, logger, unversioned, vault]);
+    assert_eq!(
+        warnings,
+        vec![
+            "Claude Code plugin needs-version@m disabled: Requires \"unversioned@m\" >=1.0, \
+             installed unknown"
+                .to_string(),
+            "Claude Code plugin too-new@m disabled: Requires \"logger@m\" ~2.1.0, installed 3.0.0"
+                .to_string(),
+            "Claude Code plugin on-too-new@m disabled: Dependency \"too-new@m\" is disabled — \
+             enable it or remove the dependency"
+                .to_string(),
+        ]
+    );
+}
+
+#[test]
+fn a_plugin_loads_without_its_optional_dependencies() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("kit");
+    write(
+        &root.join(".claude-plugin/plugin.json"),
+        &json!({
+            "name": "kit",
+            "optionalDependencies": ["gone", {"name": "off", "version": "^9"}]
+        })
+        .to_string(),
+    );
+    let kit = ClaudePlugin {
+        id: "kit@m".to_string(),
+        install_path: root,
+        enabled_by_user: true,
+    };
+    let installed = BTreeSet::from(["off@m".to_string()]);
+
+    assert_eq!(
+        with_dependencies_met(vec![kit.clone()], &installed, &BTreeMap::new()),
+        (vec![kit], Vec::new())
+    );
+}
+
+#[test]
+fn the_version_of_an_installed_plugin_is_that_of_its_first_installation() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    write(
+        &tmp.path().join("plugins/installed_plugins.json"),
+        &json!({
+            "version": 2,
+            "plugins": {
+                "vault@m": [
+                    {"scope": "user", "installPath": "/cache/vault", "version": "2.1.4"},
+                    {"scope": "project", "installPath": "/cache/vault-old", "version": "1.0.0"}
+                ],
+                "bare@m": [{"scope": "user", "installPath": "/cache/bare"}],
+                "empty@m": []
+            }
+        })
+        .to_string(),
+    );
+
+    assert_eq!(
+        installed_plugin_versions(tmp.path()),
+        BTreeMap::from([("vault@m".to_string(), "2.1.4".to_string())])
+    );
+    assert_eq!(
+        installed_plugin_versions(&tmp.path().join("missing")),
+        BTreeMap::new()
     );
 }
