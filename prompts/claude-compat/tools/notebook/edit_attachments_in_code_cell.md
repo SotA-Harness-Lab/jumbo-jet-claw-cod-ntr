@@ -1,0 +1,1 @@
+Cannot change a cell that has attachments into a code cell: a code cell cannot hold attachments. Insert a new code cell instead.

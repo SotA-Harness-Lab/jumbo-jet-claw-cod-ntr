@@ -84,6 +84,10 @@ pub fn use_notebook_edit_message() -> String {
 
 pub const NOT_FOUND_MESSAGE: &str = "Notebook file does not exist.";
 pub const INVALID_JSON_MESSAGE: &str = "Notebook is not valid JSON.";
+/// The message for a cell with attachments that an edit would turn into a code cell, which
+/// the notebook format gives none.
+pub const ATTACHMENTS_IN_CODE_CELL_MESSAGE: &str =
+    codex_prompt_texts::text!("claude-compat/tools/notebook/edit_attachments_in_code_cell.md");
 
 /// A notebook after an edit.
 #[derive(Debug, Clone, PartialEq)]
@@ -223,16 +227,38 @@ pub fn edit_notebook(
                 .get_mut(index)
                 .and_then(Value::as_object_mut)
                 .ok_or_else(|| format!("Cell with index {index} does not exist in notebook."))?;
+            let old_type = cell
+                .get("cell_type")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let new_type = cell_type.clone().or_else(|| old_type.clone());
+            let changes_type = new_type != old_type;
+            // The cell keeps only the fields the notebook format gives its type: a code
+            // cell has an execution count and outputs and no attachments, the others have
+            // neither of the first two.
+            if changes_type && new_type.as_deref() == Some("code") {
+                let has_attachments = cell
+                    .get("attachments")
+                    .and_then(Value::as_object)
+                    .is_some_and(|attachments| !attachments.is_empty());
+                if has_attachments {
+                    return Err(ATTACHMENTS_IN_CODE_CELL_MESSAGE.to_string());
+                }
+                cell.shift_remove("attachments");
+            }
             cell.insert("source".to_string(), json!(input.new_source));
-            if cell.get("cell_type").and_then(Value::as_str) == Some("code") {
+            if new_type.as_deref() == Some("code") {
                 cell.insert("execution_count".to_string(), Value::Null);
                 cell.insert("outputs".to_string(), json!([]));
+            } else if changes_type {
+                cell.shift_remove("execution_count");
+                cell.shift_remove("outputs");
             }
-            if let Some(new_type) = &cell_type
-                && cell.get("cell_type").and_then(Value::as_str) != Some(new_type.as_str())
-            {
+            if changes_type && let Some(new_type) = &new_type {
                 cell.insert("cell_type".to_string(), json!(new_type));
             }
+            // What is reported is the type the cell now has.
+            cell_type = new_type;
         }
     }
     let mut text = to_json_indented_by_one(&notebook);

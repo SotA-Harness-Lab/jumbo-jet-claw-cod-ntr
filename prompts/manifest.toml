@@ -835,6 +835,13 @@ item = "READ_DESCRIPTION"
 synced = "96f6ab93df09239e"
 
 [[text]]
+path = "claude-compat/tools/notebook/edit_attachments_in_code_cell.md"
+origin = "jjcn"
+source = "codex-rs/claude-compat/src/tools/notebook_edit.rs"
+item = "ATTACHMENTS_IN_CODE_CELL_MESSAGE"
+synced = "015f4250dddc60e8"
+
+[[text]]
 path = "claude-compat/tools/notebook/edit_description.md"
 origin = "ccn"
 source = "codex-rs/claude-compat/src/tools/notebook_edit.rs"

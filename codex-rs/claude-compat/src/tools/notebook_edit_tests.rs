@@ -5,6 +5,7 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
 
+use super::ATTACHMENTS_IN_CODE_CELL_MESSAGE;
 use super::NotebookEditInput;
 use super::edit_notebook;
 
@@ -59,6 +60,92 @@ fn replace_clears_a_code_cell_s_outputs_and_keeps_its_id() {
         edited
             .content
             .starts_with("{\n \"cells\": [\n  {\n   \"cell_type\": \"code\",")
+    );
+}
+
+#[test]
+fn a_cell_changed_to_another_type_keeps_only_the_fields_of_that_type() {
+    // A code cell turned into markdown loses its outputs and execution count.
+    let edited = edit_notebook(
+        &notebook(5),
+        &input(Some("a1"), "replace", Some("markdown")),
+        || unreachable!("no new cell"),
+    )
+    .expect("edited");
+    assert_eq!(
+        cells(&edited.content)[0],
+        json!({"cell_type": "markdown", "id": "a1", "metadata": {}, "source": "print(2)"})
+    );
+    assert_eq!(edited.cell_type, "markdown");
+
+    // A markdown cell turned into code gets both, empty.
+    let edited = edit_notebook(
+        &notebook(5),
+        &input(Some("b2"), "replace", Some("code")),
+        || unreachable!("no new cell"),
+    )
+    .expect("edited");
+    assert_eq!(
+        cells(&edited.content)[1],
+        json!({"cell_type": "code", "id": "b2", "metadata": {}, "source": "print(2)",
+               "execution_count": null, "outputs": []})
+    );
+
+    // Its own type named again changes nothing else.
+    let edited = edit_notebook(
+        &notebook(5),
+        &input(Some("b2"), "replace", Some("markdown")),
+        || unreachable!("no new cell"),
+    )
+    .expect("edited");
+    assert_eq!(
+        cells(&edited.content)[1],
+        json!({"cell_type": "markdown", "id": "b2", "metadata": {}, "source": "print(2)"})
+    );
+}
+
+#[test]
+fn a_cell_with_attachments_is_not_turned_into_code() {
+    let with_attachments = |attachments: Value| {
+        json!({
+            "cells": [{"cell_type": "markdown", "id": "b2", "metadata": {},
+                       "attachments": attachments, "source": "![a](attachment:a.png)"}],
+            "metadata": {},
+            "nbformat": 4,
+            "nbformat_minor": 5
+        })
+        .to_string()
+    };
+    let attached = with_attachments(json!({"a.png": {"image/png": "aGk="}}));
+    assert_eq!(
+        edit_notebook(
+            &attached,
+            &input(Some("b2"), "replace", Some("code")),
+            || unreachable!("no new cell")
+        ),
+        Err(ATTACHMENTS_IN_CODE_CELL_MESSAGE.to_string())
+    );
+    // As markdown it is edited, its attachments kept.
+    let edited = edit_notebook(&attached, &input(Some("b2"), "replace", None), || {
+        unreachable!("no new cell")
+    })
+    .expect("edited");
+    assert_eq!(
+        cells(&edited.content)[0]["attachments"],
+        json!({"a.png": {"image/png": "aGk="}})
+    );
+    assert_eq!(edited.cell_type, "markdown");
+    // An empty set of attachments is dropped with the change.
+    let edited = edit_notebook(
+        &with_attachments(json!({})),
+        &input(Some("b2"), "replace", Some("code")),
+        || unreachable!("no new cell"),
+    )
+    .expect("edited");
+    assert_eq!(
+        cells(&edited.content)[0],
+        json!({"cell_type": "code", "id": "b2", "metadata": {}, "source": "print(2)",
+               "execution_count": null, "outputs": []})
     );
 }
 
