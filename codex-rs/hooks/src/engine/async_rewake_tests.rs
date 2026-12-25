@@ -168,11 +168,13 @@ async fn async_rewake_exit_code_two_tells_the_model_and_blocks_nothing() {
                 hook_name: "PreToolUse:Bash".to_string(),
                 command: "sleep 0.3; echo 'lint failed'; exit 2".to_string(),
                 output: "lint failed".to_string(),
+                wake: true,
             },
             AsyncRewake {
                 hook_name: "PreToolUse:Bash".to_string(),
                 command: "sleep 0.3; echo 'tests failed' >&2; exit 2".to_string(),
                 output: "tests failed".to_string(),
+                wake: true,
             },
         ]
     );
@@ -379,4 +381,67 @@ async fn a_hook_moved_to_the_background_that_fails_reports_its_error() {
         }]
     );
     runtime.shutdown().await;
+}
+
+#[test]
+fn rewakes_stop_waking_the_session_at_the_block_cap_until_the_user_sends_a_prompt() {
+    let (result_sender, _results) = async_channel::unbounded();
+    let runtime = CommandHookRuntime::new(
+        CommandShell {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string()],
+        },
+        Arc::new(vec![(crate::STOP_HOOK_BLOCK_CAP_ENV.into(), "2".into())]),
+        ThreadId::new(),
+        result_sender,
+    );
+    // A reconfigured runtime counts with the one it came from.
+    let posix = runtime.with_posix_sh();
+    let rewakes = runtime.async_rewakes();
+    let notice = || AsyncRewake {
+        hook_name: "Stop".to_string(),
+        command: "./check.sh".to_string(),
+        output: "still failing".to_string(),
+        wake: true,
+    };
+    let mut wakes = Vec::new();
+    runtime.send_async_rewake(notice());
+    posix.send_async_rewake(notice());
+    runtime.send_async_rewake(notice());
+    runtime.send_async_rewake(notice());
+    posix.reset_async_rewakes();
+    runtime.send_async_rewake(notice());
+    while let Ok(rewake) = rewakes.try_recv() {
+        wakes.push(rewake.wake);
+    }
+    assert_eq!(wakes, vec![true, true, false, false, true]);
+}
+
+#[test]
+fn a_block_cap_of_zero_lets_every_rewake_wake_the_session() {
+    let (result_sender, _results) = async_channel::unbounded();
+    let runtime = CommandHookRuntime::new(
+        CommandShell {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string()],
+        },
+        Arc::new(vec![(crate::STOP_HOOK_BLOCK_CAP_ENV.into(), "0".into())]),
+        ThreadId::new(),
+        result_sender,
+    );
+    let rewakes = runtime.async_rewakes();
+    for _ in 0..20 {
+        runtime.send_async_rewake(AsyncRewake {
+            hook_name: "Stop".to_string(),
+            command: "./check.sh".to_string(),
+            output: "still failing".to_string(),
+            wake: true,
+        });
+    }
+    let mut woke = 0;
+    while let Ok(rewake) = rewakes.try_recv() {
+        assert!(rewake.wake);
+        woke += 1;
+    }
+    assert_eq!(woke, 20);
 }

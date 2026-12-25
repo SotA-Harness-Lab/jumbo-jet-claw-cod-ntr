@@ -9,6 +9,7 @@
 // a reviewer's compaction at the history limit counts as its one compaction of the step
 // end the turn after its tool calls when a tool hook asks
 // run the shell commands, model and effort of a skill invoked as /name
+// read CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, and count a Stop hook's blocks anew after a tool call
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -291,11 +292,6 @@ async fn continue_after_output_limit(
     )
     .await;
 }
-
-/// How many times in a row Stop hooks may keep one turn from ending. Claude Code has no such
-/// limit and leaves it to the hook to read `stop_hook_active`; a hook that does not would
-/// otherwise run the model, and its cost, without end.
-const MAX_STOP_HOOK_BLOCKS: u32 = 8;
 
 /// Takes initial turn input and runs a loop where, at each sampling request,
 /// the model replies with either:
@@ -623,8 +619,13 @@ pub(crate) async fn run_turn(
     );
     let mut completion_hooks = TurnCompletionHooks::default();
     let mut stop_hook_active = false;
-    // How many times in a row a Stop hook has kept this turn from ending.
+    // How many times in a row a Stop hook has kept this turn from ending, counted anew after
+    // each request that called a tool, and how many times it may: 8, or what
+    // `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` says (`None` for 0, which is no limit), as in Claude
+    // Code. A hook that does not read `stop_hook_active` would otherwise run the model, and
+    // its cost, without end.
     let mut stop_hook_blocks = 0u32;
+    let stop_hook_block_cap = codex_hooks::stop_hook_block_cap();
     // How many times in a row this turn was sent back to work it had left unfinished, and
     // whether any of its requests called a tool.
     let mut unfinished_continuations = 0u32;
@@ -822,6 +823,7 @@ pub(crate) async fn run_turn(
                         .await;
                     // Tools ran: the model is working again, whatever sent it back.
                     unfinished_continuations = 0;
+                    stop_hook_blocks = 0;
                     turn_used_tools = true;
                 }
                 can_drain_pending_input = true;
@@ -1072,13 +1074,16 @@ pub(crate) async fn run_turn(
                             "Memory consolidation was rejected by a Stop hook.".to_string(),
                         ));
                     }
-                    if stop_outcome.should_block && stop_hook_blocks >= MAX_STOP_HOOK_BLOCKS {
+                    if stop_outcome.should_block
+                        && let Some(cap) = stop_hook_block_cap
+                        && stop_hook_blocks >= cap
+                    {
                         // A hook that never lets go would keep the model working without end.
                         sess.send_event(
                             &turn_context,
                             EventMsg::Warning(WarningEvent {
                                 message: format!(
-                                    "A Stop hook kept the turn from ending {MAX_STOP_HOOK_BLOCKS} times in a row; ending the turn."
+                                    "A Stop hook kept the turn from ending {cap} times in a row; ending the turn."
                                 ),
                             }),
                         )

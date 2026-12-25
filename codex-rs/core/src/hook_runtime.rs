@@ -5,7 +5,7 @@
 // metadata and ids;
 // follow more of Claude Code's behaviour; read Claude Code's hooks again when its settings change;
 // end the turn after its tool calls when a tool hook asks; apply a permission request hook's
-// permission updates
+// permission updates; stop waking the session after CLAUDE_CODE_STOP_HOOK_BLOCK_CAP wakes in a row
 
 mod executor;
 pub(crate) mod sampling;
@@ -1366,6 +1366,8 @@ pub(crate) async fn drain_async_hook_results(
 /// Gives the model what an `asyncRewake` hook wrote when it exited with code 2, as other
 /// finished background work is given: into the running turn, or as the start of a turn in an
 /// idle session that may be woken, so that the model can react without the user typing.
+/// Once such hooks have sent `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` notices in a row, the next
+/// ones start no turn until the user has sent a prompt, as in Claude Code.
 pub(crate) fn spawn_async_rewake_listener(
     sess: &Arc<Session>,
     rewakes: async_channel::Receiver<codex_hooks::AsyncRewake>,
@@ -1379,11 +1381,19 @@ pub(crate) fn spawn_async_rewake_listener(
             if session.turn_starts_closed() {
                 break;
             }
-            session
-                .deliver_background_notice(crate::context::ContextualUserFragment::into(
-                    crate::context::AsyncHookRewake::from(rewake),
-                ))
-                .await;
+            let wake = rewake.wake;
+            let notice = crate::context::ContextualUserFragment::into(
+                crate::context::AsyncHookRewake::from(rewake),
+            );
+            if wake {
+                session.deliver_background_notice(notice).await;
+            } else {
+                // The cap of wakes in a row is reached: the model reads this one in the
+                // turn that is running, or else at its next turn.
+                session
+                    .inject_no_new_turn(vec![notice], /*current_turn_context*/ None)
+                    .await;
+            }
         }
     });
 }

@@ -85,6 +85,9 @@ An idle session starts a new turn by itself when work it left in the background 
   parent.
 - **Hooks.** A hook with `"asyncRewake": true` in Claude Code's settings runs in the
   background; at exit code 2 the model receives its stderr (or stdout) as a `<system-reminder>`.
+  After 8 such notices in a row with no prompt of yours in between, the next ones start no
+  turn and are read at the next one; `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` sets another number,
+  and `0` removes the limit.
 - While a turn is running, the notice goes into that turn.
 - A subagent, a session in Plan mode and one the user has just interrupted are not woken: the
   model reads the notice at the next turn.

@@ -420,6 +420,7 @@ fn send_async_rewake(
             hook_name,
             command: command.clone(),
             output: output.trim_end().to_string(),
+            wake: true,
         });
 }
 

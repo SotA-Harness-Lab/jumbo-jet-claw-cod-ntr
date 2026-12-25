@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: removed the Windows-only code;
 // follow more of Claude Code's behaviour; a hook still running dies with this process;
-// `asyncRewake` and a handler that moves itself to the background with `{"async": true}`
+// `asyncRewake` and a handler that moves itself to the background with `{"async": true}`;
+// stop waking the session after CLAUDE_CODE_STOP_HOOK_BLOCK_CAP wakes in a row
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -16,6 +17,8 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -74,6 +77,10 @@ pub(crate) struct CommandHookRuntime {
     /// What `asyncRewake` handlers that exited with code 2 have to tell the model.
     rewake_sender: Sender<super::AsyncRewake>,
     rewake_receiver: Receiver<super::AsyncRewake>,
+    /// How many notices of `asyncRewake` handlers were sent since the user's last prompt,
+    /// and how many of them in a row may wake the session (`None`: any number).
+    rewakes_in_a_row: Arc<AtomicU32>,
+    rewake_cap: Option<u32>,
     state: Arc<Mutex<CommandHookRuntimeState>>,
     output_spiller: HookOutputSpiller,
 }
@@ -100,6 +107,7 @@ impl CommandHookRuntime {
         result_sender: Sender<HookCompletedEvent>,
     ) -> Self {
         let (rewake_sender, rewake_receiver) = async_channel::unbounded();
+        let rewake_cap = crate::block_cap::stop_hook_block_cap_in(environment.as_slice());
         Self {
             environment_executor: None,
             shell,
@@ -107,6 +115,8 @@ impl CommandHookRuntime {
             result_sender,
             rewake_sender,
             rewake_receiver,
+            rewakes_in_a_row: Arc::new(AtomicU32::new(0)),
+            rewake_cap,
             state: Arc::new(Mutex::new(CommandHookRuntimeState::default())),
             output_spiller: HookOutputSpiller::new(thread_id),
         }
@@ -126,6 +136,8 @@ impl CommandHookRuntime {
             result_sender: self.result_sender.clone(),
             rewake_sender: self.rewake_sender.clone(),
             rewake_receiver: self.rewake_receiver.clone(),
+            rewakes_in_a_row: Arc::clone(&self.rewakes_in_a_row),
+            rewake_cap: self.rewake_cap,
             state: Arc::clone(&self.state),
             output_spiller: self.output_spiller.clone(),
         }
@@ -149,8 +161,23 @@ impl CommandHookRuntime {
         self.rewake_receiver.clone()
     }
 
-    pub(crate) fn send_async_rewake(&self, rewake: super::AsyncRewake) {
+    /// Sends a notice on, marked as one that wakes the session unless the cap of wakes in
+    /// a row is reached, as Claude Code stops waking the model for a hook that keeps
+    /// exiting with code 2.
+    pub(crate) fn send_async_rewake(&self, mut rewake: super::AsyncRewake) {
+        let sent_before = self
+            .rewakes_in_a_row
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                Some(count.saturating_add(1))
+            })
+            .unwrap_or(u32::MAX);
+        rewake.wake = self.rewake_cap.is_none_or(|cap| sent_before < cap);
         let _ = self.rewake_sender.try_send(rewake);
+    }
+
+    /// Starts the count of wakes in a row anew: the user has sent a prompt.
+    pub(crate) fn reset_async_rewakes(&self) {
+        self.rewakes_in_a_row.store(0, Ordering::Relaxed);
     }
 
     pub(crate) fn schedule_async_hook<T: 'static>(

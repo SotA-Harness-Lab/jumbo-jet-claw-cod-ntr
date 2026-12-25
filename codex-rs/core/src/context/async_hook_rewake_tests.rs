@@ -13,6 +13,7 @@ fn renders_as_claude_codes_rewake_reminder() {
         hook_name: "PostToolUse:Write".to_string(),
         command: "./run-tests.sh".to_string(),
         output: "2 tests failed".to_string(),
+        wake: true,
     });
     let item = ContextualUserFragment::into(fragment);
     let ResponseItem::Message { role, content, .. } = item else {

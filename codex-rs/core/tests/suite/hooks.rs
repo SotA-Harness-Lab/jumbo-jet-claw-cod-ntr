@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: limit how often a Stop hook may keep a turn from ending;
 // test through Claude Code's tool set; no Wine test environment; removed the Windows-only code;
-// a tool hook's continue:false ends the turn, and a PostToolUse hook may replace the output
+// a tool hook's continue:false ends the turn, and a PostToolUse hook may replace the output;
+// a Stop hook's blocks are counted anew after a tool call
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -1448,6 +1449,51 @@ async fn stop_hook_that_always_blocks_is_overruled_after_eight_blocks() -> Resul
     let hook_inputs = read_stop_hook_inputs(test.codex_home_path())?;
     // The ninth block is the one that is not honoured.
     assert_eq!(hook_inputs.len(), 9);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn stop_hook_blocks_are_counted_anew_after_a_tool_call() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    // Five answers that are blocked, a tool call, then nine more answers: eight blocks are
+    // honoured after the tool call, where three would be if the count had gone on from five.
+    let answer = |index: usize| {
+        sse(vec![
+            ev_response_created(&format!("resp-{index}")),
+            ev_assistant_message(&format!("msg-{index}"), &format!("draft {index}")),
+            ev_completed(&format!("resp-{index}")),
+        ])
+    };
+    let mut sequence = (1..=5).map(answer).collect::<Vec<_>>();
+    sequence.push(sse(vec![
+        ev_response_created("resp-6"),
+        ev_bash_call("stop-cap-call", "printf working"),
+        ev_completed("resp-6"),
+    ]));
+    sequence.extend((7..=15).map(answer));
+    let responses = mount_sse_sequence(&server, sequence).await;
+
+    let mut builder = test_codex()
+        .with_pre_build_hook(|home| {
+            write_stop_hook(
+                home,
+                &[FIRST_CONTINUATION_PROMPT; 20],
+                /*on_failure*/ None,
+            )
+            .expect("failed to write stop hook test fixture");
+        })
+        .with_config(trust_discovered_hooks);
+    let test = builder.build(&server).await?;
+
+    test.submit_turn("hello from the sea").await?;
+
+    assert_eq!(responses.requests().len(), 15);
+    let hook_inputs = read_stop_hook_inputs(test.codex_home_path())?;
+    // Every answer ran the hook; the request that called the tool did not.
+    assert_eq!(hook_inputs.len(), 14);
 
     Ok(())
 }

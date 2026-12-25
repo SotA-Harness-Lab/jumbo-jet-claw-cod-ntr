@@ -2,8 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks; load Claude Code plugins;
-// follow more of Claude Code's behaviour; run the hooks of skills and subagents
+// follow more of Claude Code's behaviour; run the hooks of skills and subagents; read
+// CLAUDE_CODE_STOP_HOOK_BLOCK_CAP
 
+mod block_cap;
 mod config_rules;
 mod context;
 mod declarations;
@@ -24,6 +26,10 @@ mod types;
 
 use codex_protocol::protocol::HookEventName;
 
+pub use block_cap::DEFAULT_STOP_HOOK_BLOCK_CAP;
+pub use block_cap::STOP_HOOK_BLOCK_CAP_ENV;
+pub use block_cap::parse_stop_hook_block_cap;
+pub use block_cap::stop_hook_block_cap;
 pub use config_rules::hook_states_from_stack;
 pub use declarations::PluginHookDeclaration;
 pub use declarations::plugin_hook_declarations;

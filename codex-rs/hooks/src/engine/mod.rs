@@ -117,6 +117,10 @@ pub struct AsyncRewake {
     pub command: String,
     /// The hook's stderr, or its stdout where stderr is empty.
     pub output: String,
+    /// Whether the notice may wake an idle session. `false` once `asyncRewake` hooks have
+    /// woken it `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` times in a row (8 by default) with no
+    /// prompt of the user's in between: the model then reads the notice at its next turn.
+    pub wake: bool,
 }
 
 /// A handler's `onFailure`.
@@ -769,6 +773,8 @@ impl ClaudeHooksEngine {
         &self,
         request: UserPromptSubmitRequest,
     ) -> UserPromptSubmitOutcome {
+        // A prompt of the user's ends a run of `asyncRewake` wakes.
+        self.command_runtime.reset_async_rewakes();
         crate::events::user_prompt_submit::run(self, request).await
     }
 
