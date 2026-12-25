@@ -21,32 +21,35 @@
 
 ## 调用的处理方式
 
-以表中第一条适用的行为准。
+调用会按照表格中第一条匹配的条目处理：
 
-| 调用情况 | 只读、请求审批 | 代我审批 | 完全访问 |
+| 调用情形 | 只读，需审批 | 代我审批 | 完全访问 |
 | --- | --- | --- | --- |
-| Claude Code 的 `deny` 规则、`forbidden` 命令规则，或会阻止该调用的 hook 适用于该调用 | 已阻止 | 已阻止 | 已阻止 |
-| Claude Code 的 `ask` 规则或 hook 的 `ask` 适用于该调用 | 会询问你 | 会询问你 | 会询问你 |
-| `prompt` 命令规则适用于该调用 | 会询问你 | 由审查模型决定 | 会询问你 |
-| Claude Code 的 `allow` 规则或 hook 的 `allow` 适用于该调用 | 在沙箱中运行 | 在沙箱中运行 | 运行 |
-| 该调用保持在沙箱内 | 运行 | 运行 | 运行 |
-| 该调用请求离开沙箱、在可写目录之外写入，或是强制执行的 `rm`（`rm -rf`） | 会询问你 | 由审查模型决定 | 运行 |
-| 沙箱阻止了该调用 | 该调用会失败；模型可能再次发送该调用，请求离开沙箱 | 由审查模型决定是否在沙箱外重试 | （无沙箱） |
+| 命中 Claude Code 的 `deny` 规则、托管的 `forbidden` 命令规则，或会阻止该调用的 hook | 已停止 | 已停止 | 已停止 |
+| 命中 Claude Code 的 `ask` 规则或 hook 的 `ask` | 会询问你 | 会询问你 | 会询问你 |
+| 命中托管的 `prompt` 命令规则 | 会询问你 | 由审查模型决定 | 会询问你 |
+| 命中 Claude Code 的 `allow` 规则 | 在沙箱中运行 | 在沙箱中运行 | 运行 |
+| 命中 `forbidden` 命令规则 | 已停止 | 已停止 | 已停止 |
+| 命中 `prompt` 命令规则 | 会询问你 | 由审查模型决定 | 会询问你 |
+| 命中 hook 的 `allow` | 在沙箱中运行 | 在沙箱中运行 | 运行 |
+| 留在沙箱内 | 运行 | 运行 | 运行 |
+| 请求离开沙箱、在可写目录之外写入，或属于强制执行的 `rm`（`rm -rf`） | 会询问你 | 由审查模型决定 | 运行 |
+| 被沙箱阻止 | 失败；模型可能会再次发送该调用并请求离开沙箱 | 由审查模型决定是否在沙箱外重试 | （无沙箱） |
 
-`.rules` 文件中的 `allow` 命令规则与表中的 `allow` 行不同。该规则对应的命令无需询问即可在沙箱外运行（见[命令规则](../execpolicy.md)）。
+`.rules` 文件中的 `allow` 命令规则与 `allow` 这一行不同。其命令无需询问，并在沙箱外运行（参见 [命令规则](../execpolicy.md)）。
 
 ## Claude Code 的规则与 hook
 
-这些规则是 `~/.claude/settings.json`、`.claude/settings.json` 和 `.claude/settings.local.json` 中的 `permissions.allow`、`permissions.ask` 与 `permissions.deny`。每次工具调用前都会检查这些规则，`PreToolUse` hook 的 `permissionDecision` 也视同一条规则。
+规则是 `~/.claude/settings.json`、`.claude/settings.json` 和 `.claude/settings.local.json` 中的 `permissions.allow`、`permissions.ask` 和 `permissions.deny`。每次调用工具前都会检查这些规则，`PreToolUse` hook 的 `permissionDecision` 也按与规则相同的方式处理。
 
-- `deny`：工具不会运行，hook 也无法解除该规则。
-- `ask`：无论哪种模式都会询问你，而且不会记住你的回答。即使某个 hook 允许该调用，`ask` 规则仍会询问你。
-- `allow`：原本会触发询问的 `Bash`、`Write` 或 `Edit` 调用无需询问即可在沙箱中运行，MCP 工具调用则会跳过审批。
-- 请求离开沙箱（`dangerouslyDisableSandbox`）的调用，只有在 `allow` 规则来自你自己的 `~/.claude/settings.json` 时，才会未经询问就离开沙箱。如果规则来自项目文件、skill 的 `allowed-tools` 或 hook 的 `allow`，就会询问你。
-- 在[不受信任](../sandbox.md#project-trust)的项目中，项目的 `allow` 规则会被忽略。其 `deny` 和 `ask` 规则仍然适用。
-- 在无人可询问的情况下，命中 `ask` 规则的调用会被拒绝。这类情形包括启用沙箱且 `approval_policy = "never"`、使用 `rules` 为 `false` 的细粒度策略，以及在 `jjcn exec` 中运行。
+- `deny`：工具不会运行。hook 也无法解除该规则。
+- `ask`：无论在哪种模式下，系统都会询问你，而且不会记住你的回答。即使 hook 允许某次调用，`ask` 规则仍会就该调用询问你。
+- `allow`：原本会被询问的 `Bash`、`Write` 或 `Edit` 调用会在沙箱中不经询问直接运行；MCP 工具调用则会跳过审批。当你的 `.rules` 文件中的[命令规则](../execpolicy.md)禁止同一命令，或要求就同一命令询问你时，以 `allow` 规则为准，但托管的命令规则不会被它压过。skill 的 `allowed-tools` 和 hook 的 `allow` 也不能优先于命令规则。
+- 对于请求离开沙箱（`dangerouslyDisableSandbox`）的调用，只有你自己的 `~/.claude/settings.json` 中的 `allow` 规则才能让它在不经询问的情况下离开沙箱。如果依据的是项目文件中的规则、skill 的 `allowed-tools` 或 hook 的 `allow`，系统会询问你。
+- 在[不受信任](../sandbox.md#project-trust)的项目中，项目的 `allow` 规则会被排除在外，而 `deny` 和 `ask` 规则仍然适用。
+- 在无人可以询问的情况下，`ask` 规则覆盖的调用会被拒绝，例如在启用沙箱且 `approval_policy = "never"` 时，在使用 `rules` 为 `false` 的细粒度策略时，以及在 `jjcn exec` 中。
 
-凡是规则判定结果与 Claude Code 不同的情形，都列在 [claude-compat.md](claude-compat.md) 的“权限规则”一节中。
+凡是规则给出的判定与 Claude Code 不同的情况，都列在 [claude-compat.md](claude-compat.md) 的“权限规则”一节中。
 
 ## 完全访问
 

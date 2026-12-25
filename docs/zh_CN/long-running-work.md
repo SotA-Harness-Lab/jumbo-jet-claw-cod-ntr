@@ -64,13 +64,13 @@ for the part you need instead of running the command again]
 
 空闲会话留在后台的工作结束后，该会话会自行开启一个新的轮次。
 
-- **后台命令。** 模型会收到一条 `<background_command_notification>`，其中包含命令本身、对应的 `session_id` 和退出码。使用该 id 调用 `write_stdin` 会返回尚未读取的输出。
-- **后台代理。** 派生出的代理完成时，相应通知会在空闲的父会话中开启一个轮次。
-- **钩子。** 在 Claude Code 设置中带有 `"asyncRewake": true` 的钩子会在后台运行；退出码为 2 时，模型会以 `<system-reminder>` 的形式收到它的 stderr（或 stdout）。
+- **后台命令。** 模型会收到一条 `<background_command_notification>`，其中包含命令、该命令的 `session_id` 和退出码。只要使用该 ID 调用 `write_stdin`，就能返回尚未读取的输出。
+- **后台代理。** 派生出的代理完成后，其通知会让空闲的父会话开启一个新的轮次。
+- **钩子。** 在 Claude Code 的设置中，带有 `"asyncRewake": true` 的钩子会在后台运行；当退出码为 2 时，模型会以 `<system-reminder>` 的形式收到该钩子的 stderr（或 stdout）。连续出现 8 条此类通知且其间你没有发出任何提示后，后续通知不开启新的轮次，而是在下一个轮次读取；`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` 可设置另一个数值，将其设为 `0` 则会取消该限制。
 - 如果轮次正在运行，通知会被送到该轮次中。
-- 子代理、处于 Plan 模式的会话以及用户刚刚中断的会话不会被唤醒。模型会在下一个轮次读取通知。
+- 子代理、处于 Plan 模式的会话以及用户刚刚中断的会话不会被唤醒，模型会在下一个轮次读取通知。
 
-要关闭此功能，可以在环境变量中设置 `CCN_BACKGROUND_WAKE=0`，或者：
+如需关闭此功能，可在环境变量中设置 `CCN_BACKGROUND_WAKE=0`，或者：
 
 ```toml
 # $CODEX_HOME/config.toml
