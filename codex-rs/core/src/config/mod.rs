@@ -4749,9 +4749,11 @@ impl Config {
         let base_instructions_provenance = base_instructions
             .as_ref()
             .map(|_| BaseInstructionsProvenance::Custom);
-        let developer_instructions = developer_instructions
-            .or(cfg.developer_instructions)
-            .or_else(|| claude_code_reply_instructions(&resolved_cwd, active_project.is_trusted()));
+        // Claude Code's `language` is kept beside Codex's own developer instructions.
+        let developer_instructions = claude_precedence::developer_instructions(
+            developer_instructions.or(cfg.developer_instructions),
+            || claude_code_reply_instructions(&resolved_cwd, active_project.is_trusted()),
+        );
         let include_permissions_instructions = cfg.include_permissions_instructions.unwrap_or(true);
         let include_apps_instructions = cfg.include_apps_instructions.unwrap_or(true);
         let include_collaboration_mode_instructions =
@@ -6158,7 +6160,8 @@ fn claude_code_reply_instructions(cwd: &AbsolutePathBuf, project_trusted: bool) 
     claude_code_setting(cwd, project_trusted, |settings| {
         let language = codex_claude_compat::settings_reply_language(settings)?;
         Some(format!(
-            "Use {language} as the default language for user-facing replies."
+            codex_prompt_texts::text!("core/config/reply_language.md"),
+            language = language
         ))
     })
 }

@@ -12,6 +12,7 @@ use toml::Value as TomlValue;
 
 use super::add_env;
 use super::codex_env_set;
+use super::developer_instructions;
 use super::reasoning_effort;
 use super::set_above_config_files;
 
@@ -144,4 +145,34 @@ set = { A = "1", B = "two" }
 
     assert_eq!(codex_env_set(&config), env(&[("A", "1"), ("B", "two")]));
     assert_eq!(codex_env_set(&toml("model = \"some-model\"")), env(&[]));
+}
+
+#[test]
+fn the_reply_language_is_kept_beside_developer_instructions() {
+    let language = || Some("Reply in French.".to_string());
+
+    assert_eq!(
+        developer_instructions(Some("Be brief.".to_string()), language),
+        Some("Be brief.\n\nReply in French.".to_string())
+    );
+    assert_eq!(
+        developer_instructions(None, language),
+        Some("Reply in French.".to_string())
+    );
+    assert_eq!(
+        developer_instructions(Some("Be brief.".to_string()), || None),
+        Some("Be brief.".to_string())
+    );
+}
+
+#[test]
+fn instructions_that_hold_the_reply_language_do_not_get_it_twice() {
+    let loaded = developer_instructions(Some("Be brief.".to_string()), || {
+        Some("Reply in French.".to_string())
+    });
+
+    assert_eq!(
+        developer_instructions(loaded.clone(), || Some("Reply in French.".to_string())),
+        loaded
+    );
 }

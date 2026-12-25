@@ -33,6 +33,23 @@ pub(super) fn reasoning_effort(
     claude_code().or(codex)
 }
 
+/// The developer instructions of a session: Codex's own, and after them the instruction that
+/// Claude Code's `language` gives, which a client that sends the loaded instructions back
+/// as its own does not get twice.
+pub(super) fn developer_instructions(
+    codex: Option<String>,
+    reply_language: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let Some(reply_language) = reply_language() else {
+        return codex;
+    };
+    match codex {
+        Some(codex) if codex.contains(&reply_language) => Some(codex),
+        Some(codex) => Some(format!("{codex}\n\n{reply_language}")),
+        None => Some(reply_language),
+    }
+}
+
 /// Adds the `env` of Claude Code's settings files to the variables
 /// `shell_environment_policy.set` gives the commands that are run. Claude Code's value wins
 /// for a variable both set.
