@@ -24,7 +24,7 @@
         },
         "updatedInput": {
           "default": null,
-          "description": "Not applied: the hook's decision is set aside and the user is asked."
+          "description": "Beside an allow, the input the call runs with in place of its own."
         },
         "updatedPermissions": {
           "default": null,

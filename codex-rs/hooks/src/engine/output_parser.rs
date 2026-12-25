@@ -45,6 +45,8 @@ pub(crate) struct PermissionRequestOutput {
     pub decision: Option<PermissionRequestDecision>,
     /// The `updatedPermissions` entries of an `allow`, as the hook wrote them.
     pub updated_permissions: Vec<serde_json::Value>,
+    /// The `updatedInput` of an `allow`: the whole input the call is to run with.
+    pub updated_input: Option<serde_json::Value>,
     /// `interrupt: true` beside a `deny`: the turn ends.
     pub interrupt: bool,
     pub invalid_reason: Option<String>,
@@ -216,9 +218,13 @@ pub(crate) fn parse_permission_request(stdout: &str) -> Option<PermissionRequest
     });
     let is_deny = decision
         .is_some_and(|decision| matches!(decision.behavior, PermissionRequestBehaviorWire::Deny));
-    // `interrupt` is read beside a denial, `updatedPermissions` beside an allow, as in
-    // Claude Code.
+    // `interrupt` is read beside a denial, `updatedPermissions` and `updatedInput` beside an
+    // allow, as in Claude Code.
     let interrupt = is_deny && decision.is_some_and(|decision| decision.interrupt);
+    let updated_input = match decision {
+        Some(decision) if !is_deny && invalid_reason.is_none() => decision.updated_input.clone(),
+        _ => None,
+    };
     let updated_permissions = match decision {
         Some(decision) if !is_deny && invalid_reason.is_none() => decision
             .updated_permissions
@@ -241,6 +247,7 @@ pub(crate) fn parse_permission_request(stdout: &str) -> Option<PermissionRequest
         universal,
         decision,
         updated_permissions,
+        updated_input,
         interrupt,
         invalid_reason,
     })
@@ -393,8 +400,13 @@ fn unsupported_permission_request_hook_specific_output(
     decision: Option<&PermissionRequestDecisionWire>,
 ) -> Option<String> {
     let decision = decision?;
-    if decision.updated_input.is_some() {
-        Some("PermissionRequest hook returned unsupported updatedInput".to_string())
+    if decision
+        .updated_input
+        .as_ref()
+        .is_some_and(|input| !input.is_object())
+    {
+        // The value takes the place of the whole input, which is an object.
+        Some("PermissionRequest hook returned updatedInput that is not an object".to_string())
     } else if decision
         .updated_permissions
         .as_ref()
@@ -462,25 +474,52 @@ mod tests {
     }
 
     #[test]
-    fn permission_request_rejects_reserved_updated_input_field() {
-        let parsed = parse_permission_request(
-            &json!({
-                "continue": true,
-                "hookSpecificOutput": {
-                    "hookEventName": "PermissionRequest",
-                    "decision": {
-                        "behavior": "allow",
-                        "updatedInput": {}
+    fn permission_request_reads_updated_input_beside_an_allow() {
+        let output = |behavior: &str, updated_input: serde_json::Value| {
+            parse_permission_request(
+                &json!({
+                    "continue": true,
+                    "hookSpecificOutput": {
+                        "hookEventName": "PermissionRequest",
+                        "decision": {
+                            "behavior": behavior,
+                            "updatedInput": updated_input
+                        }
                     }
-                }
-            })
-            .to_string(),
-        )
-        .expect("permission request hook output should parse");
+                })
+                .to_string(),
+            )
+            .expect("permission request hook output should parse")
+        };
 
+        let allowed = output("allow", json!({"command": "npm run lint"}));
         assert_eq!(
-            parsed.invalid_reason,
-            Some("PermissionRequest hook returned unsupported updatedInput".to_string())
+            (
+                allowed.decision,
+                allowed.updated_input,
+                allowed.invalid_reason
+            ),
+            (
+                Some(super::PermissionRequestDecision::Allow),
+                Some(json!({"command": "npm run lint"})),
+                None
+            )
+        );
+
+        // It is read beside an allow only.
+        let denied = output("deny", json!({"command": "npm run lint"}));
+        assert!(matches!(
+            denied.decision,
+            Some(super::PermissionRequestDecision::Deny { .. })
+        ));
+        assert_eq!(denied.updated_input, None);
+
+        let malformed = output("allow", json!("npm run lint"));
+        assert_eq!(malformed.decision, None);
+        assert_eq!(malformed.updated_input, None);
+        assert_eq!(
+            malformed.invalid_reason,
+            Some("PermissionRequest hook returned updatedInput that is not an object".to_string())
         );
     }
 

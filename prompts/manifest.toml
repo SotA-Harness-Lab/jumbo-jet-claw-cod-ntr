@@ -1627,6 +1627,13 @@ item = "stop_turn_after_tools"
 synced = "a065624ff907e3dc"
 
 [[text]]
+path = "core/hook_runtime/permission_rewrite_pending.md"
+origin = "jjcn"
+source = "codex-rs/core/src/hook_runtime.rs"
+item = "PERMISSION_REWRITE_PENDING"
+synced = "d7d0de422ad763cf"
+
+[[text]]
 path = "core/realtime_context/notes_section.md"
 origin = "upstream"
 source = "codex-rs/core/src/realtime_context.rs"

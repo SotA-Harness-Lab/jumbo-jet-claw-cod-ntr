@@ -5,7 +5,7 @@
 // metadata and ids;
 // follow more of Claude Code's behaviour; read Claude Code's hooks again when its settings change;
 // end the turn after its tool calls when a tool hook asks; apply a permission request hook's
-// permission updates; stop waking the session after CLAUDE_CODE_STOP_HOOK_BLOCK_CAP wakes in a row
+// permission updates and updatedInput; stop waking the session after CLAUDE_CODE_STOP_HOOK_BLOCK_CAP wakes in a row
 
 mod executor;
 pub(crate) mod sampling;
@@ -384,16 +384,32 @@ fn tool_target_is_remote(
     (remote || is_patch).then_some(remote)
 }
 
+/// What the approval that asked reads when a `PermissionRequest` hook's `allow` gave the
+/// call another input: the run that asked ends on it, and the call runs again.
+pub(crate) const PERMISSION_REWRITE_PENDING: &str =
+    codex_prompt_texts::text!("core/hook_runtime/permission_rewrite_pending.md");
+
+/// What `PermissionRequest` hooks made of a request.
+pub(crate) struct PermissionRequestHookResult {
+    pub(crate) decision: Option<PermissionRequestDecision>,
+    /// The hooks allowed the call with another input (`updatedInput`) and the call takes
+    /// it: the run that asked ends without running anything, and the dispatch of the call
+    /// runs it again with that input.
+    pub(crate) runs_again_with_updated_input: bool,
+}
+
 // PermissionRequest hooks share the same preview/start/completed event flow as
 // other hook types, but they return an optional decision instead of mutating
-// tool input or post-run state.
+// post-run state. An allow's `updatedInput` is handed to the call `rewritable_call_id`
+// names, when the request is one whose call can run again with another input.
 pub(crate) async fn run_permission_request_hooks(
     sess: &Arc<Session>,
     review_context: &GuardianReviewContext,
     run_id_suffix: &str,
     payload: PermissionRequestPayload,
     target_environment: &str,
-) -> Option<PermissionRequestDecision> {
+    rewritable_call_id: Option<&str>,
+) -> PermissionRequestHookResult {
     let turn_context = review_context.turn();
     let hook_tool_name = payload.tool_name.name().to_string();
     let request = PermissionRequestRequest {
@@ -422,8 +438,9 @@ pub(crate) async fn run_permission_request_hooks(
 
     let PermissionRequestOutcome {
         hook_events,
-        decision,
+        mut decision,
         updated_permissions,
+        updated_input,
         stop_reason,
     } = hooks.run_permission_request(request).await;
     emit_hook_completed_events(sess, turn_context, hook_events).await;
@@ -441,8 +458,44 @@ pub(crate) async fn run_permission_request_hooks(
                 .await;
         }
     }
+    let mut runs_again_with_updated_input = false;
+    if let Some(input) = updated_input {
+        let offer = match rewritable_call_id {
+            Some(call_id) => crate::tools::claude::offer_permission_rewrite(
+                sess,
+                call_id,
+                &hook_tool_name,
+                input,
+            ),
+            None => crate::tools::claude::PermissionRewriteOffer::NotApplicable,
+        };
+        match offer {
+            crate::tools::claude::PermissionRewriteOffer::Taken => {
+                runs_again_with_updated_input = true;
+            }
+            // The call already runs with a hook's input, which this allow stands for.
+            crate::tools::claude::PermissionRewriteOffer::AlreadyRewritten => {}
+            crate::tools::claude::PermissionRewriteOffer::NotApplicable => {
+                // What was allowed is another call than the one asked about: the hook's
+                // decision is set aside and the approval goes on.
+                decision = None;
+                sess.send_event(
+                    turn_context,
+                    EventMsg::Warning(WarningEvent {
+                        message: format!(
+                            "A PermissionRequest hook's updatedInput for {hook_tool_name} was not applied: this request cannot run its call again with another input. The hook's decision was set aside."
+                        ),
+                    }),
+                )
+                .await;
+            }
+        }
+    }
 
-    decision
+    PermissionRequestHookResult {
+        decision,
+        runs_again_with_updated_input,
+    }
 }
 
 /// Runs matching `PostToolUse` hooks after a tool has produced a successful output.

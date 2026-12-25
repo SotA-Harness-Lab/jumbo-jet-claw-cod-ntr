@@ -3,14 +3,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: honour the if condition of Claude Code's hooks;
 // follow more of Claude Code's behaviour; do not deny on exit code 2; take updatedPermissions,
-// interrupt and continue:false
+// interrupt and continue:false; take updatedInput
 
 //! Permission-request hook execution.
 //!
 //! This event runs in the approval path, before guardian or user approval UI is
-//! shown. Unlike `pre_tool_use`, handlers do not rewrite tool input or block by
-//! stopping execution outright; instead they can return a concrete allow/deny
-//! decision, or decline to decide and let the normal approval flow continue.
+//! shown. Unlike `pre_tool_use`, handlers do not block by stopping execution
+//! outright; instead they can return a concrete allow/deny decision, an allow
+//! with the input the call is to run with in place of its own, or decline to
+//! decide and let the normal approval flow continue.
 //!
 //! The event also mirrors the rest of the hook system's lifecycle:
 //!
@@ -76,6 +77,10 @@ pub struct PermissionRequestOutcome {
     /// order, when the request is allowed; Claude Code's permission update entries, as the
     /// hooks wrote them.
     pub updated_permissions: Vec<Value>,
+    /// The `updatedInput` of the allow that decided, when the request is allowed: the
+    /// whole input the call is to run with. Of several allows with one, the last counts,
+    /// as the last allow does.
+    pub updated_input: Option<Value>,
     /// Set when a hook asked for the turn to end (`continue: false`, or `interrupt` beside a
     /// denial): the message for the user and model.
     pub stop_reason: Option<String>,
@@ -85,6 +90,7 @@ pub struct PermissionRequestOutcome {
 struct PermissionRequestHandlerData {
     decision: Option<PermissionRequestDecision>,
     updated_permissions: Vec<Value>,
+    updated_input: Option<Value>,
 }
 
 pub(crate) fn preview(
@@ -126,6 +132,7 @@ pub(crate) async fn run(
             hook_events: Vec::new(),
             decision: None,
             updated_permissions: Vec::new(),
+            updated_input: None,
             stop_reason: None,
         };
     }
@@ -147,6 +154,7 @@ pub(crate) async fn run(
                 hook_events,
                 decision,
                 updated_permissions: Vec::new(),
+                updated_input: None,
                 stop_reason: None,
             };
         }
@@ -178,6 +186,14 @@ pub(crate) async fn run(
     } else {
         Vec::new()
     };
+    let updated_input = if decision == Some(PermissionRequestDecision::Allow) {
+        results
+            .iter()
+            .rev()
+            .find_map(|result| result.data.updated_input.clone())
+    } else {
+        None
+    };
     let hook_events = results
         .into_iter()
         .map(|result| common::hook_completed_for_tool_use(result.completed, &request.run_id_suffix))
@@ -187,6 +203,7 @@ pub(crate) async fn run(
         hook_events,
         decision,
         updated_permissions,
+        updated_input,
         stop_reason,
     }
 }
@@ -240,6 +257,7 @@ fn parse_completed(
     let mut status = HookRunStatus::Completed;
     let mut decision = None;
     let mut updated_permissions = Vec::new();
+    let mut updated_input = None;
 
     match run_result.error.as_deref() {
         Some(error) => {
@@ -296,6 +314,7 @@ fn parse_completed(
                                     ) {
                                         decision = Some(PermissionRequestDecision::Allow);
                                         updated_permissions = parsed.updated_permissions;
+                                        updated_input = parsed.updated_input;
                                     }
                                 }
                                 output_parser::PermissionRequestDecision::Deny { message } => {
@@ -388,6 +407,7 @@ fn parse_completed(
         data: PermissionRequestHandlerData {
             decision,
             updated_permissions,
+            updated_input,
         },
         completion_order: 0,
     }
@@ -521,6 +541,40 @@ mod tests {
             })]
         );
         assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+    }
+
+    #[test]
+    fn an_allow_carries_its_updated_input() {
+        let parsed = super::parse_completed(
+            &handler(),
+            run_result(
+                Some(0),
+                r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"command":"npm run lint"}}}}"#,
+                "",
+            ),
+            Some("turn-1".to_string()),
+        );
+
+        assert_eq!(parsed.data.decision, Some(PermissionRequestDecision::Allow));
+        assert_eq!(
+            parsed.data.updated_input,
+            Some(serde_json::json!({"command": "npm run lint"}))
+        );
+        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+
+        // An input that is no object sets the hook's decision aside, and the user is asked.
+        let malformed = super::parse_completed(
+            &handler(),
+            run_result(
+                Some(0),
+                r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":"npm run lint"}}}"#,
+                "",
+            ),
+            Some("turn-1".to_string()),
+        );
+        assert_eq!(malformed.data.decision, None);
+        assert_eq!(malformed.data.updated_input, None);
+        assert_eq!(malformed.completed.run.status, HookRunStatus::Failed);
     }
 
     #[test]

@@ -40,7 +40,11 @@
 //! A `PermissionRequest` hook's `allow` may carry permission update entries
 //! ([`apply_hook_permission_updates`]): rules for the session are kept here and added to the
 //! rules of the files; rules for a settings file are written into it, as Claude Code writes
-//! them.
+//! them. Its `updatedInput` is the input the call runs with: the dispatch of a call says
+//! that it takes one ([`accept_permission_rewrite`]), the approval hands the hook's input
+//! over ([`offer_permission_rewrite`]) and ends the run that asked, and the dispatch runs
+//! the call again with the new input ([`take_permission_rewrite`]), so that it meets the
+//! deny and ask rules again, as in Claude Code.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -160,6 +164,152 @@ impl CallDecisions {
             .get(call_id)
             .cloned()
     }
+}
+
+/// The calls in flight that take a `PermissionRequest` hook's `updatedInput`, by call id.
+#[derive(Default)]
+struct PermissionRewrites(Mutex<HashMap<String, PermissionRewrite>>);
+
+struct PermissionRewrite {
+    /// The tool's name as hooks are told it. An approval asked on behalf of another tool
+    /// (a command a script of code mode runs, say) is not this call's to rewrite.
+    hook_tool_name: String,
+    /// The input a hook gave, until the dispatch takes it.
+    input: Option<serde_json::Value>,
+    /// Set once the call was run again with a hook's input: it is rewritten once only, so
+    /// that a hook that answers every request with an input cannot run it without end.
+    rewritten: bool,
+}
+
+impl PermissionRewrites {
+    fn of(session: &Session) -> Arc<Self> {
+        session
+            .services
+            .session_extension_data
+            .get_or_init::<PermissionRewrites>(PermissionRewrites::default)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, PermissionRewrite>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Keeps a call open to a `PermissionRequest` hook's `updatedInput` until the call is over.
+#[must_use]
+pub(crate) struct PermissionRewriteGuard {
+    session: Arc<Session>,
+    call_id: String,
+}
+
+impl Drop for PermissionRewriteGuard {
+    fn drop(&mut self) {
+        PermissionRewrites::of(&self.session)
+            .lock()
+            .remove(&self.call_id);
+    }
+}
+
+impl PermissionRewrites {
+    fn accept(&self, call_id: &str, hook_tool_name: &str) {
+        self.lock().insert(
+            call_id.to_string(),
+            PermissionRewrite {
+                hook_tool_name: hook_tool_name.to_string(),
+                input: None,
+                rewritten: false,
+            },
+        );
+    }
+
+    fn offer(
+        &self,
+        call_id: &str,
+        hook_tool_name: &str,
+        input: serde_json::Value,
+    ) -> PermissionRewriteOffer {
+        match self.lock().get_mut(call_id) {
+            Some(rewrite) if rewrite.hook_tool_name != hook_tool_name => {
+                PermissionRewriteOffer::NotApplicable
+            }
+            Some(rewrite) if rewrite.rewritten => PermissionRewriteOffer::AlreadyRewritten,
+            Some(rewrite) => {
+                rewrite.input = Some(input);
+                PermissionRewriteOffer::Taken
+            }
+            None => PermissionRewriteOffer::NotApplicable,
+        }
+    }
+
+    fn take(&self, call_id: &str) -> Option<serde_json::Value> {
+        let mut rewrites = self.lock();
+        let rewrite = rewrites.get_mut(call_id)?;
+        let input = rewrite.input.take()?;
+        rewrite.rewritten = true;
+        Some(input)
+    }
+}
+
+/// Says that the call `call_id` of the tool hooks know as `hook_tool_name` takes a
+/// `PermissionRequest` hook's `updatedInput`. The guard is held until the call is over.
+pub(crate) fn accept_permission_rewrite(
+    session: &Arc<Session>,
+    call_id: &str,
+    hook_tool_name: &str,
+) -> PermissionRewriteGuard {
+    PermissionRewrites::of(session).accept(call_id, hook_tool_name);
+    PermissionRewriteGuard {
+        session: Arc::clone(session),
+        call_id: call_id.to_string(),
+    }
+}
+
+/// What became of the `updatedInput` a `PermissionRequest` hook gave beside its `allow`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PermissionRewriteOffer {
+    /// The call takes it: the run that asked for approval ends, and the call runs again
+    /// with the input.
+    Taken,
+    /// The call already runs with a hook's input: the allow stands for that input.
+    AlreadyRewritten,
+    /// Nothing can run the call again with another input: the request was not asked for a
+    /// tool call that takes one, or for another tool than the hook was told.
+    NotApplicable,
+}
+
+/// Hands the `updatedInput` of a `PermissionRequest` hook's `allow` to the call `call_id`,
+/// for which the hook was told the tool `hook_tool_name`.
+pub(crate) fn offer_permission_rewrite(
+    session: &Session,
+    call_id: &str,
+    hook_tool_name: &str,
+    input: serde_json::Value,
+) -> PermissionRewriteOffer {
+    PermissionRewrites::of(session).offer(call_id, hook_tool_name, input)
+}
+
+/// The input a `PermissionRequest` hook gave for the call `call_id` while it ran, taken
+/// once: the call is to run again with it.
+pub(crate) fn take_permission_rewrite(
+    session: &Session,
+    call_id: &str,
+) -> Option<serde_json::Value> {
+    PermissionRewrites::of(session).take(call_id)
+}
+
+/// Records a `PermissionRequest` hook's `allow` for a call about to run again with the
+/// hook's input, as a `PreToolUse` hook's `allow` is recorded: what Codex would ask about
+/// in the sandbox runs without asking, and a deny or ask rule the new input meets still
+/// decides. A decision of the user's own (a rule of the user's settings file, the user's
+/// yes) stays. The guard is held until the call is over.
+pub(crate) fn allow_rewritten_call(invocation: &ToolInvocation) -> PermissionGuard {
+    let mut guard = PermissionGuard::new(&invocation.session);
+    if !matches!(
+        CallDecisions::of(&invocation.session).get(&invocation.call_id),
+        Some(RuleDecision::Allow | RuleDecision::Approved)
+    ) {
+        guard.record(&invocation.call_id, RuleDecision::AllowInSandbox);
+    }
+    guard
 }
 
 /// Keeps a call's decision for Codex's runtimes until the call is over.
@@ -864,3 +1014,7 @@ fn rule_requirement(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "permissions_rewrite_tests.rs"]
+mod rewrite_tests;

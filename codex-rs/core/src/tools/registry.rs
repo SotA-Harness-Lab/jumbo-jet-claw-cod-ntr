@@ -4,7 +4,8 @@
 // Modified by Tianyu (Sky) Lu in 2026: read Claude Code's configuration in place; run more of Claude Code's hooks;
 // follow more of Claude Code's behaviour; a hook rewrite keeps an unnamed environment unnamed;
 // tool definitions kept for a context window, and a skill's forbidden tool refused when called;
-// a skill's text keeps the skill's name in the history; a PostToolUse hook may replace the output
+// a skill's text keeps the skill's name in the history; a PostToolUse hook may replace the output;
+// a permission request hook's updatedInput runs the call again with that input
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -1108,6 +1109,9 @@ impl ToolRegistry {
             crate::tools::model_call_hook_input::record(tool.as_ref(), &invocation);
 
         let handler_started_at = Instant::now();
+        // The call's input as a `PermissionRequest` hook's `updatedInput` rewrote it, with the
+        // hook's allow, kept until the call is over.
+        let mut permission_rewrite = None;
         let mut result = otel
             .log_tool_result_with_tags(
                 &tool_name,
@@ -1115,7 +1119,14 @@ impl ToolRegistry {
                 log_payload.as_ref(),
                 &tool_result_tags,
                 &extra_trace_fields,
-                || handle_any_tool(registered_tool, invocation.clone(), call_state.as_deref()),
+                || {
+                    handle_with_permission_rewrite(
+                        registered_tool,
+                        &invocation,
+                        call_state.as_deref(),
+                        &mut permission_rewrite,
+                    )
+                },
                 |result| {
                     (
                         result.result.log_output(),
@@ -1124,6 +1135,14 @@ impl ToolRegistry {
                 },
             )
             .await;
+        // What follows the handler (hooks, traces, the result) is about the call that ran.
+        let _permission_request_allow = match permission_rewrite {
+            Some((payload, allow)) => {
+                invocation.payload = payload;
+                Some(allow)
+            }
+            None => None,
+        };
         let success = match &result {
             Ok(result) => result.result.success_for_logging(),
             Err(_) => false,
@@ -1315,6 +1334,50 @@ async fn handle_any_tool(
         .await?;
     }
     Ok(result)
+}
+
+/// Runs the handler of a call, and runs it once more when a `PermissionRequest` hook allowed
+/// the call with another input (`updatedInput`) while it asked for approval. The approval
+/// ended the first run before anything of the call had started; the second runs with the
+/// hook's input, which replaces the whole input as a `PreToolUse` hook's does, and with the
+/// hook's allow on record, so that the tool checks the new input against the deny and ask
+/// rules again, as in Claude Code. `rewrite` is set to the input that ran, with the guard
+/// that keeps the allow.
+async fn handle_with_permission_rewrite(
+    registered_tool: &RegisteredTool,
+    invocation: &ToolInvocation,
+    call_state: Option<&ToolCallState>,
+    rewrite: &mut Option<(ToolPayload, crate::tools::claude::PermissionGuard)>,
+) -> Result<AnyToolResult, FunctionCallError> {
+    let tool = registered_tool.runtime.as_ref();
+    let Some(payload) = tool.pre_tool_use_payload(invocation) else {
+        return handle_any_tool(registered_tool, invocation.clone(), call_state).await;
+    };
+    let _accepting = crate::tools::claude::accept_permission_rewrite(
+        &invocation.session,
+        &invocation.call_id,
+        payload.tool_name.name(),
+    );
+    let first = handle_any_tool(registered_tool, invocation.clone(), call_state).await;
+    let Some(input) =
+        crate::tools::claude::take_permission_rewrite(&invocation.session, &invocation.call_id)
+    else {
+        return first;
+    };
+    if invocation.cancellation_token.is_cancelled() {
+        return first;
+    }
+    let mut rewritten = invocation.clone();
+    let updated = tool.with_updated_hook_input(&rewritten, input)?;
+    if updated != rewritten.payload {
+        rewritten.payload = updated;
+        Arc::make_mut(&mut rewritten.step_context).mark_hook_input_rewritten();
+    }
+    let allow = crate::tools::claude::allow_rewritten_call(&rewritten);
+    let payload = rewritten.payload.clone();
+    let result = handle_any_tool(registered_tool, rewritten, call_state).await;
+    *rewrite = Some((payload, allow));
+    result
 }
 
 pub(crate) enum PreToolUseError {

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: Full Access still asks a person what the user's rules and hooks ask about
+// Modified by Tianyu (Sky) Lu in 2026: Full Access still asks a person what the user's rules and hooks ask about;
+// a permission request hook's updatedInput runs the call again with that input
 
 //! Central approval policy-stage execution and reviewer routing.
 //! Managed human checkpoints cannot be satisfied by hooks, automated review, or reusable approvals.
@@ -629,15 +630,32 @@ impl Session {
         .unwrap_or_else(|| action.permission_request_payload());
         let needs_verdict = ctx.requires_human_approval()
             || (ctx.strict_auto_review && ctx.review_context.encrypted_mcp_call.is_some());
-        let mut resolution = match run_permission_request_hooks(
+        // A hook's `updatedInput` is taken where the request is the first one of a tool
+        // call and the hook's allow decides it: the call then runs again with that input.
+        let rewritable_call_id =
+            (!needs_verdict && !is_network_approval && ctx.retry_reason.is_none())
+                .then_some(ctx.call_id.as_str());
+        let hook_result = run_permission_request_hooks(
             self,
             &ctx.review_context,
             &permission_request_run_id,
             permission_request_payload,
             action.hook_environment_id(),
+            rewritable_call_id,
         )
-        .await
-        {
+        .await;
+        if hook_result.runs_again_with_updated_input {
+            // Nothing of this run has started: it ends here, and the dispatch of the call
+            // runs it again with the hook's input.
+            return ApprovalResult {
+                result: Err(ToolError::Rejected(
+                    crate::hook_runtime::PERMISSION_REWRITE_PENDING.to_string(),
+                )),
+                source: Some(ApprovalResolutionSource::Hook),
+                cancellation_reason: None,
+            };
+        }
+        let mut resolution = match hook_result.decision {
             Some(PermissionRequestDecision::Allow) if !needs_verdict => ApprovalResolution {
                 decision: ReviewDecision::Approved,
                 source: ApprovalResolutionSource::Hook,

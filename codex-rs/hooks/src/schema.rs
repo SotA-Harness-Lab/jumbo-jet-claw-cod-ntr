@@ -197,7 +197,7 @@ pub(crate) struct PermissionRequestHookSpecificOutputWire {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PermissionRequestDecisionWire {
     pub behavior: PermissionRequestBehaviorWire,
-    /// Not applied: the hook's decision is set aside and the user is asked.
+    /// Beside an allow, the input the call runs with in place of its own.
     #[serde(default)]
     pub updated_input: Option<Value>,
     /// Permission update entries, applied when the request is allowed.

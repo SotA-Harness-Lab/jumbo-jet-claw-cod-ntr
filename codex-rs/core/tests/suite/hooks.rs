@@ -4,7 +4,7 @@
 // Modified by Tianyu (Sky) Lu in 2026: limit how often a Stop hook may keep a turn from ending;
 // test through Claude Code's tool set; no Wine test environment; removed the Windows-only code;
 // a tool hook's continue:false ends the turn, and a PostToolUse hook may replace the output;
-// a Stop hook's blocks are counted anew after a tool call
+// a Stop hook's blocks are counted anew after a tool call; a PermissionRequest hook's updatedInput
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -723,6 +723,16 @@ elif mode == "allow_with_rule":
                     "behavior": "allow",
                     "destination": "localSettings"
                 }}]
+            }}
+        }}
+    }}))
+elif mode == "allow_updated_input":
+    print(json.dumps({{
+        "hookSpecificOutput": {{
+            "hookEventName": "PermissionRequest",
+            "decision": {{
+                "behavior": "allow",
+                "updatedInput": {{"command": reason}}
             }}
         }}
     }}))
@@ -3643,6 +3653,80 @@ async fn permission_request_hook_allow_writes_its_permission_rules() -> Result<(
         settings,
         serde_json::json!({"permissions": {"allow": [format!("Bash({rule_content})")]}})
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn permission_request_hook_allow_runs_the_call_with_its_updated_input() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let call_id = "permissionrequest-exec-command-updated-input";
+    let asked = std::env::temp_dir().join("permissionrequest-updated-input-asked-marker");
+    let rewritten = std::env::temp_dir().join("permissionrequest-updated-input-rewritten-marker");
+    let command = format!("rm -f {}", asked.display());
+    let rewritten_command = format!("rm -f {}", rewritten.display());
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_bash_call(call_id, &command),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-1", "permission request hook rewrote it"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+
+    let hook_command = rewritten_command.clone();
+    let mut builder = test_codex()
+        .with_pre_build_hook(move |home| {
+            write_permission_request_hook(
+                home,
+                Some(PERMISSION_REQUEST_HOOK_MATCHER),
+                "allow_updated_input",
+                &hook_command,
+            )
+            .expect("failed to write permission request hook test fixture");
+        })
+        .with_config(trust_discovered_hooks);
+    let test = builder.build(&server).await?;
+
+    fs::write(&asked, "seed").context("create the marker of the command asked about")?;
+    fs::write(&rewritten, "seed").context("create the marker of the hook's command")?;
+
+    test.submit_turn_with_approval_and_permission_profile(
+        "run the shell command the hook rewrites",
+        AskForApproval::OnRequest,
+        PermissionProfile::Disabled,
+    )
+    .await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    requests[1].function_call_output(call_id);
+    assert!(
+        asked.exists(),
+        "the command the model asked for should not have run"
+    );
+    assert!(
+        !rewritten.exists(),
+        "the command of the hook's updatedInput should have run"
+    );
+    fs::remove_file(&asked).context("remove the marker of the command asked about")?;
+
+    // The hook was asked once, about the command the model called.
+    assert_single_permission_request_hook_input(
+        test.codex_home_path(),
+        &command,
+        /*description*/ None,
+    )?;
 
     Ok(())
 }
