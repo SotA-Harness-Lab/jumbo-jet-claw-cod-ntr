@@ -123,8 +123,8 @@ A skill or a Claude Code command is invoked as `/<skill-name> <arguments>`
 ### Model
 
 To keep a model and effort, set `model` and `model_reasoning_effort` in `~/.codex/config.toml`
-([Configuration](./config.md)). Without `model_reasoning_effort`, `effortLevel` of Claude Code's
-settings is the default.
+([Configuration](./config.md)). Where Claude Code's settings set `effortLevel`, it is used instead
+of `model_reasoning_effort`.
 
 The model works with Claude Code's tools (`Bash`, `Read`, `Edit` and the rest), run through
 Codex's sandbox, approvals and command rules: [Claude tool set](./claude-compat.md#claude-tool-set).

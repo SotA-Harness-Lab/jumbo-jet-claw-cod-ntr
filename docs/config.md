@@ -54,7 +54,7 @@ A `config.toml` that is not valid TOML stops `jjcn`. An unknown key is ignored w
 
 | Claude Code | Codex | Which is used |
 | --- | --- | --- |
-| `effortLevel` | `model_reasoning_effort` | Codex's. `effortLevel` counts only when no Codex file, profile or `-c` sets the effort. |
+| `effortLevel` | `model_reasoning_effort` | Claude Code's, over every Codex file and profile. `-c model_reasoning_effort=<LEVEL>` wins for one run, and so does managed configuration. |
 | `env` | `shell_environment_policy.set` | Codex's, for a variable both set. |
 | `language` | `developer_instructions` | Codex's. While `developer_instructions` is set, `language` is not read. |
 | `hooks` | `[hooks]`, `hooks.json` | Both run. |
@@ -99,7 +99,7 @@ directory.
 | --- | --- | --- | --- |
 | `model` | string | not set | Model for new sessions. `/model` changes it in a session. |
 | `review_model` | string | not set | Model that `/review` uses. |
-| `model_reasoning_effort` | string | `effortLevel` of Claude Code's `settings.json`, else the model's | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`, or another value the model lists. A model accepts only some. |
+| `model_reasoning_effort` | string | the model's | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`, or another value the model lists. A model accepts only some. In a file, `effortLevel` of Claude Code's `settings.json` [wins over it](#a-setting-both-claude-codes-files-and-codexs-can-set). |
 | `plan_mode_reasoning_effort` | string | not set | The effort in plan mode. Same values. |
 | `model_reasoning_summary` | string | not set | `auto`, `concise`, `detailed`, `none`. |
 | `model_verbosity` | string | not set | Length of the answers: `low`, `medium`, `high`. |

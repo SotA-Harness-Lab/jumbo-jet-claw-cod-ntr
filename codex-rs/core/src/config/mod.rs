@@ -193,6 +193,7 @@ use toml::Value as TomlValue;
 use toml_edit::DocumentMut;
 
 mod auth_keyring;
+mod claude_precedence;
 pub mod edit;
 mod guardian_policy;
 mod instruction_overrides;
@@ -4544,11 +4545,16 @@ impl Config {
             active_project.is_trusted(),
             &mut startup_warnings,
         );
-        // Claude Code's `effortLevel` is the default only where Codex's own configuration
-        // names no reasoning effort.
-        let model_reasoning_effort = cfg.model_reasoning_effort.clone().or_else(|| {
-            claude_code_effort_level(&resolved_cwd, active_project.is_trusted())
-        });
+        // Claude Code's `effortLevel` wins over the effort of Codex's files and profile; an
+        // effort given for this run, or by managed configuration, wins over it.
+        let model_reasoning_effort = claude_precedence::reasoning_effort(
+            cfg.model_reasoning_effort.clone(),
+            claude_precedence::set_above_config_files(
+                &config_layer_stack,
+                "model_reasoning_effort",
+            ),
+            || claude_code_effort_level(&resolved_cwd, active_project.is_trusted()),
+        );
         let allow_login_shell = cfg.allow_login_shell.unwrap_or(true);
 
         let history = cfg.history.unwrap_or_default();
