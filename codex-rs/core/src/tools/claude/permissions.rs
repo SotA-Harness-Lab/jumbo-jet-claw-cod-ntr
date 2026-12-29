@@ -408,7 +408,7 @@ fn file_rules_for(
         PermissionRules::load(claude_home.as_deref(), home.as_deref(), Some(project_dir));
     for (path, err) in errors {
         tracing::warn!(
-            "failed to read Claude Code settings {}: {err}",
+            "failed to read Claude Code settings \"{}\": {err}",
             path.display()
         );
     }

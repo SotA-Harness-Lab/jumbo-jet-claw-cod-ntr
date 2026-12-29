@@ -178,7 +178,10 @@ impl Session {
                 file_path: path.clone(),
             };
             if hooks.run_config_change(request).await {
-                tracing::debug!("a ConfigChange hook blocked the edit of {}", path.display());
+                tracing::debug!(
+                    "a `ConfigChange` hook blocked the edit of \"{}\"",
+                    path.display()
+                );
                 codex_claude_compat::hold_settings_edit(path, before, index);
                 blocked = true;
             }

@@ -26,7 +26,7 @@ dir="${2:-${XDG_CACHE_HOME:-$HOME/.cache}/codex-rusty-v8}"
 version="$(awk '$0 == "name = \"v8\"" { getline; gsub(/version = |"/, ""); print; exit }' \
   "$repo_root/codex-rs/Cargo.lock")"
 if [[ -z "$version" ]]; then
-  echo "fetch-rusty-v8: no v8 package in codex-rs/Cargo.lock" >&2
+  echo "fetch-rusty-v8: no v8 package in \"codex-rs/Cargo.lock\"" >&2
   exit 1
 fi
 
@@ -68,7 +68,7 @@ if ! verify; then
     curl -fsSL --retry 3 "$base_url/$name" -o "$name"
   done
   if ! verify; then
-    echo "fetch-rusty-v8: checksum mismatch for the files in $PWD" >&2
+    echo "fetch-rusty-v8: checksum mismatch for the files in \"$PWD\"" >&2
     exit 1
   fi
 fi
@@ -76,7 +76,7 @@ fi
 # Some published bindings (x86_64-apple-darwin, 152.2.0) were generated with a typed-array heap
 # limit of 0, while the archive keeps V8's default of 64: typed arrays up to 64 bytes live on the
 # V8 heap, and a binding that says otherwise lets code copy from storage that is not there.
-# codex-v8-poc's reads_typed_array_contents_with_the_compiled_binding_size checks the value used.
+# codex-v8-poc's `reads_typed_array_contents_with_the_compiled_binding_size` checks the value used.
 if grep -q 'TYPED_ARRAY_MAX_SIZE_IN_HEAP: usize = 0;' "$binding"; then
   fixed="${binding%.rs}.heap64.rs"
   sed 's/TYPED_ARRAY_MAX_SIZE_IN_HEAP: usize = 0;/TYPED_ARRAY_MAX_SIZE_IN_HEAP: usize = 64;/' \

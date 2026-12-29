@@ -211,7 +211,7 @@ def main() -> int:
     for path, (image, doc, language) in READMES.items():
         text = path.read_text(encoding="utf-8")
         if not BLOCK.search(text):
-            print(f"{path.relative_to(ROOT)}: no <!-- compat-progress --> block", file=sys.stderr)
+            print(f"{path.relative_to(ROOT)}: no `<!-- compat-progress -->` block", file=sys.stderr)
             return 2
         wanted[path] = BLOCK.sub(lambda _: block(counts, percent, image, doc, language), text, count=1)
 

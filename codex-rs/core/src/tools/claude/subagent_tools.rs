@@ -130,7 +130,10 @@ pub(crate) fn role_subagent(role: &AgentRoleConfig) -> Option<Subagent> {
     }
     let contents = std::fs::read_to_string(path)
         .inspect_err(|err| {
-            tracing::warn!("cannot read the subagent file {}: {err}", path.display());
+            tracing::warn!(
+                "cannot read the subagent file \"{}\": {err}",
+                path.display()
+            );
         })
         .ok()?;
     codex_claude_compat::parse_subagent_at(&contents, path)
@@ -170,7 +173,7 @@ pub(crate) fn subagent_frontmatter_hooks(
         || crate::claude_session_agent::is_cli_agent_file(path);
     if !users_agent && !config.active_project.is_trusted() && !config.bypass_hook_trust {
         tracing::warn!(
-            "agent {role_name}: the hooks of {} wait for the project to be trusted",
+            "agent {role_name}: the hooks of \"{}\" wait for the project to be trusted",
             path.display()
         );
         return None;
@@ -301,7 +304,7 @@ pub(crate) fn apply_subagent_permission_mode(config: &mut Config, role_name: Opt
             .set(AskForApproval::Never)
     {
         tracing::warn!(
-            "agent {}: permissionMode dontAsk is not allowed here: {err}",
+            "agent {}: `permissionMode` `dontAsk` is not allowed here: {err}",
             subagent.name
         );
     }
@@ -330,7 +333,7 @@ pub(crate) fn apply_subagent_mcp_servers(config: &mut Config, role_name: Option<
         || crate::claude_session_agent::is_cli_agent_file(&path);
     if !users_agent && !config.active_project.is_trusted() {
         tracing::warn!(
-            "agent {}: the MCP servers of {} wait for the project to be trusted",
+            "agent {}: the MCP servers of \"{}\" wait for the project to be trusted",
             subagent.name,
             path.display()
         );

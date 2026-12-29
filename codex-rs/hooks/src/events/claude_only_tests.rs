@@ -819,7 +819,7 @@ async fn new_events_get_claude_input_and_decide() {
     .to_string();
     let settings = json!({
         "hooks": {
-            // A matcher on CwdChanged is ignored, as in Claude Code.
+            // A matcher on `CwdChanged` is ignored, as in Claude Code.
             "CwdChanged": [{"matcher": "never", "hooks": [
                 {"type": "command", "command": format!(
                     "{}; echo 'export FROM_CWD_HOOK=1' > \"$CLAUDE_ENV_FILE\"", save("cwd"))}

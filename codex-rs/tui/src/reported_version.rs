@@ -119,7 +119,7 @@ fn ask_to_wait(settings_file: &str) -> bool {
     eprintln!(
         "{}",
         tr!(
-            "No Codex version is recorded in {settings_file}, and a build from source has none of its own: the service refuses version 0.0.0.",
+            "No Codex version is recorded in \"{settings_file}\", and a build from source has none of its own: the service refuses version 0.0.0.",
             settings_file
         )
     );
@@ -210,7 +210,7 @@ fn record_upstream_version(codex_home: &Path, version: &str) -> io::Result<bool>
         .as_table_like_mut()
     else {
         return Err(io::Error::other(format!(
-            "`version` in {} is not a table",
+            "`version` in \"{}\" is not a table",
             path.display()
         )));
     };
@@ -241,7 +241,7 @@ fn write_in_one_step(path: &Path, contents: &str) -> io::Result<()> {
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let dir = target
         .parent()
-        .ok_or_else(|| io::Error::other(format!("{} has no directory", target.display())))?;
+        .ok_or_else(|| io::Error::other(format!("\"{}\" has no directory", target.display())))?;
     std::fs::create_dir_all(dir)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(contents.as_bytes())?;

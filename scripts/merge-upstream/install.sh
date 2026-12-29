@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
 #
-# Sets up this clone for merging upstream (git merge upstream/main): the merge driver
-# ccn-carry-tr (merge-driver.py) for the TUI's Rust files, which carries the lines where ccn only
-# added tr! over to upstream's side before merging, and rerere, so that a conflict resolved once is
+# Sets up this clone for merging upstream (`git merge upstream/main`): the merge driver
+# `ccn-carry-tr` (merge-driver.py) for the TUI's Rust files, which carries the lines where ccn only
+# added `tr!` over to upstream's side before merging, and rerere, so that a conflict resolved once is
 # resolved the same way the next time. The driver is set in .git/config and the files it applies
 # to in .git/info/attributes, between markers that a rerun replaces; nothing in the repository
-# changes. --uninstall takes the driver out again.
+# changes. `--uninstall` takes the driver out again.
 set -euo pipefail
 
 top="$(git rev-parse --show-toplevel)"
@@ -46,5 +46,5 @@ git config merge.ccn-carry-tr.driver "$driver %O %A %B %L %P"
 git config rerere.enabled true
 git config rerere.autoupdate true
 
-echo "merge-upstream: installed in $top"
-echo "  carried lines are logged in $(git rev-parse --git-common-dir)/merge-upstream/carried.log"
+echo "merge-upstream: installed in \"$top\""
+echo "  carried lines are logged in \"$(git rev-parse --git-common-dir)/merge-upstream/carried.log\""

@@ -69,7 +69,7 @@ pub fn mcp_server_declarations(
                 && server.remove(HEADERS_HELPER).is_some()
             {
                 tracing::warn!(
-                    "headersHelper of MCP server {name} not run: the project is not trusted"
+                    "`headersHelper` of MCP server {name} not run: the project is not trusted"
                 );
             }
         }
