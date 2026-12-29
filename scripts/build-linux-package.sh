@@ -13,14 +13,14 @@
 #                               [--build-dir <DIR>] [--package-dir <DIR>] [--engine podman|docker]
 #   --arch         The package's architecture; the machine's by default. Another architecture
 #                  runs the container emulated, which is many times slower.
-#   --profile      The Cargo profile: dev-small (the default: no optimisation, no symbols,
-#                  the quickest build) or release.
+#   --profile      The Cargo profile: `dev-small` (the default: no optimisation, no symbols,
+#                  the quickest build) or `release`.
 #   --build-dir    Where Cargo's build output, its registry and the prebuilt V8 are kept between
-#                  builds; codex-rs/target/linux-<arch> by default.
-#   --package-dir  The package made; <build-dir>/package by default. Replaced on each build.
+#                  builds; `codex-rs/target/linux-<arch>` by default.
+#   --package-dir  The package made; `<build-dir>/package` by default. Replaced on each build.
 #   --engine       The container engine; podman if it is installed, else docker.
 #
-# The image is built on first use from scripts/linux-build/Containerfile and named after the
+# The image is built on first use from `scripts/linux-build/Containerfile` and named after the
 # Rust toolchain and the Containerfile, so a change to either builds a new one. On macOS the
 # engine runs in a virtual machine (`podman machine start`); its memory limits how many
 # crates compile at once, so give it at least 8 GiB.

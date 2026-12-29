@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
 #
-# Sets up this clone for merging upstream (git merge upstream/main): the merge driver
-# ccn-carry-tr (merge-driver.py) for the TUI's Rust files, which carries the lines where ccn only
-# added tr! over to upstream's side before merging, and rerere, so that a conflict resolved once is
-# resolved the same way the next time. The driver is set in .git/config and the files it applies
-# to in .git/info/attributes, between markers that a rerun replaces; nothing in the repository
-# changes. --uninstall takes the driver out again.
+# Sets up this clone for merging upstream (`git merge upstream/main`): the merge driver
+# `ccn-carry-tr` (`merge-driver.py`) for the TUI's Rust files, which carries the lines where ccn only
+# added `tr!` over to upstream's side before merging, and rerere, so that a conflict resolved once is
+# resolved the same way the next time. The driver is set in `.git/config` and the files it applies
+# to in `.git/info/attributes`, between markers that a rerun replaces; nothing in the repository
+# changes. `--uninstall` takes the driver out again.
 set -euo pipefail
 
 top="$(git rev-parse --show-toplevel)"
@@ -17,7 +17,7 @@ end="# <<< merge-upstream"
 
 mkdir -p "$(dirname "$attributes")"
 touch "$attributes"
-# The block goes first: a later line of .git/info/attributes wins, so other drivers set below it
+# The block goes first: a later line of `.git/info/attributes` wins, so other drivers set below it
 # keep their files.
 rest="$(awk -v b="$begin" -v e="$end" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' "$attributes")"
 

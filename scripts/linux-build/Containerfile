@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
 
-# The Linux build environment of scripts/build-linux-package.sh: the system libraries the
-# workspace links against and the Rust toolchain codex-rs/rust-toolchain.toml names,
+# The Linux build environment of `scripts/build-linux-package.sh`: the system libraries the
+# workspace links against and the Rust toolchain `codex-rs/rust-toolchain.toml` names,
 # installed where any user of the container can read it.
 FROM docker.io/library/ubuntu:24.04
 ARG RUST_TOOLCHAIN

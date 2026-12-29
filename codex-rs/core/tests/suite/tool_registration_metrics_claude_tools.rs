@@ -51,7 +51,7 @@ async fn sampling_records_tool_registrations_once_across_stream_retry() -> Resul
                 .features
                 .enable(Feature::IncrementalTools)
                 .expect("enable incremental tools");
-            // Keep AskUserQuestion as the only model-only registration.
+            // Keep `AskUserQuestion` as the only model-only registration.
             for feature in [
                 Feature::Collab,
                 Feature::SleepTool,

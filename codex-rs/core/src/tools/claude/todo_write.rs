@@ -40,7 +40,7 @@ use crate::tools::registry::ToolExecutor;
 
 /// Offers `TodoWrite` in place of `update_plan`, when the turn has the plan tool.
 pub(super) fn install(swap: &mut ToolSwap<'_>) {
-    // Claude Code always has TodoWrite, while Codex offers `update_plan` only when
+    // Claude Code always has `TodoWrite`, while Codex offers `update_plan` only when
     // `[tools.update_plan]` enables it: build the plan tool's runtime when it is missing, unless
     // the tool policy forbids it.
     let update_plan = swap.take("update_plan").or_else(|| {
