@@ -289,7 +289,7 @@ fn detach(reader: RawFd, writer: RawFd) {
 unsafe fn close_all_except(keep: RawFd) {
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: close_range only closes descriptors of this process.
+        // SAFETY: `close_range` only closes descriptors of this process.
         let below = if keep > 3 {
             unsafe { libc::syscall(libc::SYS_close_range, 3_u32, (keep - 1) as u32, 0_u32) }
         } else {
@@ -308,7 +308,7 @@ unsafe fn close_all_except(keep: RawFd) {
             proc_fd: 0,
             proc_fdtype: 0,
         }; 1024];
-        // SAFETY: proc_pidinfo writes descriptor records into the stack buffer.
+        // SAFETY: `proc_pidinfo` writes descriptor records into the stack buffer.
         let bytes = unsafe {
             libc::proc_pidinfo(
                 libc::getpid(),
@@ -392,7 +392,7 @@ fn reclaim(memory: &mut Memory) -> ! {
 #[cfg(target_os = "macos")]
 fn list_processes(processes: &mut [ProcessEntry], pids: &mut [libc::pid_t]) -> usize {
     let size = std::mem::size_of_val(pids).min(libc::c_int::MAX as usize) as libc::c_int;
-    // SAFETY: proc_listallpids writes at most `size` bytes of IDs into the buffer.
+    // SAFETY: `proc_listallpids` writes at most `size` bytes of IDs into the buffer.
     let listed = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
     let listed = usize::try_from(listed).unwrap_or(0).min(pids.len());
     let mut count = 0;
@@ -400,10 +400,10 @@ fn list_processes(processes: &mut [ProcessEntry], pids: &mut [libc::pid_t]) -> u
         if pid <= 0 || count == processes.len() {
             continue;
         }
-        // SAFETY: the struct is plain data that proc_pidinfo fills.
+        // SAFETY: the struct is plain data that `proc_pidinfo` fills.
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
+        // SAFETY: `proc_pidinfo` writes at most `size` bytes into `info`.
         let read = unsafe {
             libc::proc_pidinfo(
                 pid,
@@ -448,7 +448,8 @@ fn list_processes(processes: &mut [ProcessEntry]) -> usize {
         }
         let read = read as usize;
         let mut offset = 0;
-        // struct linux_dirent64: d_ino (8 bytes), d_off (8), d_reclen (2), d_type (1), d_name.
+        // `struct linux_dirent64`: `d_ino` (8 bytes), `d_off` (8), `d_reclen` (2), `d_type` (1),
+        // `d_name`.
         while offset + 19 <= read {
             let record_len =
                 u16::from_ne_bytes([buffer[offset + 16], buffer[offset + 17]]) as usize;

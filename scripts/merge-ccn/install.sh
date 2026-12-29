@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 # SPDX-License-Identifier: Apache-2.0
 #
-# Sets up this clone for merging ccn's main (git merge --no-ff ccn/main):
+# Sets up this clone for merging ccn's main (`git merge --no-ff ccn/main`):
 #   - the merge driver ccn-rename (merge-driver.py) for every file, which takes ccn's names to
 #     jjcn's before merging (renames.py);
 #   - rerere, so that a conflict resolved once is resolved the same way the next time.
 # The driver is set in .git/config and the files it applies to in .git/info/attributes, between
-# markers that a rerun replaces; nothing in the repository changes. --uninstall takes the driver
+# markers that a rerun replaces; nothing in the repository changes. `--uninstall` takes the driver
 # out again.
 set -euo pipefail
 
