@@ -70,7 +70,7 @@ pub(crate) fn add_plugin_bin_dirs(
         Ok(joined) => {
             env.insert("PATH".to_string(), joined.to_string_lossy().into_owned());
         }
-        Err(err) => tracing::warn!("plugin bin directories left off PATH: {err}"),
+        Err(err) => tracing::warn!("plugin bin directories left off `PATH`: {err}"),
     }
 }
 

@@ -26,7 +26,7 @@ dir="${2:-${XDG_CACHE_HOME:-$HOME/.cache}/codex-rusty-v8}"
 version="$(awk '$0 == "name = \"v8\"" { getline; gsub(/version = |"/, ""); print; exit }' \
   "$repo_root/codex-rs/Cargo.lock")"
 if [[ -z "$version" ]]; then
-  echo "fetch-rusty-v8: no v8 package in codex-rs/Cargo.lock" >&2
+  echo "fetch-rusty-v8: no v8 package in \`codex-rs/Cargo.lock\`" >&2
   exit 1
 fi
 
@@ -38,12 +38,12 @@ checksums="rusty_v8_${profile}_${target}.sha256"
 trusted="$repo_root/third_party/v8/rusty_v8_${version//./_}_release_manifests.sha256"
 
 if [[ ! -f "$trusted" ]]; then
-  echo "fetch-rusty-v8: no trusted checksums for v8 ${version} (${trusted})" >&2
+  echo "fetch-rusty-v8: no trusted checksums for v8 ${version} (\`${trusted}\`)" >&2
   exit 1
 fi
 expected="$(awk -v name="$checksums" '$2 == name { print $1 }' "$trusted")"
 if [[ -z "$expected" ]]; then
-  echo "fetch-rusty-v8: no prebuilt V8 ${version} is listed for ${target}" >&2
+  echo "fetch-rusty-v8: no prebuilt V8 ${version} is listed for \`${target}\`" >&2
   exit 1
 fi
 
@@ -68,7 +68,7 @@ if ! verify; then
     curl -fsSL --retry 3 "$base_url/$name" -o "$name"
   done
   if ! verify; then
-    echo "fetch-rusty-v8: checksum mismatch for the files in $PWD" >&2
+    echo "fetch-rusty-v8: checksum mismatch for the files in \`$PWD\`" >&2
     exit 1
   fi
 fi

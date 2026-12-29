@@ -54,7 +54,7 @@ def main(argv):
     base, ours, theirs, marker_size, path = argv[1:]
     sides = [read(base), read(ours), read(theirs)]
     if any(b"\0" in side for side in sides):
-        print(f"merge-upstream: {path} is binary; ours kept", file=sys.stderr)
+        print(f"merge-upstream: `{path}` is binary; ours kept", file=sys.stderr)
         return 1
     try:
         texts = [side.decode().splitlines(keepends=True) for side in sides]
@@ -75,7 +75,7 @@ def main(argv):
              "-L", "ccn", "-L", "base", "-L", "upstream", ours, base, theirs]
         )
     if result.returncode < 0 or result.returncode > 127:
-        print(f"merge-upstream: git merge-file failed on {path}", file=sys.stderr)
+        print(f"merge-upstream: `git merge-file` failed on `{path}`", file=sys.stderr)
         return 2
     return 1 if result.returncode else 0
 

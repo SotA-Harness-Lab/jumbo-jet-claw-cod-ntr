@@ -647,7 +647,7 @@ fn close_when_finished(control: LocalAgentControl, thread_id: ThreadId) {
             if let Some(noticed) = noticed {
                 if !noticed {
                     tracing::debug!(
-                        "closing background agent {thread_id} before its completion notice"
+                        "closing background agent `{thread_id}` before its completion notice"
                     );
                 }
                 control.record_closed_result(thread_id, status);

@@ -1732,7 +1732,7 @@
     "Next: {action}": "下一步：{ $action }",
     "No": "否",
     "No (default)": "否（默认）",
-    "No Codex version is recorded in {settings_file}, and a build from source has none of its own: the service refuses version 0.0.0.": "{ $settings_file } 里没有记录 Codex 版本号，而从源码构建的程序自身没有版本号：服务端会拒绝 0.0.0 版本。",
+    "No Codex version is recorded in `{settings_file}`, and a build from source has none of its own: the service refuses version 0.0.0.": "`{ $settings_file }` 里没有记录 Codex 版本号，而从源码构建的程序自身没有版本号：服务端会拒绝 0.0.0 版本。",
     "No MCP servers": "没有 MCP 服务器",
     "No OpenAI Curated plugins available": "没有可用的 OpenAI Curated 插件",
     "No Sandbox ({approval})": "无沙箱（{ $approval }）",

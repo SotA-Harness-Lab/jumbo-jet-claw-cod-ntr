@@ -41,7 +41,7 @@ die() {
 while (($#)); do
   case "$1" in
     --arch | --profile | --build-dir | --package-dir | --engine)
-      (($# >= 2)) || die "$1 needs a value"
+      (($# >= 2)) || die "\`$1\` needs a value"
       case "$1" in
         --arch) arch="$2" ;;
         --profile) profile="$2" ;;
@@ -55,7 +55,7 @@ while (($#)); do
       sed -n '5,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'
       exit 0
       ;;
-    *) die "unknown argument $1 (see --help)" ;;
+    *) die "unknown argument \`$1\` (see \`--help\`)" ;;
   esac
 done
 
@@ -63,13 +63,13 @@ if [[ -z "$arch" ]]; then
   case "$(uname -m)" in
     x86_64 | amd64) arch="x86_64" ;;
     arm64 | aarch64) arch="aarch64" ;;
-    *) die "unknown machine $(uname -m); pass --arch" ;;
+    *) die "unknown machine \`$(uname -m)\`; pass \`--arch\`" ;;
   esac
 fi
 case "$arch" in
   x86_64) platform="linux/amd64" ;;
   aarch64) platform="linux/arm64" ;;
-  *) die "--arch is x86_64 or aarch64, not $arch" ;;
+  *) die "\`--arch\` is \`x86_64\` or \`aarch64\`, not \`$arch\`" ;;
 esac
 target="$arch-unknown-linux-gnu"
 
@@ -82,15 +82,15 @@ if [[ -z "$engine" ]]; then
     die "needs podman or docker"
   fi
 fi
-command -v "$engine" > /dev/null || die "$engine is not installed"
+command -v "$engine" > /dev/null || die "\`$engine\` is not installed"
 if ! "$engine" info > /dev/null 2>&1 < /dev/null; then
   hint=""
-  [[ "$(uname -s)" == Darwin && "$engine" == podman ]] && hint=" (start its virtual machine: podman machine start)"
-  die "$engine is not running$hint"
+  [[ "$(uname -s)" == Darwin && "$engine" == podman ]] && hint=" (start its virtual machine: \`podman machine start\`)"
+  die "\`$engine\` is not running$hint"
 fi
 
 toolchain="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$repo_root/codex-rs/rust-toolchain.toml")"
-[[ -n "$toolchain" ]] || die "no channel in codex-rs/rust-toolchain.toml"
+[[ -n "$toolchain" ]] || die "no channel in \`codex-rs/rust-toolchain.toml\`"
 containerfile="$repo_root/scripts/linux-build/Containerfile"
 digest="$( (sha256sum 2> /dev/null || shasum -a 256) < "$containerfile" | cut -c1-12)"
 image="localhost/ccn-linux-build:rust-$toolchain-$digest-$arch"
@@ -104,7 +104,7 @@ package_parent="$(cd "$(dirname "$package_dir")" && pwd)"
 package_name="$(basename "$package_dir")"
 
 if ! "$engine" image inspect "$image" > /dev/null 2>&1 < /dev/null; then
-  echo "=== building the image $image"
+  echo "=== building the image \`$image\`"
   "$engine" build --platform "$platform" --build-arg "RUST_TOOLCHAIN=$toolchain" \
     -t "$image" -f "$containerfile" "$repo_root/scripts/linux-build" < /dev/null
 fi
@@ -116,7 +116,7 @@ if [[ "$engine" == docker ]]; then
   user_args=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
 fi
 
-echo "=== building $target ($profile) into $package_dir"
+echo "=== building \`$target\` (\`$profile\`) into \`$package_dir\`"
 # The command is expanded in the container, from the variables passed with -e.
 # shellcheck disable=SC2016
 "$engine" run --rm --platform "$platform" ${user_args[@]+"${user_args[@]}"} \
@@ -130,5 +130,5 @@ echo "=== building $target ($profile) into $package_dir"
       --package-dir "$PACKAGE" --force
   ' < /dev/null
 
-echo "=== done: $package_dir"
-echo "Put it on your PATH with: ln -s $package_dir/bin/codex ~/.local/bin/ccn"
+echo "=== done: \`$package_dir\`"
+echo "Put it on your \`PATH\` with: ln -s $package_dir/bin/codex ~/.local/bin/ccn"

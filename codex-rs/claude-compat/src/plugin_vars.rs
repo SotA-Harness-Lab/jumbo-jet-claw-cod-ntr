@@ -412,7 +412,7 @@ fn codex_home() -> Option<PathBuf> {
 fn ensure_dir(dir: &Path) {
     if let Err(err) = std::fs::create_dir_all(dir) {
         tracing::warn!(
-            "failed to create plugin data directory {}: {err}",
+            "failed to create plugin data directory `{}`: {err}",
             dir.display()
         );
     }

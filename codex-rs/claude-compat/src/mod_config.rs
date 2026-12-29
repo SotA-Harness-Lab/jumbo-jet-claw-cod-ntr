@@ -191,7 +191,7 @@ impl ModConfig {
                 return (
                     Self::default(),
                     Some(format!(
-                        "Failed to read {}: {err}; using the defaults",
+                        "Failed to read `{}`: {err}; using the defaults",
                         path.display()
                     )),
                 );
@@ -201,7 +201,7 @@ impl ModConfig {
             Ok((config, unknown)) => {
                 if !unknown.is_empty() {
                     tracing::warn!(
-                        "ignoring settings this program does not know in {}: {}",
+                        "ignoring settings this program does not know in `{}`: {}",
                         path.display(),
                         unknown.join(", ")
                     );
@@ -211,7 +211,7 @@ impl ModConfig {
             Err(err) => (
                 Self::default(),
                 Some(format!(
-                    "Ignoring {}, which is not valid: {err}; using the defaults",
+                    "Ignoring `{}`, which is not valid: {err}; using the defaults",
                     path.display()
                 )),
             ),

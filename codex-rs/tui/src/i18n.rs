@@ -144,7 +144,7 @@ pub(crate) fn init(configured: Option<&str>) {
         let requested = match configured.map(str::parse) {
             Some(Ok(language)) => vec![language],
             Some(Err(err)) => {
-                tracing::warn!("ignoring [ui] language = {configured:?}: {err}");
+                tracing::warn!("ignoring `[ui] language = {configured:?}`: {err}");
                 DesktopLanguageRequester::requested_languages()
             }
             None => DesktopLanguageRequester::requested_languages(),

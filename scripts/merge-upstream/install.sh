@@ -46,5 +46,5 @@ git config merge.ccn-carry-tr.driver "$driver %O %A %B %L %P"
 git config rerere.enabled true
 git config rerere.autoupdate true
 
-echo "merge-upstream: installed in $top"
-echo "  carried lines are logged in $(git rev-parse --git-common-dir)/merge-upstream/carried.log"
+echo "merge-upstream: installed in \`$top\`"
+echo "  carried lines are logged in \`$(git rev-parse --git-common-dir)/merge-upstream/carried.log\`"

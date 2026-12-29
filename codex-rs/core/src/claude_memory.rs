@@ -184,7 +184,7 @@ async fn find_local_auto_memory_dir(cwd: &Path, project_trusted: bool) -> Option
     if let Err(err) = tokio::fs::create_dir_all(&memory.dir).await {
         // The model's own write will show the real error.
         tracing::debug!(
-            "failed to create Claude Code memory directory {}: {err}",
+            "failed to create Claude Code memory directory `{}`: {err}",
             memory.dir.display()
         );
     }
@@ -253,7 +253,7 @@ fn read_settings(path: &Path) -> Option<Value> {
         Ok(settings) => settings,
         Err(err) => {
             tracing::warn!(
-                "failed to read Claude Code settings {}: {err}",
+                "failed to read Claude Code settings `{}`: {err}",
                 path.display()
             );
             None
