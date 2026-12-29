@@ -38,7 +38,7 @@ impl<'a> InstructionExcludes<'a> {
                 Ok(None) => continue,
                 Err(err) => {
                     tracing::warn!(
-                        "failed to read Claude Code settings `{}`: {err}",
+                        "failed to read Claude Code settings \"{}\": {err}",
                         path.display()
                     );
                     continue;
@@ -54,7 +54,7 @@ impl<'a> InstructionExcludes<'a> {
                             builder.add(glob);
                         }
                         Err(err) => tracing::warn!(
-                            "ignoring invalid `claudeMdExcludes` glob in `{}`: {err}",
+                            "ignoring invalid `claudeMdExcludes` glob in \"{}\": {err}",
                             path.display()
                         ),
                     }

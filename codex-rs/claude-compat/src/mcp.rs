@@ -69,7 +69,7 @@ pub fn mcp_server_declarations(
                 && server.remove(HEADERS_HELPER).is_some()
             {
                 tracing::warn!(
-                    "`headersHelper` of MCP server `{name}` not run: the project is not trusted"
+                    "`headersHelper` of MCP server {name} not run: the project is not trusted"
                 );
             }
         }
@@ -85,7 +85,7 @@ pub fn mcp_server_declarations(
 
     // Claude Code keeps the name for itself and skips a server that takes it.
     if servers.remove(RESERVED_SERVER_NAME).is_some() {
-        tracing::warn!("MCP server `{RESERVED_SERVER_NAME}` skipped: the name is reserved");
+        tracing::warn!("MCP server {RESERVED_SERVER_NAME} skipped: the name is reserved");
     }
 
     servers

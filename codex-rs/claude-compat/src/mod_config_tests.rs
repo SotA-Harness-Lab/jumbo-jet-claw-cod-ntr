@@ -126,7 +126,7 @@ fn a_file_that_does_not_parse_is_the_defaults_with_a_warning() {
     let warning = warning.expect("warning");
     assert!(
         warning.starts_with(&format!(
-            "Ignoring `{}`, which is not valid: ",
+            "Ignoring \"{}\", which is not valid: ",
             path.display()
         )),
         "{warning}"

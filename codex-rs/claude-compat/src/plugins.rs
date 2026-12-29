@@ -155,7 +155,7 @@ pub fn installed_enabled_plugins(
                 enabled_by_user,
             }),
             None => warnings.push(format!(
-                "Claude Code plugin `{id}` skipped: it is enabled but not installed"
+                "Claude Code plugin {id} skipped: it is enabled but not installed"
             )),
         }
     }
@@ -192,7 +192,7 @@ pub fn load_claude_plugins_for(
         Ok(None) => return (Vec::new(), warnings),
         Err(err) => {
             warnings.push(format!(
-                "Failed to read Claude Code plugins in `{}`: {err}",
+                "Failed to read Claude Code plugins in \"{}\": {err}",
                 installed_path.display()
             ));
             return (Vec::new(), warnings);
@@ -215,7 +215,7 @@ pub fn load_claude_plugins_for(
             Ok(None) => {}
             Err(err) => {
                 warnings.push(format!(
-                    "Failed to read Claude Code settings `{}`: {err}",
+                    "Failed to read Claude Code settings \"{}\": {err}",
                     path.display()
                 ));
                 if index == 0 {
@@ -296,7 +296,7 @@ pub fn incompatibility(root: &Path) -> Option<String> {
                 ));
             }
             None => tracing::warn!(
-                "the engines range {range:?} of the plugin in `{}` cannot be read",
+                "the engines range {range:?} of the plugin in \"{}\" cannot be read",
                 root.display()
             ),
         }
@@ -315,7 +315,7 @@ pub fn incompatibility(root: &Path) -> Option<String> {
         if let Some((file, setting)) = ui_setting_in(&root.join(path), MAX_SCAN_DEPTH) {
             let file = file.strip_prefix(root).unwrap_or(file.as_path());
             return Some(format!(
-                "its `{}` configures Claude Code's `{setting}` setting, which Codex does not have",
+                "its \"{}\" configures Claude Code's `{setting}` setting, which Codex does not have",
                 file.display()
             ));
         }
@@ -414,7 +414,7 @@ pub fn applicable_plugins(
         let root = &plugin.install_path;
         if !root.is_dir() {
             warnings.push(format!(
-                "Claude Code plugin `{}` skipped: its install path `{}` does not exist",
+                "Claude Code plugin {} skipped: its install path \"{}\" does not exist",
                 plugin.id,
                 root.display()
             ));
@@ -426,7 +426,7 @@ pub fn applicable_plugins(
             .any(|manifest| manifest_parses(&root.join(manifest)))
         {
             warnings.push(format!(
-                "Claude Code plugin `{}` skipped: Codex needs a readable `{CLAUDE_MANIFEST}`",
+                "Claude Code plugin {} skipped: Codex needs a readable \"{CLAUDE_MANIFEST}\"",
                 plugin.id
             ));
             continue;
@@ -435,8 +435,8 @@ pub fn applicable_plugins(
             && let Some(reason) = incompatibility(root)
         {
             warnings.push(format!(
-                "Claude Code plugin `{id}` disabled: {reason}. To use it anyway, add `\"{id}\"` to \
-                 `enable` under `[claude.plugins]` in `$CODEX_HOME/{MOD_CONFIG_FILE}`",
+                "Claude Code plugin {id} disabled: {reason}. To use it anyway, add `\"{id}\"` to \
+                 `enable` under `[claude.plugins]` in \"$CODEX_HOME/{MOD_CONFIG_FILE}\"",
                 id = plugin.id,
             ));
             continue;

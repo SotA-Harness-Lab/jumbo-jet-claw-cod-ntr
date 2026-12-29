@@ -218,7 +218,7 @@ def main() -> int:
     stale = [path for path, text in wanted.items() if not path.exists() or path.read_text(encoding="utf-8") != text]
     if args.check:
         for path in stale:
-            print(f"out of date: `{path.relative_to(ROOT)}`", file=sys.stderr)
+            print(f"out of date: {path.relative_to(ROOT)}", file=sys.stderr)
         return 1 if stale else 0
     for path in stale:
         path.write_text(wanted[path], encoding="utf-8")

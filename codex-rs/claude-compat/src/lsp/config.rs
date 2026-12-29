@@ -98,7 +98,7 @@ pub fn plugin_lsp_servers(
 }
 
 fn invalid(plugin: &str, what: &str, reason: &str) -> String {
-    format!("Claude Code plugin `{plugin}`: LSP server configuration {what} skipped: {reason}")
+    format!("Claude Code plugin {plugin}: LSP server configuration {what} skipped: {reason}")
 }
 
 /// The valid server entries of the plugin, by name, in the order of their names.

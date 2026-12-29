@@ -110,7 +110,7 @@ pub(crate) async fn discover(session_data: &ExtensionData, cwd: &Path, files: &[
         }
         if is_git_ignored(cwd, &dir).await {
             tracing::debug!(
-                "skipped the skills of an ignored directory: `{}`",
+                "skipped the skills of an ignored directory: {}",
                 skills.display()
             );
             continue;

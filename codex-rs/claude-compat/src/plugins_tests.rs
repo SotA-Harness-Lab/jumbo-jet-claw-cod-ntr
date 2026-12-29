@@ -87,7 +87,7 @@ fn enabled_but_not_installed_is_reported() {
     );
     assert_eq!(
         warnings,
-        vec!["Claude Code plugin `gone@m` skipped: it is enabled but not installed".to_string()]
+        vec!["Claude Code plugin gone@m skipped: it is enabled but not installed".to_string()]
     );
 }
 
@@ -216,7 +216,7 @@ fn claude_hud_configures_the_status_line() {
     assert_eq!(
         incompatibility(tmp.path()),
         Some(format!(
-            "its `{}` configures Claude Code's `statusLine` setting, which Codex does not have",
+            "its \"{}\" configures Claude Code's `statusLine` setting, which Codex does not have",
             Path::new("commands/setup.md").display()
         ))
     );
@@ -282,7 +282,7 @@ fn interface_settings_must_be_whole_words() {
     assert_eq!(
         incompatibility(root),
         Some(format!(
-            "its `{}` configures Claude Code's `outputStyle` setting, which Codex does not have",
+            "its \"{}\" configures Claude Code's `outputStyle` setting, which Codex does not have",
             Path::new("hooks/set.py").display()
         ))
     );
@@ -317,7 +317,7 @@ fn declared_paths_are_read_too() {
     assert_eq!(
         incompatibility(root),
         Some(format!(
-            "its `{}` configures Claude Code's `spinnerVerbs` setting, which Codex does not have",
+            "its \"{}\" configures Claude Code's `spinnerVerbs` setting, which Codex does not have",
             Path::new("cmds/setup.md").display()
         ))
     );
@@ -397,27 +397,27 @@ fn applicable_plugins_disable_incompatible_ones_unless_enabled() {
     let override_hint = |id: &str| {
         format!(
             "To use it anyway, add `\"{id}\"` to `enable` under `[claude.plugins]` in \
-             `$CODEX_HOME/ccn-config.toml`"
+             \"$CODEX_HOME/ccn-config.toml\""
         )
     };
     assert_eq!(
         warnings,
         vec![
             format!(
-                "Claude Code plugin `claude-hud@claude-hud` disabled: its `{}` configures Claude \
+                "Claude Code plugin claude-hud@claude-hud disabled: its \"{}\" configures Claude \
                  Code's `statusLine` setting, which Codex does not have. {}",
                 Path::new("commands/setup.md").display(),
                 override_hint("claude-hud@claude-hud")
             ),
             format!(
-                "Claude Code plugin `channels@m` disabled: it declares channels, which Codex does not \
+                "Claude Code plugin channels@m disabled: it declares channels, which Codex does not \
                  have. {}",
                 override_hint("channels@m")
             ),
-            "Claude Code plugin `no-manifest@m` skipped: Codex needs a readable `.claude-plugin/plugin.json`"
+            "Claude Code plugin no-manifest@m skipped: Codex needs a readable \".claude-plugin/plugin.json\""
                 .to_string(),
             format!(
-                "Claude Code plugin `gone@m` skipped: its install path `{}` does not exist",
+                "Claude Code plugin gone@m skipped: its install path \"{}\" does not exist",
                 tmp.path().join("gone").display()
             ),
         ]

@@ -16,11 +16,11 @@
 #   --profile      The Cargo profile: `dev-small` (the default: no optimisation, no symbols,
 #                  the quickest build) or `release`.
 #   --build-dir    Where Cargo's build output, its registry and the prebuilt V8 are kept between
-#                  builds; `codex-rs/target/linux-<arch>` by default.
-#   --package-dir  The package made; `<build-dir>/package` by default. Replaced on each build.
+#                  builds; codex-rs/target/linux-<arch> by default.
+#   --package-dir  The package made; <build-dir>/package by default. Replaced on each build.
 #   --engine       The container engine; podman if it is installed, else docker.
 #
-# The image is built on first use from `scripts/linux-build/Containerfile` and named after the
+# The image is built on first use from scripts/linux-build/Containerfile and named after the
 # Rust toolchain and the Containerfile, so a change to either builds a new one. On macOS the
 # engine runs in a virtual machine (`podman machine start`); its memory limits how many
 # crates compile at once, so give it at least 8 GiB.
@@ -63,7 +63,7 @@ if [[ -z "$arch" ]]; then
   case "$(uname -m)" in
     x86_64 | amd64) arch="x86_64" ;;
     arm64 | aarch64) arch="aarch64" ;;
-    *) die "unknown machine \`$(uname -m)\`; pass \`--arch\`" ;;
+    *) die "unknown machine $(uname -m); pass \`--arch\`" ;;
   esac
 fi
 case "$arch" in
@@ -82,15 +82,15 @@ if [[ -z "$engine" ]]; then
     die "needs podman or docker"
   fi
 fi
-command -v "$engine" > /dev/null || die "\`$engine\` is not installed"
+command -v "$engine" > /dev/null || die "$engine is not installed"
 if ! "$engine" info > /dev/null 2>&1 < /dev/null; then
   hint=""
   [[ "$(uname -s)" == Darwin && "$engine" == podman ]] && hint=" (start its virtual machine: \`podman machine start\`)"
-  die "\`$engine\` is not running$hint"
+  die "$engine is not running$hint"
 fi
 
 toolchain="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$repo_root/codex-rs/rust-toolchain.toml")"
-[[ -n "$toolchain" ]] || die "no channel in \`codex-rs/rust-toolchain.toml\`"
+[[ -n "$toolchain" ]] || die "no channel in \"codex-rs/rust-toolchain.toml\""
 containerfile="$repo_root/scripts/linux-build/Containerfile"
 digest="$( (sha256sum 2> /dev/null || shasum -a 256) < "$containerfile" | cut -c1-12)"
 image="localhost/ccn-linux-build:rust-$toolchain-$digest-$arch"
@@ -104,7 +104,7 @@ package_parent="$(cd "$(dirname "$package_dir")" && pwd)"
 package_name="$(basename "$package_dir")"
 
 if ! "$engine" image inspect "$image" > /dev/null 2>&1 < /dev/null; then
-  echo "=== building the image \`$image\`"
+  echo "=== building the image $image"
   "$engine" build --platform "$platform" --build-arg "RUST_TOOLCHAIN=$toolchain" \
     -t "$image" -f "$containerfile" "$repo_root/scripts/linux-build" < /dev/null
 fi
@@ -116,7 +116,7 @@ if [[ "$engine" == docker ]]; then
   user_args=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
 fi
 
-echo "=== building \`$target\` (\`$profile\`) into \`$package_dir\`"
+echo "=== building $target ($profile) into \"$package_dir\""
 # The command is expanded in the container, from the variables passed with -e.
 # shellcheck disable=SC2016
 "$engine" run --rm --platform "$platform" ${user_args[@]+"${user_args[@]}"} \
@@ -130,5 +130,5 @@ echo "=== building \`$target\` (\`$profile\`) into \`$package_dir\`"
       --package-dir "$PACKAGE" --force
   ' < /dev/null
 
-echo "=== done: \`$package_dir\`"
+echo "=== done: $package_dir"
 echo "Put it on your \`PATH\` with: ln -s $package_dir/bin/codex ~/.local/bin/ccn"

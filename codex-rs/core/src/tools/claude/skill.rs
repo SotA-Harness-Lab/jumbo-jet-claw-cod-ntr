@@ -148,17 +148,17 @@ pub(super) async fn preloaded_skills(
         let Some(found) = skill::resolve_preloaded_skill(&available, agent_type, name)
             .and_then(|found| invocable.iter().find(|candidate| candidate.name == found))
         else {
-            tracing::warn!("agent `{agent_type}`: skill `{name}` of its skills was not found");
+            tracing::warn!("agent {agent_type}: skill {name} of its skills was not found");
             continue;
         };
         let Ok(path) = found.path_to_skills_md.to_abs_path() else {
-            tracing::warn!("agent `{agent_type}`: skill `{name}` is not a file on this machine");
+            tracing::warn!("agent {agent_type}: skill {name} is not a file on this machine");
             continue;
         };
         let contents = match tokio::fs::read_to_string(path.as_path()).await {
             Ok(contents) => contents,
             Err(err) => {
-                tracing::warn!("agent `{agent_type}`: cannot read skill `{name}`: {err}");
+                tracing::warn!("agent {agent_type}: cannot read skill {name}: {err}");
                 continue;
             }
         };

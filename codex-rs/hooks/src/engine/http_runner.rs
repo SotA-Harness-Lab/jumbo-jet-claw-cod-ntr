@@ -230,21 +230,21 @@ async fn guarded_address(url: &reqwest::Url) -> Result<(String, SocketAddr), Str
         .to_string();
     let addresses = tokio::net::lookup_host((lookup_host.as_str(), port))
         .await
-        .map_err(|err| format!("failed to resolve HTTP hook host `{host}`: {err}"))?
+        .map_err(|err| format!("failed to resolve HTTP hook host {host}: {err}"))?
         .collect::<Vec<_>>();
     if let Some(blocked) = addresses
         .iter()
         .find(|address| is_blocked_address(address.ip()))
     {
         return Err(format!(
-            "HTTP hook blocked: `{host}` resolves to `{}`, a private or link-local address",
+            "HTTP hook blocked: {host} resolves to {}, a private or link-local address",
             blocked.ip()
         ));
     }
     let address = addresses
         .first()
         .copied()
-        .ok_or_else(|| format!("HTTP hook host `{host}` has no address"))?;
+        .ok_or_else(|| format!("HTTP hook host {host} has no address"))?;
     Ok((host, address))
 }
 

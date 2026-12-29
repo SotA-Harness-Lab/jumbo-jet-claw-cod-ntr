@@ -101,7 +101,10 @@ pub(crate) fn role_subagent(role: &AgentRoleConfig) -> Option<Subagent> {
     }
     let contents = std::fs::read_to_string(path)
         .inspect_err(|err| {
-            tracing::warn!("cannot read the subagent file `{}`: {err}", path.display());
+            tracing::warn!(
+                "cannot read the subagent file \"{}\": {err}",
+                path.display()
+            );
         })
         .ok()?;
     codex_claude_compat::parse_subagent_at(&contents, path)
@@ -135,7 +138,7 @@ pub(crate) fn apply_subagent_permission_mode(config: &mut Config, role_name: Opt
             .set(AskForApproval::Never)
     {
         tracing::warn!(
-            "agent `{}`: `permissionMode` `dontAsk` is not allowed here: {err}",
+            "agent {}: `permissionMode` `dontAsk` is not allowed here: {err}",
             subagent.name
         );
     }
@@ -163,7 +166,7 @@ pub(crate) fn apply_subagent_mcp_servers(config: &mut Config, role_name: Option<
         .is_some_and(|dir| path.starts_with(dir.join("agents")));
     if !users_agent && !config.active_project.is_trusted() {
         tracing::warn!(
-            "agent `{}`: the MCP servers of `{}` wait for the project to be trusted",
+            "agent {}: the MCP servers of \"{}\" wait for the project to be trusted",
             subagent.name,
             path.display()
         );
@@ -180,17 +183,14 @@ pub(crate) fn apply_subagent_mcp_servers(config: &mut Config, role_name: Option<
         Ok(parsed) => parsed,
         Err(err) => {
             tracing::warn!(
-                "agent `{}`: cannot read its MCP servers: {err}",
+                "agent {}: cannot read its MCP servers: {err}",
                 subagent.name
             );
             return;
         }
     };
     for error in parsed.errors {
-        tracing::warn!(
-            "agent `{}`: skipping an MCP server: {error:?}",
-            subagent.name
-        );
+        tracing::warn!("agent {}: skipping an MCP server: {error:?}", subagent.name);
     }
     let mut servers = config.mcp_servers.get().clone();
     for (name, server) in parsed.servers {
@@ -198,7 +198,7 @@ pub(crate) fn apply_subagent_mcp_servers(config: &mut Config, role_name: Option<
     }
     if let Err(err) = config.mcp_servers.set(servers) {
         tracing::warn!(
-            "agent `{}`: its MCP servers are not allowed here: {err}",
+            "agent {}: its MCP servers are not allowed here: {err}",
             subagent.name
         );
     }
