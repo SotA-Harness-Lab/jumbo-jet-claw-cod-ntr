@@ -46,7 +46,7 @@ pub(super) fn load(codex_home: &Path, warnings: &mut Vec<String>) -> Instruction
             return InstructionOverrides::default();
         }
         Err(err) => {
-            warnings.push(format!("Ignoring {}: {err}", dir.display()));
+            warnings.push(format!("Ignoring \"{}\": {err}", dir.display()));
             return InstructionOverrides::default();
         }
     };
@@ -62,7 +62,7 @@ pub(super) fn load(codex_home: &Path, warnings: &mut Vec<String>) -> Instruction
             Ok(text) => {
                 texts.insert(id.to_string(), text);
             }
-            Err(err) => warnings.push(format!("Ignoring {}: {err}", path.display())),
+            Err(err) => warnings.push(format!("Ignoring \"{}\": {err}", path.display())),
         }
     }
     InstructionOverrides::new(texts)

@@ -220,12 +220,12 @@ pub(crate) fn render(entries: &[Entry]) -> String {
 pub(crate) async fn run(rollout: &Path) -> anyhow::Result<()> {
     let mut reader = codex_rollout::open_rollout_line_reader(rollout)
         .await
-        .with_context(|| format!("cannot open the rollout {}", rollout.display()))?;
+        .with_context(|| format!("cannot open the rollout \"{}\"", rollout.display()))?;
     let mut collector = Collector::default();
     while let Some(line) = reader
         .next_line()
         .await
-        .with_context(|| format!("cannot read the rollout {}", rollout.display()))?
+        .with_context(|| format!("cannot read the rollout \"{}\"", rollout.display()))?
     {
         collector.push_line(&line);
     }

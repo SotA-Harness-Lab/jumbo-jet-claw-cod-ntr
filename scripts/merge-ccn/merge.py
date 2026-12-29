@@ -112,7 +112,7 @@ def main():
         for path in skipped:
             print(f"  {path}")
     log = os.path.join(git("rev-parse", "--git-common-dir").strip(), "merge-ccn", "renames.log")
-    print(f"merge-ccn: replacements logged in {log}; the merge is not committed yet")
+    print(f'merge-ccn: replacements logged in "{log}"; the merge is not committed yet')
     return 1 if conflicted else 0
 
 

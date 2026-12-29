@@ -39,7 +39,7 @@ def conflict_style():
 def merge_renamed(base, ours, theirs, marker_size, path):
     base_bytes, theirs_bytes = read(base), read(theirs)
     if b"\0" in base_bytes or b"\0" in theirs_bytes or b"\0" in read(ours):
-        print(f"merge-ccn: {path} is binary; ours kept", file=sys.stderr)
+        print(f'merge-ccn: "{path}" is binary; ours kept', file=sys.stderr)
         return 1
     try:
         base_text, theirs_text = base_bytes.decode(), theirs_bytes.decode()
@@ -65,7 +65,7 @@ def merge_renamed(base, ours, theirs, marker_size, path):
              "-L", "jjcn", "-L", "base", "-L", "ccn", ours, base, theirs]
         )
     if result.returncode < 0 or result.returncode > 127:
-        print(f"merge-ccn: git merge-file failed on {path}", file=sys.stderr)
+        print(f'merge-ccn: `git merge-file` failed on "{path}"', file=sys.stderr)
         return 2
     return 1 if result.returncode else 0
 

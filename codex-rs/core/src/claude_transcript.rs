@@ -88,7 +88,7 @@ pub(crate) async fn remove(codex_home: PathBuf, thread_id: String) {
         match std::fs::remove_file(&output) {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-            Err(err) => tracing::warn!("failed to remove {}: {err}", output.display()),
+            Err(err) => tracing::warn!("failed to remove \"{}\": {err}", output.display()),
         }
         // The directory goes with the last transcript in it.
         if let Some(dir) = output.parent() {

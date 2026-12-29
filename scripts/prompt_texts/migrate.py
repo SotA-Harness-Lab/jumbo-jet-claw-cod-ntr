@@ -110,7 +110,7 @@ def main() -> int:
                 continue
             lit = on_line[nth - 1]
             if lit.prefix:
-                print(f"{source}:{line}: a {lit.prefix}\"\" literal is not text", file=sys.stderr)
+                print(f"{source}:{line}: a `{lit.prefix}\"\"` literal is not text", file=sys.stderr)
                 failures += 1
                 continue
             site = site_of(src, masked, lit)
@@ -128,13 +128,13 @@ def main() -> int:
                 if relative in moved_to:
                     # A second `include_str!` of a file this run moved already.
                     if moved_to[relative] != text_path:
-                        print(f"{source}:{line}: {relative} went to {moved_to[relative]}", file=sys.stderr)
+                        print(f"{source}:{line}: \"{relative}\" went to \"{moved_to[relative]}\"", file=sys.stderr)
                         failures += 1
                         continue
                     entry.synced = sha(target.read_text())
                 else:
                     if not moved.exists() or target.exists():
-                        print(f"{source}:{line}: cannot move {relative} to {text_path}", file=sys.stderr)
+                        print(f"{source}:{line}: cannot move \"{relative}\" to \"{text_path}\"", file=sys.stderr)
                         failures += 1
                         continue
                     entry.synced = sha(moved.read_text())

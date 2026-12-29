@@ -54,7 +54,7 @@ pub(crate) async fn spill_long_output(response: &mut ExecCommandToolOutput, thre
         }
         Ok(Err(err)) => {
             tracing::warn!(
-                "could not keep a long command output in {}: {err}",
+                "could not keep a long command output in \"{}\": {err}",
                 path.display()
             );
         }

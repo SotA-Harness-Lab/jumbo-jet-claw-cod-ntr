@@ -122,7 +122,7 @@ def main() -> int:
         for path in _TEXT_REF.findall(text):
             referenced.setdefault(path, set()).add(relative)
             if not (PROMPTS / path).is_file():
-                problems.append(f"{relative}: reads prompts/{path}, which is not there")
+                problems.append(f'{relative}: reads "prompts/{path}", which is not there')
         for m in _INCLUDE.finditer(text):
             line = text.count("\n", 0, m.start()) + 1
             if m.group(1) is not None:
@@ -140,15 +140,15 @@ def main() -> int:
     for path in sorted(PROMPTS.rglob("*")):
         relative = str(path.relative_to(PROMPTS))
         if path.is_file() and path.name not in NOT_TEXTS and relative not in referenced:
-            problems.append(f"prompts/{relative}: no text! reads it")
+            problems.append(f"prompts/{relative}: no `text!` reads it")
     for entry in load():
         if entry.source not in referenced.get(entry.path, set()):
-            problems.append(f"manifest: {entry.source} does not read prompts/{entry.path}")
+            problems.append(f'manifest: "{entry.source}" does not read "prompts/{entry.path}"')
     candidates = prompt_candidates(files)
     for line in problems:
         print(line)
     if candidates:
-        print("long literals that may be prompts (migrate.py, or --record-rest once reviewed):")
+        print("long literals that may be prompts (migrate.py, or `--record-rest` once reviewed):")
         for line in candidates:
             print(f"  {line}")
     return 1 if problems or candidates else 0

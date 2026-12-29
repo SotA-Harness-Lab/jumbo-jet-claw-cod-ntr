@@ -124,14 +124,14 @@ fn read_agents(value: &str, allow_file: bool) -> Result<Map<String, Value>, Stri
         // What is neither an object nor JSON is the path of a file.
         if !allow_file {
             return Err(
-                "--agents takes a JSON object, or a file path only with `jjcn exec`".to_string(),
+                "`--agents` takes a JSON object, or a file path only with `jjcn exec`".to_string(),
             );
         }
         let contents = std::fs::read_to_string(trimmed).map_err(|err| {
             if err.kind() == std::io::ErrorKind::NotFound {
-                format!("--agents file not found: {trimmed}")
+                format!("`--agents` file not found: {trimmed}")
             } else {
-                format!("cannot read the --agents file {trimmed}: {err}")
+                format!("cannot read the `--agents` file \"{trimmed}\": {err}")
             }
         })?;
         serde_json::from_str::<Value>(&contents).map_err(invalid_json)?
@@ -262,13 +262,13 @@ fn write_agent_files(definitions: &Map<String, Value>) -> Result<tempfile::TempD
     let dir = tempfile::Builder::new()
         .prefix("jjcn-agents-")
         .tempdir()
-        .map_err(|err| format!("cannot keep the subagents of --agents: {err}"))?;
+        .map_err(|err| format!("cannot keep the subagents of `--agents`: {err}"))?;
     for (index, (name, definition)) in definitions.iter().enumerate() {
         std::fs::write(
             dir.path().join(format!("{index:04}.md")),
             agent_file(name, definition),
         )
-        .map_err(|err| format!("cannot keep the subagent {name} of --agents: {err}"))?;
+        .map_err(|err| format!("cannot keep the subagent \"{name}\" of `--agents`: {err}"))?;
     }
     Ok(dir)
 }

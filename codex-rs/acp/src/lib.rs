@@ -98,7 +98,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     } = cli;
     let cli_kv_overrides = config_overrides
         .parse_overrides()
-        .map_err(|err| anyhow::anyhow!("error parsing -c overrides: {err}"))?;
+        .map_err(|err| anyhow::anyhow!("error parsing `-c` overrides: {err}"))?;
     let config_cwd = AbsolutePathBuf::current_dir()?;
     let codex_home = find_codex_home().context("error finding the jjcn home directory")?;
     let loader_overrides = LoaderOverrides::default();

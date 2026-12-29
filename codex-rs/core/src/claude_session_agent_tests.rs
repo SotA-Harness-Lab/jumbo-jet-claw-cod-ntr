@@ -52,7 +52,7 @@ fn a_file_of_agents_is_read_only_where_allowed() {
     let path = path.to_string_lossy().into_owned();
     assert_eq!(
         read_agents(&path, /*allow_file*/ false).unwrap_err(),
-        "--agents takes a JSON object, or a file path only with `jjcn exec`"
+        "`--agents` takes a JSON object, or a file path only with `jjcn exec`"
     );
     assert!(read_agents(&path, /*allow_file*/ true).is_ok());
     let missing = dir
@@ -62,7 +62,7 @@ fn a_file_of_agents_is_read_only_where_allowed() {
         .into_owned();
     assert_eq!(
         read_agents(&missing, true).unwrap_err(),
-        format!("--agents file not found: {missing}")
+        format!("`--agents` file not found: {missing}")
     );
 }
 

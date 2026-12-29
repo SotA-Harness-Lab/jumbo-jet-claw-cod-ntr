@@ -105,7 +105,7 @@ async fn context_files(turn_context: &TurnContext) -> Vec<(InstructionFile, &'st
     {
         Ok(managed) => files.extend(managed.into_iter().map(|file| (file, "Managed"))),
         Err(err) => tracing::warn!(
-            "failed to list Claude Code's managed instructions for InstructionsLoaded: {err}"
+            "failed to list Claude Code's managed instructions for `InstructionsLoaded`: {err}"
         ),
     }
     if let Some(claude_home) = &claude_home {
@@ -120,7 +120,7 @@ async fn context_files(turn_context: &TurnContext) -> Vec<(InstructionFile, &'st
         {
             Ok(user) => files.extend(user.into_iter().map(|file| (file, "User"))),
             Err(err) => tracing::warn!(
-                "failed to list Claude Code's user instructions for InstructionsLoaded: {err}"
+                "failed to list Claude Code's user instructions for `InstructionsLoaded`: {err}"
             ),
         }
     }
