@@ -348,7 +348,7 @@ pub(crate) async fn register_skill_hooks(
         && !config.bypass_hook_trust
     {
         vec![format!(
-            "the hooks of skill {name} wait for the project to be trusted: {}",
+            "the hooks of skill \"{name}\" wait for the project to be trusted: {}",
             path.display()
         )]
     } else {
