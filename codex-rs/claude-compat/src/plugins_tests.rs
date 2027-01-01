@@ -397,7 +397,7 @@ fn applicable_plugins_disable_incompatible_ones_unless_enabled() {
     let override_hint = |id: &str| {
         format!(
             "To use it anyway, add `\"{id}\"` to `enable` under `[claude.plugins]` in \
-             \"$CODEX_HOME/ccn-config.toml\""
+             $CODEX_HOME/ccn-config.toml"
         )
     };
     assert_eq!(
@@ -414,7 +414,7 @@ fn applicable_plugins_disable_incompatible_ones_unless_enabled() {
                  have. {}",
                 override_hint("channels@m")
             ),
-            "Claude Code plugin no-manifest@m skipped: Codex needs a readable \".claude-plugin/plugin.json\""
+            "Claude Code plugin no-manifest@m skipped: Codex needs a readable .claude-plugin/plugin.json"
                 .to_string(),
             format!(
                 "Claude Code plugin gone@m skipped: its install path \"{}\" does not exist",

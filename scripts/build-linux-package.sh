@@ -55,7 +55,7 @@ while (($#)); do
       sed -n '5,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'
       exit 0
       ;;
-    *) die "unknown argument \`$1\` (see \`--help\`)" ;;
+    *) die "unknown argument \"$1\" (see \`--help\`)" ;;
   esac
 done
 
@@ -69,7 +69,7 @@ fi
 case "$arch" in
   x86_64) platform="linux/amd64" ;;
   aarch64) platform="linux/arm64" ;;
-  *) die "\`--arch\` is \`x86_64\` or \`aarch64\`, not \`$arch\`" ;;
+  *) die "\`--arch\` is \`x86_64\` or \`aarch64\`, not \"$arch\"" ;;
 esac
 target="$arch-unknown-linux-gnu"
 
@@ -90,7 +90,7 @@ if ! "$engine" info > /dev/null 2>&1 < /dev/null; then
 fi
 
 toolchain="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$repo_root/codex-rs/rust-toolchain.toml")"
-[[ -n "$toolchain" ]] || die "no channel in \"codex-rs/rust-toolchain.toml\""
+[[ -n "$toolchain" ]] || die "no channel in codex-rs/rust-toolchain.toml"
 containerfile="$repo_root/scripts/linux-build/Containerfile"
 digest="$( (sha256sum 2> /dev/null || shasum -a 256) < "$containerfile" | cut -c1-12)"
 image="localhost/ccn-linux-build:rust-$toolchain-$digest-$arch"

@@ -192,7 +192,7 @@ pub fn load_claude_plugins_for(
         Ok(None) => return (Vec::new(), warnings),
         Err(err) => {
             warnings.push(format!(
-                "Failed to read Claude Code plugins in \"{}\": {err}",
+                "Failed to read Claude Code plugins in {}: {err}",
                 installed_path.display()
             ));
             return (Vec::new(), warnings);
@@ -215,7 +215,7 @@ pub fn load_claude_plugins_for(
             Ok(None) => {}
             Err(err) => {
                 warnings.push(format!(
-                    "Failed to read Claude Code settings \"{}\": {err}",
+                    "Failed to read Claude Code settings {}: {err}",
                     path.display()
                 ));
                 if index == 0 {
@@ -426,7 +426,7 @@ pub fn applicable_plugins(
             .any(|manifest| manifest_parses(&root.join(manifest)))
         {
             warnings.push(format!(
-                "Claude Code plugin {} skipped: Codex needs a readable \"{CLAUDE_MANIFEST}\"",
+                "Claude Code plugin {} skipped: Codex needs a readable {CLAUDE_MANIFEST}",
                 plugin.id
             ));
             continue;
@@ -436,7 +436,7 @@ pub fn applicable_plugins(
         {
             warnings.push(format!(
                 "Claude Code plugin {id} disabled: {reason}. To use it anyway, add `\"{id}\"` to \
-                 `enable` under `[claude.plugins]` in \"$CODEX_HOME/{MOD_CONFIG_FILE}\"",
+                 `enable` under `[claude.plugins]` in $CODEX_HOME/{MOD_CONFIG_FILE}",
                 id = plugin.id,
             ));
             continue;

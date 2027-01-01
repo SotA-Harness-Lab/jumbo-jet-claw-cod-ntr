@@ -26,7 +26,7 @@ dir="${2:-${XDG_CACHE_HOME:-$HOME/.cache}/codex-rusty-v8}"
 version="$(awk '$0 == "name = \"v8\"" { getline; gsub(/version = |"/, ""); print; exit }' \
   "$repo_root/codex-rs/Cargo.lock")"
 if [[ -z "$version" ]]; then
-  echo "fetch-rusty-v8: no v8 package in \"codex-rs/Cargo.lock\"" >&2
+  echo "fetch-rusty-v8: no v8 package in codex-rs/Cargo.lock" >&2
   exit 1
 fi
 

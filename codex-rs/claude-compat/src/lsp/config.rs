@@ -217,7 +217,7 @@ fn validate(settings: &Value) -> Result<Map<String, Value>, String> {
         return Err("expected an object".to_string());
     };
     if let Some(unknown) = settings.keys().find(|key| !FIELDS.contains(&key.as_str())) {
-        return Err(format!("unknown field `{unknown}`"));
+        return Err(format!("unknown field \"{unknown}\""));
     }
     match settings.get("command") {
         Some(Value::String(command)) if command.is_empty() => {

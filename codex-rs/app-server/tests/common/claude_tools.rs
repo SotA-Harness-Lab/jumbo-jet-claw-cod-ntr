@@ -19,7 +19,7 @@ pub fn write_claude_tools_on(codex_home: &Path) -> io::Result<()> {
     };
     if existing.lines().any(|line| line.trim() == "[claude]") {
         return Err(io::Error::other(format!(
-            "{} already has a [claude] section",
+            "{} already has a `[claude]` section",
             path.display()
         )));
     }

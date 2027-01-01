@@ -143,7 +143,7 @@ pub(crate) async fn judge(
             if falls_back_to_session_model(&err, mapped, &turn.model_info().slug) =>
         {
             tracing::warn!(
-                "the {mapped} model of [hooks.models] failed to judge a hook ({err:#}); \
+                "the {mapped} model of `[hooks.models]` failed to judge a hook ({err:#}); \
                  the session's model judges it instead"
             );
             judge_with(session, turn, &request, /*model*/ None).await

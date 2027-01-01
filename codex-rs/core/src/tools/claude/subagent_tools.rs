@@ -101,10 +101,7 @@ pub(crate) fn role_subagent(role: &AgentRoleConfig) -> Option<Subagent> {
     }
     let contents = std::fs::read_to_string(path)
         .inspect_err(|err| {
-            tracing::warn!(
-                "cannot read the subagent file \"{}\": {err}",
-                path.display()
-            );
+            tracing::warn!("cannot read the subagent file {}: {err}", path.display());
         })
         .ok()?;
     codex_claude_compat::parse_subagent_at(&contents, path)
