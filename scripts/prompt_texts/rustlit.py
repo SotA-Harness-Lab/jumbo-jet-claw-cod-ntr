@@ -25,7 +25,7 @@ class Literal:
     end: int
     value: str
     raw: bool
-    prefix: str  # "", "b" or "c"
+    prefix: str  # "", 'b' or 'c'
 
 
 def _unescape(body: str) -> str:
