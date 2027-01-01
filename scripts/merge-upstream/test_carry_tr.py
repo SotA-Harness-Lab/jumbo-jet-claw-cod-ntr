@@ -57,11 +57,11 @@ class DriverTest(unittest.TestCase):
             paths = []
             for name, text in (("base", base), ("ours", ours), ("theirs", theirs)):
                 path = os.path.join(scratch, name)
-                with open(path, "w") as file:
+                with open(path, 'w') as file:
                     file.write(text)
                 paths.append(path)
             result = subprocess.run(
-                [sys.executable, DRIVER, *paths, "7", "codex-rs/tui/src/x.rs"],
+                [sys.executable, DRIVER, *paths, '7', "codex-rs/tui/src/x.rs"],
                 cwd=scratch, capture_output=True, text=True,
             )
             with open(paths[1]) as file:

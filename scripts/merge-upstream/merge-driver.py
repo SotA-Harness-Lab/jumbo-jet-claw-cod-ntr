@@ -42,7 +42,7 @@ def log(path, carried):
     directory = os.path.join(os.path.abspath(out.stdout.strip()), "merge-upstream")
     os.makedirs(directory, exist_ok=True)
     stamp = datetime.datetime.now().isoformat(timespec="seconds")
-    with open(os.path.join(directory, "carried.log"), "a") as file:
+    with open(os.path.join(directory, "carried.log"), 'a') as file:
         for line, before, after in carried:
             file.write(f"{stamp}\t{path}\t{line}\t{before.strip()}\t=>\t{after.strip()}\n")
 
@@ -53,7 +53,7 @@ def main(argv):
         return 2
     base, ours, theirs, marker_size, path = argv[1:]
     sides = [read(base), read(ours), read(theirs)]
-    if any(b"\0" in side for side in sides):
+    if any(b'\0' in side for side in sides):
         print(f'merge-upstream: "{path}" is binary; ours kept', file=sys.stderr)
         return 1
     try:
@@ -67,7 +67,7 @@ def main(argv):
                 base = os.path.join(scratch, "base")
                 theirs = os.path.join(scratch, "theirs")
                 for target, lines in ((base, new_base), (theirs, new_theirs)):
-                    with open(target, "w", newline="") as file:
+                    with open(target, 'w', newline="") as file:
                         file.writelines(lines)
                 log(path, carried)
         result = subprocess.run(
