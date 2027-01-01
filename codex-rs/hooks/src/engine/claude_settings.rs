@@ -221,7 +221,7 @@ pub(crate) fn load(
             }
             Ok(_) => {}
             Err(err) => warnings.push(format!(
-                "failed to parse hooks in Claude Code settings \"{}\": {err}",
+                "failed to parse hooks in Claude Code settings {}: {err}",
                 path.display()
             )),
         }
@@ -346,7 +346,7 @@ fn read_settings(path: &AbsolutePathBuf, warnings: &mut Vec<String>) -> Option<V
         Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
         Err(err) => {
             warnings.push(format!(
-                "failed to read Claude Code settings \"{}\": {err}",
+                "failed to read Claude Code settings {}: {err}",
                 path.display()
             ));
             return None;
@@ -356,7 +356,7 @@ fn read_settings(path: &AbsolutePathBuf, warnings: &mut Vec<String>) -> Option<V
         Ok(value) => Some(value),
         Err(err) => {
             warnings.push(format!(
-                "failed to parse Claude Code settings \"{}\": {err}",
+                "failed to parse Claude Code settings {}: {err}",
                 path.display()
             ));
             None
@@ -380,7 +380,7 @@ fn claude_only_groups(
             Ok(event_groups) if !event_groups.is_empty() => groups.push((event, event_groups)),
             Ok(_) => {}
             Err(err) => warnings.push(format!(
-                "failed to parse `{}` hooks in Claude Code settings \"{}\": {err}",
+                "failed to parse `{}` hooks in Claude Code settings {}: {err}",
                 event.label(),
                 path.display()
             )),
@@ -641,7 +641,7 @@ fn supported_handlers(
         dropped.sort();
         dropped.dedup();
         warnings.push(format!(
-            "skipping Claude Code hooks of type {} in \"{}\": Codex does not run them",
+            "skipping Claude Code hooks of type {} in {}: Codex does not run them",
             dropped.join(", "),
             path.display()
         ));
@@ -657,7 +657,7 @@ fn supported_handlers(
 fn drop_malformed(mut hooks: Value, path: &AbsolutePathBuf, warnings: &mut Vec<String>) -> Value {
     let Some(events) = hooks.as_object_mut() else {
         warnings.push(format!(
-            "skipping the hooks of Claude Code settings \"{}\": `hooks` is not an object",
+            "skipping the hooks of Claude Code settings {}: `hooks` is not an object",
             path.display()
         ));
         return Value::Object(serde_json::Map::new());
@@ -719,7 +719,7 @@ fn drop_malformed(mut hooks: Value, path: &AbsolutePathBuf, warnings: &mut Vec<S
     });
     for entry in skipped {
         warnings.push(format!(
-            "skipping a Claude Code hook in \"{}\": {entry}",
+            "skipping a Claude Code hook in {}: {entry}",
             path.display()
         ));
     }

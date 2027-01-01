@@ -185,7 +185,7 @@ pub fn read_settings(path: &Path) -> io::Result<Option<Value>> {
             }
         }
         Ok(_) => {
-            tracing::warn!("ignoring \"{}\": not a regular file", path.display());
+            tracing::warn!("ignoring {}: not a regular file", path.display());
             return Ok(None);
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),

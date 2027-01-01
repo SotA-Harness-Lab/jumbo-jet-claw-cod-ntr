@@ -131,7 +131,7 @@ fn read_agents(value: &str, allow_file: bool) -> Result<Map<String, Value>, Stri
             if err.kind() == std::io::ErrorKind::NotFound {
                 format!("`--agents` file not found: {trimmed}")
             } else {
-                format!("cannot read the `--agents` file \"{trimmed}\": {err}")
+                format!("cannot read the `--agents` file {trimmed}: {err}")
             }
         })?;
         serde_json::from_str::<Value>(&contents).map_err(invalid_json)?

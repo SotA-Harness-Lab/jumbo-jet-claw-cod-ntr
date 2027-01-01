@@ -81,7 +81,7 @@ def count_rows(text: str) -> dict[str, int]:
             title = line[3:].strip()
             kind = next((k for prefix, k in CHAPTERS.items() if title.startswith(prefix)), None)
             continue
-        if kind is None or not line.startswith("|") or SEPARATOR.match(line):
+        if kind is None or not line.startswith('|') or SEPARATOR.match(line):
             continue
         if i + 1 < len(lines) and SEPARATOR.match(lines[i + 1]):
             continue
@@ -124,7 +124,7 @@ def svg(counts: dict[str, int], percent: dict[str, float], language: str) -> str
             rules.append(f"{indent}.{kind} {{ fill: {fill}; }}")
             if ink:
                 rules.append(f"{indent}.t-{kind} {{ fill: {ink}; }}")
-        return "\n".join(rules)
+        return '\n'.join(rules)
 
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu -->
@@ -151,8 +151,8 @@ def svg(counts: dict[str, int], percent: dict[str, float], language: str) -> str
 
 def alt_text(counts: dict[str, int], percent: dict[str, float], language: str) -> str:
     if language == "zh":
-        shares_ = [f"{LABELS['zh'][kind]} {percent[kind]:.1f}%" for kind in COUNTED if counts[kind]]
-        return "Claude Code 兼容度：" + "，".join(shares_)
+        shares_ = [f'{LABELS["zh"][kind]} {percent[kind]:.1f}%' for kind in COUNTED if counts[kind]]
+        return "Claude Code 兼容度：" + '，'.join(shares_)
     names = {"full": "fully compatible", "partial": "partly", "todo": "unimplemented"}
     shares_ = [f"{percent[kind]:.1f}% {names[kind]}" for kind in COUNTED if counts[kind]]
     return "Claude Code compatibility: " + ", ".join(shares_)
@@ -163,13 +163,13 @@ def block(counts: dict[str, int], percent: dict[str, float], image: str, doc: st
     alt = alt_text(counts, percent, language)
     if language == "zh":
         notes = {"full": "", "partial": "，差异逐条写明", "todo": ""}
-        counted = "，".join(
-            f"{LABELS['zh'][kind]} **{percent[kind]:.1f}%**（{counts[kind]} 项{notes[kind]}）"
+        counted = '，'.join(
+            f'{LABELS["zh"][kind]} **{percent[kind]:.1f}%**（{counts[kind]} 项{notes[kind]}）'
             for kind in COUNTED
             if counts[kind]
         )
         apart = [
-            f"{counts[kind]} 项{'交给 jjcn' if kind == 'jjcn' else '不做'}" for kind in ("jjcn", "never") if counts[kind]
+            f'{counts[kind]} 项{"交给 jjcn" if kind == "jjcn" else "不做"}' for kind in ("jjcn", "never") if counts[kind]
         ]
         line = f"{PROGRAM} 兼容度按清单中的 {tracked} 项统计。{counted}。"
         if apart:
@@ -180,13 +180,13 @@ def block(counts: dict[str, int], percent: dict[str, float], image: str, doc: st
         counted = [f"**{percent[kind]:.1f}%** {names[kind]} ({counts[kind]})" for kind in COUNTED if counts[kind]]
         counted = ", ".join(counted[:-1]) + (" and " if len(counted) > 1 else "") + counted[-1]
         apart = [
-            f"{counts[kind]} {'are deferred to jjcn' if kind == 'jjcn' else 'are not planned'}"
+            f'{counts[kind]} {"are deferred to jjcn" if kind == "jjcn" else "are not planned"}'
             for kind in ("jjcn", "never")
             if counts[kind]
         ]
         line = f"The {PROGRAM} compatibility figures cover {tracked} entries: {counted}."
         if apart:
-            line += f" Another {' and '.join(apart)}; they do not count toward the figures."
+            line += f' Another {" and ".join(apart)}; they do not count toward the figures.'
         line += f" [Claude Code compatibility]({doc}) gives the scope and target of each entry."
     return (
         "<!-- compat-progress -->\n"
@@ -223,9 +223,9 @@ def main() -> int:
     for path in stale:
         path.write_text(wanted[path], encoding="utf-8")
     print(
-        f"full {counts['full']} ({percent['full']}%), partial {counts['partial']} ({percent['partial']}%), "
-        f"unimplemented {counts['todo']} ({percent['todo']}%), deferred to jjcn {counts['jjcn']}, "
-        f"not planned {counts['never']}. updated {len(stale)} file(s)"
+        f'full {counts["full"]} ({percent["full"]}%), partial {counts["partial"]} ({percent["partial"]}%), '
+        f'unimplemented {counts["todo"]} ({percent["todo"]}%), deferred to jjcn {counts["jjcn"]}, '
+        f'not planned {counts["never"]}. updated {len(stale)} file(s)'
     )
     return 0
 
